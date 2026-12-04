@@ -394,3 +394,71 @@ func TestFailingNotifierWarnsAndTickExitsZero(t *testing.T) {
 		t.Fatalf("status runs no pass: exit %d, %q", code, errOut)
 	}
 }
+
+// TestStatusShowsTheAgentsProgressLine: a running agent's progress.json line shows
+// under its card in status, cleaned and cut; status --json and card --json carry the
+// whole object; a line that is not a string shows nothing.
+func TestStatusShowsTheAgentsProgressLine(t *testing.T) {
+	p := newProject(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"sleeper\" }]\n", map[string]string{"agents/sleeper": `
+cp "$BERIMBAU_PROJECT/progress.json" "$BERIMBAU_RUN_DIR/progress.json"
+exec sleep 30`})
+	raw := "turn\x1b 3\n · Bash · ~4k in " + strings.Repeat("é", 200)
+	obj, err := json.Marshal(map[string]any{"line": raw, "turns": 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(p.root, "progress.json"), string(obj), 0o644)
+	p.run("update", "--yes")
+	var c card
+	p.ok(&c, "new", "a card", "--take")
+
+	type progressed struct {
+		card
+		Progress *struct {
+			Line  string
+			Turns int
+		}
+	}
+	var status struct{ Cards []progressed }
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		p.run("tick")
+		p.ok(&status, "status")
+		if status.Cards[0].Progress != nil || time.Now().After(end) {
+			break
+		}
+	}
+	if got := status.Cards[0].Progress; got == nil || got.Line != raw || got.Turns != 3 {
+		t.Fatalf("status --json progress = %+v", got)
+	}
+	var view progressed
+	p.ok(&view, "card", c.ID)
+	if got := view.Progress; got == nil || got.Line != raw {
+		t.Fatalf("card --json progress = %+v", got)
+	}
+
+	want := []rune("turn 3 · Bash · ~4k in " + strings.Repeat("é", 200))
+	line := string(want[:119]) + "…"
+	out, _, _ := p.run("status")
+	rows := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(rows) != 3 || !strings.HasPrefix(rows[1], c.ID) || strings.TrimSpace(rows[2]) != line || strings.ContainsRune(out, '\x1b') {
+		t.Fatalf("status:\n%s", out)
+	}
+
+	runs := filepath.Join(p.root, ".berimbau", "runs", c.ID)
+	entries, err := os.ReadDir(runs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() && e.Name() != "jobs" {
+			write(t, filepath.Join(runs, e.Name(), "progress.json"), `{"line":7}`, 0o644)
+		}
+	}
+	if out, _, _ := p.run("status"); strings.Count(out, "\n") != 2 {
+		t.Fatalf("status with a line that is not a string:\n%s", out)
+	}
+
+	if _, errOut, code := p.run("stop", c.ID); code != 0 {
+		t.Fatalf("stop: exit %d\n%s", code, errOut)
+	}
+}

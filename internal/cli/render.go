@@ -7,6 +7,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
@@ -57,10 +58,12 @@ type holdJSON struct {
 	Detail string `json:"detail"`
 }
 
-// heldJSON is a card with its hold here, as status and card show it.
+// heldJSON is a card with its hold here and its run's progress.json, as status and
+// card show it.
 type heldJSON struct {
 	cardJSON
-	Hold *holdJSON `json:"hold"`
+	Hold     *holdJSON       `json:"hold"`
+	Progress json.RawMessage `json:"progress"`
 }
 
 type tookJSON struct {
@@ -148,7 +151,34 @@ func toHoldJSON(h *engine.Hold) *holdJSON {
 	return &holdJSON{h.Reason, h.Detail}
 }
 
-func toHeldJSON(v engine.View) heldJSON { return heldJSON{toJSON(v.Card), toHoldJSON(v.Hold)} }
+func toHeldJSON(v engine.View) heldJSON {
+	return heldJSON{toJSON(v.Card), toHoldJSON(v.Hold), v.Progress}
+}
+
+// maxProgressLine is how many runes of an agent's progress line status prints.
+const maxProgressLine = 120
+
+// progressLine is the top-level string "line" of a progress.json, without control
+// characters and cut to maxProgressLine runes; "" when there is none.
+func progressLine(progress json.RawMessage) string {
+	var p struct {
+		Line any `json:"line"`
+	}
+	if json.Unmarshal(progress, &p) != nil {
+		return ""
+	}
+	line, _ := p.Line.(string)
+	line = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, line))
+	if r := []rune(line); len(r) > maxProgressLine {
+		line = string(r[:maxProgressLine-1]) + "…"
+	}
+	return line
+}
 
 func render(w io.Writer, out any, asJSON bool) error {
 	if asJSON {
@@ -266,8 +296,8 @@ func cardLine(w io.Writer, c state.Card) error {
 	return err
 }
 
-// statusTable is one line per card with its hold here, then the hold about the
-// checkout, once.
+// statusTable is one line per card with its hold here, under it the progress line of
+// its run here, then the hold about the checkout, once.
 func statusTable(w io.Writer, views []engine.View) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tSTEP\tSTATUS\tHOLD\tTITLE")
@@ -281,6 +311,9 @@ func statusTable(w io.Writer, views []engine.View) error {
 			}
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.ID, c.Step, status(c), hold, firstLine(c.Title))
+		if line := progressLine(v.Progress); line != "" {
+			fmt.Fprintf(tw, "\t\t\t\t%s\n", line)
+		}
 	}
 	if err := tw.Flush(); err != nil || checkout == nil {
 		return err

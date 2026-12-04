@@ -1937,6 +1937,10 @@ least 1 for a sub-second timeout, so "unset" only ever means no timeout; it come
 the same resolved value the supervisor enforces (`prepare`'s `timeout`). A `run_ended` written by `CloseOrphan` (stop,
 cancel, move) carries the text and models too; the fold applies `card` only to the Active run, so an orphan's task never
 reaches `Body`.
+E7 as built (E-c): `ReadProgress` opens `progress.json` without following a symlink and without blocking, and reads
+only a regular file; `null` is not an object. `status` prints the line on its own row under the card's title, with
+surrounding spaces trimmed; a line over 120 runes keeps 119 and ends in `…`; a `line` that is not a string prints
+nothing. `card` text does not show it. The JSON `progress` is `null` when there is none.
 No `config.toml` change: an isolated agent's token goes through the existing `[env] "agent:<n>" = [...]` allow list.
 No engine-side `Scrub`: the store owns redaction (filestore `Scrub` nil in prod, ai-memory server-side).
 

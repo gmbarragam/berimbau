@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"berimbau/internal/board"
 	"berimbau/internal/config"
+	"berimbau/internal/contract"
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/flow"
@@ -77,13 +79,23 @@ func checkoutID(machine, root string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// View is a card with its hold in this checkout and, from Card, the log it was folded
-// from.
+// View is a card with its hold in this checkout, the progress.json of its active run
+// when that run is in this checkout, and, from Card, the log it was folded from.
 type View struct {
-	Card    state.Card
-	Hold    *Hold
-	Records []eventlog.Record
-	Skipped []eventlog.Skip
+	Card     state.Card
+	Hold     *Hold
+	Progress json.RawMessage // a JSON object, or nil
+	Records  []eventlog.Record
+	Skipped  []eventlog.Skip
+}
+
+// view is c as Status and Card show it. It reads the run directory and writes nothing.
+func (e *Engine) view(c state.Card, env Env) View {
+	v := View{Card: c, Hold: HoldFor(c, env)}
+	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {
+		v.Progress = contract.ReadProgress(filepath.Join(runsDir(e.d.Root), c.ID, r.ID))
+	}
+	return v
 }
 
 // New creates a card in the board's first step.
@@ -161,8 +173,7 @@ func (e *Engine) Status(ctx context.Context) ([]View, error) {
 	}
 	views := make([]View, len(hs))
 	for i, h := range hs {
-		c := state.Fold(h)
-		views[i] = View{Card: c, Hold: HoldFor(c, env)}
+		views[i] = e.view(state.Fold(h), env)
 	}
 	return views, nil
 }
@@ -191,8 +202,9 @@ func (e *Engine) Card(ctx context.Context, ref string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	c := state.Fold(h)
-	return View{Card: c, Hold: HoldFor(c, env), Records: h.Records, Skipped: h.Skipped}, nil
+	v := e.view(state.Fold(h), env)
+	v.Records, v.Skipped = h.Records, h.Skipped
+	return v, nil
 }
 
 // holdEnv is what HoldFor reads about this checkout.

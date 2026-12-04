@@ -168,6 +168,56 @@ func TestReadMeta(t *testing.T) {
 	}
 }
 
+// ReadProgress returns progress.json only when it is a JSON object of at most
+// MaxProgress bytes in a regular file; anything else is no progress, never an error.
+func TestReadProgress(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, contract.ProgressFile)
+	if p := contract.ReadProgress(dir); p != nil {
+		t.Fatalf("missing progress.json = %q", p)
+	}
+	exact := `{"line":"` + strings.Repeat("x", contract.MaxProgress-11) + `"}`
+	for _, tc := range []struct{ name, data, want string }{
+		{"object", `{"line":"turn 3","turns":3}`, `{"line":"turn 3","turns":3}`},
+		{"exactly MaxProgress", exact, exact},
+		{"over MaxProgress", `{"line":"` + strings.Repeat("x", contract.MaxProgress-10) + `"}`, ""},
+		{"torn", `{"line":"tu`, ""},
+		{"array", `["line"]`, ""},
+		{"string", `"turn 3"`, ""},
+		{"null", `null`, ""},
+		{"empty", ``, ""},
+	} {
+		if err := os.WriteFile(path, []byte(tc.data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := contract.ReadProgress(dir); string(got) != tc.want || (tc.want == "") != (got == nil) {
+			t.Errorf("%s: ReadProgress = %.40q, want %.40q", tc.name, got, tc.want)
+		}
+	}
+	if len(exact) != contract.MaxProgress {
+		t.Fatalf("the exact case is %d bytes", len(exact))
+	}
+
+	os.Remove(path)
+	if err := syscall.Mkfifo(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if p := contract.ReadProgress(dir); p != nil {
+		t.Fatalf("a FIFO progress.json = %q", p)
+	}
+	os.Remove(path)
+	target := filepath.Join(dir, "elsewhere.json")
+	if err := os.WriteFile(target, []byte(`{"line":"x"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if p := contract.ReadProgress(dir); p != nil {
+		t.Fatalf("a symlinked progress.json = %q", p)
+	}
+}
+
 func TestEnvTimeoutInWholeSeconds(t *testing.T) {
 	for _, tc := range []struct {
 		timeout time.Duration

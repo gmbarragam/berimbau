@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"berimbau/internal/event"
@@ -22,6 +23,7 @@ const (
 	ProcFile       = "proc.json"
 	ExitFile       = "exit.json"
 	MetaFile       = "meta.json"
+	ProgressFile   = "progress.json"
 	SupervisorLog  = "supervisor.log"
 	SupervisorLock = "supervisor.lock"
 	HomeDir        = "home"
@@ -29,6 +31,9 @@ const (
 
 // MaxMeta is the largest meta.json read.
 const MaxMeta = 256 << 10
+
+// MaxProgress is the largest progress.json read.
+const MaxProgress = 16 << 10
 
 // Spec is what the engine asks the supervisor to run.
 type Spec struct {
@@ -141,6 +146,27 @@ func ReadMeta(runDir string) (Meta, error) {
 		return Meta{}, fmt.Errorf("contract: %s: %w", MetaFile, err)
 	}
 	return m, nil
+}
+
+// ReadProgress returns the agent's progress.json when it is a regular file of at most
+// MaxProgress bytes holding a JSON object, and nil otherwise. The agent rewrites it
+// while it runs, so a missing, torn or odd file is no error: there is no progress to
+// show. It never blocks on a FIFO and does not follow a symlink.
+func ReadProgress(runDir string) json.RawMessage {
+	f, err := os.OpenFile(filepath.Join(runDir, ProgressFile), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil
+	}
+	b, err := io.ReadAll(io.LimitReader(f, MaxProgress+1))
+	var obj map[string]json.RawMessage
+	if err != nil || len(b) > MaxProgress || json.Unmarshal(b, &obj) != nil || obj == nil {
+		return nil
+	}
+	return b
 }
 
 func readJSON[T any](path string) (T, error) {
