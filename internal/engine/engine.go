@@ -1,5 +1,5 @@
-// Package engine runs the board: the CLI commands that write one event each, and (step
-// 2) tick. Every write happens under the project lock, after a fold of the card.
+// Package engine runs the board: the CLI commands that write one event each, and tick.
+// Every write happens under the project lock, after a fold of the card.
 package engine
 
 import (
@@ -22,31 +22,38 @@ import (
 const Version = "0.1.0"
 
 // Signaler stops this machine's live run once a stop, cancel or move is in the log
-// (design §7.3: the event first, the signal second). Step 2 fills it with
-// supervise.Signal.
+// (design §7.3: the event first, the signal second).
 type Signaler interface {
 	Signal(card string, run state.Run) error
 }
 
 type Deps struct {
-	Pages    store.Pages
-	IDs      ids.IDGen
-	Clock    ids.Clock
-	Flow     func() string // the .berimbau tree hash
-	Config   *config.Config
-	Board    *board.Board
-	Actor    event.Actor
-	Signaler Signaler      // nil: nothing to signal
-	LockWait time.Duration // how long a command waits for the project lock; 0 means 15 s
+	Pages      store.Pages
+	IDs        ids.IDGen
+	Clock      ids.Clock
+	Flow       func() string // the .berimbau tree hash
+	Config     *config.Config
+	Board      *board.Board
+	Actor      event.Actor   // who runs commands; tick writes as the engine on Actor.Machine
+	Supervisor []string      // the command that is `berimbau __run`; tick appends the run directory
+	Signaler   Signaler      // nil: the run's supervisor, through supervise.Signal
+	LockWait   time.Duration // how long a command waits for the project lock; 0 means 15 s
 }
 
-type Engine struct{ d Deps }
+type Engine struct {
+	d      Deps
+	hook   func(point string) // tests: crash injection and interleavings
+	noLock bool               // tests: several engines at once
+}
 
 func Open(d Deps) *Engine {
 	if d.LockWait == 0 {
 		d.LockWait = 15 * time.Second
 	}
-	return &Engine{d}
+	if d.Signaler == nil {
+		d.Signaler = supervisors{runs: runsDir(d.Board)}
+	}
+	return &Engine{d: d}
 }
 
 // View is a card with the log it was folded from.
@@ -62,7 +69,7 @@ func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error
 	if title == "" {
 		return state.Card{}, fmt.Errorf("a card needs a title")
 	}
-	unlock, err := e.lock()
+	unlock, err := e.lock(e.d.LockWait)
 	if err != nil {
 		return state.Card{}, err
 	}
@@ -140,7 +147,7 @@ func (e *Engine) Card(ctx context.Context, ref string) (View, error) {
 // change writes the one event build makes from the folded card, under the lock, then
 // signals the run the event took away from this machine.
 func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Log, state.Card) (event.Event, error)) (state.Card, error) {
-	unlock, err := e.lock()
+	unlock, err := e.lock(e.d.LockWait)
 	if err != nil {
 		return state.Card{}, err
 	}
@@ -168,7 +175,8 @@ func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Lo
 	if err != nil {
 		return state.Card{}, err
 	}
-	if r := c.Active; r != nil && r.Machine == e.d.Actor.Machine && e.d.Signaler != nil {
+	e.at("before signal")
+	if r := c.Active; r != nil && r.Machine == e.d.Actor.Machine {
 		if err := e.d.Signaler.Signal(c.ID, *r); err != nil {
 			return after, fmt.Errorf("%s is recorded, but signalling run %s failed (the next tick retries): %w", ev.Kind, r.ID, err)
 		}
@@ -220,9 +228,20 @@ func (e *Engine) writer() *eventlog.Log {
 	return l
 }
 
-func (e *Engine) lock() (func(), error) {
-	return lock(filepath.Join(e.d.Board.Root, ".berimbau", "runs", ".lock"), e.d.LockWait)
+func (e *Engine) lock(wait time.Duration) (func(), error) {
+	if e.noLock {
+		return func() {}, nil
+	}
+	return lock(filepath.Join(runsDir(e.d.Board), ".lock"), wait)
 }
+
+func (e *Engine) at(point string) {
+	if e.hook != nil {
+		e.hook(point)
+	}
+}
+
+func runsDir(b *board.Board) string { return filepath.Join(b.Root, ".berimbau", "runs") }
 
 func activeRun(c state.Card) *string {
 	if c.Active == nil {

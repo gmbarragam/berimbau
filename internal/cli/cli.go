@@ -20,6 +20,7 @@ import (
 	"berimbau/internal/ids"
 	"berimbau/internal/store"
 	"berimbau/internal/store/filestore"
+	"berimbau/internal/supervise"
 )
 
 const usage = `berimbau sets the rhythm of a board of cards.
@@ -31,11 +32,16 @@ usage:
   berimbau cancel <card> [<reason>] [--json]
   berimbau status [--json]
   berimbau card <card> [--json]
+  berimbau tick [--json]
 
 <card> is a card id or a unique prefix of one. Run berimbau inside a project: a
 directory that holds .berimbau/board.toml, or one below it.
 
-exit codes: 0 ok, 1 usage or validation error, 3 store unavailable
+tick launches agents and checks that keep running after it returns; run it again,
+by hand or from a timer, to see them through.
+
+exit codes: 0 ok, 1 usage or validation error (for tick: a card failed), 3 store
+unavailable
 `
 
 const (
@@ -85,8 +91,13 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, usage)
 		return exitOK
 	case "__run":
-		fmt.Fprintln(stderr, "berimbau __run: not built yet")
-		return exitInvalid
+		if len(args) != 2 {
+			fmt.Fprintln(stderr, "usage: berimbau __run <run dir>")
+			return exitInvalid
+		}
+		return supervise.Main(args[1])
+	case "tick":
+		return tick(args[1:], stdout, stderr)
 	}
 	cmd, ok := commands[name]
 	if !ok {
@@ -105,6 +116,38 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			err = render(stdout, out, asJSON)
 		}
 	}
+	return exitCode(stderr, name, err)
+}
+
+// tick runs one tick and reports each card it failed on.
+func tick(args []string, stdout, stderr io.Writer) int {
+	_, asJSON, _, err := parse("tick", command{max: 0}, args)
+	if err != nil {
+		fmt.Fprintf(stderr, "berimbau tick: %v\nusage: berimbau tick [--json]\n", err)
+		return exitInvalid
+	}
+	e, err := open()
+	if err != nil {
+		return exitCode(stderr, "tick", err)
+	}
+	res, err := e.Tick(context.Background())
+	if err == nil {
+		err = render(stdout, res, asJSON)
+	}
+	if err != nil {
+		return exitCode(stderr, "tick", err)
+	}
+	code := exitOK
+	for _, c := range res.Cards {
+		if c.Err != nil {
+			fmt.Fprintf(stderr, "berimbau tick: card %s: %v\n", c.Card, c.Err)
+			code = exitInvalid
+		}
+	}
+	return code
+}
+
+func exitCode(stderr io.Writer, name string, err error) int {
 	switch {
 	case err == nil:
 		return exitOK
@@ -169,15 +212,20 @@ func open() (*engine.Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
 	files := &filestore.Store{Root: cfg.Store.Root, Author: cfg.Identity}
 	return engine.Open(engine.Deps{
-		Pages:  store.Cached(unavailable{files}, filepath.Join(root, ".berimbau", "runs", "cache")),
-		IDs:    ids.New(),
-		Clock:  ids.System(),
-		Flow:   func() string { return flowVersion(root) },
-		Config: cfg,
-		Board:  b,
-		Actor:  event.Actor{Kind: event.ActorHuman, ID: cfg.Identity, Machine: cfg.Machine},
+		Pages:      store.Cached(unavailable{files}, filepath.Join(root, ".berimbau", "runs", "cache")),
+		IDs:        ids.New(),
+		Clock:      ids.System(),
+		Flow:       func() string { return flowVersion(root) },
+		Config:     cfg,
+		Board:      b,
+		Actor:      event.Actor{Kind: event.ActorHuman, ID: cfg.Identity, Machine: cfg.Machine},
+		Supervisor: []string{exe, "__run"},
 	}), nil
 }
 

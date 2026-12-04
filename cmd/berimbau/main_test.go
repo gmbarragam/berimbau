@@ -4,12 +4,18 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"berimbau/internal/contract"
+	"berimbau/internal/proc"
 )
 
 // cli is the built binary, run from a directory below a temp project with
@@ -175,11 +181,13 @@ func TestCLIExitCodes(t *testing.T) {
 		want string
 	}{
 		{nil, 1, "usage:"},
-		{[]string{"tick"}, 1, `unknown command "tick"`},
+		{[]string{"bogus"}, 1, `unknown command "bogus"`},
+		{[]string{"tick", "extra"}, 1, "usage: berimbau tick"},
 		{[]string{"move", "only-a-card"}, 1, "usage: berimbau move <card> <step>"},
 		{[]string{"status", "--bogus"}, 1, "flag provided but not defined"},
 		{[]string{"card", "zzzz"}, 1, `no card "zzzz"`},
-		{[]string{"__run", "/tmp/x"}, 1, "not built yet"},
+		{[]string{"__run", filepath.Join(t.TempDir(), "run")}, 1, "spec.json"},
+		{[]string{"__run"}, 1, "usage: berimbau __run"},
 	} {
 		if _, errOut, code := c.run(tc.args...); code != tc.code || !strings.Contains(errOut, tc.want) {
 			t.Errorf("berimbau %v: exit %d, stderr %q; want exit %d mentioning %q", tc.args, code, errOut, tc.code, tc.want)
@@ -204,4 +212,104 @@ func TestCLIExitCodes(t *testing.T) {
 	if _, errOut, code := outside.run("status"); code != 1 || !strings.Contains(errOut, "no .berimbau/ directory") {
 		t.Errorf("status outside a project: exit %d, %q", code, errOut)
 	}
+
+	if _, errOut, code := broken.run("tick"); code != 3 || !strings.Contains(errOut, "store: unreachable") {
+		t.Errorf("tick on an unreadable store: exit %d, %q; want 3", code, errOut)
+	}
+
+	runs := filepath.Join(c.root(), ".berimbau", "runs")
+	err := os.MkdirAll(runs, 0o755)
+	var lock *os.File
+	if err == nil {
+		lock, err = os.OpenFile(filepath.Join(runs, ".lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	}
+	if err == nil {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	if out, _, code := c.run("tick"); code != 0 || out != "tick already running\n" {
+		t.Errorf("tick while the lock is held: exit %d, %q", code, out)
+	}
+}
+
+func (c *cli) root() string { return filepath.Dir(filepath.Dir(c.dir)) }
+
+// TestCLITickRunsACardToDone drives real `berimbau __run` supervisors through the
+// built binary.
+func TestCLITickRunsACardToDone(t *testing.T) {
+	c := newCLI(t, build(t), config)
+	agent := filepath.Join(c.root(), ".berimbau", "agents", "ok")
+	write(t, agent, "#!/bin/sh\necho \"$BERIMBAU_STEP\" >> \""+filepath.Join(c.root(), "ran")+"\"\n")
+	if err := os.Chmod(agent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(c.root(), ".berimbau", "board.toml"),
+		"[[step]]\nid = \"plan\"\nagents = [{ name = \"ok\" }]\nnext = \"build\"\n\n[[step]]\nid = \"build\"\nagents = [{ name = \"ok\" }]\n")
+	t.Cleanup(func() { nothingLeft(t, filepath.Join(c.root(), ".berimbau", "runs")) })
+
+	var created card
+	c.ok(&created, "new", "ship it")
+	var status struct{ Cards []card }
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		var res struct {
+			Busy  bool
+			Cards []struct {
+				Card  string
+				Acts  []string
+				Error string
+			}
+		}
+		c.ok(&res, "tick")
+		for _, r := range res.Cards {
+			if r.Error != "" {
+				t.Fatalf("tick: card %s: %s", r.Card, r.Error)
+			}
+		}
+		c.ok(&status, "status")
+		if status.Cards[0].Status == "done" || time.Now().After(end) {
+			break
+		}
+	}
+	if len(status.Cards) != 1 || status.Cards[0].Status != "done" || status.Cards[0].Step != "build" {
+		t.Fatalf("status = %+v", status)
+	}
+	if ran, err := os.ReadFile(filepath.Join(c.root(), "ran")); err != nil || string(ran) != "plan\nbuild\n" {
+		t.Fatalf("agents ran %q, %v", ran, err)
+	}
+	var view card
+	c.ok(&view, "card", created.ID)
+	var kinds []string
+	for _, e := range view.Events {
+		kinds = append(kinds, e.Kind)
+	}
+	want := []string{"card_created", "claimed", "run_started", "run_ended", "step_entered", "claimed", "run_started", "run_ended", "card_done"}
+	if !slices.Equal(kinds, want) || view.Events[1].Actor.Kind != "engine" || view.Events[1].Actor.Machine != "laptop" {
+		t.Fatalf("events %v (claimed by %+v), want %v", kinds, view.Events[1].Actor, want)
+	}
+}
+
+// nothingLeft fails when a supervisor or an agent group under runs outlives the test.
+func nothingLeft(t *testing.T, runs string) {
+	var sys proc.OS
+	filepath.WalkDir(runs, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.Name() != contract.ProcFile {
+			return nil
+		}
+		p, err := contract.ReadProc(filepath.Dir(path))
+		if err != nil {
+			return nil
+		}
+		for end := time.Now().Add(10 * time.Second); proc.Alive(sys, p.Supervisor) || sys.GroupAlive(p.PGID()); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Errorf("supervisor %d or group %d outlived the test", p.Supervisor.PID, p.PGID())
+				syscall.Kill(p.Supervisor.PID, syscall.SIGKILL)
+				proc.KillGroup(sys, p.Agent, syscall.SIGKILL)
+				break
+			}
+		}
+		return nil
+	})
 }

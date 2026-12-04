@@ -1,0 +1,292 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"berimbau/internal/contract"
+	"berimbau/internal/event"
+	"berimbau/internal/eventlog"
+	"berimbau/internal/proc"
+	"berimbau/internal/state"
+	"berimbau/internal/store"
+)
+
+// TickResult is what one tick did.
+type TickResult struct {
+	Busy  bool       // another tick or a command held the project lock, so this one did nothing
+	Cards []CardTick // the cards tick acted on, warned about or failed on, by id
+}
+
+// CardTick is what one tick did to one card. Err stopped the card's turn; the other
+// cards went on.
+type CardTick struct {
+	Card     string
+	Acts     []string
+	Warnings []string
+	Err      error
+}
+
+func (ct *CardTick) warn(format string, args ...any) {
+	ct.Warnings = append(ct.Warnings, fmt.Sprintf(format, args...))
+}
+
+// maxActs bounds one card's turn in one tick (design §7.1).
+const maxActs = 16
+
+// Tick advances every card as far as it goes without waiting for an agent (design
+// §7.1). It does not wait for the project lock: when another tick or a command holds
+// it, Tick returns Busy. A store that is unavailable stops the tick with
+// store.ErrUnavailable; any other failure stops only its card.
+func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
+	unlock, err := e.lock(0)
+	if errors.Is(err, errLockHeld) {
+		return TickResult{Busy: true}, nil
+	}
+	if err != nil {
+		return TickResult{}, err
+	}
+	defer unlock()
+	t := &ticker{e: e, log: e.writer(), runs: runsDir(e.d.Board), running: map[string]bool{}}
+	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine}
+	hs, err := t.log.LoadAll(ctx)
+	if err != nil {
+		return TickResult{}, err
+	}
+	for _, h := range hs {
+		t.running[h.Card] = state.Fold(h).Status == state.Running
+	}
+	t.start = t.now()
+	var res TickResult
+	for _, h := range hs {
+		ct := t.card(ctx, h.Card)
+		if errors.Is(ct.Err, store.ErrUnavailable) {
+			return res, ct.Err
+		}
+		if len(ct.Acts) > 0 || len(ct.Warnings) > 0 || ct.Err != nil {
+			res.Cards = append(res.Cards, ct)
+		}
+	}
+	return res, nil
+}
+
+// ticker is one tick in progress.
+type ticker struct {
+	e       *Engine
+	log     *eventlog.Log
+	runs    string
+	start   time.Time
+	waited  time.Duration   // spent in WaitCheck so far
+	running map[string]bool // by card, as last folded
+}
+
+var errStaleClaim = errors.New("stale claim")
+
+// card is one card's turn: refold, observe, decide and act until Decide has nothing
+// to do now.
+func (t *ticker) card(ctx context.Context, id string) CardTick {
+	ct := CardTick{Card: id}
+	for range maxActs {
+		c, err := t.fold(ctx, id)
+		if err != nil {
+			ct.Err = err
+			return ct
+		}
+		t.running[id] = c.Status == state.Running
+		f, err := t.observe(c)
+		if err != nil {
+			ct.Err = err
+			return ct
+		}
+		st, _ := t.e.d.Board.Step(c.Step)
+		a := Decide(c, st, t.e.d.Board.Limits(c.Step), f, t.env(id))
+		switch a.(type) {
+		case Nothing, Yield:
+			return ct
+		}
+		if s := describe(a); s != "" {
+			ct.Acts = append(ct.Acts, s)
+		}
+		err = t.act(ctx, c, a, &ct)
+		if errors.Is(err, errStaleClaim) {
+			ct.Acts = append(ct.Acts, "the claim was stale, so nothing was launched")
+			return ct
+		}
+		if err != nil {
+			ct.Err = err
+			return ct
+		}
+	}
+	ct.warn("stopped after %d acts; the next tick goes on", maxActs)
+	return ct
+}
+
+func (t *ticker) fold(ctx context.Context, card string) (state.Card, error) {
+	h, err := t.log.Load(ctx, card)
+	if err != nil {
+		return state.Card{}, err
+	}
+	return state.Fold(h), nil
+}
+
+func (t *ticker) now() time.Time { return t.e.d.Clock.Now() }
+
+func (t *ticker) at(point string) { t.e.at(point) }
+
+func (t *ticker) env(card string) Env {
+	other := false
+	for id, running := range t.running {
+		other = other || running && id != card
+	}
+	cfg := t.e.d.Config
+	return Env{Machine: t.e.d.Actor.Machine, OtherRunning: other, TickStart: t.start,
+		InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace}
+}
+
+func (t *ticker) cardDir(card string) string     { return filepath.Join(t.runs, card) }
+func (t *ticker) runDir(card, run string) string { return filepath.Join(t.runs, card, run) }
+func (t *ticker) jobsDir(card, key string) string {
+	return filepath.Join(t.runs, card, "jobs", key)
+}
+
+func (t *ticker) jobDir(card string, j JobID) string {
+	return filepath.Join(t.jobsDir(card, j.Key), fmt.Sprintf("%s-%d-%d", j.Phase, j.Entry, j.Index))
+}
+
+func (t *ticker) feedbackFile(card, eventID string) string {
+	return filepath.Join(t.runs, card, "feedback", eventID+".txt")
+}
+
+// observe reads this machine's run and job directories of c. Now is taken first, so
+// a file missing when read was missing at Now too.
+func (t *ticker) observe(c state.Card) (Facts, error) {
+	f := Facts{Now: t.now(), Runs: map[string]RunFacts{}, Jobs: map[JobID]RunFacts{}}
+	for _, r := range c.Open {
+		if r.Machine != t.e.d.Actor.Machine {
+			continue
+		}
+		var sup event.ProcID
+		if r.Started != nil {
+			sup = r.Started.Supervisor
+		}
+		rf, err := readRun(t.runDir(c.ID, r.ID), sup)
+		if err != nil {
+			return Facts{}, err
+		}
+		f.Runs[r.ID] = rf
+	}
+	keys := []string{c.NextSlot()}
+	if c.LastRun != nil {
+		keys = append(keys, c.LastRun.ID)
+	}
+	for _, key := range keys {
+		entries, err := os.ReadDir(t.jobsDir(c.ID, key))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return Facts{}, err
+		}
+		for _, d := range entries {
+			id, ok := parseJob(key, d.Name())
+			if !ok {
+				continue
+			}
+			rf, err := readRun(filepath.Join(t.jobsDir(c.ID, key), d.Name()), event.ProcID{})
+			if err != nil {
+				return Facts{}, err
+			}
+			f.Jobs[id] = rf
+		}
+	}
+	return f, nil
+}
+
+// readRun reads a run or job directory: spec.json, proc.json, the supervisor's
+// liveness (proc.json's, else sup), and exit.json last. A supervisor writes exit.json
+// before it dies, so a dead supervisor with no exit.json really died.
+func readRun(dir string, sup event.ProcID) (RunFacts, error) {
+	var rf RunFacts
+	s, err := contract.ReadSpec(dir)
+	switch {
+	case err == nil:
+		rf.LaunchBy = s.LaunchBy
+	case !errors.Is(err, fs.ErrNotExist):
+		return RunFacts{}, err
+	}
+	p, err := contract.ReadProc(dir)
+	switch {
+	case err == nil:
+		rf.Proc, sup = &p, p.Supervisor
+	case !errors.Is(err, fs.ErrNotExist):
+		return RunFacts{}, err
+	}
+	rf.SupervisorAlive = proc.Alive(proc.OS{}, sup)
+	ex, err := contract.ReadExit(dir)
+	switch {
+	case err == nil:
+		rf.Exit = &ex
+	case !errors.Is(err, fs.ErrNotExist):
+		return RunFacts{}, err
+	}
+	return rf, nil
+}
+
+// parseJob reads a job directory name, <phase>-<entry>-<index>.
+func parseJob(key, name string) (JobID, bool) {
+	parts := strings.Split(name, "-")
+	if len(parts) != 3 {
+		return JobID{}, false
+	}
+	phase := CheckPhase(parts[0])
+	entry, err1 := strconv.Atoi(parts[1])
+	index, err2 := strconv.Atoi(parts[2])
+	if phase != EnterCheck && phase != WhenCheck && phase != ExitCheck || err1 != nil || err2 != nil {
+		return JobID{}, false
+	}
+	return JobID{Key: key, Phase: phase, Entry: entry, Index: index}, true
+}
+
+// describe is the line a person reads about an act, or "" for an act that only waits.
+func describe(a Action) string {
+	switch a := a.(type) {
+	case CloseOrphan:
+		return fmt.Sprintf("close run %s: %s", a.Run.ID, a.Outcome)
+	case Adopt:
+		if a.Run.ResumeOf != nil {
+			return fmt.Sprintf("run %s resumed %s", a.Run.ID, *a.Run.ResumeOf)
+		}
+		return fmt.Sprintf("run %s started", a.Run.ID)
+	case LoseLaunch:
+		return fmt.Sprintf("run %s never started: interrupted", a.Run.ID)
+	case Finish:
+		return fmt.Sprintf("run %s ended: %s", a.Run.ID, a.Outcome)
+	case Interrupt:
+		return fmt.Sprintf("run %s lost its supervisor: interrupted", a.Run.ID)
+	case Backstop:
+		return fmt.Sprintf("stop run %s", a.Run.ID)
+	case RunCheck:
+		return fmt.Sprintf("start %s check %s", a.Job.Phase, a.Check.Check)
+	case RecordCheck:
+		return fmt.Sprintf("%s check %s: %s", a.Job.Phase, a.Result.Check, a.Result.Outcome)
+	case Advance:
+		return "enter step " + a.To
+	case Done:
+		return "done"
+	case Park:
+		return fmt.Sprintf("park: %s (%s)", a.Status, a.Reason)
+	case Launch:
+		if a.ResumeOf != nil {
+			return fmt.Sprintf("resume run %s with %s (attempt %d)", *a.ResumeOf, a.Agent.Name, a.Attempt)
+		}
+		return fmt.Sprintf("launch %s (attempt %d)", a.Agent.Name, a.Attempt)
+	}
+	return ""
+}

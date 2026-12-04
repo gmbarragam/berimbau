@@ -48,6 +48,18 @@ type eventJSON struct {
 	Tampered bool              `json:"tampered"`
 }
 
+type tickJSON struct {
+	Busy  bool           `json:"busy"`
+	Cards []cardTickJSON `json:"cards"`
+}
+
+type cardTickJSON struct {
+	Card     string   `json:"card"`
+	Acts     []string `json:"acts"`
+	Warnings []string `json:"warnings"`
+	Error    string   `json:"error"`
+}
+
 type skipJSON struct {
 	Path string `json:"path"`
 	Why  string `json:"why"`
@@ -82,6 +94,8 @@ func render(w io.Writer, out any, asJSON bool) error {
 		return table(w, v, true)
 	case engine.View:
 		return cardText(w, v)
+	case engine.TickResult:
+		return tickText(w, v)
 	}
 	return fmt.Errorf("cli: nothing renders %T", out)
 }
@@ -109,8 +123,37 @@ func jsonOf(out any) any {
 			j.Skipped = append(j.Skipped, skipJSON{s.Path, s.Why})
 		}
 		return j
+	case engine.TickResult:
+		j := tickJSON{Busy: v.Busy, Cards: []cardTickJSON{}}
+		for _, c := range v.Cards {
+			cj := cardTickJSON{Card: c.Card, Acts: append([]string{}, c.Acts...), Warnings: append([]string{}, c.Warnings...)}
+			if c.Err != nil {
+				cj.Error = c.Err.Error()
+			}
+			j.Cards = append(j.Cards, cj)
+		}
+		return j
 	}
 	return out
+}
+
+// tickText is one line per act and warning; the CLI prints card errors to stderr.
+func tickText(w io.Writer, r engine.TickResult) error {
+	if r.Busy {
+		_, err := fmt.Fprintln(w, "tick already running")
+		return err
+	}
+	var b strings.Builder
+	for _, c := range r.Cards {
+		for _, a := range c.Acts {
+			fmt.Fprintf(&b, "%s  %s\n", c.Card, a)
+		}
+		for _, s := range c.Warnings {
+			fmt.Fprintf(&b, "%s  warning: %s\n", c.Card, s)
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 func table(w io.Writer, cards []state.Card, header bool) error {

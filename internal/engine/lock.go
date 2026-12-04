@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+var errLockHeld = errors.New("the project lock is held")
+
 // lock takes the project lock (design §6.1), waiting up to wait for whoever holds it.
 // The returned func releases it.
 func lock(path string, wait time.Duration) (func(), error) {
@@ -28,9 +30,9 @@ func lock(path string, wait time.Duration) (func(), error) {
 		case !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR):
 			f.Close()
 			return nil, fmt.Errorf("lock %s: %w", path, err)
-		case time.Now().After(deadline):
+		case !time.Now().Before(deadline):
 			f.Close()
-			return nil, fmt.Errorf("another berimbau command or tick held %s for %s; try again", path, wait)
+			return nil, fmt.Errorf("another berimbau command or tick held %s for %s; try again: %w", path, wait, errLockHeld)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
