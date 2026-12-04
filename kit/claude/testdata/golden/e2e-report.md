@@ -57,7 +57,7 @@ Decisions:
 - model claude-haiku-4-5 (scribe): $0.0020 · tokens in 900 · out 60 · cache read 0 · cache write 0
 - model claude-haiku-4.5: $0.0021 · tokens in 7 · out 3 · cache read 0 · cache write 0
 - model sonnet: $0.0400 · tokens in 150 · out 50 · cache read 3000 · cache write 500
-- check review: fail (code 1, <dur>)
+- check review: fail (code 1, <dur>) · model opus: $0.0030
 
 Changes:
 
@@ -89,7 +89,7 @@ Decisions:
 - model claude-haiku-4-5 (scribe): $0.0020 · tokens in 900 · out 60 · cache read 0 · cache write 0
 - model claude-haiku-4.5: $0.0021 · tokens in 7 · out 3 · cache read 0 · cache write 0
 - model sonnet: $0.0400 · tokens in 150 · out 50 · cache read 3000 · cache write 500
-- check review: pass (code 0, <dur>)
+- check review: pass (code 0, <dur>) · model opus: $0.0030
 
 Changes:
 
@@ -117,7 +117,7 @@ Decisions:
 
 ### Round 1 · step fix · check review
 
-- check review: fail (code 1, <dur>)
+- check review: fail (code 1, <dur>) · model opus: $0.0030
 
 Findings:
 
@@ -150,7 +150,7 @@ untracked: 0
 
 ### Visit <id5> · step validate
 
-- check evidence: pass (code 0, <dur>)
+- check evidence: pass (code 0, <dur>) · model haiku: $0.0030
 
 ## 6. Human decisions
 
@@ -175,8 +175,10 @@ ship it
 | claude-haiku-4-5 (scribe) | 0.0060 | 2700 | 180 | 0 | 0 |
 | claude-haiku-4.5 | 0.0063 | 21 | 9 | 0 | 0 |
 | haiku | 0.0400 | 150 | 50 | 3000 | 500 |
+| haiku (check) | 0.0030 | 40 | 10 | 0 | 0 |
+| opus (check) | 0.0060 | 80 | 20 | 0 | 0 |
 | sonnet | 0.0800 | 300 | 100 | 6000 | 1000 |
-| total | 0.1323 | 3171 | 339 | 9000 | 1500 |
+| total | 0.1413 | 3291 | 369 | 9000 | 1500 |
 
 Skipped pages: (none)
 

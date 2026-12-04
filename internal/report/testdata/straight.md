@@ -60,7 +60,8 @@ Keep the session cookie; change only the redirect.
 - model claude-sonnet-5: $0.0001 · tokens in 10 · out 20 · cache read 1000 · cache write 10
 - model claude-haiku-4-5: $0.0011 · tokens in 3000 · out 100 · cache read 0 · cache write 0
 - model claude-haiku-4-5 (scribe): $0.0004 · tokens in 800 · out 50 · cache read 0 · cache write 0
-- check review: pass (code 0, 1m24s)
+- enter check ready: pass (code 0, 3s) · model claude-haiku-4-5: $0.0002
+- check review: pass (code 0, 1m24s) · model claude-haiku-4-5: $0.0123 · model claude-opus-5-5: $0.0500
 
 Changes:
 
@@ -96,10 +97,12 @@ Decisions: (none)
 | model | cost | tokens in | tokens out | cache read | cache write |
 |---|---|---|---|---|---|
 | claude-haiku-4-5 | 0.0011 | 3000 | 100 | 0 | 0 |
+| claude-haiku-4-5 (check) | 0.0125 | 4200 | 310 | 0 | 0 |
 | claude-haiku-4-5 (scribe) | 0.0004 | 800 | 50 | 0 | 0 |
 | claude-opus-5-5 | 0.4335 | 62000 | 4900 | 0 | 0 |
+| claude-opus-5-5 (check) | 0.0500 | 900 | 80 | 0 | 0 |
 | claude-sonnet-5 | 0.0001 | 10 | 20 | 1000 | 10 |
-| total | 0.4350 | 65810 | 5070 | 1000 | 10 |
+| total | 0.4975 | 70910 | 5460 | 1000 | 10 |
 
 Skipped pages: (none)
 

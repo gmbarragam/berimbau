@@ -65,13 +65,14 @@ func (s *story) event(actor event.Actor, k event.Kind, run *string, data any, te
 
 func (s *story) card() state.Card { return state.Fold(s.h) }
 
-// launch claims and starts a run of agent; resumeOf makes it a resume.
-func (s *story) launch(agent string, resumeOf *string) *string {
+// launch claims and starts a run of agent after the enter checks that passed for it;
+// resumeOf makes it a resume.
+func (s *story) launch(agent string, resumeOf *string, enter ...event.CheckRun) *string {
 	c := s.card()
 	s.runs++
 	run := s.log.IDs.New(c.Head)
 	attempt := c.Attempts + 1
-	s.event(engineActor, event.Claimed, &run, event.ClaimedData{Slot: c.NextSlot(), Agent: agent, Attempt: attempt, ResumeOf: resumeOf}, nil)
+	s.event(engineActor, event.Claimed, &run, event.ClaimedData{Slot: c.NextSlot(), Agent: agent, Attempt: attempt, ResumeOf: resumeOf, Enter: enter}, nil)
 	k := event.RunStarted
 	if resumeOf != nil {
 		k = event.Resumed
@@ -111,14 +112,15 @@ func (s *story) end(run *string, outcome string, ms int64, models []event.Usage,
 		ResumeHex: "7365737331"}, text)
 }
 
-func (s *story) check(run *string, name string, index int, outcome string, ms int64, output string) {
+// check records an exit check's result and what its models cost.
+func (s *story) check(run *string, name string, index int, outcome string, ms int64, output string, models ...event.Usage) {
 	code := map[string]int{"pass": 0, "fail": 1, "needs_human": 76}[outcome]
 	var text map[string]string
 	if output != "" {
 		text = map[string]string{"output": output}
 	}
 	s.event(engineActor, event.CheckResult, run, event.CheckResultData{Phase: "exit", ForRun: run,
-		CheckRun: event.CheckRun{Check: name, Index: index, Outcome: outcome, Code: code, Ms: ms}}, text)
+		CheckRun: event.CheckRun{Check: name, Index: index, Outcome: outcome, Code: code, Ms: ms, Models: models}}, text)
 }
 
 func (s *story) enter(step, role string) {
@@ -139,6 +141,10 @@ func scribe(u event.Usage) event.Usage {
 	u.Role = event.RoleScribe
 	return u
 }
+func check(u event.Usage) event.Usage {
+	u.Role = event.RoleCheck
+	return u
+}
 func sonnet(cost float64, in, out int64) event.Usage {
 	return event.Usage{Model: "claude-sonnet-5", Cost: cost, TokensIn: in, TokensOut: out, CacheRead: 1000, CacheWrite: 10}
 }
@@ -157,11 +163,12 @@ func (s *story) plan() {
 func straight(t *testing.T) eventlog.History {
 	s := newStory(t, "plan", "plan")
 	s.plan()
-	run := s.launch("fixer", nil)
+	run := s.launch("fixer", nil, event.CheckRun{Check: "ready", Outcome: "pass", Ms: 3_000,
+		Models: []event.Usage{check(haiku(0.0002, 200, 10))}})
 	s.end(run, "done", 3_723_000, []event.Usage{opus(0.12345, 50000, 4000), sonnet(0.00005, 10, 20), haiku(0.0011, 3000, 100),
 		scribe(haiku(0.0004, 800, 50))},
 		map[string]string{"summary": "Redirect now honours next.", "changes": "head 1111 → 2222\n auth.go | 4 ++--", "decisions": ""})
-	s.check(run, "review", 0, "pass", 84_120, "")
+	s.check(run, "review", 0, "pass", 84_120, "", check(haiku(0.0123, 4000, 300)), check(opus(0.05, 900, 80)))
 	s.enter("validate", "validation")
 	s.check(nil, "tests", 0, "pass", 2_500, "")
 	s.done()
@@ -245,7 +252,7 @@ func tampered(t *testing.T) eventlog.History {
 }
 
 // oldPages is the straight run as written before role and models existed: every visit
-// reads as execution, and each run's usage total is its one row.
+// reads as execution, each run's usage total is its one row, and checks spend nothing.
 func oldPages(t *testing.T) eventlog.History {
 	h := straight(t)
 	for i, r := range h.Records {
@@ -267,6 +274,22 @@ func oldPages(t *testing.T) eventlog.History {
 			b, _ := json.Marshal(m)
 			h.Records[i].Data = b
 			h.Records[i].Text = map[string]string{"resume": r.Text["resume"]}
+		case event.CheckResult:
+			var m map[string]any
+			if err := json.Unmarshal(r.Data, &m); err != nil {
+				t.Fatal(err)
+			}
+			delete(m, "models")
+			h.Records[i].Data, _ = json.Marshal(m)
+		case event.Claimed:
+			var d event.ClaimedData
+			if err := json.Unmarshal(r.Data, &d); err != nil {
+				t.Fatal(err)
+			}
+			for j := range d.Enter {
+				d.Enter[j].Models = nil
+			}
+			h.Records[i].Data, _ = json.Marshal(d)
 		}
 	}
 	return h

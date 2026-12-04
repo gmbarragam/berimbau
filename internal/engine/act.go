@@ -350,7 +350,7 @@ func (t *ticker) runCheck(c state.Card, a RunCheck) error {
 	if err != nil {
 		return err
 	}
-	in := contract.EnvInput{Allow: t.e.d.Config.Env["check:"+a.Check.Check]}
+	in := contract.EnvInput{JobDir: dir, Allow: t.e.d.Config.Env["check:"+a.Check.Check]}
 	if r := a.Run; r != nil {
 		in.RunID, in.RunDir = r.ID, t.runDir(c.ID, r.ID)
 	}

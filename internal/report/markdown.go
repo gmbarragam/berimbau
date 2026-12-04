@@ -237,8 +237,13 @@ func outcome(run *Run) string {
 	return s + ")"
 }
 
+// checkLine is a check's result and what each model it called cost.
 func checkLine(ck Check) string {
-	return fmt.Sprintf("check %s: %s (code %d, %s)", ck.Check, ck.Outcome, ck.Code, duration(ck.Ms))
+	s := fmt.Sprintf("check %s: %s (code %d, %s)", ck.Check, ck.Outcome, ck.Code, duration(ck.Ms))
+	for _, u := range ck.Models {
+		s += fmt.Sprintf(" · model %s: $%.4f", cmp.Or(u.Model, none), u.Cost)
+	}
+	return s
 }
 
 // model names u's row: its model, and its role when it is not the agent's own.

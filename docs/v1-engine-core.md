@@ -133,6 +133,8 @@ type CheckRun struct {
     Outcome string `json:"outcome"` // pass | not_yet | needs_human | fail
     Code    int    `json:"code"`
     Ms      int64  `json:"ms"`      // exit.json duration_ms (§6.2); never negative
+    Models  []Usage `json:"models,omitempty"` // the job's usage.json rows (§6.1), first 8, each checked as run_ended's,
+                                              // role "check"; absent when it left none and on older pages
 }
 
 type ClaimedData struct {           // stored at the CLAIM path (§3.1)
@@ -162,7 +164,9 @@ type Usage struct {
     TokensIn int64 `json:"tokens_in"`; TokensOut int64 `json:"tokens_out"`
     CacheRead int64 `json:"cache_read"`; CacheWrite int64 `json:"cache_write"`
     Cost float64 `json:"cost"`; Model string `json:"model"` // model charset-checked, else ""
-    Role string `json:"role,omitempty"` // "" = the agent itself, "scribe" = the runner's scribe call; any other value → ""; absent on older pages
+    Role string `json:"role,omitempty"` // "" = the agent itself, "scribe" = the runner's scribe call; any other value in
+                                        // meta.json → ""; "check" = a check's own spend, set by the engine on CheckRun.Models
+                                        // and never read from a file; absent on older pages
 }
 
 type RunEndedData struct {          // the run record (brief §9)
@@ -209,7 +213,8 @@ Step 3 adds `step_owner` to `card_created`, `step_entered` and `moved`, and the 
 
 `check_result` is written for every exit check that ends in pass, fail or 76. For an enter or `when` check, it is
 written only on a result that sends the card to a human. Passing enter and `when` checks are recorded once in
-`claimed`. **A 75 from any check writes no event**: nothing changed, and the check runs again next tick.
+`claimed`. A check's spend rides the same record, in its `CheckRun.Models`. **A 75 from any check writes no
+event**: nothing changed, and the check runs again next tick.
 
 ## 3. Store
 
@@ -578,7 +583,8 @@ name with an error that says so, instead of dropping it.
      stdout.log stderr.log supervisor.log # never shared
      feedback.txt params.toml approvals.json ("[]" in steps 1–2; §13.4) home/ (isolated_home)
      meta.json progress.json              # written by the agent, optional
-  <card>/jobs/<slot-or-run>/<phase>-<entry>-<index>/   # one check job: same spec/proc/exit files, stdout.log, stderr.log
+  <card>/jobs/<slot-or-run>/<phase>-<entry>-<index>/   # one check job: same spec/proc/exit files, stdout.log, stderr.log,
+                                          # usage.json (optional, the check's: {"models": [Usage]}) → BERIMBAU_JOB_DIR
   <card>/feedback/<check_result id>.txt   # full stdout + stderr of a failed check, never shared
 ```
 
@@ -586,6 +592,14 @@ A check job's directory is keyed by the claim slot (enter and `when`) or the run
 leak into another launch. The job directory is deleted after a 75 or after its result has been written as an event, so
 the next attempt runs the check again. It is also deleted, with no event, once the card no longer waits on its key
 (§7.2 row 0), so a stop, cancel or move ends the check and its result is never recorded.
+
+**Check spend.** A check that calls a model may write `usage.json` into `$BERIMBAU_JOB_DIR` before it exits. The
+engine reads it with the job's `exit.json`, at observe time, so a tick that crashes before the event reads the same
+file again (R1). It reads at most 16 KiB from a regular file (no FIFO, no symlink), keeps the first 8 rows, checks each
+model name as `run_ended` does and sets `role` to `check`. A missing, oversized or malformed file is no spend and never
+blocks the result. The rows go on the result's `CheckRun`: on `check_result`, or on `claimed`'s `enter`/`when` lists
+for checks that passed there. A check whose result writes no event leaves its spend unrecorded: a 75, a dropped job,
+and the `when` checks behind a `parked{no_agent_matched}`.
 
 **Feedback stays local.** Before writing a failing `check_result`, the engine writes `feedback/<event id>.txt` with the
 job's stdout then stderr (the event id is minted first, so a crash in between only leaves an unused file). The event
@@ -669,7 +683,8 @@ func Alive(p Procs, id event.ProcID) bool            // exists AND same token
 ```go
 func contract.Env(in EnvInput, lookup func(string) (string, bool)) []string
 // exactly: PATH, HOME, BERIMBAU_CONTRACT=1, BERIMBAU_PROJECT, BERIMBAU_CARD_ID, BERIMBAU_CARD, BERIMBAU_STEP,
-// BERIMBAU_RUN_ID/RUN_DIR (check: LastRun; unset when none), BERIMBAU_ATTEMPT (agent only),
+// BERIMBAU_RUN_ID/RUN_DIR (check: LastRun; unset when none), BERIMBAU_JOB_DIR (check only: its own job directory,
+// §6.1, where it may leave usage.json), BERIMBAU_ATTEMPT (agent only),
 // BERIMBAU_FEEDBACK (when Feedback), BERIMBAU_RESUME (resume launch with a token), BERIMBAU_APPROVALS (always a file),
 // BERIMBAU_PARAMS (always a file), BERIMBAU_TIMEOUT (step 5: the resolved timeout, check_timeout for a check, in
 // whole seconds rounded down and at least 1), BERIMBAU_CONFIG (the absolute path of the config.toml the engine loaded;
@@ -2021,6 +2036,8 @@ second.
   (numbers and model names only); never copy anything else; always exit 0.
 - **Check mode** (`runner check <md>`): same isolation argv but `--output-format json --no-session-persistence`, no
   hook, no early meta, no scribe, no git, no progress; writes nothing under `BERIMBAU_RUN_DIR` (it is the agent's);
+  writes `usage.json` (`{"models": [...]}`, the result line's spend in `meta.json` `models` rows) into
+  `$BERIMBAU_JOB_DIR` when that is set, atomically, and nothing when it is not, with the same verdict;
   prints the result text (the findings) to stdout. Final line `VERDICT: pass|fail|not_yet|needs_human` → 0/1/75/76;
   none, an error result, or no result → 76. TERM → 143.
 
@@ -2149,11 +2166,11 @@ records, each tagged with its recorded `role`.
 |---|---|---|
 | 1 | Request | `card_created` text `title`, `body`, actor, ts |
 | 2 | Plan | runs in `plan` visits: agent, outcome, `summary`, `decisions`; "Task" = last non-empty `card` text |
-| 3 | Execution | runs in `execution`/"" visits: attempt, agent, `agent_sha256[:12]`, outcome, duration, cost + tokens per `models` row (a scribe row reads `model <name> (scribe)`), `changes`, `summary`, `decisions`; `interrupted`/`resumed` as one line each; exit checks joined by `for_run` |
+| 3 | Execution | runs in `execution`/"" visits: attempt, agent, `agent_sha256[:12]`, outcome, duration, cost + tokens per `models` row (a scribe row reads `model <name> (scribe)`), `changes`, `summary`, `decisions`; `interrupted`/`resumed` as one line each; an enter or `when` check of the run's `claimed` that spent, as one line; exit checks joined by `for_run`; a check line ends with each of its models' cost (`· model <name>: $0.0030`) |
 | 4 | Review rounds | any visit: exit `check_result{fail\|needs_human}` opens round n (check name + `output` = findings); next `run_ended` in the visit = the fix (`summary`, `changes`). Ends "passed (<check>)" or, on `parked{attempts_exhausted}`, "loop cap hit, human stepped in" + the next people event |
 | 5 | Validation evidence | `validation` visits: every exit `check_result` (check, outcome, code, ms; `output` when not pass) + run summaries |
 | 6 | Human decisions | `taken`, `approved`(note), `rejected`(reason), `moved`(reason), `assigned`, `stopped`, `cancelled`, `parked`: step, who (`Record.Author`, else actor "unverified"), ts, text |
-| — | Totals / notes | cost and tokens per model and role (`<name> (scribe)` its own row) summed in id order; `Skipped`, tampered pages, fold warnings; "as of <last record id>" |
+| — | Totals / notes | cost and tokens per model and role (`<name> (scribe)` and `<name> (check)` their own rows; checks counted from every `check_result` and `claimed`) summed in id order; `Skipped`, tampered pages, fold warnings; "as of <last record id>" |
 Determinism: iterate `Records` in id order only; no unsorted map ranging; no clock ("as of" = last id); times as stored,
 RFC 3339 UTC; durations from `duration_ms` as `1h02m03s`; cost `%.4f`, summed then rounded once; text verbatim in a fence
 one backtick longer than its longest run (page codec rule); missing → `(none)`. Same log → same bytes on any machine.
@@ -2165,9 +2182,8 @@ resume fallback to a fresh session (C1) · `lint`/`install` subcommands (C1) · 
 verdicts and scribe output (C2, C3) · `--permission-prompts none` (dontAsk already denies) · per-card/run
 `CLAUDE_CONFIG_DIR` (C2, C3) · `[env_file]` + `agent:*` wildcard (C2, C3) · `BERIMBAU_REPORT` (C2, C3; non-isolated
 agents run `berimbau report`) · exit-check pass output tail (C2 E6) · `report --json` · `DISABLE_*`/`GIT_*` env for
-isolated agents (C2) · `BERIMBAU_JOB_DIR` + check usage in `check_result` (C3) · `spent.json` remaining-budget chain
-(C3) · task appendix + `Card.Task`/local-file-first (C3) · Go kit binary, sha shim, `kit-verify` (C3) · `--no-chrome`
-· `include_report` · `doctor` warnings · `--restricted` for isolated agents (exists in 2.1.336; evaluate after smoke).
+isolated agents (C2) · `spent.json` remaining-budget chain (C3) · task appendix + `Card.Task`/local-file-first (C3) ·
+Go kit binary, sha shim, `kit-verify` (C3) · `--no-chrome` · `include_report` · `doctor` warnings · `--restricted` for isolated agents (exists in 2.1.336; evaluate after smoke).
 
 ### 15.4 Build units (each: one commit, green tests, real-binary demo)
 | # | Unit | Proving test | Mutation that must fail it |
@@ -2231,8 +2247,8 @@ scribe outputs are re-recorded (emails/paths normalized) as fixtures.
 4. §9 "hook does not keep the transcript": the transcript stays where claude writes it (`~/.claude/projects/…`, local);
    the hook copies nothing out. "Not kept" = never copied or shared.
 5. §9 "hash of its file": an `.md` agent's hash covers md + runner. §5 "checks/<name> executable": `.md` checks added.
-6. Contract v1 additive: `meta.json` `models` and `text`, `BERIMBAU_TIMEOUT`, `BERIMBAU_CONFIG`, `progress.json` `line` convention;
-   `BERIMBAU_CONTRACT` stays 1.
+6. Contract v1 additive: `meta.json` `models` and `text`, `BERIMBAU_TIMEOUT`, `BERIMBAU_CONFIG`, `progress.json` `line` convention,
+   `BERIMBAU_JOB_DIR` and a check's `usage.json` (§6.1); `BERIMBAU_CONTRACT` stays 1.
 7. Engine-core §2.2 step-5 slots `summary, decisions, session, head-before, head-after, diffstat` become
    `summary, decisions, changes, card`; `card_edited` (engine-core C3 slot) stays unused: the plan's task rides its
    `run_ended` and replaces `Card.Body`. Risk: on ai-memory the stored task text can be redacted (no local-first rule yet).
@@ -2336,6 +2352,7 @@ review check on the first round.
 | the PR could pass with an empty body | flow: `pr-synced` requires the report as the body (webshop#2) |
 
 Closed after the run: the scribe's spend shows as its own row (`model … (scribe)`), and a stale 75 is judged by
-which jobs this tick launched, not by comparing two processes' clocks (§12). Still open: review-check spend is not
-recorded (C3 item in §15.3). Flow changes reach a card only after a person
-merges them and runs `berimbau update`, so webshop#2 waits for a merge.
+which jobs this tick launched, not by comparing two processes' clocks (§12). Since then, a check's spend is recorded
+too: the runner leaves `usage.json` in `$BERIMBAU_JOB_DIR`, the engine puts it on the check's record with role
+`check`, and `report` shows it on the check's line and in the totals (§6.1; the C3 item in §15.3). Flow changes reach
+a card only after a person merges them and runs `berimbau update`, so webshop#2 waits for a merge.

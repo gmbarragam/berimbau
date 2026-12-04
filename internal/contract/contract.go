@@ -24,6 +24,7 @@ const (
 	ExitFile       = "exit.json"
 	MetaFile       = "meta.json"
 	ProgressFile   = "progress.json"
+	UsageFile      = "usage.json"
 	SupervisorLog  = "supervisor.log"
 	SupervisorLock = "supervisor.lock"
 	HomeDir        = "home"
@@ -34,6 +35,9 @@ const MaxMeta = 256 << 10
 
 // MaxProgress is the largest progress.json read.
 const MaxProgress = 16 << 10
+
+// MaxUsage is the largest usage.json read.
+const MaxUsage = 16 << 10
 
 // Spec is what the engine asks the supervisor to run.
 type Spec struct {
@@ -172,9 +176,34 @@ func ReadMeta(runDir string) (Meta, error) {
 // ReadProgress returns the agent's progress.json when it is a regular file of at most
 // MaxProgress bytes holding a JSON object, and nil otherwise. The agent rewrites it
 // while it runs, so a missing, torn or odd file is no error: there is no progress to
-// show. It never blocks on a FIFO and does not follow a symlink.
+// show.
 func ReadProgress(runDir string) json.RawMessage {
-	f, err := os.OpenFile(filepath.Join(runDir, ProgressFile), os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	b := readSmall(filepath.Join(runDir, ProgressFile), MaxProgress)
+	var obj map[string]json.RawMessage
+	if b == nil || json.Unmarshal(b, &obj) != nil || obj == nil {
+		return nil
+	}
+	return b
+}
+
+// ReadUsage returns the models rows of a check's usage.json, {"models": [Usage...]},
+// when it is a regular file of at most MaxUsage bytes shaped like that, and nil
+// otherwise. A check that left no usage, or a bad one, spent nothing on record.
+func ReadUsage(jobDir string) []event.Usage {
+	b := readSmall(filepath.Join(jobDir, UsageFile), MaxUsage)
+	var u struct {
+		Models []event.Usage `json:"models"`
+	}
+	if b == nil || json.Unmarshal(b, &u) != nil {
+		return nil
+	}
+	return u.Models
+}
+
+// readSmall reads path when it is a regular file of at most max bytes, and returns nil
+// otherwise. It never blocks on a FIFO and does not follow a symlink.
+func readSmall(path string, max int) []byte {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil
 	}
@@ -182,9 +211,8 @@ func ReadProgress(runDir string) json.RawMessage {
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		return nil
 	}
-	b, err := io.ReadAll(io.LimitReader(f, MaxProgress+1))
-	var obj map[string]json.RawMessage
-	if err != nil || len(b) > MaxProgress || json.Unmarshal(b, &obj) != nil || obj == nil {
+	b, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
+	if err != nil || len(b) > max {
 		return nil
 	}
 	return b

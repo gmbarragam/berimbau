@@ -18,6 +18,7 @@ type EnvInput struct {
 	Step         string
 	RunID        string        // optional; for a check, the agent's last run in the step
 	RunDir       string        // optional, with RunID
+	JobDir       string        // optional: BERIMBAU_JOB_DIR, a check's own job directory; checks only
 	Attempt      int           // optional (0): agents only
 	Feedback     string        // optional: path of the feedback file
 	Resume       string        // optional: the resume token of the run being resumed
@@ -54,6 +55,7 @@ func Env(in EnvInput, lookup func(string) (string, bool)) []string {
 	set("BERIMBAU_STEP", in.Step)
 	setOpt("BERIMBAU_RUN_ID", in.RunID)
 	setOpt("BERIMBAU_RUN_DIR", in.RunDir)
+	setOpt("BERIMBAU_JOB_DIR", in.JobDir)
 	if in.Attempt > 0 {
 		set("BERIMBAU_ATTEMPT", strconv.Itoa(in.Attempt))
 	}

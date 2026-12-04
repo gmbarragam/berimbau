@@ -100,11 +100,12 @@ type CancelledData struct {
 }
 
 type CheckRun struct {
-	Check   string `json:"check"`
-	Index   int    `json:"index"`
-	Outcome string `json:"outcome"`
-	Code    int    `json:"code"`
-	Ms      int64  `json:"ms"`
+	Check   string  `json:"check"`
+	Index   int     `json:"index"`
+	Outcome string  `json:"outcome"`
+	Code    int     `json:"code"`
+	Ms      int64   `json:"ms"`
+	Models  []Usage `json:"models,omitempty"` // the job's usage.json rows, role RoleCheck; absent when it left none
 }
 
 type ClaimedData struct {
@@ -141,13 +142,16 @@ type Usage struct {
 	CacheWrite int64   `json:"cache_write"`
 	Cost       float64 `json:"cost"`
 	Model      string  `json:"model"`
-	Role       string  `json:"role,omitempty"` // "" for the agent itself, RoleScribe for its scribe
+	Role       string  `json:"role,omitempty"` // "" for the agent itself, RoleScribe for its scribe, RoleCheck for a check
 }
 
-// RoleScribe marks a usage row the runner's scribe call spent.
-const RoleScribe = "scribe"
+// Roles of a usage row other than the agent's own.
+const (
+	RoleScribe = "scribe" // the runner's scribe call, from meta.json
+	RoleCheck  = "check"  // a check's own spend, from its usage.json; set by the engine, never read from the file
+)
 
-// MaxModels is the most per-model usage rows a run_ended keeps.
+// MaxModels is the most per-model usage rows a run_ended or a check run keeps.
 const MaxModels = 8
 
 type RunEndedData struct {

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -521,8 +522,39 @@ agents = [{ name = "ui", when = [{ check = "touches-ui" }] }, { name = "fallback
 	}
 	claims := dataOf[event.ClaimedData](t, b.view(c.ID), event.Claimed)
 	if len(claims) != 1 || claims[0].Entry != 1 || claims[0].Agent != "fallback" ||
-		!slices.Equal(claims[0].When, []event.CheckRun{{Check: "touches-ui", Outcome: "fail", Code: 1, Ms: claims[0].When[0].Ms}}) {
+		!reflect.DeepEqual(claims[0].When, []event.CheckRun{{Check: "touches-ui", Outcome: "fail", Code: 1, Ms: claims[0].When[0].Ms}}) {
 		t.Fatalf("claims %+v", claims)
+	}
+}
+
+// TestCheckSpendIsRecorded: a check that leaves usage.json in BERIMBAU_JOB_DIR has its
+// rows on its record with role check, whatever role the file claims: a passing enter
+// check's on claimed, an exit check's on check_result. A garbage usage.json records
+// no spend and changes nothing else.
+func TestCheckSpendIsRecorded(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, check string
+		want        []event.Usage
+	}{
+		{"usage.json", `printf '{"models":[{"model":"claude-haiku-5-5","tokens_in":40,"tokens_out":10,"cost":0.0123,"role":"scribe"}]}' > "$BERIMBAU_JOB_DIR/usage.json"`,
+			[]event.Usage{{Model: "claude-haiku-5-5", TokensIn: 40, TokensOut: 10, Cost: 0.0123, Role: event.RoleCheck}}},
+		{"garbage", `echo '{"models":' > "$BERIMBAU_JOB_DIR/usage.json"`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"ok\" }]\nenter = [{ check = \"ready\" }]\nexit = [{ check = \"review\" }]\n",
+				map[string]string{"agents/ok": "true", "checks/ready": tc.check, "checks/review": tc.check})
+			c := b.until(b.newCard("").ID, "done", is(state.Done))
+			claims := dataOf[event.ClaimedData](t, b.view(c.ID), event.Claimed)
+			if len(claims) != 1 || len(claims[0].Enter) != 1 || !reflect.DeepEqual(claims[0].Enter[0].Models, tc.want) {
+				t.Errorf("claimed %+v, want enter models %+v", claims, tc.want)
+			}
+			results := dataOf[event.CheckResultData](t, b.view(c.ID), event.CheckResult)
+			if len(results) != 1 || results[0].Outcome != "pass" || !reflect.DeepEqual(results[0].Models, tc.want) {
+				t.Errorf("check_result %+v, want models %+v", results, tc.want)
+			}
+		})
 	}
 }
 
@@ -582,7 +614,7 @@ func TestAgentGetsTheContractEnvironment(t *testing.T) {
 	}
 	b := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"dump\", params = { lang = \"go\" } }]\n"+
 		"exit = [{ check = \"look\" }]\ntimeout = \"90s\"\ncheck_timeout = \"45s\"\n", map[string]string{
-		"checks/look": `echo "$BERIMBAU_TIMEOUT" > "$OUT/check-timeout"; echo "$BERIMBAU_CONFIG" > "$OUT/check-config"`,
+		"checks/look": `echo "$BERIMBAU_TIMEOUT" > "$OUT/check-timeout"; echo "$BERIMBAU_CONFIG" > "$OUT/check-config"; echo "$BERIMBAU_JOB_DIR" > "$OUT/check-jobdir"`,
 		"agents/dump": `
 tr '\0' '\n' < /proc/$$/environ > "$OUT/env"
 if read x; then echo data; else echo eof; fi > "$OUT/stdin"
@@ -630,6 +662,9 @@ cat "$BERIMBAU_APPROVALS" > "$OUT/approvals"`,
 	}
 	if got := b.read("check-config"); got != "/etc/berimbau/config.toml\n" {
 		t.Errorf("exit check BERIMBAU_CONFIG=%q, want the engine's config path", got)
+	}
+	if got, jobs := strings.TrimSpace(b.read("check-jobdir")), filepath.Join(b.root, ".berimbau", "runs", c.ID, "jobs")+"/"; !strings.HasPrefix(got, jobs) || !strings.HasSuffix(got, "/exit-0-0") {
+		t.Errorf("exit check BERIMBAU_JOB_DIR=%q, want its job directory under %s", got, jobs)
 	}
 	if b.read("stdin") != "eof\n" {
 		t.Errorf("stdin read %q, want eof", b.read("stdin"))

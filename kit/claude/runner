@@ -1000,9 +1000,23 @@ def check_verdict(result: Optional[dict]) -> Tuple[int, str, str]:
     return VERDICT_EXIT[m.group(1)], "\n".join(lines[:-1]).strip("\n"), ""
 
 
+def write_check_usage(job_dir: str, result: Optional[dict]) -> None:
+    """usage.json in the check's own job directory: what the claude call spent, in meta.json's
+    models row shape. No BERIMBAU_JOB_DIR, no usage in the result, or a failed write: nothing
+    is recorded, and the verdict stands."""
+    rows = usage_from_result(result)
+    if not job_dir or not rows:
+        return
+    try:
+        write_json(os.path.join(job_dir, "usage.json"), {"models": rows})
+    except OSError as e:
+        print("check: cannot write usage.json: %s" % e, file=sys.stderr)
+
+
 def check(md: str) -> int:
     """Run a .md check: one claude call, its findings on stdout, its VERDICT as the exit.
-    It writes only in a temporary directory it removes; BERIMBAU_RUN_DIR is the agent's."""
+    It writes only in a temporary directory it removes and usage.json in BERIMBAU_JOB_DIR;
+    BERIMBAU_RUN_DIR is the agent's."""
     env = dict(os.environ)
     stop = Stop()
     tmp = tempfile.mkdtemp(prefix="berimbau-check-")
@@ -1045,6 +1059,7 @@ def check(md: str) -> int:
             result = result if isinstance(result, dict) else None
         except ValueError:
             result = None
+        write_check_usage(env.get("BERIMBAU_JOB_DIR", ""), result)
         code, findings, problem = check_verdict(result)
         if findings:
             sys.stdout.write(findings.rstrip("\n") + "\n")

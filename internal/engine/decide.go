@@ -28,6 +28,7 @@ type RunFacts struct {
 	Proc            *contract.Proc // proc.json
 	Exit            *contract.Exit // exit.json
 	SupervisorAlive bool           // read before exit.json
+	Models          []event.Usage  // an exited check job's usage.json rows (checkUsage); nil for a run
 }
 
 // Env is the tick around the card.
@@ -544,7 +545,7 @@ func (k checker) result(id JobID, ref board.CheckRef) (event.CheckRun, Action) {
 	switch lifeOf(jf, k.f.Now) {
 	case exited:
 		ex := jf.Exit
-		res := event.CheckRun{Check: ref.Check, Index: id.Index, Code: ex.Code}
+		res := event.CheckRun{Check: ref.Check, Index: id.Index, Code: ex.Code, Models: jf.Models}
 		if jf.Proc != nil {
 			res.Ms = ex.Ms(jf.Proc.StartedAt)
 		}

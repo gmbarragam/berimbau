@@ -675,6 +675,21 @@ class Kit(unittest.TestCase):
                 self.assertEqual(after, before, "check wrote in BERIMBAU_RUN_DIR")
                 self.assertEqual(len(calls), 1, "one claude call: no scribe, no hook")
 
+    def test_check_usage(self):
+        """With BERIMBAU_JOB_DIR the check leaves what its claude call spent there as usage.json,
+        rows shaped like meta.json's models; without it, it writes none and gives the same verdict."""
+        job_dir = os.path.join(self.tmp, "jobdir")
+        os.makedirs(job_dir)
+        code, _, err, _, _, _ = self.run_check("check_pass", extra={"BERIMBAU_JOB_DIR": job_dir})
+        self.assertEqual(code, 0, err)
+        self.assertEqual(os.listdir(job_dir), ["usage.json"])
+        with open(os.path.join(job_dir, "usage.json")) as f:
+            self.assertEqual(json.load(f), {"models": [{"tokens_in": 40, "tokens_out": 10, "cache_read": 0,
+                                                        "cache_write": 0, "cost": 0.003, "model": "opus"}]})
+        code, _, err, _, _, _ = self.run_check("check_pass")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("usage.json", os.listdir(os.path.join(self.tmp, "job%d" % self.n)))
+
     def test_check_argv(self):
         _, _, _, calls, _, _ = self.run_check("check_pass")
         call = calls[0]

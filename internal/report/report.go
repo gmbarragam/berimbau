@@ -32,7 +32,7 @@ type Report struct {
 	Rounds              []*Round
 	Decisions           []Decision
 	Totals              []event.Usage // per model and role, by model then role
-	Total               event.Usage   // every row of every run, summed in id order
+	Total               event.Usage   // every row of every run and check, summed in id order
 	Skipped             []eventlog.Skip
 	Warnings            []string // the fold's
 	AsOf                string   // the last record id
@@ -49,7 +49,7 @@ type Visit struct {
 type Run struct {
 	ID, Agent, SHA string
 	Attempt        int
-	Lines          []string // resumed and interrupted, one line each
+	Lines          []string // enter and when checks that spent, resumed and interrupted, one line each
 	Ended          *event.RunEndedData
 	Text           map[string]string // run_ended's
 	Checks         []Check           // exit checks that judged this run
@@ -183,6 +183,8 @@ func (b *builder) add(r eventlog.Record) {
 		_ = json.Unmarshal(r.Data, &d)
 		run := b.run(r)
 		run.Agent, run.Attempt = d.Agent, d.Attempt
+		b.claimedChecks(run, "enter", d.Enter)
+		b.claimedChecks(run, "when", d.When)
 	case event.RunStarted, event.Resumed:
 		var d event.RunStartedData
 		_ = json.Unmarshal(r.Data, &d)
@@ -249,6 +251,9 @@ func (b *builder) visitOf(run *Run) *Visit {
 func (b *builder) check(r eventlog.Record) {
 	var d event.CheckResultData
 	_ = json.Unmarshal(r.Data, &d)
+	for _, u := range d.Models {
+		b.count(u)
+	}
 	if d.Phase != "exit" {
 		return
 	}
@@ -272,6 +277,20 @@ func (b *builder) check(r eventlog.Record) {
 		}
 		b.round = &Round{N: n, Step: b.visit.Step, Check: ck}
 		b.rep.Rounds = append(b.rep.Rounds, b.round)
+	}
+}
+
+// claimedChecks counts what the enter or when checks a claim recorded spent, and
+// gives each that spent a line on the run.
+func (b *builder) claimedChecks(run *Run, phase string, cks []event.CheckRun) {
+	for _, ck := range cks {
+		if len(ck.Models) == 0 {
+			continue
+		}
+		for _, u := range ck.Models {
+			b.count(u)
+		}
+		run.Lines = append(run.Lines, phase+" "+checkLine(Check{CheckRun: ck}))
 	}
 }
 

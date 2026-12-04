@@ -226,9 +226,13 @@ func readJobs(dir string) (map[JobID]RunFacts, error) {
 			if !ok {
 				continue
 			}
-			rf, err := readRun(filepath.Join(dir, k.Name(), d.Name()), event.ProcID{})
+			job := filepath.Join(dir, k.Name(), d.Name())
+			rf, err := readRun(job, event.ProcID{})
 			if err != nil {
 				return nil, err
+			}
+			if rf.Exit != nil {
+				rf.Models = checkUsage(job)
 			}
 			jobs[id] = rf
 		}
@@ -264,6 +268,20 @@ func readRun(dir string, sup event.ProcID) (RunFacts, error) {
 		return RunFacts{}, err
 	}
 	return rf, nil
+}
+
+// checkUsage is what an exited check job spent: its usage.json rows, the first
+// MaxModels kept, each made safe like a run's and marked RoleCheck. The check wrote
+// the file before it exited, so it is whole by the time exit.json is there.
+func checkUsage(job string) []event.Usage {
+	rows := contract.ReadUsage(job)
+	var out []event.Usage
+	for _, u := range rows[:min(len(rows), event.MaxModels)] {
+		u = safeUsage(u)
+		u.Role = event.RoleCheck
+		out = append(out, u)
+	}
+	return out
 }
 
 // parseJob reads a job directory name, <phase>-<entry>-<index>.

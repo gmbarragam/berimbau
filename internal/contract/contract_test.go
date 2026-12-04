@@ -57,11 +57,12 @@ func TestEnvAgent(t *testing.T) {
 func TestEnvCheckWithoutRun(t *testing.T) {
 	got := contract.Env(contract.EnvInput{
 		Project: "/p", CardID: "c1", Card: "/c.md", Step: "build", Feedback: "/f.txt",
-		Approvals: "/a.json", Params: "/p.toml",
+		Approvals: "/a.json", Params: "/p.toml", JobDir: "/p/.berimbau/runs/c1/jobs/k/exit-0-0",
 	}, lookupFrom(host))
 	want := []string{
 		"PATH=/usr/bin:/bin", "HOME=/home/me", "BERIMBAU_CONTRACT=1", "BERIMBAU_PROJECT=/p",
-		"BERIMBAU_CARD_ID=c1", "BERIMBAU_CARD=/c.md", "BERIMBAU_STEP=build", "BERIMBAU_FEEDBACK=/f.txt",
+		"BERIMBAU_CARD_ID=c1", "BERIMBAU_CARD=/c.md", "BERIMBAU_STEP=build",
+		"BERIMBAU_JOB_DIR=/p/.berimbau/runs/c1/jobs/k/exit-0-0", "BERIMBAU_FEEDBACK=/f.txt",
 		"BERIMBAU_APPROVALS=/a.json", "BERIMBAU_PARAMS=/p.toml",
 	}
 	if !slices.Equal(got, want) {
@@ -216,6 +217,42 @@ func TestReadProgress(t *testing.T) {
 	}
 	if p := contract.ReadProgress(dir); p != nil {
 		t.Fatalf("a symlinked progress.json = %q", p)
+	}
+}
+
+// ReadUsage returns usage.json's models rows only when the file is a regular one of
+// at most MaxUsage bytes shaped like {"models": [...]}; anything else is no usage.
+func TestReadUsage(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, contract.UsageFile)
+	if u := contract.ReadUsage(dir); u != nil {
+		t.Fatalf("missing usage.json = %+v", u)
+	}
+	row := event.Usage{Model: "haiku", TokensIn: 40, TokensOut: 10, CacheRead: 1, CacheWrite: 2, Cost: 0.003}
+	for _, tc := range []struct {
+		name, data string
+		want       []event.Usage
+	}{
+		{"rows", `{"models":[{"model":"haiku","tokens_in":40,"tokens_out":10,"cache_read":1,"cache_write":2,"cost":0.003}]}`, []event.Usage{row}},
+		{"no models", `{}`, nil},
+		{"over MaxUsage", `{"models":[],"pad":"` + strings.Repeat("x", contract.MaxUsage) + `"}`, nil},
+		{"torn", `{"models":[{"mod`, nil},
+		{"wrong shape", `{"models":{"haiku":1}}`, nil},
+		{"array", `[]`, nil},
+	} {
+		if err := os.WriteFile(path, []byte(tc.data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := contract.ReadUsage(dir); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: ReadUsage = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+	os.Remove(path)
+	if err := syscall.Mkfifo(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if u := contract.ReadUsage(dir); u != nil {
+		t.Fatalf("a FIFO usage.json = %+v", u)
 	}
 }
 
