@@ -2335,6 +2335,7 @@ review check on the first round.
 | the shipper chained `echo` between commands, which `dontAsk` denies (a free 75, then a retry) | flow: one command per call (webshop#2) |
 | the PR could pass with an empty body | flow: `pr-synced` requires the report as the body (webshop#2) |
 
-Still open: review-check spend is not recorded; the agent and the scribe on the same model show as two rows with one
-name; `decide.go` compares wall times from two processes for a stale 75. Flow changes reach a card only after a person
+Closed after the run: the scribe's spend shows as its own row (`model … (scribe)`), and a stale 75 is judged by
+which jobs this tick launched, not by comparing two processes' clocks (§12). Still open: review-check spend is not
+recorded (C3 item in §15.3). Flow changes reach a card only after a person
 merges them and runs `berimbau update`, so webshop#2 waits for a merge.
