@@ -99,11 +99,14 @@ func TestRunnerMetaReadsAsContract(t *testing.T) {
 	if m.ResumeToken == "" || m.Resume != "claude --resume "+m.ResumeToken {
 		t.Errorf("resume %q token %q", m.Resume, m.ResumeToken)
 	}
-	if m.Usage == nil || m.Usage.Cost != 0.0421 || m.Usage.Model != "opus" || m.Usage.TokensIn != 157 {
-		t.Errorf("usage %+v", m.Usage)
+	if m.Usage == nil || m.Usage.Cost != 0.0441 || m.Usage.Model != "opus" || m.Usage.TokensIn != 1057 {
+		t.Errorf("usage %+v (the agent's 0.0421 + the scribe's 0.002)", m.Usage)
 	}
-	if len(m.Models) != 2 || m.Models[0].Model != "claude-haiku-4.5" || m.Models[1].Model != "opus" {
+	if len(m.Models) != 3 || m.Models[0].Model != "claude-haiku-4-5" || m.Models[1].Model != "claude-haiku-4.5" || m.Models[2].Model != "opus" {
 		t.Errorf("models %+v", m.Models)
+	}
+	if m.Text.Summary != "The agent listed the files.\nIt changed README.md." || m.Text.Decisions != "- kept the old README title" {
+		t.Errorf("scribe text %+v", m.Text)
 	}
 	if !strings.HasPrefix(m.Fingerprint, "git:") || !strings.Contains(m.Text.Changes, "README.md") || m.Text.Summary == "" {
 		t.Errorf("fingerprint %q text %+v", m.Fingerprint, m.Text)

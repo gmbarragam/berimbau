@@ -50,11 +50,16 @@ class Result:
     def __init__(self, code, run_dir, log):
         self.code, self.run_dir = code, run_dir
         self.meta = self.json("meta.json")
-        self.calls, self.hooks = [], []
+        self.calls, self.hooks, self.scribes = [], [], []
         if os.path.exists(log):
             for line in read(log).splitlines():
                 e = json.loads(line)
-                (self.hooks if "hook" in e else self.calls).append(e)
+                if "hook" in e:
+                    self.hooks.append(e)
+                elif "--safe-mode" in e["argv"]:
+                    self.scribes.append(e)
+                else:
+                    self.calls.append(e)
 
     def json(self, name):
         p = os.path.join(self.run_dir, name)
@@ -252,7 +257,7 @@ class Kit(unittest.TestCase):
 
     def test_exit_rows(self):
         rows = [  # scenario, exit, summary first line, usage approximate
-            ("done", 0, "(no scribe: not built)", False),
+            ("done", 0, "The agent listed the files.", False),
             ("not_yet", 75, "CI pending", False),
             ("needs_human", 76, "which database?", False),
             ("budget", 76, "spend cap $0.50 reached", False),
@@ -273,10 +278,11 @@ class Kit(unittest.TestCase):
         sid = r.calls[0]["session"]
         self.assertRegex(sid, r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         self.assertEqual((m["resume"], m["resume_token"]), ("claude --resume " + sid, sid))
-        self.assertEqual(m["usage"], {"tokens_in": 157, "tokens_out": 53, "cache_read": 3000, "cache_write": 500,
-                                      "cost": 0.0421, "model": "opus"})
-        self.assertEqual([x["model"] for x in m["models"]], ["claude-haiku-4.5", "opus"])
-        self.assertEqual(m["text"]["summary"], "(no scribe: not built)\nDid it.\nBERIMBAU: done")
+        self.assertEqual(m["usage"], {"tokens_in": 1057, "tokens_out": 113, "cache_read": 3000, "cache_write": 500,
+                                      "cost": 0.0441, "model": "opus"}, "the agent's result plus the scribe")
+        self.assertEqual([x["model"] for x in m["models"]], ["claude-haiku-4-5", "claude-haiku-4.5", "opus"])
+        self.assertEqual(m["text"]["summary"], "The agent listed the files.\nIt changed README.md.")
+        self.assertEqual(m["text"]["decisions"], "- kept the old README title")
         self.assertEqual(m["text"]["card"], "", "basic.md does not write the card")
         ch = m["text"]["changes"]
         self.assertRegex(ch, r"^head ([0-9a-f]{40}) → \1\n")
@@ -394,6 +400,7 @@ class Kit(unittest.TestCase):
         self.assertEqual(r.code, 143)
         self.assertLess(took, 8)
         self.assertEqual([h["reason"] for h in r.hooks], ["other"])
+        self.assertEqual(r.scribes, [], "no scribe on a stop")
         self.assertEqual(r.meta["usage"], {"tokens_in": 10, "tokens_out": 20, "cache_read": 30, "cache_write": 40,
                                            "cost": 0.0123, "model": "opus"})
         self.assertEqual([m["model"] for m in r.meta["models"]], ["claude-fake-5"])
@@ -411,16 +418,16 @@ class Kit(unittest.TestCase):
         self.assertEqual(r.meta["usage"]["cost"], 0)
 
     def test_no_result_uses_capture_then_approximate(self):
-        r = self.run_agent(scenario="noresult")
-        self.assertEqual(r.meta["usage"]["cost"], 0.0123)
+        r = self.run_agent(scenario="noresult", extra={"FAKE_CLAUDE_SCRIBE": "fail"})
+        self.assertEqual(r.meta["usage"]["cost"], 0.0143, "capture 0.0123 + scribe 0.002")
         self.assertNotIn("usage approximate", r.summary)
-        r = self.run_agent(scenario="noresult", extra={"FAKE_CLAUDE_NO_HOOK": "1"})
+        r = self.run_agent("full.md", scenario="noresult", extra={"FAKE_CLAUDE_NO_HOOK": "1"})  # scribe: off
         self.assertEqual(r.meta["usage"]["cost"], 0)
         self.assertTrue(r.summary.endswith("usage approximate"))
         self.assertEqual(r.meta["usage"]["tokens_in"], 150, "assistant usage deduped by message id")
 
     def test_result_usage_wins_over_capture(self):
-        r = self.run_agent()
+        r = self.run_agent(agent="full.md")
         self.assertTrue(os.path.exists(os.path.join(r.run_dir, "capture.json")))
         self.assertEqual(r.meta["usage"]["cost"], 0.0421)
 
@@ -461,6 +468,100 @@ class Kit(unittest.TestCase):
         for stdin in (b"not json", json.dumps({"transcript_path": "/nonexistent"}).encode()):
             p = subprocess.run([RUNNER, "hook", self.new_run_dir()], input=stdin, stderr=subprocess.PIPE, timeout=10)
             self.assertEqual(p.returncode, 0)
+
+    # ------------------------------------------------------------ scribe
+
+    def test_scribe_call(self):
+        r = self.run_agent()
+        self.assertEqual(len(r.scribes), 1)
+        call = r.scribes[0]
+        self.assertEqual(call["problems"], [])
+        got = "\n".join(["claude"] + call["argv"][1:]).replace(r.run_dir, "<RUN>") + "\n"
+        path = os.path.join(GOLDEN, "scribe.argv")
+        if os.environ.get("UPDATE_GOLDEN"):
+            with open(path, "w") as f:
+                f.write(got)
+        self.assertEqual(got, read(path))
+        self.assertEqual(call["cwd"], r.run_dir)
+        self.assertIn("CLAUDE_CODE_DISABLE_AUTO_MEMORY", call["env"])
+        self.assertIn("===DECISIONS===", read(os.path.join(r.run_dir, "scribe.md")))
+        nonce = re.match(r"<<<digest ([0-9a-f]{16})>>>\n", call["stdin"]).group(1)
+        self.assertEqual(call["stdin"], "<<<digest %s>>>\ntool Bash: {\"command\": \"ls\"}\ntool Bash: {\"command\": "
+                                        "\"ls\"}\nassistant: Did it.\nBERIMBAU: done\nresult (success): Did it.\n"
+                                        "BERIMBAU: done\n<<<end digest %s>>>\n" % (nonce, nonce))
+        row = [m for m in r.meta["models"] if m["model"] == "claude-haiku-4-5"]
+        self.assertEqual(row, [{"tokens_in": 900, "tokens_out": 60, "cache_read": 0, "cache_write": 0,
+                                "cost": 0.002, "model": "claude-haiku-4-5"}])
+
+    def test_scribe_fallbacks_keep_the_exit(self):
+        self.write_agent("off.md", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 1\nscribe: off\n---\nx\n")
+        cases = [  # agent, scribe mode, scenario, extra env, exit, why, scribe calls, scribe row
+            ("basic.md", "fail", "done", {}, 0, "failed: error_during_execution", 1, True),
+            ("basic.md", "cap", "done", {}, 0, "spend cap $0.05 reached", 1, True),
+            ("basic.md", "garbage", "done", {}, 0, "exit 1, no JSON result", 1, False),
+            ("basic.md", "fail", "needs_human", {}, 76, "failed: error_during_execution", 1, True),
+            ("off.md", "ok", "done", {}, 0, "off", 0, False),
+            ("basic.md", "ok", "done", {"BERIMBAU_TIMEOUT": "20"}, 0, "no time left", 0, False),
+        ]
+        for agent, mode, scenario, extra, code, why, n, row in cases:
+            with self.subTest(mode=mode, agent=agent, scenario=scenario, extra=extra):
+                r = self.run_agent(agent, scenario=scenario, extra=dict({"FAKE_CLAUDE_SCRIBE": mode}, **extra))
+                self.assertEqual(r.code, code)
+                lines = r.summary.split("\n")
+                if code == 76:
+                    lines = lines[1:]
+                self.assertEqual(lines[0], "(no scribe: %s)" % why)
+                self.assertEqual(r.meta["text"]["decisions"], "")
+                self.assertEqual(len(r.scribes), n)
+                self.assertEqual(any(m["model"] == "claude-haiku-4-5" for m in r.meta["models"]), row)
+        r = self.run_agent("off.md")
+        self.assertEqual(r.summary, "(no scribe: off)\nDid it.\nBERIMBAU: done")
+
+    def test_scribe_timeout(self):
+        runner = load_runner()
+        run_dir = self.new_run_dir()
+        env = dict(self.env(run_dir), FAKE_CLAUDE_SCRIBE="slow")
+        run = runner.Run("", "", self.project, self.board, run_dir, env)
+        spec = runner.parse_agent(read(os.path.join(AGENTS, "basic.md")))
+        fold = runner.Fold()
+        fold.add({"type": "result", "subtype": "success", "result": "x" * 3000})
+        stop = type("S", (), {"stopping": False})()
+        t0 = time.monotonic()
+        summary, decisions, rows = runner.scribe(FAKE, spec, run, fold, 1, stop)
+        self.assertLess(time.monotonic() - t0, 10)
+        self.assertEqual(summary, "(no scribe: timed out after 1s)\n" + "x" * 2048)
+        self.assertEqual((decisions, rows), ("", []))
+
+    def test_scribe_budget(self):
+        b = load_runner().scribe_budget
+        for timeout, elapsed, want in [("", 500, 60), ("bad", 0, 60), ("1000", 10, 60), ("80", 10, 55),
+                                       ("35", 10, 10), ("34", 10, 0), ("5", 0, 0)]:
+            self.assertEqual(b(timeout, elapsed), want, (timeout, elapsed))
+
+    def test_digest(self):
+        runner = load_runner()
+        home, project = "/h/ana", "/h/ana/proj"
+        lines = [json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "reading %s/a.go and %s/.zshrc" % (project, home)},
+            {"type": "tool_use", "name": "Read", "input": {"file_path": project + "/a.go", "pad": "p" * 400}}]}}),
+            json.dumps({"type": "user", "message": {"content": [
+                {"type": "tool_result", "is_error": True, "content": "boom"},
+                {"type": "tool_result", "content": "fine output is not in the digest"}]}}),
+            "torn {"]
+        d = runner.digest("\n".join(lines), home, project)
+        first, tool = d.split("\n")[:2]
+        self.assertEqual(first, "assistant: reading ./a.go and ~/.zshrc")
+        self.assertTrue(tool.startswith('tool Read: {"file_path": "./a.go", "pad": "ppp') and tool.endswith("p…"), tool)
+        self.assertLess(len(tool), len("tool Read: ") + 301)
+        self.assertEqual(d.split("\n")[2], "error: boom")
+        self.assertNotIn("fine output", d)
+        big = [json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "turn %d %s" % (i, "y" * 1000)}]}})
+               for i in range(200)]
+        d = runner.digest("\n".join(big), home, project)
+        self.assertLessEqual(len(d.encode()), 60 << 10)
+        self.assertTrue(d.startswith("assistant: turn 0 "))
+        self.assertTrue(d.endswith("turn 199 " + "y" * 1000))
+        self.assertIn("bytes left out", d)
 
 
 def wait_ignores_term(pid):

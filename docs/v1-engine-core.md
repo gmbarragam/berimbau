@@ -2023,6 +2023,16 @@ and stops writing `progress.json`. A stop with no hook waits the full 2 s for `c
 The fake skips the hook when `FAKE_CLAUDE_NO_HOOK` is set. `kit_test.go` builds `berimbau` and stops a `slow` run
 with `berimbau stop`.
 
+**K-c as built.** The scribe runs with cwd = the run dir, stdin = the digest in one `<<<digest NONCE>>>` block, and
+the runner's env plus `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. The digest keeps the first 8 KiB and the rest from the tail,
+with a `[… N bytes left out …]` line between; tool inputs and error results are cut at 300 chars. The split is at the
+first line that is exactly `===DECISIONS===` (trailing blanks allowed); no such line means all of it is the summary.
+More fallback reasons: `no time left`, `exit N, no JSON result`, `failed: <subtype>`, `empty output`, `stopped`. A
+scribe that answered (even with an error or the cap) still adds its `modelUsage` rows, since that money was spent. A
+TERM during the scribe kills it and the run ends as stopped (143, summary `(stopped)`). The fake plays the scribe when
+it sees `--safe-mode` (`FAKE_CLAUDE_SCRIBE` = ok, fail, cap, garbage, slow) and writes no transcript under
+`--no-session-persistence`.
+
 #### 15.2.4 Auth, `isolated_home`, auto-memory
 | Agent | HOME | Credential |
 |---|---|---|

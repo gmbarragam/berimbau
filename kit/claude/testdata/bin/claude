@@ -3,10 +3,13 @@
 
 It checks argv against the real CLI's option shapes (variadic options must use
 --opt=value; no positional argument; no forbidden flag), logs one JSON line per call
-(argv, env var names, stdin) to $FAKE_CLAUDE_LOG or else <dir of --settings>/fake-claude.log,
+(argv, env var names, stdin) to $FAKE_CLAUDE_LOG or else <dir of --settings or of
+--append-system-prompt-file>/fake-claude.log,
 replays testdata/streams/<scenario>.jsonl to stdout, writes a transcript with a fake
 email and a cost-state line under $HOME/.claude/projects/, and runs the SessionEnd
 hook from --settings when it ends, by itself or on TERM (not with $FAKE_CLAUDE_NO_HOOK set).
+
+With --safe-mode it plays the scribe instead (see scribe()).
 
 Scenario: $FAKE_CLAUDE_SCENARIO, else a `fake-scenario: <name>` line in stdin or the
 --append-system-prompt-file, else `done`. Stream lines may hold {{SESSION}} and
@@ -78,7 +81,7 @@ def main():
     opts, problems = parse(argv)
     stdin = sys.stdin.buffer.read().decode("utf-8", "replace")
     settings_path = one(opts, "--settings")
-    run_dir = os.path.dirname(settings_path) if settings_path else ""
+    run_dir = os.path.dirname(settings_path or one(opts, "--append-system-prompt-file"))
     log = os.environ.get("FAKE_CLAUDE_LOG") or (os.path.join(run_dir, "fake-claude.log") if run_dir else "")
 
     settings, settings_ok = {}, True
@@ -113,6 +116,8 @@ def main():
                                 "problems": problems}) + "\n")
     if problems:
         die("; ".join(problems))
+    if "--safe-mode" in opts:
+        scribe(os.environ.get("FAKE_CLAUDE_SCRIBE", "ok"))
 
     ended = [False]
 
@@ -120,7 +125,7 @@ def main():
         if ended[0]:
             return
         ended[0] = True
-        transcript = write_transcript(session)
+        transcript = "" if "--no-session-persistence" in opts else write_transcript(session)
         if os.environ.get("FAKE_CLAUDE_NO_HOOK"):
             return
         for group in (settings.get("hooks") or {}).get("SessionEnd") or []:
@@ -170,6 +175,27 @@ def main():
             code = int(ev["code"])
     session_end("other")
     sys.exit(code)
+
+
+SCRIBE_TEXT = "The agent listed the files.\nIt changed README.md.\n===DECISIONS===\n- kept the old README title\n"
+
+
+def scribe(mode):
+    """Play the scribe: print one --output-format json result. Modes (FAKE_CLAUDE_SCRIBE):
+    ok, fail (error result), cap (spend cap), garbage (not JSON), slow (sleeps 120 s)."""
+    if mode == "slow":
+        time.sleep(120)
+    if mode == "garbage":
+        sys.stdout.write("not json\n")
+        sys.exit(1)
+    sub = {"fail": "error_during_execution", "cap": "error_max_budget_usd"}.get(mode, "success")
+    text = SCRIBE_TEXT if mode == "ok" else ""
+    json.dump({"type": "result", "subtype": sub, "is_error": sub != "success", "result": text,
+               "total_cost_usd": 0.002, "modelUsage": {"claude-haiku-4-5": {
+                   "inputTokens": 900, "outputTokens": 60, "cacheReadInputTokens": 0,
+                   "cacheCreationInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.002}}}, sys.stdout)
+    sys.stdout.write("\n")
+    sys.exit(1 if sub != "success" else 0)
 
 
 def write_transcript(session):
