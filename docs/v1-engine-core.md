@@ -1,7 +1,8 @@
-# berimbau v1 — engine core design (build steps 1–2)
+# berimbau v1 — engine core design (build steps 1–3)
 
 Status: proposed 2026-12-03. Input: `docs/v1-brief.md`. Scope: build-order steps 1–2 (events, store, state, `new`,
-`move`, `status`, `card`, `stop`, `cancel`, `tick` with fake agents). Steps 3+ get named slots, not code.
+`move`, `status`, `card`, `stop`, `cancel`, `tick` with fake agents). Step 3 (people) is designed in §13, added
+2026-12-04. Steps 4+ get named slots, not code.
 
 Language: **Go**. One static binary, cross-compiled for Linux, macOS and WSL. It uses `Setsid` and `kill(-pgid)` and
 needs only the standard library for JSON and HTTP. Dependencies: `github.com/BurntSushi/toml`, `github.com/oklog/ulid/v2`,
@@ -43,6 +44,9 @@ internal/contract     §6 of the brief: env builder, exit classes, run-dir layou
 internal/proc         start token, Alive, group signalling with a pid-reuse guard (linux.go, darwin.go)
 internal/supervise    Launch (tick side), Main (`__run` side), Signal (stop). Never imports store
 internal/engine       Tick, New, Move, Stop, Cancel, Status, Card; Decide; project lock; crash points
+                      step 3 (§13): Take, Approve, Reject, Assign, Update, Inbox; holds
+internal/flow         step 3: Local, Repo, PlanUpdate (pure), Fake. No exec; flow/gitrepo is the only git caller
+internal/notify       step 3: notifier cursor, exec and stdin (§13.7)
 internal/cli          flags, text and --json rendering
 internal/testkit      temp project builder, script agents, offset clock, seeded ids
 ```
@@ -63,7 +67,8 @@ const (
     RunEnded Kind = "run_ended"; CheckResult Kind = "check_result"; Interrupted Kind = "interrupted"
     Parked Kind = "parked"; CardDone Kind = "card_done"          // ADDED (R2), see §9 C3
     Stopped Kind = "stopped"; Cancelled Kind = "cancelled"
-    // Reserved. Decoded and kept, folded as no-ops until their step:
+    // Reserved. Decoded and kept, folded as no-ops until their step. Step 3 makes the first four writable
+    // and adds `taken` (§13.1); member_added stays reserved for shared mode:
     Approved, Rejected, Assigned, FlowVersionSet, MemberAdded Kind = // step 3
         "approved", "rejected", "assigned", "flow_version_set", "member_added"
     CardEdited Kind = "card_edited"                                // step 5 (plan writes the task into the card)
@@ -191,10 +196,13 @@ type InterruptedData struct {
 type ParkedData struct {
     Status string `json:"status"` // awaiting_human | failed
     Reason string `json:"reason"` // attempts_exhausted | resumes_exhausted | no_agent_matched | gate
-                                  // slots step 3: flow_outdated | consent | engine_too_old
+                                  // step 3 adds none: consent and flow problems are holds (§13.3)
 }   // text: detail
 type CardDoneData struct{}
 ```
+
+Step 3 adds `step_owner` to `card_created`, `step_entered` and `moved`, and the data of `taken`, `approved`,
+`rejected`, `assigned` and `flow_version_set` (§13.1).
 
 `check_result` is written for every exit check that ends in pass, fail or 76. For an enter or `when` check, it is
 written only on a result that sends the card to a human. Passing enter and `when` checks are recorded once in
@@ -233,7 +241,7 @@ type Pages interface {
     List(ctx context.Context) ([]Summary, error)                           // GET /pages, sorted by path
     Latest(ctx context.Context, path string) (Version, error)              // GET /pages/{path}
     First(ctx context.Context, path string) (Version, error)               // oldest version; only when Supersedes != ""; may be ErrUnrecoverable
-    Changed(ctx context.Context, since time.Time, cursor string) ([]Summary, string, error) // GET /recent (slot: inbox, notifiers)
+    Changed(ctx context.Context, since time.Time, cursor string) ([]Summary, string, error) // GET /recent (step 4: notifier feed, §13.7)
 }
 
 func Cached(inner Pages, dir string) Pages // immutable cache by path; see below
@@ -364,8 +372,11 @@ func (l *Log) Append(ctx context.Context, e event.Event) error     // events/<id
 func (l *Log) Claim(ctx context.Context, e event.Event) (created bool, err error) // claims/<slot>.md. ErrExists → (false, nil)
 func (l *Log) Load(ctx context.Context, card string) (History, error)
 func (l *Log) LoadAll(ctx context.Context) ([]History, error)      // one List, then Latest per uncached path
-func (l *Log) Hook(func(Record))                                   // slot step 3: notifiers, called after each successful write
+func (l *Log) LoadBoard(ctx context.Context) (History, error)    // step 3: board/events/*.md (§13.1)
 ```
+
+The first draft had `Log.Hook`, called after each successful write, for notifiers. Step 3 removes it: notifiers
+read a feed instead (§13.7, §13.11 C4).
 
 `Append` compares envelopes, not bodies, on `ErrExists`: the server rewrites text sections (redaction, stripped ANSI),
 so a retry of an event that landed has a different body but the same envelope (§9 C2, interrogate finding 8).
@@ -427,10 +438,10 @@ type Card struct {
     ExitPassed      []int      // exit-check indexes passed for LastRun (or for the epoch, agentless step)
     Open            []Run      // claimed or started and not ended, including orphans of stop/move/cancel
     Warnings        []string   // tampered, ignored, actor≠author
-    // folded now, used from step 3:
-    FlowPin   string           // Flow of card_created
+    // folded now, used from step 3 (§13.2 redefines them and adds the consent, owner and stop fields):
+    FlowPin   string           // Flow of card_created; step 3: Flow of the last `taken`
     Owner     string
-    Approvals []string
+    Approvals []string         // step 3: []Approval
 }
 
 func Fold(h eventlog.History) Card
@@ -440,13 +451,14 @@ func (c Card) NextSlot() string // fmt.Sprintf("%s-%d", c.Epoch, c.Launches+1)
 ### 4.2 Fold table
 
 Resetting the epoch sets `Epoch=e.ID`, sets `Launches`, `Attempts` and `Resumes` to 0, and clears `Feedback`,
-`ExitPassed`, `LastRun` and `Active`. The step's approvals are dropped too. A run left in `Open` by a reset is an
+`ExitPassed`, `LastRun` and `Active`. Approvals are dropped too; from step 3, only those of the steps left and
+entered (§13.2, §13.11 C2). A run left in `Open` by a reset is an
 orphan, and tick closes it. An event on a `cancelled` card is ignored with a warning, except `run_ended`, which still
 closes its run.
 
 | Event | Guard (else: warning, no effect) | Effect |
 |---|---|---|
-| `card_created{step}` | first record | `Step`, `idle/enter`, reset epoch, Title/Body, FlowPin |
+| `card_created{step}` | first record | `Step`, `idle/enter`, reset epoch, Title/Body, FlowPin (step 3: `StepOwner`; `FlowPin` comes from `taken`) |
 | `step_entered{from}` | not cancelled | `Step=e.Step`, `idle/enter`, reset epoch |
 | `moved{to}` | not cancelled | `Step=to`, `idle/enter`, reset epoch |
 | `claimed{slot}` | `slot == NextSlot()`, status `idle` or `interrupted` | `running/claimed`, `Launches++`, `Active=Run{attempt: data}`, add to `Open` |
@@ -466,7 +478,7 @@ closes its run.
 | `card_done` | not closed | `done/closed` |
 | `stopped` | not closed | `stopped/held`, `Active=nil` (the run stays in `Open`) |
 | `cancelled` | — | `cancelled/closed`, `Active=nil` |
-| reserved kinds | — | no-op (step 3: `rejected` resets the epoch and sets Feedback; `approved`/`assigned` fill slots) |
+| reserved kinds | — | no-op; step 3 rows are in §13.2 |
 | after all records: a `Skip{tampered_unrecoverable}` in `History` | not closed | `awaiting_human/held`, Reason `log_tampered` (§9 C8); only `cancel` leaves it |
 
 A `claimed` event the guard ignores does not enter `Open`: its run was never launched, because the engine launches only
@@ -480,12 +492,12 @@ after a refold shows the run `Active` (§3.4).
 - An epoch opens with `card_created`, `step_entered`, `moved` (and `rejected` in step 3). This is the brief's
   "reject and move reset attempts and remove the approvals for that step".
 - Leaving `awaiting_human`, `stopped`, `failed` or `done` in steps 1–2 is done with `move` (moving to the same step
-  re-enters it). Step 3 adds `approve`, `reject` and `take` as new fold rows, not new mechanisms.
+  re-enters it). Step 3 adds `approve`, `reject` and `take` as new fold rows, not new mechanisms (§13.2).
 
 ## 5. board.toml and config.toml (steps 1–2 fields)
 
 ```toml
-min_engine = "0.1.0"                 # recorded; enforced in step 3
+min_engine = "0.1.0"                 # step 3: travels in flow_version_set; below it, engine_too_old (§13.5)
 
 [defaults]                           # each [[step]] can override any of these
 max_attempts  = 3
@@ -503,7 +515,7 @@ agents = [
 enter  = [{ check = "pr-exists" }]
 exit   = [{ check = "review", params = { strict = true } }]
 gate   = "none"                      # none | human (steps 1–2: human ⇒ parked{gate})
-owner  = "github:login"              # recorded; step 3
+owner  = "github:login"              # step 3: recorded as step_owner on entry (§13.1)
 next   = "validate"                  # absent ⇒ passing this step makes the card done
 requires = ["claude>=2"]             # recorded only
 ```
@@ -556,7 +568,7 @@ root = ".berimbau/store"            # git-ignored, like runs/
   <card>/<run>/                           # one agent run
      spec.json proc.json exit.json        # engine ⇄ supervisor
      stdout.log stderr.log supervisor.log # never shared
-     feedback.txt params.toml approvals.json ("[]" in steps 1–2) home/ (isolated_home)
+     feedback.txt params.toml approvals.json ("[]" in steps 1–2; §13.4) home/ (isolated_home)
      meta.json progress.json              # written by the agent, optional
   <card>/jobs/<slot-or-run>/<phase>-<entry>-<index>/   # one check job: same spec/proc/exit files, stdout.log, stderr.log
   <card>/feedback/<check_result id>.txt   # full stdout + stderr of a failed check, never shared
@@ -700,7 +712,7 @@ type ( Nothing struct{}; Yield struct{}
 
 A run is "mine" when `run.Checkout == env.Checkout`: its claim came from this checkout (§2.1). The machine name plays
 no part. An active run of another checkout, on this machine or another, gives `Nothing`, which is the slot for shared
-boards.
+boards. Step 3 adds the hold row H between rows 8 and 9 and changes row 10 (§13.3).
 
 | # | Condition | Action |
 |---|---|---|
@@ -778,7 +790,7 @@ directory, so the result is consumed again. A crash after it changes the fold, s
 action.
 
 **stop / cancel / move** (CLI, under the lock): `[E stopped|cancelled|moved]` first, then `supervise.Signal` when the
-active run is mine and alive. The next tick (row 1) finds `exit.json{Stopped}` and writes
+active run is mine and alive, and (step 3) only when the event took it away (§13.4). The next tick (row 1) finds `exit.json{Stopped}` and writes
 `run_ended{stopped|cancelled|superseded}`. A crash after the event leaves an orphan in `Open`, which row 1 closes.
 **The intent goes into the log before the process dies.** If the kill went first, a crash before the event would turn a
 person's stop into a failed attempt.
@@ -808,7 +820,7 @@ precedes the spawn. Detached runs keep going, and their `exit.json` waits on dis
 
 The harness:
 - The test binary is its own supervisor: `TestMain` dispatches `BERIMBAU_TEST_SUPERVISE=1` to `supervise.Main`.
-- `Deps.Flow` is a constant, so tests need no git.
+- `Deps.Flow` is a constant, so tests need no git. Step 3 replaces it with `Deps.Repo`, a `flow.Fake` in tests (§13.9).
 - Tests run with `PATH=/usr/bin:/bin`. If a test needs git, `gh`, Claude or a server, the boundary leaked.
 - `testkit.Clock` is real time plus a forward-only offset, so `LaunchBy` and deadlines stay coherent with the real
   supervisor.
@@ -917,10 +929,10 @@ The harness:
 
 | Later | Slot |
 |---|---|
-| consent, `take` | a `Decide` row before 15 → `Nothing` without consent; `Park.Reason = consent`; `take` un-stops and resumes with `LastRun.ResumeToken` |
-| flow version, `update`, `min_engine` | `Card.FlowPin`, `Deps.Flow`, `Park.Reason = flow_outdated \| engine_too_old`; `flow_version_set` at `board/events/<id>.md` |
-| gates, approve/reject, owners | row 10 already parks with `gate`; fold rows for `approved`/`rejected`/`assigned`; `Record.Author` vs `actor.id` refusal; `approvals.json` already passed |
-| inbox, notifiers | `Pages.Changed`; `Log.Hook` after every write (event JSON on stdin) |
+| consent, `take` | **designed in §13.** The `Park.Reason = consent` slot is superseded: no consent here is the `needs_take` hold (§13.3), with no event. `take` writes `taken` and un-stops (§13.2, §13.4) |
+| flow version, `update`, `min_engine` | **designed in §13.** The `Park.Reason = flow_outdated \| engine_too_old` slot is superseded by holds (§13.3, §13.11 C1). `FlowPin` comes from `taken`; `Deps.Flow` becomes `Deps.Repo`; `flow_version_set` at `board/events/<id>.md` (§13.5) |
+| gates, approve/reject, owners | **designed in §13.** Row 10 advances once `GateApproved`; fold rows for `approved`/`rejected`/`assigned`; a people kind whose actor is not its author is ignored (§13.2, §13.4) |
+| inbox, notifiers | **designed in §13.** A computed inbox (§13.6); notifiers read a feed after tick and commands, and `Log.Hook` is removed (§13.7). Step 4 swaps the `List` scan for `Pages.Changed` |
 | ai-memory store | `store/aimemory` implementing `Pages` (MCP `memory_write_page`; REST `/pages`, `/pages/{p}`, `/history/{p}`, `/recent`), `store.Cached` in front, `storetest` unchanged |
 | runner kit, report | `board.Agent` resolves `agents/<name>.md` plus the shared runner; `run_ended` step-5 text names; report = fold of `run_ended` + `check_result` by run |
 | several cards, shared board | remove row 14; `Run.Checkout` already gates every local act; `Record.StoredAt` vs ULID time for backdated events; `IDGen.New(after)` keeps order causal under clock skew |
@@ -995,3 +1007,652 @@ Each item is in the code with a test; the code is the reference where this list 
   fresh claim of the first for its own, found no run directory, called it lost and launched again. The claim's actor
   now carries a checkout id, and "mine" compares that. A store-level guard was rejected: it leaves the identity wrong
   and would have to be rebuilt for the ai-memory store in step 4.
+
+## 13. People (build step 3)
+
+Status: proposed 2026-12-04. Scope: brief §16 step 3: `take` and consent, the flow version check, `update`, gates,
+`approve`/`reject` with owner rules, `assign`, `inbox`, notifiers. It replaces the step-3 rows of §10. It builds on
+the code as it stands (Decide rows 0–18, the fold in `state.go`, `change()` in `engine.go`). How it was made is in
+§13.10.
+
+**The idea.** A fact about the card is an event. A fact about this checkout is a **hold**: no consent here, a local
+flow that is behind or dirty, an engine too old for the board, a card pinned to an older flow. A hold is a pure
+function of the card fold, the board fold and local facts. Decide returns it, it writes no event, and it clears itself
+once the cause is fixed (`take`, `update`, `upgrade`). The facts people create are events: `taken`, `approved`,
+`rejected`, `assigned` and `flow_version_set`. The board-dependent move that follows a person's fact, such as entering
+`next` after an approval, stays with tick (`step_entered{cause}`) and runs under the hold. The fold enforces the owner
+rule from the author the store records, and it reads no board: the step's default owner is recorded on the event that
+opens the visit. Notifiers read a feed after tick and after each writing command. Nothing hooks the write path.
+
+### 13.1 Events
+
+| Kind | Status | Path | Written by | Text |
+|---|---|---|---|---|
+| `taken` | new (§13.11 C12) | `cards/<card>/events/<id>.md` | `take`, `new --take` | — |
+| `approved` | reserved → writable | same | `approve` | `note` (optional) |
+| `rejected` | reserved → writable | same | `reject` | `reason` (required) |
+| `assigned` | reserved → writable | same | `assign` | — |
+| `flow_version_set` | reserved → writable | `board/events/<id>.md` | `update` | — |
+| `member_added` | stays reserved (shared mode) | `board/events/<id>.md` | — | |
+| `card_edited` | stays reserved (step 5) | | | |
+
+```go
+package event
+
+// Board kinds have no card: Card == "", Step == "", Run == nil.
+func (k Kind) Board() bool { return k == FlowVersionSet || k == MemberAdded }
+
+type TakenData struct {           // actor: human; Actor.Checkout = the consenting checkout
+    Scope string `json:"scope"`   // card | step: config.toml consent at take time (the fold never reads config)
+    Flow  string `json:"flow"`    // the active tree the card is pinned to (= the local tree, checked by the command)
+    Epoch string `json:"epoch"`   // c.Epoch at take; scope step is valid only while c.Epoch == Epoch
+}
+
+type ApprovedData struct {         // actor: human
+    Epoch          string  `json:"epoch"`           // the visit whose gate this passes; fold guard == c.Epoch
+    Run            *string `json:"run"`             // LastRun judged; null in a checks-only step
+    FingerprintHex string  `json:"fingerprint_hex"` // LastRun's run_ended fingerprint_hex; "" when none
+}   // text: note
+
+type RejectedData struct {         // actor: human
+    Epoch     string `json:"epoch"`      // fold guard == c.Epoch: a stale reject is ignored
+    From      string `json:"from"`
+    To        string `json:"to"`         // the step re-entered; default From
+    StepOwner string `json:"step_owner"` // board owner of To, resolved by the command
+}   // text: reason
+
+type AssignedData struct {         // actor: human
+    To    string `json:"to"`    // github:<login>, or "" to clear
+    Scope string `json:"scope"` // card | step
+    Epoch string `json:"epoch"` // scope step: the visit it applies to
+}
+
+type FlowVersionSetData struct {   // board kind; actor: human
+    Tree      string `json:"tree"`       // lowercase hex, `<upstream>:.berimbau` (40 or 64 chars)
+    Commit    string `json:"commit"`     // lowercase hex, the upstream commit it was read from
+    Prev      string `json:"prev"`       // the active tree the writer saw; "" for the first (compare-and-set, §13.2)
+    MinEngine string `json:"min_engine"` // board.toml min_engine at Tree; "" = none
+}
+```
+
+**Changed data.** `CardCreatedData`, `StepEnteredData` and `MovedData` gain `step_owner`: the board's `owner` for the step being entered. Each writer of an epoch-opening event resolves it: `new`, `move` and
+`reject` (commands, which read the board) and tick's `Advance`. This records a board-dependent choice (R2), so the
+fold, `approve`, `reject` and `assign` apply the owner rule without reading `board.toml`. A change to a step's owner
+applies from the next entry into that step. Old pages decode with `""`, which means no owner.
+
+**People kinds** are the brief's people list (`approved`, `rejected`, `assigned`, `moved`, `stopped`, `cancelled`)
+plus `taken` and `flow_version_set`. For them the fold requires `Actor.Kind == human` and, when the store gave an
+author, `SameLogin(Actor.ID, Record.Author)` (§13.2). A mismatch is ignored with a warning. Until step 3 it was only a
+warning (§4.2).
+
+| Kind | H1 | Abstract (no free text) | Tags |
+|---|---|---|---|
+| `taken` | `# taken · <step> · <id>` | `taken <step> by <machine> consent <scope>` | `berimbau`, `card:`, `step:` |
+| `approved` | `# approved · <step> · <id>` | `approved <step> by <actor.id>` | same, plus `run:` when set |
+| `rejected` | `# rejected · <from> · <id>` | `rejected <from> to <to> by <actor.id>` | same |
+| `assigned` | `# assigned · <step> · <id>` | `assigned <scope> to <to\|none>` | same |
+| `flow_version_set` | `# flow_version_set · board · <id>` | `flow_version_set <tree[:12]> min_engine <v>` | `berimbau`, `board` |
+
+Every page is create-only, pinned and tier `semantic`, as every event. `page.BoardEventPath(id)` is
+`board/events/<id>.md`. `page.ParsePath` gains that layout and reports it as a board page, and `Decode` requires
+`card == ""` there. `event.Validate` refuses a board kind with a card, step or run, and a card kind without a card.
+`eventlog.LoadAll` still reads only `cards/`. `Log.LoadBoard(ctx) (History, error)` reads `board/events/` with the same
+cache, tamper and author rules. `engine.resolve` skips board pages. A board event id is
+`IDGen.New(<last board event id>)`.
+
+### 13.2 Fold
+
+```go
+package state
+
+type Consent  struct{ Event, By, Machine, Checkout, Scope, Epoch string }
+type Approval struct {
+    Event, Step, By, Epoch string
+    At                     time.Time
+    Run                    *string
+    FingerprintHex         string
+}
+type Held struct{ Status Status; Phase Phase; Reason, Detail string } // what a `stopped` interrupted
+
+// Card gains or redefines:
+Consent      *Consent
+FlowPin      string     // REDEFINED: Flow of the last accepted `taken` (was card_created's envelope flow)
+Owner        string     // card-scope assignment
+StepOwner    string     // board default for this visit, from the epoch-opening event
+StepAssignee string     // step-scope assignment for this visit; cleared on epoch reset
+GateApproved bool       // this visit's gate passed; cleared on epoch reset
+Approvals    []Approval // was []string
+StoppedRun   string     // the run a `stopped` took away (StoppedData.Run)
+StoppedFrom  *Held
+
+func (c Card) EffectiveOwner() string    // Owner, else StepAssignee, else StepOwner; "" = anyone
+func (c Card) MayDecide(who string) bool // EffectiveOwner() == "" || SameLogin(EffectiveOwner(), who)
+func (c Card) ConsentFor(checkout string) (valid, elsewhere bool)
+    // valid: Consent.Checkout == checkout && (Scope == "card" || Consent.Epoch == c.Epoch)
+    // elsewhere: Consent is valid for its own checkout, and that checkout is another one
+func SameLogin(a, b string) bool         // "github:x" == "x": ai-memory authors are bare usernames
+```
+
+**Owner order** is the brief's: the card owner, else the step assignee for this visit, else the step default
+(`StepOwner`), else anyone. A step assignment replaces the step default for one visit. It never outranks the card
+owner.
+
+**Who.** The fold judges a person by `Record.Author`, the store's author, never by the body. When `Author == ""` (a root
+write, or a file store with no author), `who` is the actor id, and an owner check then passes only when
+`EffectiveOwner() == ""`.
+
+**Epoch reset** (§4.2) changes in three ways. `enterStep(to, stepOwner, from)` drops only the `Approvals` whose `Step`
+is `to` or `from` (brief §8: "the approvals for that step"). It sets `StepOwner`. It clears `StepAssignee`,
+`GateApproved`, `StoppedRun` and `StoppedFrom`. `Consent` survives a reset: scope `card` keeps working, and scope `step`
+stops matching because the epoch changed.
+
+| Event | Guard (else: warning, no effect) | Effect |
+|---|---|---|
+| `card_created{step, step_owner}` | as §4.2 | as §4.2, plus `StepOwner`; no longer sets `FlowPin` |
+| `step_entered{…, step_owner}` | as §4.2 | as §4.2, with the reset above |
+| `moved{…, step_owner}` | as §4.2; at `awaiting_human/gate` with `EffectiveOwner() != ""`: `MayDecide(who)` | as §4.2, with the reset above |
+| `taken{scope, flow, epoch}` | people kind; not closed; `Active == nil` or `Active.Checkout == actor.Checkout` | `Consent = {…}`, `FlowPin = flow`; then un-stop, then transfer |
+| ↳ un-stop | status `stopped` | `StoppedFrom` `running/claimed` or `running/agent`: `interrupted/enter` when `LastRun.ID == StoppedRun`, the run left a `ResumeToken` and `LastRun.Checkout == actor.Checkout`; otherwise `idle/enter`. Any other `StoppedFrom`: restore its status, phase, reason and detail. `Resumes = 0`; attempts unchanged |
+| ↳ transfer | status `interrupted`, or `running/exit` with a `LastRun`, and `LastRun.Checkout != actor.Checkout` | `idle/enter`, `ExitPassed = nil`, `Resumes = 0`, same epoch and attempts: the run's directory, token and exit-check jobs live in the other checkout, so the agent runs again here |
+| `stopped{run}` | as §4.2 | as §4.2, plus `StoppedRun = run` and `StoppedFrom` = status, phase, reason and detail before the change |
+| `run_ended`, run not `Active` | as §4.2 | as §4.2; when `stopped` and `run == StoppedRun`: `LastRun` = that run, with `ResumeToken` and `ResumeHint` |
+| `approved{epoch, run, fp}` | people kind; `awaiting_human/gate`; `epoch == Epoch`; `MayDecide(who)` | append `{…, Step: c.Step}` to `Approvals`, `GateApproved = true`, `running/exit` (`ExitPassed` kept) |
+| `rejected{epoch, from, to, step_owner}` | people kind; status `awaiting_human` or `failed`; `epoch == Epoch`; `MayDecide(who)`; reason not empty | `enterStep(to, step_owner, from)`, then `Feedback = {From: e.ID, Source: "reject", Text: reason}` |
+| `assigned{to, scope, epoch}` | people kind; not closed; `MayDecide(who)` before the change | scope `card`: `Owner = to`. Scope `step`: `StepAssignee = to` when `epoch == Epoch`, else a warning |
+
+`approved` sets `running/exit` in a checks-only step too. Every exit check has passed, so row 10 comes next.
+
+**Board fold.** A second stream, board-free like the card fold.
+
+```go
+type FlowVersion struct{ Event, Tree, Commit, Prev, MinEngine, By string; At time.Time }
+type BoardState  struct{ Flow *FlowVersion; Warnings []string }
+func FoldBoard(h eventlog.History) BoardState // h from Log.LoadBoard, sorted by id
+```
+
+| Event | Guard (else: warning, no effect) | Effect |
+|---|---|---|
+| `flow_version_set{tree, commit, prev, min_engine}` | people kind; `tree` and `commit` hex; `prev == Flow.Tree` (`""` when `Flow == nil`) | `Flow` = this version |
+| `member_added` | — | no-op (reserved) |
+
+The `prev` compare-and-set makes two concurrent `update`s deterministic: the lower id wins, and the other is ignored
+with a warning. A tampered page counts by its first version, as on cards.
+
+`card` and `status --json` gain `consent`, `pin`, `owner`, `effective_owner`, `approvals` and `hold` (§13.3).
+
+### 13.3 Decide: holds
+
+```go
+type Env struct {
+    // existing: Checkout, OtherRunning, TickStart, InlineLeft, KillGrace
+    Flow FlowFacts
+}
+type FlowFacts struct {
+    Active *state.FlowVersion // FoldBoard(LoadBoard), once per tick; nil = never set
+    Local  flow.Local         // Repo.Local, once per tick (§13.5)
+    Engine string             // engine.Version
+}
+type Hold struct{ Reason, Detail string } // new Action: ends the card's turn like Nothing; writes no event
+func HoldFor(c state.Card, env Env) *Hold // pure; tick, status, card and inbox share it
+```
+
+Row **H** sits between rows 8 and 9 of §7.2. It guards every row that reads the board: 9–18 and the `board_changed`
+park. In the code it is the first test of the `running/exit`, `interrupted` and `idle` branches. `running/exit` keeps
+its "LastRun is another checkout's → `Nothing`" test ahead of it.
+
+| # | Condition | Action |
+|---|---|---|
+| 0–8 | unchanged. Cleanup and observation finish what this checkout already started, so they need neither consent nor a current flow | — |
+| **H** | `HoldFor(c, env) != nil` | `taken_elsewhere` → `Nothing`; any other reason → that `Hold` |
+| 9 | unchanged | `RunCheck{exit}` |
+| **10** | all exit checks passed | gate `human` and not `GateApproved` → `Park{awaiting_human, gate}`; else `Advance{next}` (cause `c.Head`, the `approved` id after a gate); else `Done` |
+| 11–18 | unchanged | — |
+
+`HoldFor` checks in this order, and the first match wins:
+
+| Reason | Condition | Detail (status, card, inbox, tick) |
+|---|---|---|
+| `taken_elsewhere` | consent not valid here, valid `elsewhere` | "taken by <by> on <machine>" |
+| `needs_take` | no valid consent here | "run `berimbau take <card>`"; scope step: "… for step <step>" |
+| `engine_too_old` | `Active.MinEngine != ""` and `Engine < MinEngine` (semver) | "board needs engine ≥ <v>: run `berimbau upgrade`" |
+| `no_active_flow` | `Active == nil` | "no active flow version: run `berimbau update`" |
+| `flow_unversioned` | `Local.Problem` is `not_git` or `uncommitted` | "`.berimbau/` is not committed" |
+| `flow_dirty` | `Local.Problem == dirty` | "`.berimbau/` has uncommitted changes" |
+| `flow_outdated` | `Local.Tree != Active.Tree` | "flow outdated: run `berimbau update`" |
+| `flow_changed` | `c.FlowPin != Active.Tree` | "card is on flow <pin12>, the board is on <tree12>: `berimbau take <card>` continues on the new flow" |
+
+Tick treats `Hold` as `Nothing`: no act and no event. `CardTick` gains `Hold *Hold`. The CLI prints a hold about the
+checkout (`engine_too_old` to `flow_outdated`) once per tick, not once per card, and exits 0.
+
+**Why `flow_changed` is a hold and not a park.** Both of its sides come from the log, so recording it adds nothing. A
+park would need an event to leave `awaiting_human`, and a way to restore the phase it interrupted (`running/exit` with
+half the checks done). A hold leaves the phase where it is, and `take` re-pins with one event.
+
+**Acts.** None new. `Advance` writes `step_entered{…, step_owner}` from `Board.Step(to)`. `prepare` writes
+`approvals.json` from `c.Approvals` (§13.4).
+
+### 13.4 Commands
+
+**`change()`** signals today's `c.Active` for any event. From step 3 it signals only when the event took the run away:
+`after.Active == nil || after.Active.ID != c.Active.ID`. Otherwise `take`, `approve` and `assign` would kill a live
+run.
+
+**Agents cannot use people commands by accident.** `take`, `approve`, `reject`, `assign`, `move` and `update` refuse
+when `BERIMBAU_CONTRACT` is set: "people commands cannot run inside an agent or a check". This guards against accidents
+only (§13.11 C6).
+
+Each refusal comes before any write and exits 1, as today.
+
+```go
+func (e *Engine) Take(ctx context.Context, ref string) (state.Card, error)
+func (e *Engine) Approve(ctx context.Context, ref, note string) (state.Card, error)
+func (e *Engine) Reject(ctx context.Context, ref, reason, to string) (state.Card, error)
+func (e *Engine) Assign(ctx context.Context, ref, to string, step bool) (state.Card, error) // to "" clears
+func (e *Engine) Update(ctx context.Context, confirm func(flow.Plan) bool) (flow.Plan, error)
+func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error)                            // no lock, no write
+```
+
+**`take <card> [--json]`** means "this checkout runs this card, on the flow that is active now". The latest accepted
+`taken` is the only holder.
+
+| Check, in order | Refusal |
+|---|---|
+| card `cancelled` or `done` | "card X is <status>" |
+| hold rows `engine_too_old` to `flow_outdated` | the hold's detail: a take pins only a flow this checkout verified |
+| `Active` belongs to another checkout | "card X is running in checkout <id> on <machine>: stop it there first" |
+| `stopped` and `StoppedRun` still in `Open` | "run X is still stopping: run `berimbau tick`, then take" |
+| valid here, `FlowPin == Active.Tree`, not `stopped` | no event, exit 0: "already taken here" |
+
+Event: `taken{scope: config.consent, flow: Active.Tree, epoch: c.Epoch}`.
+
+- `consent = "card"` (the default): this checkout runs the card through every remaining step, until it is done,
+  cancelled or taken elsewhere.
+- `consent = "step"`: valid for this visit only. After `Advance`, `move` or `reject` the card holds `needs_take`.
+- `take` also un-stops a card, ends `flow_changed` (re-pin) and moves a card to another checkout (§13.2, un-stop and
+  transfer).
+- Taking a card that waits for another reason (a gate, `attempts_exhausted`) records the consent and leaves the wait.
+  The output names it.
+- `take` has no owner rule. The owner decides gates; the person who takes the card runs it. The output warns when the
+  effective owner is someone else.
+- `new <title> --take` writes `card_created`, then `taken`: two events, each valid alone (R1).
+
+**`approve <card> [<note>] [--json]`**
+
+| Check | Refusal |
+|---|---|
+| not `awaiting_human/gate` | "card X is <status> (<reason>): there is no gate to approve" |
+| `!MayDecide(me)` | "the gate of step S belongs to <owner>; you are <me>" |
+
+Event: `approved{epoch: c.Epoch, run: LastRun.ID or null, fingerprint_hex: LastRun.Ended.FingerprintHex}`, text
+`note`. No board read and no flow check: approving is a fact. The consenting checkout's tick makes the board-dependent
+move through row 10, under the hold, so an approval from a stale machine never picks `next` from a stale board.
+
+**`reject <card> <reason> [--to <step>] [--json]`**
+
+| Check | Refusal |
+|---|---|
+| empty reason | "a reason is required" |
+| status not `awaiting_human` or `failed` | "nothing to reject: use `move` or `stop`" |
+| `!MayDecide(me)` | as `approve` |
+| `to` not on the board | "step <to> is not on the board" |
+| `to` is a checks-only step | "step <to> has no agent to redo the work: use --to <step>" |
+
+Write order, as for a failing `check_result` (§6.1): mint the event id, write `runs/<card>/feedback/<id>.txt` with the
+reason unredacted, then append `rejected{epoch, from: c.Step, to, step_owner}` with text `reason`. The epoch resets
+(attempts 0), the approvals of `from` and `to` are dropped, and the reason becomes `BERIMBAU_FEEDBACK`. `--to` sends a
+validate-gate rejection back to `fix` with its feedback, which `move` cannot do.
+
+**`assign <card> <github:login|none> [--step] [--json]`**
+
+| Check | Refusal |
+|---|---|
+| `to` fails `^github:[a-z0-9-]{1,39}$` or `page.SafeName` | "<to> is not github:<login>" |
+| card closed | "card X is <status>" |
+| `!MayDecide(me)` | "card X belongs to <owner>: only they can reassign it" |
+
+Event: `assigned{to, scope: card|step, epoch: c.Epoch}`. A bare login gets the `github:` prefix. A transfer is a newer
+`assigned`. Assigning never starts anything.
+
+**`move`** gains one refusal, matching its fold guard: a card at a gate with an effective owner moves only by that
+owner ("the gate of step S belongs to <owner>; you are <me>"). Otherwise `move` still bypasses gates. It now writes
+`step_owner`.
+
+**`approvals.json`** (`BERIMBAU_APPROVALS`): `prepare` writes `c.Approvals`, already pruned by epoch resets.
+
+```json
+[{"event":"01…","step":"review","by":"github:ana","at":"2026-12-04T10:00:00Z","run":"01…","fingerprint":"<raw>"}]
+```
+
+`fingerprint` is `fingerprint_hex` decoded, so a check compares it with the current state byte for byte (brief §6).
+
+### 13.5 Flow version and `update`
+
+| | |
+|---|---|
+| Hash | git tree of `.berimbau/` at a commit, `git rev-parse <commit>:.berimbau`: 40 or 64 hex (SHA-1 or SHA-256 repository). `runs/` and `store/` are git-ignored |
+| Clean | `git status --porcelain --untracked-files=all -- .berimbau` is empty |
+| Active | `Flow` of `FoldBoard(LoadBoard)`. Only `update` writes it, as a person, after a clean checkout reached that tree |
+| Pin | `Card.FlowPin = taken.flow`. "The flow it started with" is the flow it was taken on. A new active version holds the card `flow_changed` until someone takes it again |
+| Checked | by `take`, and by row H before every board read (each launch, resume, check and advance) |
+| `min_engine` | copied into `flow_version_set` from the target tree's `board.toml`, so a machine learns it is too old before it has, or can parse, the new board. Below it: `engine_too_old` on every card, and `take` refuses |
+| Envelope `flow` | `Local.Tree`, or `unversioned`, as today |
+
+**The git seam.**
+
+```go
+package flow // types, the pure plan, the fake. No exec
+type Local struct{ Tree, Commit, Problem string } // Problem: "" | not_git | uncommitted | dirty
+type Ref   struct{ Commit, Tree string }
+var ErrDiverged = errors.New("flow: diverged")
+type Repo interface {
+    Local(ctx context.Context) (Local, error)
+    Fetch(ctx context.Context) error                         // no-op without an upstream
+    Upstream(ctx context.Context) (Ref, error)               // @{u}; HEAD when the branch has no upstream
+    Diff(ctx context.Context, fromTree, toTree string) (string, error)
+    IsAncestor(ctx context.Context, a, b string) (bool, error)
+    FastForward(ctx context.Context) error                   // merge --ff-only @{u}; ErrDiverged
+}
+type Fake struct{ /* commits {tree, parent}; Head, Remote; Dirty; FetchErr; Calls []string */ }
+
+package gitrepo // internal/flow/gitrepo: the only package that runs git
+func New(root string) flow.Repo
+```
+
+`engine.Deps.Flow func() string` becomes `Deps.Repo flow.Repo`. `cli.flowVersion` moves into `gitrepo`. `cli.Main`
+takes the `flow.Repo` constructor, so `main.go` passes `gitrepo.New` and tests pass a `flow.Fake`.
+
+**`flow.PlanUpdate`** is pure. `update` gathers the facts and the plan decides.
+
+```go
+type Facts struct {
+    Local        Local
+    Up           Ref
+    Active       Ref  // zero: no active version
+    LocalBehind  bool // Local.Commit == Up.Commit, or IsAncestor(Local.Commit, Up.Commit)
+    ActiveBehind bool // IsAncestor(Active.Commit, Up.Commit)
+}
+type Plan struct {
+    Action      string // none | pull | publish | refuse
+    FastForward bool
+    From, To    string // trees: the diff shown
+    Reason      string
+}
+func PlanUpdate(f Facts) Plan
+```
+
+| Local | Upstream vs active | Plan |
+|---|---|---|
+| `Problem == dirty` | | refuse: "`.berimbau/` has uncommitted changes" |
+| `Problem` is `not_git` or `uncommitted` | | refuse: "`.berimbau/` is not committed: commit it first" |
+| `!LocalBehind` | | refuse: "branch has diverged from upstream: merge or rebase by hand" |
+| | no active version | publish `Up.Tree` (bootstrap); fast-forward when `Local.Tree != Up.Tree` |
+| `Local.Tree == Up.Tree` | `Up.Tree == Active.Tree` | none: "flow up to date (<tree12>)" |
+| `Local.Tree != Up.Tree` | `Up.Tree == Active.Tree` | pull: diff Local → Up, fast-forward |
+| | `Up.Tree != Active.Tree`, `ActiveBehind` | publish `Up.Tree` with `prev = Active.Tree`: diff Active → Up; fast-forward when `Local.Tree != Up.Tree` |
+| | `Up.Tree != Active.Tree`, `!ActiveBehind` | refuse: "upstream is behind the active flow: refusing to roll the board back" (a rollback is a revert commit, which descends) |
+
+**`update [--yes] [--json]`** runs under the project lock (blocking), so no tick reads a half-updated tree.
+1. `Fetch`, then `Local`, `Upstream`, the two `IsAncestor` calls and `FoldBoard(LoadBoard)`.
+2. `PlanUpdate`. A refusal or `none` ends here with no write.
+3. Print the diff and the `min_engine` verdict, then `confirm`. `--yes` skips the prompt; no tty and no `--yes`
+   refuses. Declined: nothing changes.
+4. `FastForward` when the plan says so. Then `Local` again: it must be clean and equal `Up.Tree`, or the command
+   refuses with "local `.berimbau/` differs from upstream after the fast-forward" and writes nothing.
+5. Publish: `[E flow_version_set{tree, commit, prev, min_engine}]`, with `min_engine` from `board.Load` on the updated
+   tree. Refold the board. When this event is not the active one, another `update` won the race: "flow <tree12> was
+   set by <by> first: run `berimbau update` again".
+6. Below `min_engine`, print "board needs engine ≥ X: run `berimbau upgrade`" (exit 0; the hold enforces it). List the
+   open cards pinned to another flow: "`berimbau take <card>` to continue".
+
+A crash between 4 and 5 leaves local == upstream != active. Cards hold `flow_outdated`, and a rerun plans a publish
+without a pull, so one event lands. Fast-forwarding before publishing means the active version is always a tree that
+a clean checkout has reached.
+
+### 13.6 Inbox
+
+```go
+type InboxItem struct {
+    Kind   string    `json:"kind"`   // gate | assigned | held | failed | stopped | needs_take | blocked
+    Card   string    `json:"card"`
+    Title  string    `json:"title"`
+    Step   string    `json:"step"`
+    Reason string    `json:"reason"`
+    Detail string    `json:"detail"`
+    Owner  string    `json:"owner"`  // effective owner
+    Since  string    `json:"since"`  // id of the event that put it here
+    At     time.Time `json:"at"`
+}
+```
+
+`Inbox` is a pure function of the card folds, the board fold and `Repo.Local`, sorted by `At`, newest first. `me` is
+`config.identity`. "My card" means `EffectiveOwner() == me` or `Consent.By == me`.
+
+| Kind | Rule |
+|---|---|
+| `gate` | `awaiting_human/gate` and `EffectiveOwner()` is me or `""` |
+| `assigned` | `Owner` or `StepAssignee` is me, set by someone else, and no later record on the card is mine. Acting on the card is the acknowledgement; there is no read state |
+| `held` | my card, `awaiting_human` with any reason but `gate` |
+| `failed`, `stopped` | my card with that status |
+| `needs_take` | open card, no valid consent anywhere, `EffectiveOwner()` is me or `""`. New cards from others show up here |
+| `blocked` | consent valid here and `HoldFor` is a checkout hold (`engine_too_old` to `flow_changed`) |
+
+`status --mine` lists the cards whose consent is valid in this checkout.
+
+### 13.7 Notifiers
+
+```toml
+[[notifier]]
+name    = "desktop"                    # page.SafeName, unique; names the log file
+argv    = ["berimbau-notify-desktop"]  # argv[0] absolute or found in PATH at load
+kinds   = ["parked", "assigned", "approved", "rejected", "card_done", "flow_version_set"]  # [] = every kind
+about   = "me"                         # me | all
+self    = false                        # deliver events I wrote
+timeout = "5s"
+env     = ["DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"]  # passed through
+```
+
+- **When.** One pass at the end of every `tick` and of every writing command, after the project lock is released. A
+  pass takes a non-blocking flock on `.berimbau/runs/notify/.lock`. When it is held, the pass returns and the next
+  pass delivers. A pass spends at most 20 s; what is left waits for the next pass.
+- **Feed.** The cursor file `.berimbau/runs/notify/cursor.json` holds
+  `{high_water: <id>, delivered: [<ids> newer than high_water − 24h]}`. The candidates are the card and board events
+  whose id time is later than `high_water − 24h` and that are not in `delivered`, in id order. The window catches an
+  event from a machine with a slow clock, which a high-water id alone would skip. Step 4 replaces the `List` scan with
+  `Pages.Changed`.
+- **Filter.** `kinds`. `about = "me"` keeps events on my cards (§13.6), `assigned` to me, gates I may decide, and
+  board events. `self = false` drops events whose author is me.
+- **At most once.** Before an event is handed to its notifiers, its id is added to `delivered` and the file is written
+  (temp + rename). A crash or a failing notifier loses that notification, and the inbox still shows the card.
+  Duplicates on a desktop are worse than a miss the inbox keeps.
+- **First pass** (no cursor file): every event in the window is recorded as delivered, and nothing is delivered.
+  Turning a notifier on never replays history.
+- **Exec.** Own process group; a clean environment (`PATH`, `HOME`, `BERIMBAU_NOTIFIER` and the listed names); stdin is
+  one JSON object. On timeout: TERM, then KILL to the group.
+- **Failure.** A non-zero exit, a timeout or a missing executable writes one line to
+  `.berimbau/runs/notify/<name>.log` and a warning from the command. It is never retried, never an event, and never
+  fails the tick.
+- **Scope.** The cursor is per checkout, so two checkouts of one project on one machine each deliver. Events from
+  other machines arrive through the same scan on the next pass. This is the brief's "poll and filter for events about
+  itself".
+
+```json
+{"notify":1,"notifier":"desktop","why":"gate_owner",
+ "card":{"id":"01…","title":"…","step":"review","status":"awaiting_human","reason":"gate","effective_owner":"github:ana"},
+ "event":{ …the stored envelope… },"author":"github:bob","text":{"reason":"…"}}
+```
+
+`why` is one of `gate_owner | owner | assignee | consent | board | all`. The pass lives in `internal/notify` (cursor,
+exec, stdin); the engine picks the candidates and applies the filter.
+
+`eventlog.Log.Hook` and the `notify` call in `Append` are removed. The hook fires again on `Append`'s duplicate path,
+loses the event on a crash between the write and the hook, and never sees other writers.
+
+### 13.8 Schema additions
+
+```toml
+# ~/.config/berimbau/config.toml
+consent = "card"     # card | step
+[[notifier]]         # zero or more, §13.7
+```
+
+`config.Load` validates: `consent` is `card` or `step`; notifier names pass `SafeName` and are unique; `kinds` are
+known kinds; `about` is `me` or `all`; `timeout` is positive; `argv[0]` resolves.
+
+`board.toml` gets no new keys. `board.Load` now validates `owner` (empty, or `^github:[a-z0-9-]{1,39}$` passing
+`SafeName`) and `min_engine` (`MAJOR.MINOR.PATCH`). `ParkedData.Reason` gets no new values.
+
+### 13.9 Build units
+
+Each unit is its own commit. It passes `go test ./...` under `PATH=/usr/bin:/bin` before the next one starts. The
+bar of each unit is the tests it adds.
+
+**P1. Log and fold.** The kinds, data, validation and pages of §13.1; the board layout in `ParsePath`;
+`Log.LoadBoard`; `FoldBoard`; the card fold rows of §13.2 (`taken` with un-stop and transfer, `approved`, `rejected`,
+`assigned`, the `stopped` and `run_ended` additions, `step_owner`, the approval reset fix, the people-kind author
+rule); `step_owner` written by `new`, `move` and `Advance`; the `change()` signal fix. No new command; tests append
+events directly. Bar:
+- every new kind round-trips under `Scrub`; the `Lint` reflection test covers the new structs; the abstracts survive
+  `Scrub`;
+- `Validate` refuses a board kind with a card, step or run, and a card kind without a card; board paths parse, a card
+  path never parses as a board path, and `resolve` skips board pages;
+- one `state.Fold` table line per row of §13.2, among them:
+  - bob's `approved` on ana's gate is ignored, even when its actor id claims `github:ana`;
+  - an empty author fails the owner check on an owned card;
+  - a stale-epoch approve or reject is ignored;
+  - a reject drops the approvals of `from` and `to` only, and an earlier step's approval survives `step_entered`;
+  - owner order: card owner > step assignee > step default > anyone; a step assignment expires with its visit;
+  - `taken` while another checkout's run is `Active` is ignored;
+  - stop during an agent run, an orphan `run_ended{stopped}` with a token, then `taken` → `interrupted` with the
+    token; the same `taken` from another checkout → `idle/enter`;
+  - stop at a gate, then `taken` → `awaiting_human/gate`;
+  - `taken` from another checkout on a `running/exit` card → `idle/enter`, attempts unchanged;
+  - a `moved` whose actor is not its author is ignored;
+- `FoldBoard`: the first set needs `prev == ""`; a stale `prev` is ignored; of two racing sets the lower id wins; a
+  tampered page counts by its first version;
+- the fuzz test covers the new kinds;
+- a test-only command writes `taken` through `change()`, and a counting `Signaler` sees no call; `stop` still signals
+  once.
+
+**P2. Flow and take.** `internal/flow` (`Local`, `Ref`, `Repo`, `Fake`, `PlanUpdate`); `internal/flow/gitrepo`;
+`Deps.Repo` in place of `Deps.Flow`; row H and `HoldFor`; `Take` and `new --take`; `Update`; the hold in `status`,
+`card` and tick output; `config.consent`; the `BERIMBAU_CONTRACT` refusal. The test bench seeds a `flow.Fake` and
+gains `Activate` (an `Update` that confirms) and `Take`. The existing tick tests call them and keep their assertions.
+The built-binary CLI tests that tick move in-process, with a `flow.Fake`. Bar:
+- Decide: one test per hold row, in order (an untaken card with an outdated flow reports `needs_take`, not
+  `flow_outdated`); consent valid elsewhere → `Nothing`; consent `step` after `step_entered` → `needs_take`; rows 0–8
+  still act under every hold (a finished run is `Finish`ed while the flow is outdated);
+- `PlanUpdate`: one case per row of its table;
+- `Update` on the fake: bootstrap; pull; publish; diverged → refused, no `FastForward` in `Calls`, no event; rollback
+  refused; a declined confirm → no fast-forward and no event; a crash between the fast-forward and the event → a rerun
+  writes one event; two engines racing `update` → one active version, and the loser is told to rerun;
+- `take`: each refusal by text and by "no new page"; a second `take` is a no-op;
+- end to end:
+  - an untaken card → no event, and no agent or enter-check marker file, after 3 ticks; `take` → it runs;
+  - consent `step` → step 2 waits for the second `take`;
+  - the remote advances to `t2` and `update` runs → a card taken on `t1` holds `flow_changed`; `take` re-pins it and it
+    runs;
+  - local behind (another checkout updated) → `flow_outdated`, cleared by `update` with no card event;
+  - dirty → `flow_dirty`;
+  - `min_engine = "9.0.0"` → `engine_too_old` and `take` refused, while a live run still finishes;
+  - stop a live `sleep` agent that wrote a `resume_token`, then `take` → a `resumed` run sees `BERIMBAU_RESUME`, same
+    attempt;
+  - two checkouts: A takes and runs, B ticks and launches nothing; B takes and launches the next agent;
+- `gitrepo` against temp repositories with a bare remote: clean, dirty, untracked, ahead, diverged, no upstream,
+  SHA-256. These tests skip without git. A test asserts that only `internal/flow/gitrepo` calls
+  `exec.Command("git", …)`;
+- the `BERIMBAU_CONTRACT` refusal through the CLI.
+
+**P3. Gates and owners.** `Approve`; `Reject` (`--to`, feedback file first); `Assign`; row 10 with `GateApproved`; the
+gate guard on `moved` and the matching `move` refusal; `approvals.json` from `c.Approvals`. Bar:
+- each refusal of §13.4 by text and by "no new page";
+- an `assign` transfer, after which the old owner's approve is refused;
+- a crash between the feedback file and the `rejected` event → an unused file and no event;
+- end to end:
+  - gate park → bob's approve refused → ana's approve → the next step's agent runs, and its `BERIMBAU_APPROVALS` holds
+    ana's approval with the first run's `meta.json` fingerprint, raw;
+  - `reject "use X"` → the agent reruns with `BERIMBAU_FEEDBACK` = "use X" and `BERIMBAU_ATTEMPT=1`;
+  - `reject --to fix` from validate lands in `fix` with that feedback;
+  - bob's `move` out of ana's gate is refused, and a hand-appended one is ignored;
+  - an approve from another checkout is advanced by the consenting checkout's tick;
+- crash injection covers each new command's "after append" point.
+
+**P4. Inbox and notifiers.** `Inbox` and `inbox [--json]`; `status --mine`; `internal/notify` and the pass;
+`config [[notifier]]`; `Log.Hook` and its test removed. Bar:
+- inbox: one fixture per kind against two identities; `blocked` appears only on the consenting checkout; an
+  `assigned` item leaves after my next event on the card;
+- notifiers, with a script that appends its stdin to a file:
+  - a gate park reaches ana's notifier once across 3 ticks;
+  - ana's own approve is not delivered (`self = false`); `kinds` and `about` filter;
+  - a notifier that exits 1 or sleeps past its timeout → a log line and a warning, the tick exits 0, no retry, and its
+    group is gone;
+  - a crash between the cursor write and the exec → zero deliveries, never two;
+  - a first pass on an old store delivers nothing;
+  - an event from another author whose id time is 1 h behind `high_water` is delivered;
+  - the notifier's environment holds only `PATH`, `HOME`, `BERIMBAU_NOTIFIER` and the listed names.
+
+### 13.10 Considered and rejected
+
+Arena of three candidates (Fable, Opus, the session model), then a judge's synthesis. All three converged on: `taken`
+as an event; checkout-local refusals with no event; `flow_version_set` written only by `update`; git behind an
+interface with an in-memory fake; a computed inbox; a notifier feed in place of `Log.Hook`; an epoch reset that keeps
+other steps' approvals. Base: candidate 3 (holds, `step_owner` on epoch-opening events, `approved{epoch}`, row 10
+advances, the `change()` fix, `take` un-stops). Grafts from candidate 1: the `prev` compare-and-set, the pure
+`PlanUpdate`, the brief's owner order, the gate rule on `move`, the at-most-once notifier.
+
+Rejected:
+- **Park everything and let commands move cards** (the §10 slots as written): tick writes
+  `parked{consent|flow_outdated|engine_too_old}`, `take` and `update` write release events, notifiers run from
+  `Log.Hook`. It writes facts about one checkout into the shared log, so one stale laptop parks everyone's cards. A
+  park loses the phase it interrupted. After `update`, every card needs a write to move again.
+- `approved{to}`, with the command choosing `next`: the approver's board may be stale, and it mixes a person's
+  decision with a board decision (R2).
+- `flow_version_set` where the latest wins: two racing `update`s would leave the outcome to the clock.
+- A step assignee above the card owner (candidate 3): the brief ranks the card owner first.
+- At-least-once notifiers with retries and a machine-wide delivered set (candidate 3): duplicates on a desktop are
+  worse than a miss the inbox still shows, and the retry state is more code.
+- The gate owner recorded only on `parked{gate}` (candidate 1): it does not cover `reject` of a card waiting for
+  another reason.
+- A configured `[flow] upstream` (candidate 1): `@{u}` (or `HEAD` without a remote) needs no new key, and
+  `IsAncestor` catches a rollback without a history list.
+- Hashing `.berimbau/` in Go: the brief's hash is git's, and the dirty check needs git's ignore rules anyway. A
+  `flow = "off"` switch for tests: it turns off a board safety rule on a machine.
+
+### 13.11 Conflicts and interpretations
+
+- **C1 (§10 slot superseded).** §10 named `Park.Reason = consent | flow_outdated | engine_too_old`. These are now holds,
+  with no event (§13.3, §13.10). The brief's behaviour holds: the engine refuses, nothing runs, and the inbox says why
+  ("the card waits for a human"); a machine below `min_engine` "doesn't claim". `ParkedData` gets no new reasons.
+- **C2 (§4.2 reset).** An epoch reset dropped every approval. The brief says "the approvals for that step". It now
+  drops those of the steps left and entered, so a review approval reaches a later step's checks.
+- **C3 (§4.1 `FlowPin`).** It was `card_created`'s envelope flow, which can be dirty or unversioned on the writer's
+  machine. It is now `taken.flow`: the flow a card started with is the flow it was taken on. A new active version
+  mid-card holds it until a person takes it again.
+- **C4 (§3.4 `Log.Hook`).** Removed, with the `notify` call in `Append` (§13.7).
+- **C5 (identity and author).** ai-memory stamps a bare username; owners and identities are `github:<login>`.
+  `SameLogin` compares them, and step 4 must confirm that the username equals the login (brief §11). A people kind
+  whose actor is not its author is now ignored, not only warned about.
+- **C6 (risk, v1 only).** With the file store, an agent can run `berimbau approve` as the person through their
+  `config.toml` in `HOME` (when `isolated_home` is off). The `BERIMBAU_CONTRACT` refusal stops accidents only. The fix
+  is step 4's per-person key, which the clean agent environment never gets.
+- **C7 (§7.3 `change()`).** It signalled the active run for any event. It now signals only when the event took the run
+  away.
+- **C8 (envelope).** A board event has no card or step, while the brief's sketch has `card` on every event.
+  `Validate`, `ParsePath` and `Decode` gain a board branch.
+- **C9 (owner rule additions).** The order is the brief's: card owner, step default, anyone. `assign --step` (the
+  brief's `scope = step`) replaces the step default for one visit, below the card owner. `move` out of a gate with an
+  owner obeys the owner rule; otherwise anyone could skip a gate with `move <card> <next>`. Who may assign follows the
+  same `MayDecide` rule, so on a card with no effective owner anyone may make themselves its owner, as "otherwise
+  anyone" allows. Flagged for shared mode (`member_added`).
+- **C10 (addition).** `take` un-stops a card: it restores the status the card was stopped from, or resumes the stopped
+  run with its token on the checkout that ran it. A `take` from another checkout restarts the step's agent there, on
+  the same attempt, because the run's directory and token stay with the first checkout. `move` still works and resets
+  the epoch.
+- **C11 (interpretation).** "Before every step" is applied before every board-reading action (each launch, resume and
+  check), at the cost of one git call per tick. This is stricter than once per step.
+- **C12 (addition).** `taken` is a new kind. The brief has `take` but no event for it. Consent must be in the log to
+  name one holder, show in the inbox and carry the pin.
+- **C13 (interpretation).** Notifiers deliver at most once per checkout (§13.7). The brief only says they get the event
+  JSON; the inbox is the record that loses nothing.
+
+Slots kept for later: `member_added` (shared mode), `Pages.Changed` behind the notifier feed (step 4), `doctor`
+reading `notify/<name>.log`, `upgrade` and `vendor`.
