@@ -1,0 +1,79 @@
+package event
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+func valid() Event {
+	id := "01kbz7aaaaaaaaaaaaaaaaaaaa"
+	return Event{
+		ID: id, TS: time.Date(2026, 12, 3, 14, 2, 11, 0, time.UTC), Card: id, Kind: CardCreated, Step: "fix",
+		Actor:  Actor{Kind: ActorHuman, ID: "github:octo", Machine: "laptop"},
+		Engine: "0.1.0", Flow: "9f2c", Data: json.RawMessage(`{"step":"fix"}`),
+		Text: map[string]string{"title": "T", "body": "B"},
+	}
+}
+
+func TestValidate(t *testing.T) {
+	if err := Validate(valid()); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		edit func(*Event)
+		want string
+	}{
+		"uppercase id":     {func(e *Event) { e.ID = strings.ToUpper(e.ID); e.Card = e.ID }, "lowercase ULID"},
+		"step charset":     {func(e *Event) { e.Step = "Fix" }, "step"},
+		"reserved kind":    {func(e *Event) { e.Kind = Approved }, "reserved"},
+		"unknown kind":     {func(e *Event) { e.Kind = "nope" }, "unknown kind"},
+		"unknown data key": {func(e *Event) { e.Data = json.RawMessage(`{"step":"fix","x":1}`) }, "unknown field"},
+		"data not object":  {func(e *Event) { e.Data = nil }, "JSON object"},
+		"unknown text":     {func(e *Event) { e.Text["output"] = "x" }, `text section "output"`},
+		"actor kind":       {func(e *Event) { e.Actor.Kind = "robot" }, "actor kind"},
+		"card not own id":  {func(e *Event) { e.Card = "01kbz7bbbbbbbbbbbbbbbbbbbb" }, "own id"},
+		"run not a ulid":   {func(e *Event) { r := "run-1"; e.Run = &r }, "run"},
+	} {
+		e := valid()
+		e.Text = map[string]string{"title": "T"}
+		c.edit(&e)
+		if err := Validate(e); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want it to mention %q", name, err, c.want)
+		}
+	}
+}
+
+func TestEveryWritableKindHasDataAndOnlyReservedOnesDoNot(t *testing.T) {
+	for _, k := range Kinds() {
+		if _, ok := NewData(k); !ok || k.Reserved() {
+			t.Errorf("%s: writable kinds need a data struct", k)
+		}
+	}
+	for _, k := range []Kind{Approved, Rejected, Assigned, FlowVersionSet, MemberAdded, CardEdited} {
+		if k.Writable() || !k.Reserved() {
+			t.Errorf("%s must be reserved", k)
+		}
+	}
+}
+
+func TestOpaqueHex(t *testing.T) {
+	tok := "SESSION_KEY=3f0c9b1e;turn=7"
+	h, dropped := OpaqueHex(tok)
+	if dropped || !IsHex(h) {
+		t.Fatalf("OpaqueHex(%q) = %q, %v", tok, h, dropped)
+	}
+	if back, err := FromHex(h); err != nil || back != tok {
+		t.Errorf("FromHex = %q, %v", back, err)
+	}
+	if h, dropped := OpaqueHex(strings.Repeat("x", MaxOpaque)); dropped || h == "" {
+		t.Error("a value at the cap must be kept")
+	}
+	if h, dropped := OpaqueHex(strings.Repeat("x", MaxOpaque+1)); !dropped || h != "" {
+		t.Error("a value over the cap must be dropped and flagged")
+	}
+	if _, err := FromHex("ABCD"); err == nil {
+		t.Error("uppercase hex must be refused")
+	}
+}
