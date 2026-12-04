@@ -112,7 +112,7 @@ func TestRealTokenTracksOneProcess(t *testing.T) {
 	if !proc.Alive(sys, id) || !sys.GroupAlive(pid) {
 		t.Fatal("a running process is not alive")
 	}
-	if self := proc.Self(); self.Start == tok || !proc.Alive(sys, self) {
+	if self := proc.Self(); self.PID != os.Getpid() || self == id || !proc.Alive(sys, self) {
 		t.Fatalf("Self() = %+v", self)
 	}
 
