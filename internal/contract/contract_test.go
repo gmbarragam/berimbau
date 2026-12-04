@@ -1,0 +1,160 @@
+package contract_test
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"berimbau/internal/contract"
+	"berimbau/internal/event"
+)
+
+func lookupFrom(m map[string]string) func(string) (string, bool) {
+	return func(k string) (string, bool) { v, ok := m[k]; return v, ok }
+}
+
+var host = map[string]string{
+	"PATH": "/usr/bin:/bin", "HOME": "/home/me", "GH_TOKEN": "secret", "LANG": "C.UTF-8",
+	"BERIMBAU_RUN_ID": "leaked", "TERM": "xterm",
+}
+
+func TestEnvAgent(t *testing.T) {
+	got := contract.Env(contract.EnvInput{
+		Project: "/p", CardID: "c1", Card: "/p/.berimbau/runs/c1/card.md", Step: "build",
+		RunID: "r1", RunDir: "/p/.berimbau/runs/c1/r1", Attempt: 2, Resume: "t1",
+		Approvals: "/a.json", Params: "/p.toml", IsolatedHome: true,
+		Allow: []string{"LANG", "LANG", "MISSING", "BERIMBAU_RUN_ID", "PATH"},
+	}, lookupFrom(host))
+	want := []string{
+		"PATH=/usr/bin:/bin",
+		"HOME=/p/.berimbau/runs/c1/r1/home",
+		"BERIMBAU_CONTRACT=1",
+		"BERIMBAU_PROJECT=/p",
+		"BERIMBAU_CARD_ID=c1",
+		"BERIMBAU_CARD=/p/.berimbau/runs/c1/card.md",
+		"BERIMBAU_STEP=build",
+		"BERIMBAU_RUN_ID=r1",
+		"BERIMBAU_RUN_DIR=/p/.berimbau/runs/c1/r1",
+		"BERIMBAU_ATTEMPT=2",
+		"BERIMBAU_RESUME=t1",
+		"BERIMBAU_APPROVALS=/a.json",
+		"BERIMBAU_PARAMS=/p.toml",
+		"LANG=C.UTF-8",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Env =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestEnvCheckWithoutRun(t *testing.T) {
+	got := contract.Env(contract.EnvInput{
+		Project: "/p", CardID: "c1", Card: "/c.md", Step: "build", Feedback: "/f.txt",
+		Approvals: "/a.json", Params: "/p.toml",
+	}, lookupFrom(host))
+	want := []string{
+		"PATH=/usr/bin:/bin", "HOME=/home/me", "BERIMBAU_CONTRACT=1", "BERIMBAU_PROJECT=/p",
+		"BERIMBAU_CARD_ID=c1", "BERIMBAU_CARD=/c.md", "BERIMBAU_STEP=build", "BERIMBAU_FEEDBACK=/f.txt",
+		"BERIMBAU_APPROVALS=/a.json", "BERIMBAU_PARAMS=/p.toml",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Env =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestExitClass(t *testing.T) {
+	for _, tc := range []struct {
+		e    contract.Exit
+		want contract.Class
+	}{
+		{contract.Exit{Code: 0}, contract.ClassDone},
+		{contract.Exit{Code: 75}, contract.ClassNotYet},
+		{contract.Exit{Code: 76}, contract.ClassNeedsHuman},
+		{contract.Exit{Code: 3}, contract.ClassFailed},
+		{contract.Exit{Code: 127, Err: "exec"}, contract.ClassFailed},
+		{contract.Exit{Code: 143, Signal: "term", TimedOut: true}, contract.ClassTimeout},
+		{contract.Exit{Code: 0, Stopped: true}, contract.ClassStopped},
+	} {
+		if got := tc.e.Class(); got != tc.want {
+			t.Errorf("%+v.Class() = %s, want %s", tc.e, got, tc.want)
+		}
+	}
+}
+
+func TestExitOfSignal(t *testing.T) {
+	for _, tc := range []struct {
+		sig  syscall.Signal
+		code int
+		name string
+	}{{syscall.SIGTERM, 143, "term"}, {syscall.SIGKILL, 137, "kill"}, {syscall.SIGINT, 130, "int"}} {
+		e := contract.ExitOf(syscall.WaitStatus(tc.sig))
+		if e.Code != tc.code || e.Signal != tc.name || !event.SafeID(e.Signal) {
+			t.Errorf("ExitOf(%v) = %+v, want %d %q", tc.sig, e, tc.code, tc.name)
+		}
+	}
+	if e := contract.ExitOf(syscall.WaitStatus(3 << 8)); e.Code != 3 || e.Signal != "" {
+		t.Errorf("ExitOf(exit 3) = %+v", e)
+	}
+}
+
+func TestRunFiles(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := contract.ReadExit(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("ReadExit on an empty dir = %v, want ErrNotExist", err)
+	}
+	now := time.Now().UTC().Round(0)
+	p := contract.Proc{Supervisor: event.ProcID{PID: 7, Start: "b:1"}, Agent: event.ProcID{PID: 8, Start: "b:2"}, StartedAt: now}
+	if err := contract.CreateProc(dir, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := contract.CreateProc(dir, contract.Proc{}); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("second CreateProc = %v, want ErrExist", err)
+	}
+	got, err := contract.ReadProc(dir)
+	if err != nil || got != p || got.PGID() != 8 {
+		t.Fatalf("ReadProc = %+v, %v", got, err)
+	}
+	e := contract.Exit{Code: 137, Signal: "kill", Killed: true, EndedAt: now}
+	if err := contract.WriteExit(dir, e); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := contract.ReadExit(dir); err != nil || got != e {
+		t.Fatalf("ReadExit = %+v, %v", got, err)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 2 {
+		t.Fatalf("temp files left behind: %v", entries)
+	}
+}
+
+func TestReadMeta(t *testing.T) {
+	dir := t.TempDir()
+	if m, err := contract.ReadMeta(dir); err != nil || m != (contract.Meta{}) {
+		t.Fatalf("missing meta.json = %+v, %v", m, err)
+	}
+	write := func(s string) {
+		if err := os.WriteFile(filepath.Join(dir, contract.MetaFile), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"resume":"claude --resume x","resume_token":"t1","fingerprint":"abc","extra":1,
+		"usage":{"tokens_in":10,"tokens_out":2,"cache_read":0,"cache_write":0,"cost":0.5,"model":"m"}}`)
+	m, err := contract.ReadMeta(dir)
+	if err != nil || m.Resume != "claude --resume x" || m.ResumeToken != "t1" || m.Fingerprint != "abc" ||
+		m.Usage == nil || *m.Usage != (event.Usage{TokensIn: 10, TokensOut: 2, Cost: 0.5, Model: "m"}) {
+		t.Fatalf("ReadMeta = %+v, %v", m, err)
+	}
+	write(`{"resume_token":"` + strings.Repeat("x", contract.MaxMeta) + `"}`)
+	if _, err := contract.ReadMeta(dir); err == nil {
+		t.Fatal("meta.json over MaxMeta was read")
+	}
+	write(`{"resume_token":`)
+	if _, err := contract.ReadMeta(dir); err == nil {
+		t.Fatal("malformed meta.json was read")
+	}
+}
