@@ -22,6 +22,7 @@ import (
 	"berimbau/internal/flow"
 	"berimbau/internal/ids"
 	"berimbau/internal/store"
+	"berimbau/internal/store/aimemory"
 	"berimbau/internal/store/filestore"
 	"berimbau/internal/supervise"
 )
@@ -363,9 +364,16 @@ func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	files := &filestore.Store{Root: cfg.Store.Root, Author: cfg.Identity}
+	var pages store.Pages = unavailable{&filestore.Store{Root: cfg.Store.Root, Author: cfg.Identity}}
+	if cfg.Store.Kind == "ai-memory" {
+		key, err := aimemory.ReadKey(cfg.Store.KeyFile)
+		if err != nil {
+			return nil, nil, fmt.Errorf("config: %s: %w", path, err)
+		}
+		pages = &aimemory.Store{URL: cfg.Store.URL, Workspace: cfg.Store.Workspace, Project: cfg.Store.Project, Key: key}
+	}
 	return engine.Open(engine.Deps{
-		Pages:      store.Cached(unavailable{files}, filepath.Join(root, ".berimbau", "runs", "cache")),
+		Pages:      store.Cached(pages, filepath.Join(root, ".berimbau", "runs", "cache")),
 		IDs:        ids.New(),
 		Clock:      ids.System(),
 		Repo:       newRepo(root),
@@ -391,7 +399,7 @@ func findProject(dir string) (string, error) {
 }
 
 // unavailable reports the file store's I/O failures as store.ErrUnavailable, as the
-// ai-memory store will report an unreachable server.
+// ai-memory store reports an unreachable server.
 type unavailable struct{ store.Pages }
 
 func (u unavailable) Create(ctx context.Context, p store.NewPage) error {

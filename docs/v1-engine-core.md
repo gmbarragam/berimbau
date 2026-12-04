@@ -1,8 +1,8 @@
-# berimbau v1 — engine core design (build steps 1–3)
+# berimbau v1 — engine core design (build steps 1–4)
 
 Status: proposed 2026-12-03. Input: `docs/v1-brief.md`. Scope: build-order steps 1–2 (events, store, state, `new`,
 `move`, `status`, `card`, `stop`, `cancel`, `tick` with fake agents). Step 3 (people) is designed in §13, added
-2026-12-04. Steps 4+ get named slots, not code.
+2026-12-04. Step 4 (the ai-memory store) is built in §14. Steps 5+ get named slots, not code.
 
 Language: **Go**. One static binary, cross-compiled for Linux, macOS and WSL. It uses `Setsid` and `kill(-pgid)` and
 needs only the standard library for JSON and HTTP. Dependencies: `github.com/BurntSushi/toml`, `github.com/oklog/ulid/v2`,
@@ -35,7 +35,7 @@ internal/ids          Clock, IDGen (lowercase ULID strictly > a given id), fakes
 internal/event        Event, Kind, Actor, per-kind data, validation. No I/O
 internal/page         page shapes, paths, event⇄page codec, envelope lint, scrub port (§3.3). No I/O
 internal/store        Pages interface + errors; store/filestore; store/storetest (conformance); store/cached (decorator)
-                      slot step 4: store/aimemory
+                      step 4 (§14): store/aimemory
 internal/eventlog     Log: Append, Claim, Load. Ordering, tamper rule, author
 internal/state        Fold(History) Card. Pure
 internal/board        board.toml schema, defaults, validation, executable resolution
@@ -254,7 +254,7 @@ There is no overwrite or delete operation, because berimbau never does either. `
 refetched `Latest` has a different version `ID` from the cached one, the page was overwritten *or deleted and recreated*:
 the cached copy keeps counting, and the result is marked `Tampered`. A delete followed by `create_only` leaves the server
 with one version and `Supersedes == ""` (§9 C7), so on ai-memory the cache is the only witness. A machine that never saw
-the original cannot detect that case; this is a known limit until step 4 decides whether berimbau keys can delete.
+the original cannot detect that case. Step 4 found that personal keys can delete (§14.4), so the limit stays.
 
 | | Event page | Claim page (= the `claimed` event) |
 |---|---|---|
@@ -342,7 +342,7 @@ func (s *Store) Delete(path string) error          // test helper: removes the p
 - Two `Store` values on one root with different `Author` simulate two people.
 
 **`storetest`** is the conformance suite, written against `store.Pages`. It runs on the file store now and, in step 4,
-unchanged on ai-memory (behind `BERIMBAU_AIMEM_URL`). It checks these properties:
+unchanged on ai-memory, against a throwaway server the test starts (§14.6). It checks these properties:
 - create-only returns `ErrExists`, and 10 goroutines plus 10 subprocesses racing on one path give exactly 1 winner;
 - after `Overwrite`, `Latest.Supersedes != ""` and `First` returns the v1 body and author;
 - after `Delete`, `create_only` on the same path succeeds with `Supersedes == ""` (the server's behaviour, which
@@ -549,7 +549,7 @@ kill_grace  = "10s"                 # TERM → KILL
 inline_wait = "20s"                 # per tick, total time spent waiting for checks before yielding
 
 [store]
-kind = "file"                       # slot step 4: "ai-memory" + url, key_env, workspace, project
+kind = "file"                       # or "ai-memory" with url, workspace, project, key_file (§14.5)
 root = ".berimbau/store"            # git-ignored, like runs/
 
 [env]                               # extra variables passed through, per agent or check
@@ -916,8 +916,8 @@ The harness:
 - **C7 (real, missed by the brief). Delete and recreate defeats the tamper rule and first-writer-wins.** After
   `memory_delete_page`, `create_only` on the same path succeeds, and the page has one version with
   `Supersedes == null` (reproduced on ai-memory 3.2.3). Simplest fix chosen: `Cached` keeps the first version it saw and
-  flags any later version id as tampered (§3.1). A machine that never saw the original cannot tell; step 4 decides
-  whether per-person keys can delete at all.
+  flags any later version id as tampered (§3.1). A machine that never saw the original cannot tell. Step 4: per-person
+  keys can delete, and no grant allows create but refuses delete (§14.4).
 - **C8 (real, missed by the brief). "Its first version counts" is not always readable.** ai-memory has no route that returns
   an old body; `/history` returns a diff capped at 1,000 changed lines (`status: too_large` beyond). Simplest fix chosen:
   the cache answers first when it can; otherwise `First` returns `ErrUnrecoverable`, the page is skipped, and the card
@@ -932,8 +932,8 @@ The harness:
 | consent, `take` | **designed in §13.** The `Park.Reason = consent` slot is superseded: no consent here is the `needs_take` hold (§13.3), with no event. `take` writes `taken` and un-stops (§13.2, §13.4) |
 | flow version, `update`, `min_engine` | **designed in §13.** The `Park.Reason = flow_outdated \| engine_too_old` slot is superseded by holds (§13.3, §13.11 C1). `FlowPin` comes from `taken`; `Deps.Flow` becomes `Deps.Repo`; `flow_version_set` at `board/events/<id>.md` (§13.5) |
 | gates, approve/reject, owners | **designed in §13.** Row 10 advances once `GateApproved`; fold rows for `approved`/`rejected`/`assigned`; a people kind whose actor is not its author is ignored (§13.2, §13.4) |
-| inbox, notifiers | **designed in §13.** A computed inbox (§13.6); notifiers read a feed after tick and commands, and `Log.Hook` is removed (§13.7). Step 4 swaps the `List` scan for `Pages.Changed` |
-| ai-memory store | `store/aimemory` implementing `Pages` (MCP `memory_write_page`; REST `/pages`, `/pages/{p}`, `/history/{p}`, `/recent`), `store.Cached` in front, `storetest` unchanged |
+| inbox, notifiers | **designed in §13.** A computed inbox (§13.6); notifiers read a feed after tick and commands, and `Log.Hook` is removed (§13.7). `Pages.Changed` is built in step 4; the swap from the `List` scan is left (§14.7) |
+| ai-memory store | **built in §14.** `store/aimemory` implementing `Pages` (MCP `memory_write_page`; REST `/pages`, `/pages/{p}`, `/history/{p}`, `/recent`), `store.Cached` in front, `storetest` unchanged |
 | runner kit, report | `board.Agent` resolves `agents/<name>.md` plus the shared runner; `run_ended` step-5 text names; report = fold of `run_ended` + `check_result` by run |
 | several cards, shared board | remove row 14; `Run.Checkout` already gates every local act; `Record.StoredAt` vs ULID time for backdated events; `IDGen.New(after)` keeps order causal under clock skew |
 
@@ -1475,8 +1475,8 @@ env     = ["DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"]  # passed t
 - **Feed.** The cursor file `.berimbau/runs/notify/cursor.json` holds
   `{high_water: <id>, delivered: [<ids> newer than high_water − 24h]}`. The candidates are the card and board events
   whose id time is later than `high_water − 24h` and that are not in `delivered`, in id order. The window catches an
-  event from a machine with a slow clock, which a high-water id alone would skip. Step 4 replaces the `List` scan with
-  `Pages.Changed`.
+  event from a machine with a slow clock, which a high-water id alone would skip. `Pages.Changed` is built in step 4,
+  and the pass still scans `List` (§14.7).
 - **Filter.** `kinds`. `about = "me"` keeps events on my cards (§13.6), `assigned` to me, gates I may decide, and
   board events. `self = false` drops the events I wrote as a person; the engine's events are nobody's (§13.14).
 - **At most once.** Before an event is handed to its notifiers, its id is added to `delivered` and the file is written
@@ -1740,3 +1740,124 @@ Each item is in the code with a test, and §13.6–§13.7 above already say it.
   `needs_take` or `blocked`. `needs_take` is `HoldFor`'s own reason, and `HoldFor` checks consent first, so a checkout
   hold on a card means its consent is valid here.
 - **`inbox --json`** is `{"items": […]}`, as `status --json` is `{"cards": […]}`. `status --mine` is `Engine.Mine`.
+
+## 14. ai-memory store (build step 4)
+
+Status: built 2026-12-04. Scope: brief §16 step 4, `store/aimemory` implementing `store.Pages` on an ai-memory 3.2.3
+server, with `storetest` unchanged. Every row below was checked on a throwaway server (its own temporary data dir, a
+loopback port, `--enable-api`) and is pinned by a test or by the demo. Where this section and §3 differ, this section
+holds for the ai-memory store.
+
+### 14.1 Calls
+
+`aimemory.Store{URL, Workspace, Project, Key, PageSize}` sends `Authorization: Bearer <Key>` on every request. All
+reads go to `/api/v1/workspaces/{w}/projects/{p}/…`, with each page-path segment escaped.
+
+| `Pages` method | Request | What berimbau reads |
+|---|---|---|
+| `Create` | `POST /mcp`, JSON-RPC `tools/call` `memory_write_page` with `workspace`, `project`, `path`, `body`, `kind`, `abstract`, `tier`, `tags`, `pinned`, `create_only: true`. Stateless: no `initialize`. | success, or the error below |
+| `List` | `GET …/pages` | `[{path, title, kind, tier, updated_at}]`, latest versions, sorted by path (SQLite byte order = Go `strings.Compare`), no pagination, expired pages hidden |
+| `Latest` | `GET …/pages/{path}` | `id`, `path`, `title`, `kind`, `tier`, `pinned`, `created_at`, `updated_at`, `supersedes`, `body_markdown`, `author.username` |
+| `First` | `GET …/pages/{path}`; `GET …/history/{path}?limit=200` (and `?limit=1&offset=<total-1>` past 200 versions); `GET …/history/{path}?limit=1&to=<oldest id>` | see §14.3 |
+| `Changed` | `GET …/recent?updated_since=<since − 1 ns>&limit=<n>`, then `GET …/recent?cursor=<next_cursor>&limit=<n>` | `{pages: [rows as in List], next_cursor}` in (`updated_at`, `path`) order |
+
+What the server returns, where §3 assumed less:
+
+- `created_at` of `GET /pages/{path}` is the **first** version's (the minimum over the `supersedes` chain).
+  `updated_at` is the latest version's. A page with one version has the two equal.
+- `supersedes` is the **path** of the version this one replaced, not its id, and `null` for a page with one version.
+  `Version.Supersedes` carries that path. Only its presence is read (eventlog, `Cached`).
+- `/recent` returns rows strictly **after** `updated_since`, at microsecond precision. `Changed` asks for one
+  nanosecond earlier, which gives the rows at or after `since`. A `since` before 1970 is sent as 1970. `limit` is
+  clamped to 1–100 and defaults to 10; `PageSize` 0 sends 100. The cursor is the server's own: opaque, bound to the
+  scope and to `since`. With a cursor, `updated_since` is not sent, so the two cannot conflict.
+
+### 14.2 Errors
+
+| Server answer | `store` error |
+|---|---|
+| JSON-RPC `error` with `data.reason = "precondition_failed"` (HTTP 200, code −32600) on a `create_only` write | `ErrExists` |
+| other JSON-RPC `error`, or `result.isError` | a plain error with the server's message: the server was reached and refused the page |
+| 404 with a JSON body `{"error": …}`: `page not found`, `workspace 'w' not found`, `project 'p' not found` | `ErrNotFound`. `List` and `Changed` return no rows, because a board that has never written a page has no project on the server |
+| 404 with an empty body | `ErrUnavailable`, "does the server run with `--enable-api`?": the API routes are not mounted |
+| any other non-200 (401 for a wrong or revoked key, 403, 5xx), a transport error, a timeout (30 s per request), a body that is not JSON | `ErrUnavailable`: the board stops advancing and nothing is lost (R3) |
+| `/history` diff that cannot rebuild the first version (§14.3) | `ErrUnrecoverable` |
+
+### 14.3 First: the oldest body from a diff
+
+ai-memory 3.2.3 has no route that returns an old body (C8). `GET /history/{path}?to=<id>` diffs version `id` against
+the version it replaced. The oldest version replaced nothing at this path, so its diff starts from the empty text and
+every line is an addition. `First` joins those lines with `\n`. The diff drops line endings, so `First` compares the
+result with the version's `body_chars` and adds one final `\n` when that makes the count match. Any other outcome is
+`ErrUnrecoverable`:
+
+- `status` is `too_large`: a body over 1,000 lines (the diff's edit-distance cap), or over 512 KiB.
+- `truncated` is true (over 2,000 output lines), or `from` is not `null`, or a line is not an addition.
+- The character count matches neither form. A body with `\r\n` endings ends here, because the diff drops the `\r`.
+  One body comes back wrong instead: no final newline and exactly one `\r\n`. Every `page.Encode` body ends with a
+  newline, so that body was not written by berimbau.
+
+`ID`, `Title`, `Tier`, `Author` and `CreatedAt` come from the oldest row of the version list. `UpdatedAt` is its
+`CreatedAt`: a `create_only` page is written once. `/history` carries no `kind` or `pinned` per version, so `First`
+takes them from the latest version. Nothing reads them from `First`: eventlog reads `Body`, `Author` and `CreatedAt`.
+
+### 14.4 Authors and keys
+
+- **The author is the key's user.** A write with a personal `aim_` key stamps that user, and `GET /pages/{path}`
+  returns it as `author.username`. A write with the root token has no `author`, so `Version.Author` is `""`.
+- **The username is the GitHub login** without `github:`. `state.SameLogin` already trims the prefix, so an author
+  `ana` matches the actor `github:ana`.
+- **berimbau refuses the root token.** `aimemory.ReadKey` reads `key_file` and refuses a key that does not start with
+  `aim_`, as brief §7 requires.
+- **Making keys.** On a server, root creates a user with `POST /admin/human-users {"username": "ana"}` and a key with
+  `POST /admin/api-credentials {"username": "ana", "label": "…"}`, which returns `{"token": "aim_…"}` once. Keys need
+  `[auth].token_pepper`, which `ai-memory init` writes. Projects are open by default, so a new user can write to a
+  new board with no grant. A server can also let people issue their own keys (`serve --enable-self-service-keys`).
+- **A personal key can delete** (C7). `memory_delete_page` with a user key removes every version of any page in an
+  open project, and `create_only` on that path then succeeds with one version. Grants are `read` or `write`, and
+  `write` includes delete, so no grant allows create and refuses delete. `Cached` stays the only witness, and a
+  machine that never saw the original page cannot tell. A request worth making to ai-memory: a create-only grant.
+
+### 14.5 Config
+
+```toml
+[store]
+kind      = "ai-memory"
+url       = "http://127.0.0.1:49374"   # required; http or https, an optional base path, no query
+workspace = "berimbau"                 # default
+project   = "my-app"                   # default: the project's directory name, lowercased, other chars → "-"
+key_file  = "ai-memory.key"            # required; relative to the config file's directory
+```
+
+- `workspace` and `project` must match `^[a-z0-9][a-z0-9_.:-]{0,63}$`. `config.toml` belongs to the machine, so
+  the default project keeps two projects on one machine apart. Everyone who shares a board must set the same
+  `workspace` and `project`.
+- `root` is refused with `kind = "ai-memory"`, and `url`, `workspace`, `project` and `key_file` are refused with
+  `kind = "file"`.
+- `cli.open` puts `store.Cached` in front, as for the file store, with the cache in `.berimbau/runs/cache`. The file
+  store keeps its `unavailable` wrapper. The ai-memory store reports `ErrUnavailable` itself.
+
+### 14.6 Tests
+
+- `aimemory_test.go` starts one throwaway server per test binary, on the first backing it needs: `ai-memory
+  --data-dir <tmp> init`, then `embedding_provider = "none"` and its `bind` line set to a loopback port that was free
+  a moment before, then `ai-memory serve --transport http --enable-api --no-watcher`. `HOME` and the XDG dirs point
+  into the temporary dir and no `AI_MEMORY_*` variable passes, so the server cannot reach another server's config or
+  data. The server counts as up only once it accepts this run's root token. It creates the users `alice` and
+  `bob` and their keys. `TestMain` stops it by its pid and removes the temporary dir.
+- `storetest.Run` runs unchanged. Each backing is a new project. `Open` writes as root, `alice` or `bob`, with
+  `PageSize: 2`, so `Changed` follows the server's cursor. The race test's subprocesses only open backings. The tamper
+  tests get `Overwrite` (`memory_write_page` without `create_only`) and `Delete` (`memory_delete_page`) from a
+  test-only wrapper. The store itself has neither, because berimbau never does either.
+- Without `ai-memory` on `PATH` the server tests skip with a message. `TestUnavailable` and `TestReadKey` need no
+  server. This replaces the `BERIMBAU_AIMEM_URL` switch of §3.3: the tests never use a server they did not start.
+- The other server tests cover what `storetest` does not reach: `First` on a body with no final newline and on one
+  past the diff cap (`TestFirst`), `since` at the exact microsecond (`TestChangedAtSince`), and a board with no
+  project yet (`TestEmptyProject`).
+
+### 14.7 Left for later
+
+- **The notifier feed still scans `List`** (§13.7). `Pages.Changed` is built and tested here. Swapping it into the
+  notify pass is an engine change with its own cursor rules, so step 4 leaves it.
+- **Load.** Every write is a git commit on the server, and `List` still returns every page of the board in one answer
+  (brief §15). Step 4 measured neither.

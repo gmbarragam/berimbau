@@ -55,6 +55,23 @@ root = "data/events"
 	}
 }
 
+func TestLoadAIMemory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	toml := base + "[store]\nkind = \"ai-memory\"\nurl = \"http://127.0.0.1:49374/\"\nkey_file = \"keys/ana\"\n"
+	if err := os.WriteFile(path, []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(path, "/work/My Proj")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := config.Store{Kind: "ai-memory", URL: "http://127.0.0.1:49374", Workspace: "berimbau", Project: "my-proj",
+		KeyFile: filepath.Join(filepath.Dir(path), "keys", "ana")}
+	if c.Store != want {
+		t.Fatalf("store = %+v\nwant    %+v", c.Store, want)
+	}
+}
+
 func TestLoadDefaultsMachineToHostname(t *testing.T) {
 	c, err := load(t, `identity = "github:ana"`)
 	host, _ := os.Hostname()
@@ -71,7 +88,13 @@ func TestLoadRejects(t *testing.T) {
 		{"uppercase machine", "identity = \"github:ana\"\nmachine = \"PC\"\n", `machine: name "PC" must match`},
 		{"sanitized machine", "identity = \"github:ana\"\nmachine = \"task-breakdown-and-plan\"\n", "sanitizer"},
 		{"no identity", "machine = \"laptop\"\n", "identity is not set"},
-		{"ai-memory store", "identity = \"github:ana\"\nmachine = \"pc\"\n[store]\nkind = \"ai-memory\"\n", "not built yet"},
+		{"unknown store kind", base + "[store]\nkind = \"redis\"\n", `store kind "redis" must be file or ai-memory`},
+		{"ai-memory without url", base + "[store]\nkind = \"ai-memory\"\nkey_file = \"/k\"\n", "store: url is not set"},
+		{"ai-memory bad url", base + "[store]\nkind = \"ai-memory\"\nurl = \"localhost:49374\"\nkey_file = \"/k\"\n", `store: url "localhost:49374" must be`},
+		{"ai-memory without key", base + "[store]\nkind = \"ai-memory\"\nurl = \"http://h:1\"\n", "store: key_file is not set"},
+		{"ai-memory with root", base + "[store]\nkind = \"ai-memory\"\nurl = \"http://h:1\"\nkey_file = \"/k\"\nroot = \"r\"\n", `store: root is for kind = "file"`},
+		{"ai-memory bad project", base + "[store]\nkind = \"ai-memory\"\nurl = \"http://h:1\"\nkey_file = \"/k\"\nproject = \"My Board\"\n", `store: project "My Board" must match`},
+		{"file with url", base + "[store]\nurl = \"http://h:1\"\n", `url, workspace, project and key_file are for kind = "ai-memory"`},
 		{"bad duration", "identity = \"github:ana\"\nmachine = \"pc\"\nkill_grace = \"soon\"\n", "kill_grace"},
 		{"unknown key", "identity = \"github:ana\"\nmachine = \"pc\"\nconsent_scope = \"card\"\n", `unknown key "consent_scope"`},
 		{"bad consent", "identity = \"github:ana\"\nmachine = \"pc\"\nconsent = \"run\"\n", `consent "run" must be card or step`},
