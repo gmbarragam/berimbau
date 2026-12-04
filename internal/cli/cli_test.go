@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -460,5 +461,61 @@ exec sleep 30`})
 
 	if _, errOut, code := p.run("stop", c.ID); code != 0 {
 		t.Fatalf("stop: exit %d\n%s", code, errOut)
+	}
+}
+
+// tree lists every file under root with its size and modification time.
+func tree(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		out = append(out, fmt.Sprintf("%s %d %s", path, info.Size(), info.ModTime()))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestReportReadsOnlyTheStore: inside an agent and with a board that no longer loads,
+// report prints the same bytes twice and changes no file.
+func TestReportReadsOnlyTheStore(t *testing.T) {
+	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
+	p.ok(&struct{}{}, "update", "--yes")
+	var created card
+	p.ok(&created, "new", "ship", "it", "--take")
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		var c card
+		p.ok(&struct{}{}, "tick")
+		p.ok(&c, "card", created.ID)
+		if c.Status == "done" || time.Now().After(end) {
+			break
+		}
+	}
+	write(t, filepath.Join(p.root, ".berimbau", "board.toml"), "not toml [", 0o644)
+	if err := os.RemoveAll(filepath.Join(p.root, ".berimbau", "runs", "cache")); err != nil { // a cached read would refill it
+		t.Fatal(err)
+	}
+	t.Setenv("BERIMBAU_CONTRACT", "1")
+	before := tree(t, p.root)
+	a, errA, codeA := p.run("report", created.ID[:10])
+	b, _, _ := p.run("report", created.ID)
+	if codeA != 0 || a != b || !strings.HasPrefix(a, "# Report · card "+created.ID+"\n") ||
+		!strings.Contains(a, "- status: done\n") || !strings.Contains(a, "as of ") {
+		t.Fatalf("report: exit %d, %s\n%s\nsecond:\n%s", codeA, errA, a, b)
+	}
+	if after := tree(t, p.root); !slices.Equal(before, after) {
+		t.Fatalf("report changed files:\nbefore %v\nafter  %v", before, after)
+	}
+	if _, errOut, code := p.run("report", created.ID, "--json"); code != 1 || !strings.Contains(errOut, "no --json") {
+		t.Fatalf("report --json: exit %d, %s", code, errOut)
 	}
 }

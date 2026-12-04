@@ -781,14 +781,16 @@ func TestChecksOnlyStepLeavesNoJobDirectories(t *testing.T) {
 	}
 }
 
-// TestEpochOpeningEventsCarryTheStepOwner: new, tick's advance and move each record
-// the board's owner of the step they enter.
+// TestEpochOpeningEventsCarryTheStepOwner: new, tick's advance, reject and move each
+// record the board's owner and role of the step they enter.
 func TestEpochOpeningEventsCarryTheStepOwner(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, `
 [[step]]
 id = "plan"
 owner = "github:carol"
+role = "plan"
+agents = [{ name = "ok" }]
 next = "build"
 
 [[step]]
@@ -798,24 +800,35 @@ gate = "human"
 
 [[step]]
 id = "ship"
-`, nil)
+role = "validation"
+`, map[string]string{"agents/ok": "exit 0"})
 	c := b.newCard("")
-	if c.StepOwner != "github:carol" {
-		t.Fatalf("after new: StepOwner %q", c.StepOwner)
+	created := dataOf[event.CardCreatedData](t, b.view(c.ID), event.CardCreated)
+	if c.StepOwner != "github:carol" || created[0].Role != "plan" {
+		t.Fatalf("after new: StepOwner %q, card_created %+v", c.StepOwner, created)
 	}
 	at := b.until(c.ID, "the build gate", func(c state.Card) bool { return c.Reason == engine.ReasonGate })
 	entered := dataOf[event.StepEnteredData](t, b.view(c.ID), event.StepEntered)
-	if len(entered) != 1 || entered[0].StepOwner != "github:bob" || at.Step != "build" || at.StepOwner != "github:bob" {
+	if len(entered) != 1 || entered[0].StepOwner != "github:bob" || entered[0].Role != "" || at.Step != "build" || at.StepOwner != "github:bob" {
 		t.Fatalf("after advance: step_entered %+v, card at %s owned by %q", entered, at.Step, at.StepOwner)
 	}
-	bob := engine.Open(b.as("github:bob", b.deps)) // the build gate is bob's to move out of
-	for _, m := range []struct{ to, owner string }{{"plan", "github:carol"}, {"ship", ""}} {
-		moved, err := bob.Move(ctx, c.ID, m.to, "")
+	bob := engine.Open(b.as("github:bob", b.deps)) // the build gate is bob's to decide
+	if _, err := bob.Reject(ctx, c.ID, "redo the plan", "plan"); err != nil {
+		t.Fatal(err)
+	}
+	rejected := dataOf[event.RejectedData](t, b.view(c.ID), event.Rejected)
+	if len(rejected) != 1 || rejected[0].StepOwner != "github:carol" || rejected[0].Role != "plan" {
+		t.Fatalf("after reject: %+v", rejected)
+	}
+	carol := engine.Open(b.as("github:carol", b.deps))
+	for i, m := range []struct{ to, owner, role string }{{"build", "github:bob", ""}, {"ship", "", "validation"}} {
+		moved, err := carol.Move(ctx, c.ID, m.to, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if moved.Step != m.to || moved.StepOwner != m.owner {
-			t.Errorf("after move to %s: step %s, StepOwner %q, want %q", m.to, moved.Step, moved.StepOwner, m.owner)
+		data := dataOf[event.MovedData](t, b.view(c.ID), event.Moved)
+		if moved.Step != m.to || moved.StepOwner != m.owner || len(data) != i+1 || data[i].Role != m.role {
+			t.Errorf("after move to %s: step %s, StepOwner %q, moved %+v, want %q %q", m.to, moved.Step, moved.StepOwner, data, m.owner, m.role)
 		}
 	}
 }

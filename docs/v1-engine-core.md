@@ -1104,7 +1104,7 @@ Every page is create-only, pinned and tier `semantic`, as every event. `page.Boa
 `board/events/<id>.md`. `page.ParsePath` gains that layout and reports it as a board page: card `""`, which no card
 path has. `Decode` then requires `card == ""` there. `event.Validate` refuses a board kind with a card, step or run, and a card kind without a card.
 `eventlog.LoadAll` still reads only `cards/`. `Log.LoadBoard(ctx) (History, error)` reads `board/events/` with the same
-cache, tamper and author rules. `engine.resolve` skips board pages. A board event id is
+cache, tamper and author rules. `eventlog.Log.Resolve` (card prefixes) skips board pages. A board event id is
 `IDGen.New(<last board event id>)`.
 
 ### 13.2 Fold
@@ -1943,6 +1943,19 @@ surrounding spaces trimmed; a line over 120 runes keeps 119 and ends in `…`; a
 nothing. `card` text does not show it. The JSON `progress` is `null` when there is none.
 No `config.toml` change: an isolated agent's token goes through the existing `[env] "agent:<n>" = [...]` allow list.
 No engine-side `Scrub`: the store owns redaction (filestore `Scrub` nil in prod, ai-memory server-side).
+E2 and E8 as built (E-d): `role` is checked at board load and written by `new`, `move`, `reject` and tick's advance,
+the four writers of `step_owner`. `report` reads `config.toml` to find the store and nothing else of the project: no
+board, no lock, and the store **uncached**, because the page cache lives under `.berimbau/runs/`. It writes no file.
+Card-prefix resolution moved from the engine to `eventlog.Log.Resolve` so `report` needs no engine; `report --json`
+is refused. `Build` sorts its own copy of `Records` by id and `Skipped` by path. A visit opens only where the fold
+accepts the record as the new epoch (it refolds the prefix at each candidate), so a stale reject or a refused move
+opens none. A round ends `passed (<check>)`, `failed again (round n)`, `loop cap hit, human stepped in`,
+`left the step (<kind>)`, or stays `open`. Its fix is the first `run_ended` of the visit after it opened. A run's usage
+rows are its `models`, or for a page older than them, its `usage` as one row. Execution also lists a visit's exit
+checks that judged no run, so a checks-only step on a board without roles still shows its checks. The plan's Task is the
+last non-empty `card` of a `done` plan run, the rule the fold applies (E5). "Who" is `Record.Author`, else
+`<actor id> (unverified)`. Times print as RFC 3339 UTC with the stored precision, and durations round down to the
+second.
 
 #### 15.2.3 Runner algorithm (`runners/claude agent <md>`; process-group leader, clean env, stdin `/dev/null`)
 1. Parse md; preflight: `claude` on PATH, each `plugins/<p>` dir exists, isolated rule (HOME under

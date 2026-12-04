@@ -21,7 +21,6 @@ import (
 	"berimbau/internal/eventlog"
 	"berimbau/internal/flow"
 	"berimbau/internal/ids"
-	"berimbau/internal/page"
 	"berimbau/internal/state"
 	"berimbau/internal/store"
 )
@@ -115,7 +114,7 @@ func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error
 	if body != "" {
 		text["body"] = body
 	}
-	ev := l.NewEvent("", "", event.CardCreated, first.ID, nil, event.CardCreatedData{Step: first.ID, StepOwner: first.Owner}, text)
+	ev := l.NewEvent("", "", event.CardCreated, first.ID, nil, event.CardCreatedData{Step: first.ID, StepOwner: first.Owner, Role: first.Role}, text)
 	if err := l.Append(ctx, ev); err != nil {
 		return state.Card{}, err
 	}
@@ -135,7 +134,7 @@ func (e *Engine) Move(ctx context.Context, ref, to, reason string) (state.Card, 
 				return event.Event{}, err
 			}
 		}
-		d := event.MovedData{From: c.Step, To: to, StepOwner: st.Owner}
+		d := event.MovedData{From: c.Step, To: to, StepOwner: st.Owner, Role: st.Role}
 		return l.NewEvent(c.ID, c.Head, event.Moved, to, nil, d, reasonText(reason)), nil
 	})
 }
@@ -190,7 +189,7 @@ func (e *Engine) Mine(ctx context.Context) ([]View, error) {
 // Card folds one card; ref is its id or a unique prefix of it.
 func (e *Engine) Card(ctx context.Context, ref string) (View, error) {
 	l := e.log()
-	id, err := e.resolve(ctx, ref)
+	id, err := e.log().Resolve(ctx, ref)
 	if err != nil {
 		return View{}, err
 	}
@@ -224,7 +223,7 @@ func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Lo
 	}
 	defer unlock()
 	l := e.writer(ctx)
-	id, err := e.resolve(ctx, ref)
+	id, err := e.log().Resolve(ctx, ref)
 	if err != nil {
 		return state.Card{}, err
 	}
@@ -283,32 +282,6 @@ func (e *Engine) fold(ctx context.Context, l *eventlog.Log, card string) (state.
 		return state.Card{}, err
 	}
 	return state.Fold(h), nil
-}
-
-// resolve turns a card id, or a unique prefix of one, into the card id.
-func (e *Engine) resolve(ctx context.Context, ref string) (string, error) {
-	ref = strings.ToLower(strings.TrimSpace(ref))
-	if ref == "" {
-		return "", fmt.Errorf("no card given")
-	}
-	rows, err := e.d.Pages.List(ctx)
-	if err != nil {
-		return "", err
-	}
-	var found []string
-	for _, r := range rows {
-		card, _, _, ok := page.ParsePath(r.Path)
-		if ok && strings.HasPrefix(card, ref) && (len(found) == 0 || found[len(found)-1] != card) {
-			found = append(found, card)
-		}
-	}
-	switch len(found) {
-	case 0:
-		return "", fmt.Errorf("no card %q", ref)
-	case 1:
-		return found[0], nil
-	}
-	return "", fmt.Errorf("card %q is ambiguous: %s", ref, strings.Join(found, ", "))
 }
 
 func (e *Engine) log() *eventlog.Log {

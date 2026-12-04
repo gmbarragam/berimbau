@@ -164,6 +164,32 @@ func (l *Log) Load(ctx context.Context, card string) (History, error) {
 	return l.history(ctx, card, paths)
 }
 
+// Resolve turns a card id, or a unique prefix of one, into the card id.
+func (l *Log) Resolve(ctx context.Context, ref string) (string, error) {
+	ref = strings.ToLower(strings.TrimSpace(ref))
+	if ref == "" {
+		return "", fmt.Errorf("no card given")
+	}
+	rows, err := l.Pages.List(ctx)
+	if err != nil {
+		return "", err
+	}
+	var found []string
+	for _, r := range rows {
+		card, _, _, ok := page.ParsePath(r.Path)
+		if ok && strings.HasPrefix(card, ref) && (len(found) == 0 || found[len(found)-1] != card) {
+			found = append(found, card)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("no card %q", ref)
+	case 1:
+		return found[0], nil
+	}
+	return "", fmt.Errorf("card %q is ambiguous: %s", ref, strings.Join(found, ", "))
+}
+
 // LoadBoard reads the board's own events, board/events/, as a History with Card "".
 func (l *Log) LoadBoard(ctx context.Context) (History, error) {
 	rows, err := l.Pages.List(ctx)

@@ -36,6 +36,7 @@ type Step struct {
 	Exit     []CheckRef   `toml:"exit"`
 	Gate     string       `toml:"gate"` // none | human
 	Owner    string       `toml:"owner"`
+	Role     string       `toml:"role"` // "" | plan | execution | validation; recorded on the events that enter the step
 	Next     string       `toml:"next"` // "" ⇒ passing this step makes the card done
 	Requires []string     `toml:"requires"`
 	Limits
@@ -156,6 +157,9 @@ func (b *Board) validate() []error {
 		}
 		if !slices.Contains([]string{"", "none", "human"}, s.Gate) {
 			add("%s: gate %q must be none or human", where, s.Gate)
+		}
+		if !slices.Contains([]string{"", "plan", "execution", "validation"}, s.Role) {
+			add("%s: role %q must be plan, execution or validation", where, s.Role)
 		}
 		if s.Owner != "" {
 			if !ownerRE.MatchString(s.Owner) {

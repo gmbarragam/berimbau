@@ -60,7 +60,7 @@ func (e *Engine) Reject(ctx context.Context, ref, reason, to string) (state.Card
 		case len(st.Agents) == 0:
 			return event.Event{}, fmt.Errorf("step %s has no agent to redo the work: use --to <step>", to)
 		}
-		d := event.RejectedData{Epoch: c.Epoch, From: c.Step, To: to, StepOwner: st.Owner}
+		d := event.RejectedData{Epoch: c.Epoch, From: c.Step, To: to, StepOwner: st.Owner, Role: st.Role}
 		ev := l.NewEvent(c.ID, c.Head, event.Rejected, to, nil, d, map[string]string{"reason": reason})
 		path := feedbackFile(runsDir(e.d.Root), c.ID, ev.ID)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

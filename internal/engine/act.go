@@ -69,7 +69,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		return t.recordCheck(ctx, c, a)
 	case Advance:
 		st, _ := t.e.d.Board.Step(a.To)
-		d := event.StepEnteredData{From: c.Step, Cause: c.Head, StepOwner: st.Owner}
+		d := event.StepEnteredData{From: c.Step, Cause: c.Head, StepOwner: st.Owner, Role: st.Role}
 		return t.append(ctx, t.log.NewEvent(c.ID, c.Head, event.StepEntered, a.To, nil, d, nil))
 	case Done:
 		return t.append(ctx, t.event(c, event.CardDone, nil, event.CardDoneData{}, nil))

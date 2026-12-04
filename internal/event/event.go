@@ -68,23 +68,27 @@ type Event struct {
 	Text   map[string]string `json:"-"`
 }
 
-// StepOwner, on each event that opens a visit, is the board's owner of the step entered
-// ("" = none), so the fold applies the owner rule without reading the board.
+// StepOwner and Role, on each event that opens a visit, are the board's owner of the
+// step entered ("" = none) and its role ("" = execution), so neither the fold nor the
+// report reads the board.
 type CardCreatedData struct {
 	Step      string `json:"step"`
 	StepOwner string `json:"step_owner"`
+	Role      string `json:"role"`
 }
 
 type StepEnteredData struct {
 	From      string `json:"from"`
 	Cause     string `json:"cause"`
 	StepOwner string `json:"step_owner"`
+	Role      string `json:"role"`
 }
 
 type MovedData struct {
 	From      string `json:"from"`
 	To        string `json:"to"`
 	StepOwner string `json:"step_owner"`
+	Role      string `json:"role"`
 }
 
 type StoppedData struct {
@@ -198,6 +202,7 @@ type RejectedData struct {
 	From      string `json:"from"`
 	To        string `json:"to"`
 	StepOwner string `json:"step_owner"`
+	Role      string `json:"role"`
 }
 
 // AssignedData sets the card owner (scope card) or this visit's assignee (scope step).

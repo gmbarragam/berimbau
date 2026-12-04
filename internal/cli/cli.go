@@ -19,8 +19,10 @@ import (
 	"berimbau/internal/config"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
+	"berimbau/internal/eventlog"
 	"berimbau/internal/flow"
 	"berimbau/internal/ids"
+	"berimbau/internal/report"
 	"berimbau/internal/store"
 	"berimbau/internal/store/aimemory"
 	"berimbau/internal/store/filestore"
@@ -41,6 +43,7 @@ usage:
   berimbau status [--mine] [--json]
   berimbau inbox [--json]
   berimbau card <card> [--json]
+  berimbau report <card>
   berimbau tick [--json]
   berimbau update [--yes] [--json]
 
@@ -51,6 +54,8 @@ take says this checkout runs the card; tick runs only the cards taken here.
 approve passes the gate a card waits at; reject sends it back, its own step by
 default, with the reason as the agent's feedback. Only the card's owner decides
 its gates: the card owner, else the step's assignee, else the step's owner.
+report prints the card's merge-decision record from its events alone; it reads
+the store and nothing else, writes nothing and may run inside an agent.
 update brings .berimbau/ and the board's active flow to the upstream's.
 inbox lists what waits for you: gates you decide, cards assigned to you, your
 cards that are held, failed or stopped, cards nobody has taken, and cards taken
@@ -202,6 +207,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 		return supervise.Main(args[1])
 	case "tick":
 		return tick(args[1:], stdout, stderr, newRepo)
+	case "report":
+		return printReport(args[1:], stdout, stderr)
 	}
 	cmd, ok := commands[name]
 	if !ok {
@@ -284,6 +291,42 @@ func tick(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	return code
 }
 
+// printReport writes a card's report. It takes no lock, writes nothing, and reads
+// neither the board nor the runs directory, so it also skips the page cache there.
+func printReport(args []string, stdout, stderr io.Writer) int {
+	a, err := parse("report", command{min: 1, max: 1}, args)
+	if err == nil && a.json {
+		err = errors.New("report has no --json")
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "berimbau report: %v\nusage: berimbau report <card>\n", err)
+		return exitInvalid
+	}
+	ctx := context.Background()
+	err = func() error {
+		root, err := projectRoot()
+		if err != nil {
+			return err
+		}
+		_, pages, err := openStore(root)
+		if err != nil {
+			return err
+		}
+		l := &eventlog.Log{Pages: pages}
+		id, err := l.Resolve(ctx, a.pos[0])
+		if err != nil {
+			return err
+		}
+		h, err := l.Load(ctx, id)
+		if err != nil {
+			return err
+		}
+		_, err = stdout.Write(report.Build(h).Markdown())
+		return err
+	}()
+	return exitCode(stderr, "report", err)
+}
+
 func exitCode(stderr io.Writer, name string, err error) int {
 	switch {
 	case err == nil:
@@ -343,19 +386,11 @@ func parse(name string, cmd command, args []string) (a call, err error) {
 // open finds the project above the working directory and wires the engine to it. A
 // board.toml that does not load is boardErr, and the engine has no board.
 func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
-	wd, err := os.Getwd()
+	root, err := projectRoot()
 	if err != nil {
 		return nil, nil, err
 	}
-	root, err := findProject(wd)
-	if err != nil {
-		return nil, nil, err
-	}
-	path, err := config.DefaultPath()
-	if err != nil {
-		return nil, nil, err
-	}
-	cfg, err := config.Load(path, root)
+	cfg, pages, err := openStore(root)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -363,14 +398,6 @@ func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, nil, err
-	}
-	var pages store.Pages = unavailable{&filestore.Store{Root: cfg.Store.Root, Author: cfg.Identity}}
-	if cfg.Store.Kind == "ai-memory" {
-		key, err := aimemory.ReadKey(cfg.Store.KeyFile)
-		if err != nil {
-			return nil, nil, fmt.Errorf("config: %s: %w", path, err)
-		}
-		pages = &aimemory.Store{URL: cfg.Store.URL, Workspace: cfg.Store.Workspace, Project: cfg.Store.Project, Key: key}
 	}
 	return engine.Open(engine.Deps{
 		Pages:      store.Cached(pages, filepath.Join(root, ".berimbau", "runs", "cache")),
@@ -383,6 +410,34 @@ func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 		Actor:      event.Actor{Kind: event.ActorHuman, ID: cfg.Identity, Machine: cfg.Machine},
 		Supervisor: []string{exe, "__run"},
 	}), boardErr, nil
+}
+
+func projectRoot() (string, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return findProject(wd)
+}
+
+// openStore reads config.toml and opens the store it names, uncached.
+func openStore(root string) (*config.Config, store.Pages, error) {
+	path, err := config.DefaultPath()
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg, err := config.Load(path, root)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cfg.Store.Kind == "ai-memory" {
+		key, err := aimemory.ReadKey(cfg.Store.KeyFile)
+		if err != nil {
+			return nil, nil, fmt.Errorf("config: %s: %w", path, err)
+		}
+		return cfg, &aimemory.Store{URL: cfg.Store.URL, Workspace: cfg.Store.Workspace, Project: cfg.Store.Project, Key: key}, nil
+	}
+	return cfg, unavailable{&filestore.Store{Root: cfg.Store.Root, Author: cfg.Identity}}, nil
 }
 
 func findProject(dir string) (string, error) {

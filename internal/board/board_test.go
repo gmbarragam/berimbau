@@ -31,6 +31,7 @@ enter  = [{ check = "pr-exists" }]
 exit   = [{ check = "review", params = { strict = true } }]
 gate   = "human"
 owner  = "github:login"
+role   = "execution"
 next   = "validate"
 requires = ["claude>=2"]
 max_attempts = 2
@@ -38,6 +39,7 @@ check_timeout = "5m"
 
 [[step]]
 id   = "validate"
+role = "validation"
 exit = [{ check = "review" }]
 `
 
@@ -76,8 +78,8 @@ func TestLoadSample(t *testing.T) {
 	if fix.Gate != "human" || fix.Next != "validate" || !fix.Agents[1].IsolatedHome || fix.Agents[0].Params["lang"] != "ts" {
 		t.Fatalf("fix = %+v", fix)
 	}
-	if v, _ := b.Step("validate"); v.Gate != "none" {
-		t.Fatalf("validate gate = %q, want the default none", v.Gate)
+	if v, _ := b.Step("validate"); v.Gate != "none" || v.Role != "validation" || fix.Role != "execution" {
+		t.Fatalf("validate gate %q role %q, fix role %q", v.Gate, v.Role, fix.Role)
 	}
 
 	argv, sha, err := b.Agent("fixer")
@@ -137,6 +139,7 @@ func TestLoadRejects(t *testing.T) {
 		{"self loop", "[[step]]\nid = \"a\"\nnext = \"a\"\n", []string{"a → a"}},
 		{"min_engine not semver", "min_engine = \"1.2\"\n[[step]]\nid = \"a\"\n", []string{`min_engine "1.2" must be MAJOR.MINOR.PATCH`}},
 		{"bad gate", "[[step]]\nid = \"a\"\ngate = \"robot\"\n", []string{`gate "robot" must be none or human`}},
+		{"bad role", "[[step]]\nid = \"a\"\nrole = \"review\"\n", []string{`role "review" must be plan, execution or validation`}},
 		{"bare owner", "[[step]]\nid = \"a\"\nowner = \"ana\"\n", []string{`step "a": owner "ana" must be github:<login>`}},
 		{"uppercase owner", "[[step]]\nid = \"a\"\nowner = \"github:Ana\"\n", []string{`owner "github:Ana"`}},
 		{"bad on_exhausted in defaults", "[defaults]\non_exhausted = \"retry\"\n[[step]]\nid = \"a\"\n",
