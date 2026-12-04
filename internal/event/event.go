@@ -39,10 +39,15 @@ const (
 	ActorEngine = "engine"
 )
 
+// Actor is who wrote an event and where. Machine is for people; Checkout, lowercase
+// hex, names the checkout of the project the engine ran in, so a run belongs to the
+// one checkout whose run directories hold it. Events written before it existed have
+// none.
 type Actor struct {
-	Kind    string `json:"kind"`
-	ID      string `json:"id"`
-	Machine string `json:"machine"`
+	Kind     string `json:"kind"`
+	ID       string `json:"id"`
+	Machine  string `json:"machine"`
+	Checkout string `json:"checkout,omitempty"`
 }
 
 type Event struct {

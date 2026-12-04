@@ -55,7 +55,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	}
 	defer unlock()
 	t := &ticker{e: e, log: e.writer(), runs: runsDir(e.d.Root), running: map[string]bool{}}
-	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine}
+	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine, Checkout: e.d.Actor.Checkout}
 	hs, err := t.log.LoadAll(ctx)
 	if err != nil {
 		return TickResult{}, err
@@ -146,7 +146,7 @@ func (t *ticker) env(card string) Env {
 		other = other || running && id != card
 	}
 	cfg := t.e.d.Config
-	return Env{Machine: t.e.d.Actor.Machine, OtherRunning: other, TickStart: t.start,
+	return Env{Checkout: t.e.d.Actor.Checkout, OtherRunning: other, TickStart: t.start,
 		InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace}
 }
 
@@ -166,12 +166,12 @@ func (t *ticker) feedbackFile(card, eventID string) string {
 	return filepath.Join(t.runs, card, "feedback", eventID+".txt")
 }
 
-// observe reads this machine's run and job directories of c. Now is taken first, so
+// observe reads this checkout's run and job directories of c. Now is taken first, so
 // a file missing when read was missing at Now too.
 func (t *ticker) observe(c state.Card) (Facts, error) {
 	f := Facts{Now: t.now(), Runs: map[string]RunFacts{}, Jobs: map[JobID]RunFacts{}}
 	for _, r := range c.Open {
-		if r.Machine != t.e.d.Actor.Machine {
+		if r.Checkout != t.e.d.Actor.Checkout {
 			continue
 		}
 		var sup event.ProcID

@@ -70,9 +70,10 @@ const (
 )
 
 type Actor struct {
-    Kind    string `json:"kind"`    // human | agent | engine
-    ID      string `json:"id"`      // github:login | agent name | engine
-    Machine string `json:"machine"`
+    Kind     string `json:"kind"`               // human | agent | engine
+    ID       string `json:"id"`                 // github:login | agent name | engine
+    Machine  string `json:"machine"`            // for people
+    Checkout string `json:"checkout,omitempty"` // lowercase hex; owns the runs this actor claims
 }
 
 type Event struct {
@@ -93,6 +94,13 @@ type Event struct {
 **IDs are lowercase ULIDs everywhere: paths, bodies, the CLI.** Uppercase ULIDs are corrupted by ai-memory's
 sanitizer in a 17-minute window each era (§9 C2). `IDGen.New(after)` returns a ULID strictly greater than `after`.
 If the clock is behind `after`, it bumps the time, so events of one card sort causally across processes.
+
+**A run belongs to a checkout, not to a machine.** Each checkout of a project has its own `.berimbau/runs/` (run
+directories and the lock), and several checkouts on one machine can share one store under one machine name.
+`engine.Open` sets `Actor.Checkout` to the first 8 bytes, in hex, of sha256(machine, NUL, the project root with
+symlinks resolved). The id is derived, not stored, so a wiped runs directory keeps it and no file is created first.
+Moving or renaming a checkout while a run is open leaves that run to a person (`stop`, `move`), as renaming the machine
+does. An event written before the field existed decodes with an empty checkout, which no engine owns.
 
 ### 2.2 Data per kind
 
@@ -265,7 +273,8 @@ follow: the JSON never holds free text or a dangerous key name, and free text li
 
 ```json berimbau-event/1
 {"id":"01kbz8q4...","ts":"2026-12-03T14:02:11Z","card":"01kbz7...","kind":"check_result","step":"fix",
- "run":"01kbz8...","actor":{"kind":"engine","id":"engine","machine":"laptop"},"engine":"0.1.0","flow":"9f2c...",
+ "run":"01kbz8...","actor":{"kind":"engine","id":"engine","machine":"laptop","checkout":"a7d73cf4..."},
+ "engine":"0.1.0","flow":"9f2c...",
  "data":{"phase":"exit","entry":0,"for_run":"01kbz8...","check":"review","index":0,"outcome":"fail","code":1,"ms":84120}}
 ```
 
@@ -389,6 +398,7 @@ type Phase  string // enter | claimed | agent | exit | held | closed
 
 type Run struct {
     ID, Agent, Machine, Slot string
+    Checkout                 string // the claimant's (§2.1)
     Entry, Attempt           int
     ResumeOf                 *string
     ClaimedAt                time.Time
@@ -659,13 +669,13 @@ tick:
         act(a)                                        # a per-card error is reported; other cards continue
 ```
 
-`env` holds the machine name, the time, whether any *other* card is `running` (**one running card at a time in v1**,
+`env` holds this checkout's id (§2.1), the time, whether any *other* card is `running` (**one running card at a time in v1**,
 because several cards at once is out of scope), and the inline-wait budget left.
 
 ```go
 type Facts struct {
     Now      time.Time
-    Run      *RunFacts  // Active or an Open run on this machine
+    Run      *RunFacts  // Active or an Open run of this checkout
     Job      *RunFacts  // the check job Decide asked for last, if its dir exists
 }
 type RunFacts struct { Proc *contract.Proc; Exit *contract.Exit; SupervisorAlive, GroupAlive bool }
@@ -688,8 +698,9 @@ type ( Nothing struct{}; Yield struct{}
 
 ### 7.2 Decide (first match wins)
 
-A run is "mine" when `run.Machine == env.Machine`. An active run on another machine gives `Nothing`, which is the
-slot for shared boards.
+A run is "mine" when `run.Checkout == env.Checkout`: its claim came from this checkout (§2.1). The machine name plays
+no part. An active run of another checkout, on this machine or another, gives `Nothing`, which is the slot for shared
+boards.
 
 | # | Condition | Action |
 |---|---|---|
@@ -704,7 +715,7 @@ slot for shared boards.
 | 8 | `running/agent` otherwise | `Nothing` |
 | 9 | `running/exit` (or checks-only step), next exit check not passed | `RunCheck{exit}` |
 | 10 | `running/exit`, all passed | `Park{awaiting_human, gate}` if gate=human; else `Advance{next}`; else `Done` |
-| 11 | `interrupted`, `Resumes < max_resumes` | `Launch{LastRun.Entry, ResumeOf: LastRun.ID}` (another machine's run: `Nothing`, the shared-board slot) |
+| 11 | `interrupted`, `Resumes < max_resumes` | `Launch{LastRun.Entry, ResumeOf: LastRun.ID}` (another checkout's run: `Nothing`, the shared-board slot) |
 | 12 | `interrupted`, otherwise | `Park{awaiting_human, resumes_exhausted}` |
 | 13 | `idle/enter`, `Attempts >= max_attempts`, or a checks-only step with `Feedback` in this epoch | `Park{on_exhausted, attempts_exhausted, last failure}` (rerunning an unchanged check is pointless) |
 | 14 | `idle/enter`, another card is `running` | `Nothing` (WIP = 1) |
@@ -772,9 +783,9 @@ active run is mine and alive. The next tick (row 1) finds `exit.json{Stopped}` a
 **The intent goes into the log before the process dies.** If the kill went first, a crash before the event would turn a
 person's stop into a failed attempt.
 
-The command then applies row 0 to the card as its event left it: each check job on this machine that the card no
-longer waits on is stopped through its supervisor and its directory removed, with no event. A command on another
-machine, a crash after the event or a failed signal leaves the job to the next tick here, where row 0 matches first.
+The command then applies row 0 to the card as its event left it: each check job in this checkout that the card no
+longer waits on is stopped through its supervisor and its directory removed, with no event. A command from another
+checkout, a crash after the event or a failed signal leaves the job to the next tick here, where row 0 matches first.
 
 **Offline**: a store error aborts the act before any side effect that depends on the failed write, because the claim
 precedes the spawn. Detached runs keep going, and their `exit.json` waits on disk. The first good tick writes
@@ -842,7 +853,9 @@ The harness:
    process may be left running.
 8. **Offline**: a `Pages` wrapper that returns `ErrUnavailable`. The run finishes while the store is down, and the next
    good tick records `run_ended` once.
-9. **Two ticks at once** with the lock disabled: two engines tick the same idle card → one run, decided by the claim.
+9. **Two checkouts on one machine**: two engines with the same machine name, separate roots (run directories and
+   locks) and one store tick the same idle card at once, for five cards in a row → each card has one claim, one run
+   that ends `done`, and one agent invocation.
    **Stale claimant**: engine B folds the card, a `move` lands, engine A claims the new slot, then B claims its old slot
    → B's create succeeds but B launches nothing (agent invocation counter = 1), and nothing is left in `Open`.
 10. **Feedback and stderr**: a failing exit check prints `SESSION_TOKEN: is written to the log` on stdout and an email
@@ -910,7 +923,7 @@ The harness:
 | inbox, notifiers | `Pages.Changed`; `Log.Hook` after every write (event JSON on stdin) |
 | ai-memory store | `store/aimemory` implementing `Pages` (MCP `memory_write_page`; REST `/pages`, `/pages/{p}`, `/history/{p}`, `/recent`), `store.Cached` in front, `storetest` unchanged |
 | runner kit, report | `board.Agent` resolves `agents/<name>.md` plus the shared runner; `run_ended` step-5 text names; report = fold of `run_ended` + `check_result` by run |
-| several cards, shared board | remove row 14; `Run.Machine` already gates every local act; `Record.StoredAt` vs ULID time for backdated events; `IDGen.New(after)` keeps order causal under clock skew |
+| several cards, shared board | remove row 14; `Run.Checkout` already gates every local act; `Record.StoredAt` vs ULID time for backdated events; `IDGen.New(after)` keeps order causal under clock skew |
 
 ## 11. Synthesis note (how this design was made)
 
@@ -978,5 +991,7 @@ Each item is in the code with a test; the code is the reference where this list 
 - **Stale check jobs (§7.2 row 0, §7.3).** `Facts.Jobs` holds every job directory of the card, not only the keys
   Decide reads, so a job the card no longer waits on is stopped and removed by `stop`, `cancel` and `move` here and by
   tick everywhere. This also removes a checks-only step's enter passes once the card leaves the step.
-- **Open.**
-  - Two checkouts sharing one store root under one machine name have separate locks and can launch twice.
+- **Run ownership (§2.1, §7.2).** "Mine" compared machine names, so a second checkout under the same name took a
+  fresh claim of the first for its own, found no run directory, called it lost and launched again. The claim's actor
+  now carries a checkout id, and "mine" compares that. A store-level guard was rejected: it leaves the identity wrong
+  and would have to be rebuilt for the ai-memory store in step 4.

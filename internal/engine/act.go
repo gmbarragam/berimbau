@@ -143,7 +143,7 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch) error {
 }
 
 // feedback is the full local output of the check behind c.Feedback, or the stdout the
-// event stored when this machine has no file for it (design §6.1).
+// event stored when this checkout has no file for it (design §6.1).
 func (t *ticker) feedback(c state.Card) []byte {
 	if b, err := os.ReadFile(t.feedbackFile(c.ID, c.Feedback.From)); err == nil {
 		return b

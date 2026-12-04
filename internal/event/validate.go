@@ -96,6 +96,9 @@ func Validate(e Event) error {
 			return fmt.Errorf("event: %s %q must match %s", f.name, f.v, safeID)
 		}
 	}
+	if !IsHex(e.Actor.Checkout) {
+		return fmt.Errorf("event: actor checkout %q is not lowercase hex", e.Actor.Checkout)
+	}
 	if _, err := DecodeData(e.Kind, e.Data); err != nil {
 		return err
 	}

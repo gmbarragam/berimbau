@@ -4,6 +4,8 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -21,7 +23,7 @@ import (
 
 const Version = "0.1.0"
 
-// Signaler stops this machine's live run once a stop, cancel or move is in the log
+// Signaler stops this checkout's live run once a stop, cancel or move is in the log
 // (design §7.3: the event first, the signal second).
 type Signaler interface {
 	Signal(card string, run state.Run) error
@@ -35,7 +37,7 @@ type Deps struct {
 	Config     *config.Config
 	Root       string        // the project: the directory holding .berimbau/
 	Board      *board.Board  // nil when board.toml does not load; New, Move and Tick need it
-	Actor      event.Actor   // who runs commands; tick writes as the engine on Actor.Machine
+	Actor      event.Actor   // who runs commands; tick writes as the engine there. Open sets Actor.Checkout
 	Supervisor []string      // the command that is `berimbau __run`; tick appends the run directory
 	Signaler   Signaler      // nil: the run's supervisor, through supervise.Signal
 	LockWait   time.Duration // how long a command waits for the project lock; 0 means 15 s
@@ -54,7 +56,22 @@ func Open(d Deps) *Engine {
 	if d.Signaler == nil {
 		d.Signaler = supervisors{runs: runsDir(d.Root)}
 	}
+	d.Actor.Checkout = checkoutID(d.Actor.Machine, d.Root)
 	return &Engine{d: d}
+}
+
+// checkoutID names the checkout at root on this machine. It is derived, not stored, so
+// it survives a wiped runs directory; two checkouts that share a store under one
+// machine name still get different ids.
+func checkoutID(machine, root string) string {
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	sum := sha256.Sum256([]byte(machine + "\x00" + root))
+	return hex.EncodeToString(sum[:8])
 }
 
 // View is a card with the log it was folded from.
@@ -146,7 +163,7 @@ func (e *Engine) Card(ctx context.Context, ref string) (View, error) {
 }
 
 // change writes the one event build makes from the folded card, under the lock, then
-// signals the run the event took away from this machine and stops its check jobs.
+// signals the run the event took away from this checkout and stops its check jobs.
 func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Log, state.Card) (event.Event, error)) (state.Card, error) {
 	unlock, err := e.lock(e.d.LockWait)
 	if err != nil {
@@ -177,7 +194,7 @@ func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Lo
 		return state.Card{}, err
 	}
 	e.at("before signal")
-	if r := c.Active; r != nil && r.Machine == e.d.Actor.Machine {
+	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {
 		if err := e.d.Signaler.Signal(c.ID, *r); err != nil {
 			return after, fmt.Errorf("%s is recorded, but signalling run %s failed (the next tick retries): %w", ev.Kind, r.ID, err)
 		}
@@ -188,7 +205,7 @@ func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Lo
 	return after, nil
 }
 
-// dropStaleJobs stops and removes the check jobs on this machine that c no longer
+// dropStaleJobs stops and removes the check jobs in this checkout that c no longer
 // waits on, as Decide's row 0 does.
 func (e *Engine) dropStaleJobs(c state.Card) error {
 	runs := runsDir(e.d.Root)

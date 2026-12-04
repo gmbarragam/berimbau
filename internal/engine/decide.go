@@ -13,12 +13,12 @@ import (
 	"berimbau/internal/state"
 )
 
-// Facts are what tick read from this machine's run directories for one card, right
+// Facts are what tick read from this checkout's run directories for one card, right
 // before Decide.
 type Facts struct {
 	Now  time.Time
-	Runs map[string]RunFacts // by run id: the Active run and every Open run of this machine
-	Jobs map[JobID]RunFacts  // every check job directory of the card on this machine
+	Runs map[string]RunFacts // by run id: the Active run and every Open run of this checkout
+	Jobs map[JobID]RunFacts  // every check job directory of the card in this checkout
 }
 
 // RunFacts describe one run or check-job directory. A directory that does not exist
@@ -32,7 +32,7 @@ type RunFacts struct {
 
 // Env is the tick around the card.
 type Env struct {
-	Machine      string
+	Checkout     string        // a run is this tick's to act on when its claim came from here
 	OtherRunning bool          // another card is running: one at a time in v1
 	TickStart    time.Time     // a check that said 75 before this runs again
 	InlineLeft   time.Duration // what this tick may still spend waiting for checks
@@ -280,10 +280,10 @@ func checkKey(c state.Card) string {
 	return ""
 }
 
-// orphan is row 1, for the first Open run of this machine that is not Active.
+// orphan is row 1, for the first Open run of this checkout that is not Active.
 func orphan(c state.Card, f Facts, env Env) Action {
 	for _, r := range c.Open {
-		if r.Machine != env.Machine || c.Active != nil && c.Active.ID == r.ID {
+		if r.Checkout != env.Checkout || c.Active != nil && c.Active.ID == r.ID {
 			continue
 		}
 		rf := f.Runs[r.ID]
@@ -324,7 +324,7 @@ func running(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) 
 	switch c.Phase {
 	case state.Claimed, state.Agent:
 		r := c.Active
-		if r == nil || r.Machine != env.Machine {
+		if r == nil || r.Checkout != env.Checkout {
 			return Nothing{}
 		}
 		if c.Phase == state.Claimed {
@@ -333,7 +333,7 @@ func running(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) 
 		return agentRun(*r, f.Runs[r.ID], f.Now, env)
 	case state.Exit:
 		r := c.LastRun
-		if r != nil && r.Machine != env.Machine {
+		if r != nil && r.Checkout != env.Checkout {
 			return Nothing{}
 		}
 		if st.ID != c.Step {
@@ -390,7 +390,7 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 		return Park{Status: state.AwaitingHuman, Reason: ReasonResumesExhausted}
 	}
 	r := c.LastRun
-	if r == nil || r.Machine != env.Machine {
+	if r == nil || r.Checkout != env.Checkout {
 		return Nothing{}
 	}
 	if r.Entry >= len(st.Agents) || st.Agents[r.Entry].Name != r.Agent {

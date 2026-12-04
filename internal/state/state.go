@@ -41,6 +41,7 @@ const ReasonLogTampered = "log_tampered"
 
 type Run struct {
 	ID, Agent, Machine, Slot string
+	Checkout                 string // the claimant's: the run is acted on only from there
 	Entry, Attempt           int
 	ResumeOf                 *string
 	ClaimedAt                time.Time
@@ -169,7 +170,7 @@ func claimed(c *Card, r eventlog.Record, d any) string {
 		return "the card is " + string(c.Status)
 	}
 	run := Run{
-		ID: *r.Run, Agent: data.Agent, Machine: r.Actor.Machine, Slot: data.Slot,
+		ID: *r.Run, Agent: data.Agent, Machine: r.Actor.Machine, Checkout: r.Actor.Checkout, Slot: data.Slot,
 		Entry: data.Entry, Attempt: data.Attempt, ResumeOf: data.ResumeOf, ClaimedAt: r.TS,
 	}
 	c.set(Running, Claimed)

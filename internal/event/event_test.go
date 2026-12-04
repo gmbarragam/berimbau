@@ -33,6 +33,7 @@ func TestValidate(t *testing.T) {
 		"data not object":  {func(e *Event) { e.Data = nil }, "JSON object"},
 		"unknown text":     {func(e *Event) { e.Text["output"] = "x" }, `text section "output"`},
 		"actor kind":       {func(e *Event) { e.Actor.Kind = "robot" }, "actor kind"},
+		"actor checkout":   {func(e *Event) { e.Actor.Checkout = "/home/ana/proj" }, "actor checkout"},
 		"card not own id":  {func(e *Event) { e.Card = "01kbz7bbbbbbbbbbbbbbbbbbbb" }, "own id"},
 		"run not a ulid":   {func(e *Event) { r := "run-1"; e.Run = &r }, "run"},
 	} {

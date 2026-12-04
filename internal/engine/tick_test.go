@@ -92,8 +92,26 @@ func newBench(t *testing.T, boardTOML string, scripts map[string]string) *bench 
 			InlineWait: 10 * time.Second, Env: map[string][]string{}},
 		Root: root, Board: brd, Actor: ana, Supervisor: []string{self},
 	}
-	t.Cleanup(b.nothingLeft)
+	t.Cleanup(func() { b.nothingLeftIn(root) })
 	return b
+}
+
+// checkout is a second checkout of b's project on the same machine: its own root, run
+// directories and lock, over b's store. Call it before the first tick.
+func (b *bench) checkout() engine.Deps {
+	b.t.Helper()
+	root := b.t.TempDir()
+	if err := os.CopyFS(root, os.DirFS(b.root)); err != nil {
+		b.t.Fatal(err)
+	}
+	brd, err := board.Load(root)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	d := b.deps
+	d.Root, d.Board = root, brd
+	b.t.Cleanup(func() { b.nothingLeftIn(root) })
+	return d
 }
 
 func write(t *testing.T, path, data string) {
@@ -246,11 +264,11 @@ func pidAlive(t *testing.T, b *bench, name string) bool {
 	return alive
 }
 
-// nothingLeft fails the test when a supervisor or agent group it started outlives
-// it, and kills what it finds.
-func (b *bench) nothingLeft() {
+// nothingLeftIn fails the test when a supervisor or agent group it started in root
+// outlives it, and kills what it finds.
+func (b *bench) nothingLeftIn(root string) {
 	var procs []contract.Proc
-	filepath.WalkDir(filepath.Join(b.root, ".berimbau", "runs"), func(path string, d fs.DirEntry, err error) error {
+	filepath.WalkDir(filepath.Join(root, ".berimbau", "runs"), func(path string, d fs.DirEntry, err error) error {
 		if err == nil && d.Name() == contract.ProcFile {
 			if p, err := contract.ReadProc(filepath.Dir(path)); err == nil {
 				procs = append(procs, p)

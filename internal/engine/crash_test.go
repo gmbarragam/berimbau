@@ -261,49 +261,52 @@ func TestRunEndedWhileTheStoreWasDownIsRecordedOnce(t *testing.T) {
 	}
 }
 
-func TestTwoTicksAtOnceLaunchOnce(t *testing.T) {
+// TestTwoCheckoutsOnOneMachineLaunchOnce is two checkouts of one project under one
+// machine name, sharing a store: separate run directories and locks, so only the claim
+// keeps them from launching twice, and neither may take the other's run for its own.
+func TestTwoCheckoutsOnOneMachineLaunchOnce(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"once\" }]\n",
-		map[string]string{"agents/once": `echo x >> "$OUT/invocations"`})
-	c := b.newCard("")
-	// Ticks on one machine never overlap: the project lock serializes them. Engines
-	// that claim at once are on different machines.
-	var engines []*engine.Engine
-	for _, machine := range []string{"laptop", "desktop"} {
-		d := b.deps
-		d.Actor.Machine = machine
-		e := engine.Open(d)
-		engine.DisableLock(e)
-		engines = append(engines, e)
-	}
-	var wg sync.WaitGroup
-	start := make(chan struct{})
-	for _, e := range engines {
-		wg.Go(func() {
-			<-start
-			if res, err := e.Tick(ctx); err != nil || slices.ContainsFunc(res.Cards, func(c engine.CardTick) bool { return c.Err != nil }) {
-				t.Errorf("tick: %+v, %v", res, err)
-			}
-		})
-	}
-	close(start)
-	wg.Wait()
-	for end := time.Now().Add(20 * time.Second); !quiet(b.view(c.ID).Card); time.Sleep(20 * time.Millisecond) {
+		map[string]string{"agents/once": `echo "$BERIMBAU_CARD_ID" >> "$OUT/invocations"; sleep 0.3`})
+	engines := []*engine.Engine{b.engine(), engine.Open(b.checkout())}
+	var cards []string
+	for range 5 {
+		c := b.newCard("")
+		cards = append(cards, c.ID)
+		var wg sync.WaitGroup
+		start := make(chan struct{})
 		for _, e := range engines {
-			if _, err := e.Tick(ctx); err != nil {
-				t.Fatal(err)
-			}
+			wg.Go(func() {
+				<-start
+				for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+					res, err := e.Tick(ctx)
+					if err != nil || slices.ContainsFunc(res.Cards, func(c engine.CardTick) bool { return c.Err != nil }) {
+						t.Errorf("tick: %+v, %v", res, err)
+						return
+					}
+					if v, err := e.Card(ctx, c.ID); err != nil || quiet(v.Card) {
+						return
+					}
+				}
+				t.Errorf("card %s never got quiet", c.ID)
+			})
 		}
-		if time.Now().After(end) {
-			t.Fatalf("card never got quiet: %+v", b.view(c.ID).Card)
+		close(start)
+		wg.Wait()
+		if t.Failed() {
+			t.FailNow()
+		}
+		v := b.view(c.ID)
+		want := []event.Kind{event.CardCreated, event.Claimed, event.RunStarted, event.RunEnded, event.CardDone}
+		if got := kinds(v); !slices.Equal(got, want) {
+			t.Fatalf("card %s: events %v, want %v", c.ID, got, want)
+		}
+		if ended := dataOf[event.RunEndedData](t, v, event.RunEnded); ended[0].Outcome != "done" {
+			t.Fatalf("card %s: run_ended %+v", c.ID, ended[0])
 		}
 	}
-	v := b.view(c.ID)
-	if n := strings.Count(b.read("invocations"), "x"); n != 1 || v.Card.Status != state.Done {
-		t.Fatalf("the agent ran %d times; card %+v", n, v.Card)
-	}
-	if claims := dataOf[event.ClaimedData](t, v, event.Claimed); len(claims) != 1 {
-		t.Fatalf("claims %+v", claims)
+	if got := strings.Fields(b.read("invocations")); !slices.Equal(got, cards) {
+		t.Fatalf("the agent ran for cards %v, want each of %v once", got, cards)
 	}
 }
 

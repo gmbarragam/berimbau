@@ -122,7 +122,9 @@ func TestNewIsIdleAtFirstStep(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := v.Records[0]
-	if len(v.Records) != 1 || r.Kind != event.CardCreated || r.Actor != ana || r.Author != "github:ana" || r.Flow != "f0" {
+	want := ana
+	want.Checkout = engine.ActorOf(e).Checkout
+	if len(v.Records) != 1 || r.Kind != event.CardCreated || r.Actor != want || want.Checkout == "" || r.Author != "github:ana" || r.Flow != "f0" {
 		t.Fatalf("records = %+v", v.Records)
 	}
 	refused(t, p, "title", func() (state.Card, error) { return e.New(ctx, " ", "") })
@@ -288,22 +290,30 @@ func (s *signals) Signal(card string, run state.Run) error {
 	return nil
 }
 
-func TestStopSignalsThisMachinesRunAfterTheEvent(t *testing.T) {
+func TestStopSignalsThisCheckoutsRunAfterTheEvent(t *testing.T) {
 	for _, tc := range []struct {
-		machine string
-		want    int
-	}{{"laptop", 1}, {"desktop", 0}} {
-		t.Run(tc.machine, func(t *testing.T) {
+		claimant string
+		want     int
+	}{{"this checkout", 1}, {"another checkout on this machine", 0}, {"another machine", 0}} {
+		t.Run(tc.claimant, func(t *testing.T) {
 			p := newProject(t)
 			sig := &signals{p: p, t: t}
 			p.deps.Signaler = sig
 			e := p.engine()
+			claimant := p.deps
+			switch tc.claimant {
+			case "another checkout on this machine":
+				claimant.Root = t.TempDir()
+			case "another machine":
+				claimant.Actor.Machine = "desktop"
+			}
+			actor := engine.ActorOf(engine.Open(claimant))
+			actor.Kind, actor.ID = event.ActorEngine, "engine"
 			c, err := e.New(ctx, "a card", "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			tick := &eventlog.Log{Pages: p.pages, IDs: ids.New(), Clock: ids.System(), Engine: "0.1.0", Flow: "f0",
-				Actor: event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: tc.machine}}
+			tick := &eventlog.Log{Pages: p.pages, IDs: ids.New(), Clock: ids.System(), Engine: "0.1.0", Flow: "f0", Actor: actor}
 			run := ids.New().New(c.Head)
 			claim := tick.NewEvent(c.ID, c.Head, event.Claimed, "plan", &run,
 				event.ClaimedData{Slot: c.NextSlot(), Agent: "planner", Attempt: 1}, nil)
@@ -336,8 +346,9 @@ func TestStopAndCancelWithoutABoard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tick := &eventlog.Log{Pages: p.pages, IDs: ids.New(), Clock: ids.System(), Engine: "0.1.0", Flow: "f0",
-		Actor: event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: "laptop"}}
+	actor := engine.ActorOf(p.engine())
+	actor.Kind, actor.ID = event.ActorEngine, "engine"
+	tick := &eventlog.Log{Pages: p.pages, IDs: ids.New(), Clock: ids.System(), Engine: "0.1.0", Flow: "f0", Actor: actor}
 	run := ids.New().New(c.Head)
 	claim := tick.NewEvent(c.ID, c.Head, event.Claimed, "plan", &run,
 		event.ClaimedData{Slot: c.NextSlot(), Agent: "planner", Attempt: 1}, nil)

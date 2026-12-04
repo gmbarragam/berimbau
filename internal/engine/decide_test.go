@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	me     = "laptop"
-	other  = "desktop"
+	me     = "0123456789abcdef" // this checkout
+	other  = "fedcba9876543210" // another checkout under the same machine name
 	cardID = "01kc0aaaaaaaaaaaaaaaaaaaaa"
 	epoch  = "01kc0bbbbbbbbbbbbbbbbbbbbb"
 	runA   = "01kc0ccccccccccccccccccccc"
@@ -35,7 +35,7 @@ var (
 	tickStart = now.Add(-time.Minute)
 	limits    = board.Resolved{MaxAttempts: 3, MaxResumes: 2, Timeout: 30 * time.Minute, CheckTimeout: 15 * time.Minute,
 		OnExhausted: "awaiting_human"}
-	machine = engine.Env{Machine: me, TickStart: tickStart, InlineLeft: 20 * time.Second, KillGrace: 10 * time.Second}
+	machine = engine.Env{Checkout: me, TickStart: tickStart, InlineLeft: 20 * time.Second, KillGrace: 10 * time.Second}
 
 	routed = board.Step{ID: "fix",
 		Agents: []board.AgentEntry{
@@ -60,8 +60,8 @@ func card(s state.Status, p state.Phase) state.Card {
 	return state.Card{ID: cardID, Step: "fix", Status: s, Phase: p, Head: epoch, Epoch: epoch}
 }
 
-func run(id, machine string) state.Run {
-	return state.Run{ID: id, Agent: "fixer", Machine: machine, Slot: slot(1), Entry: 1, Attempt: 1, ClaimedAt: now.Add(-3 * time.Minute)}
+func run(id, checkout string) state.Run {
+	return state.Run{ID: id, Agent: "fixer", Machine: "laptop", Checkout: checkout, Slot: slot(1), Entry: 1, Attempt: 1, ClaimedAt: now.Add(-3 * time.Minute)}
 }
 
 func started(r state.Run) state.Run {
@@ -284,7 +284,7 @@ func TestRow01CloseOrphan(t *testing.T) {
 				Agent: event.ProcID{PID: agentProc.PID}, StartedAt: proc0.StartedAt, Deadline: proc0.Deadline}}},
 		{"a stopped run still running is signalled again", at(withOrphan(card(state.Stopped, state.Held), a)).run(runA, alive()),
 			engine.Backstop{Run: a, Proc: proc0}},
-		{"near miss: another machine's orphan falls to row 2",
+		{"near miss: another checkout's orphan falls to row 2",
 			at(withOrphan(card(state.Stopped, state.Held), started(run(runA, other)))).run(runA, exited(stoppedExit)),
 			engine.Nothing{}},
 		{"near miss: a launch that may still start falls to row 15", at(moved).run(runA, launchBy(now.Add(-2*time.Second))),
@@ -322,7 +322,7 @@ func TestRow03Adopt(t *testing.T) {
 		{"proc.json, run already over", at(claimedCard(a)).run(runA, exited(exitWith(1))), engine.Adopt{Run: a, Proc: proc0}},
 		{"proc.json of an exec failure", at(claimedCard(a)).run(runA, engine.RunFacts{Proc: &execFailed, Exit: ptr(exitWith(127))}),
 			engine.Adopt{Run: a, Proc: execFailed}},
-		{"another machine's claim", at(claimedCard(run(runA, other))).run(runA, alive()), engine.Nothing{}},
+		{"another checkout's claim", at(claimedCard(run(runA, other))).run(runA, alive()), engine.Nothing{}},
 		{"near miss: no proc.json after LaunchBy falls to row 4", at(claimedCard(a)).run(runA, launchBy(now.Add(-10*time.Second))),
 			engine.LoseLaunch{Run: a}},
 	})
@@ -350,7 +350,7 @@ func TestRow05Finish(t *testing.T) {
 			engine.Finish{Run: a, Outcome: "stopped", Exit: stoppedEarly}},
 		{"stopped by the backstop after its deadline", at(agentCard(overdue)).run(runA, exited(stoppedEarly)),
 			engine.Finish{Run: overdue, Outcome: "timeout", Exit: stoppedEarly}},
-		{"another machine's run", at(agentCard(started(run(runA, other)))).run(runA, exited(exitWith(0))), engine.Nothing{}},
+		{"another checkout's run", at(agentCard(started(run(runA, other)))).run(runA, exited(exitWith(0))), engine.Nothing{}},
 		{"near miss: dead without exit.json falls to row 6", at(agentCard(a)).run(runA, dead()),
 			engine.Interrupt{Run: a, Proc: proc0}},
 	}
@@ -424,7 +424,7 @@ func TestRow09ExitChecks(t *testing.T) {
 		{"75 before this tick runs again", at(exitCard(a)).job(exitJob(runA, 0), exited(earlier75)), start(0)},
 		{"supervisor died: start over", at(exitCard(a)).job(exitJob(runA, 0), dead()), staleRun},
 		{"launch lost: start over", at(exitCard(a)).job(exitJob(runA, 0), launchBy(now.Add(-10*time.Second))), start(0)},
-		{"another machine's run", at(exitCard(run(runA, other))), engine.Nothing{}},
+		{"another checkout's run", at(exitCard(run(runA, other))), engine.Nothing{}},
 		{"near miss: all passed falls to row 10", at(exitCard(a, 0, 1)), engine.Advance{To: "validate"}},
 	})
 }
@@ -458,7 +458,7 @@ func TestRow11Resume(t *testing.T) {
 			ResumeOf: ptr(runA), Resume: "t1", Timeout: limits.Timeout}},
 		{"resume without a token", at(noToken), engine.Launch{Slot: slot(2), Entry: 1, Agent: routed.Agents[1], Attempt: 1,
 			ResumeOf: ptr(runA), Timeout: limits.Timeout}},
-		{"another machine's run", at(interruptedCard(run(runA, other), 0)), engine.Nothing{}},
+		{"another checkout's run", at(interruptedCard(run(runA, other), 0)), engine.Nothing{}},
 		{"near miss: resumes used up falls to row 12", at(interruptedCard(run(runA, me), 2)),
 			engine.Park{Status: state.AwaitingHuman, Reason: engine.ReasonResumesExhausted}},
 	})
@@ -472,7 +472,7 @@ func TestRow12ResumesExhausted(t *testing.T) {
 			engine.Park{Status: state.AwaitingHuman, Reason: engine.ReasonResumesExhausted}},
 		{"max_resumes 0", at(interruptedCard(run(runA, me), 0)).with(func(x *in) { x.lim = none }),
 			engine.Park{Status: state.AwaitingHuman, Reason: engine.ReasonResumesExhausted}},
-		{"another machine's run", at(interruptedCard(run(runA, other), 2)),
+		{"another checkout's run", at(interruptedCard(run(runA, other), 2)),
 			engine.Park{Status: state.AwaitingHuman, Reason: engine.ReasonResumesExhausted}},
 		{"near miss: one resume left is row 11", at(interruptedCard(run(runA, me), 1)),
 			engine.Launch{Slot: slot(2), Entry: 1, Agent: routed.Agents[1], Attempt: 1, ResumeOf: ptr(runA), Resume: "t1",

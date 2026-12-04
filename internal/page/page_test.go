@@ -60,7 +60,7 @@ func sample(k event.Kind, text string) event.Event {
 	}
 	e := event.Event{
 		ID: id, TS: ts, Card: card, Kind: k, Step: "fix", Run: &runID,
-		Actor:  event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: "laptop"},
+		Actor:  event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: "laptop", Checkout: "a7d73cf459c3585b"},
 		Engine: "0.1.0", Flow: "9f2c1e0d", Data: mustJSON(data), Text: map[string]string{},
 	}
 	for _, name := range event.TextNames(k) {
