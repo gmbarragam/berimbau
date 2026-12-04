@@ -3,6 +3,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"berimbau/internal/config"
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
+	"berimbau/internal/flow"
 	"berimbau/internal/ids"
 	"berimbau/internal/page"
 	"berimbau/internal/state"
@@ -33,7 +35,7 @@ type Deps struct {
 	Pages      store.Pages
 	IDs        ids.IDGen
 	Clock      ids.Clock
-	Flow       func() string // the .berimbau tree hash
+	Repo       flow.Repo // the git checkout that holds Root/.berimbau
 	Config     *config.Config
 	Root       string        // the project: the directory holding .berimbau/
 	Board      *board.Board  // nil when board.toml does not load; New, Move and Tick need it
@@ -74,9 +76,11 @@ func checkoutID(machine, root string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// View is a card with the log it was folded from.
+// View is a card with its hold in this checkout and, from Card, the log it was folded
+// from.
 type View struct {
 	Card    state.Card
+	Hold    *Hold
 	Records []eventlog.Record
 	Skipped []eventlog.Skip
 }
@@ -92,7 +96,7 @@ func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error
 		return state.Card{}, err
 	}
 	defer unlock()
-	l := e.writer()
+	l := e.writer(ctx)
 	first := e.d.Board.Steps[0]
 	text := map[string]string{"title": title}
 	if body != "" {
@@ -137,17 +141,23 @@ func (e *Engine) Cancel(ctx context.Context, ref, reason string) (state.Card, er
 	})
 }
 
-// Status folds every card, in id order.
-func (e *Engine) Status(ctx context.Context) ([]state.Card, error) {
-	hs, err := e.log().LoadAll(ctx)
+// Status folds every card, in id order, with its hold here. The views carry no records.
+func (e *Engine) Status(ctx context.Context) ([]View, error) {
+	l := e.log()
+	hs, err := l.LoadAll(ctx)
 	if err != nil {
 		return nil, err
 	}
-	cards := make([]state.Card, len(hs))
-	for i, h := range hs {
-		cards[i] = state.Fold(h)
+	env, err := e.holdEnv(ctx, l)
+	if err != nil {
+		return nil, err
 	}
-	return cards, nil
+	views := make([]View, len(hs))
+	for i, h := range hs {
+		c := state.Fold(h)
+		views[i] = View{Card: c, Hold: HoldFor(c, env)}
+	}
+	return views, nil
 }
 
 // Card folds one card; ref is its id or a unique prefix of it.
@@ -161,19 +171,31 @@ func (e *Engine) Card(ctx context.Context, ref string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	return View{Card: state.Fold(h), Records: h.Records, Skipped: h.Skipped}, nil
+	env, err := e.holdEnv(ctx, l)
+	if err != nil {
+		return View{}, err
+	}
+	c := state.Fold(h)
+	return View{Card: c, Hold: HoldFor(c, env), Records: h.Records, Skipped: h.Skipped}, nil
 }
 
-// change writes the one event build makes from the folded card, under the lock. When
-// the event took this checkout's active run away, it then signals that run; either way
-// it stops the check jobs the card no longer waits on.
+// holdEnv is what HoldFor reads about this checkout.
+func (e *Engine) holdEnv(ctx context.Context, l *eventlog.Log) (Env, error) {
+	f, err := e.flowFacts(ctx, l)
+	return Env{Checkout: e.d.Actor.Checkout, Flow: f}, err
+}
+
+// change writes the one event build makes from the folded card, under the lock; a
+// build that returns no event (ID "") writes nothing. When the event took this
+// checkout's active run away, it then signals that run; either way it stops the check
+// jobs the card no longer waits on.
 func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Log, state.Card) (event.Event, error)) (state.Card, error) {
 	unlock, err := e.lock(e.d.LockWait)
 	if err != nil {
 		return state.Card{}, err
 	}
 	defer unlock()
-	l := e.writer()
+	l := e.writer(ctx)
 	id, err := e.resolve(ctx, ref)
 	if err != nil {
 		return state.Card{}, err
@@ -186,8 +208,11 @@ func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Lo
 		return state.Card{}, fmt.Errorf("card %s is cancelled", c.ID)
 	}
 	ev, err := build(l, c)
-	if err != nil {
+	switch {
+	case err != nil:
 		return state.Card{}, err
+	case ev.ID == "":
+		return c, nil
 	}
 	if err := l.Append(ctx, ev); err != nil {
 		return state.Card{}, err
@@ -262,9 +287,16 @@ func (e *Engine) log() *eventlog.Log {
 	return &eventlog.Log{Pages: e.d.Pages, IDs: e.d.IDs, Clock: e.d.Clock, Actor: e.d.Actor, Engine: Version}
 }
 
-func (e *Engine) writer() *eventlog.Log {
+// writer is the log commands write with. Its envelope flow is this checkout's tree;
+// a checkout git cannot read is unversioned.
+func (e *Engine) writer(ctx context.Context) *eventlog.Log {
+	local, _ := e.d.Repo.Local(ctx)
+	return e.writerOn(local)
+}
+
+func (e *Engine) writerOn(local flow.Local) *eventlog.Log {
 	l := e.log()
-	l.Flow = e.d.Flow()
+	l.Flow = cmp.Or(local.Tree, "unversioned")
 	return l
 }
 

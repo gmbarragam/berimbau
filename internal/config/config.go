@@ -18,6 +18,7 @@ import (
 type Config struct {
 	Identity   string // github:login; the actor id of every command
 	Machine    string
+	Consent    string        // card | step: how long a take holds (design §13.4)
 	KillGrace  time.Duration // TERM → KILL
 	InlineWait time.Duration // per tick, total wait for checks before yielding
 	Store      Store
@@ -32,6 +33,7 @@ type Store struct {
 type file struct {
 	Identity   string `toml:"identity"`
 	Machine    string `toml:"machine"`
+	Consent    string `toml:"consent"`
 	KillGrace  string `toml:"kill_grace"`
 	InlineWait string `toml:"inline_wait"`
 	Store      struct {
@@ -71,7 +73,8 @@ func Load(path, project string) (*Config, error) {
 		add("unknown key %q", k.String())
 	}
 
-	c := &Config{Identity: f.Identity, Machine: f.Machine, Env: f.Env, Store: Store{Kind: f.Store.Kind, Root: f.Store.Root}}
+	c := &Config{Identity: f.Identity, Machine: f.Machine, Consent: f.Consent, Env: f.Env,
+		Store: Store{Kind: f.Store.Kind, Root: f.Store.Root}}
 	switch err := page.SafeName(c.Identity); {
 	case c.Identity == "":
 		add(`identity is not set: add identity = "github:<login>"`)
@@ -87,6 +90,13 @@ func Load(path, project string) (*Config, error) {
 	}
 	if err := page.SafeName(c.Machine); err != nil {
 		add("machine: %v", err)
+	}
+	switch c.Consent {
+	case "":
+		c.Consent = "card"
+	case "card", "step":
+	default:
+		add("consent %q must be card or step", c.Consent)
 	}
 	for _, d := range []struct {
 		name, raw string

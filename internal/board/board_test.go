@@ -134,6 +134,7 @@ func TestLoadRejects(t *testing.T) {
 		{"agentless cycle", "[[step]]\nid = \"a\"\nnext = \"b\"\n[[step]]\nid = \"b\"\nnext = \"a\"\n",
 			[]string{"a → b → a", "cycle with no agent"}},
 		{"self loop", "[[step]]\nid = \"a\"\nnext = \"a\"\n", []string{"a → a"}},
+		{"min_engine not semver", "min_engine = \"1.2\"\n[[step]]\nid = \"a\"\n", []string{`min_engine "1.2" must be MAJOR.MINOR.PATCH`}},
 		{"bad gate", "[[step]]\nid = \"a\"\ngate = \"robot\"\n", []string{`gate "robot" must be none or human`}},
 		{"bare owner", "[[step]]\nid = \"a\"\nowner = \"ana\"\n", []string{`step "a": owner "ana" must be github:<login>`}},
 		{"uppercase owner", "[[step]]\nid = \"a\"\nowner = \"github:Ana\"\n", []string{`owner "github:Ana"`}},
@@ -181,5 +182,29 @@ func TestAgentCycleIsFine(t *testing.T) {
 	toml := "[[step]]\nid = \"fix\"\nagents = [{ name = \"fixer\" }]\nnext = \"review\"\n[[step]]\nid = \"review\"\nexit = [{ check = \"review\" }]\nnext = \"fix\"\n"
 	if _, err := board.Load(project(t, toml)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEngineBelow(t *testing.T) {
+	for _, tc := range []struct {
+		v, min string
+		below  bool
+	}{
+		{"0.1.0", "0.1.0", false}, {"0.1.0", "0.2.0", true}, {"0.10.0", "0.9.9", false}, {"1.0.0", "0.99.99", false},
+		{"0.1.0", "9.0.0", true}, {"0.1.9", "0.1.10", true}, {"0.1.0", "1.0", true}, {"0.1.0", "x", true},
+	} {
+		if got := board.EngineBelow(tc.v, tc.min); got != tc.below {
+			t.Errorf("EngineBelow(%q, %q) = %v, want %v", tc.v, tc.min, got, tc.below)
+		}
+	}
+}
+
+func TestMinEngineReadsOnlyThatKey(t *testing.T) {
+	got, err := board.MinEngine([]byte("min_engine = \"9.0.0\"\nfuture_key = 1\n[[step]]\nid = \"a\"\nnew_thing = true\n"))
+	if err != nil || got != "9.0.0" {
+		t.Fatalf("MinEngine = %q, %v", got, err)
+	}
+	if _, err := board.MinEngine([]byte("min_engine = \"9\"\n")); err == nil {
+		t.Fatal("MinEngine accepted a min_engine that is not MAJOR.MINOR.PATCH")
 	}
 }

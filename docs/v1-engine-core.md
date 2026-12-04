@@ -1211,7 +1211,7 @@ its "LastRun is another checkout's → `Nothing`" test ahead of it.
 | **10** | all exit checks passed | gate `human` and not `GateApproved` → `Park{awaiting_human, gate}`; else `Advance{next}` (cause `c.Head`, the `approved` id after a gate); else `Done` |
 | 11–18 | unchanged | — |
 
-`HoldFor` checks in this order, and the first match wins:
+`HoldFor` checks in this order, and the first match wins. A closed card (`done`, `cancelled`) has no hold.
 
 | Reason | Condition | Detail (status, card, inbox, tick) |
 |---|---|---|
@@ -1225,7 +1225,8 @@ its "LastRun is another checkout's → `Nothing`" test ahead of it.
 | `flow_changed` | `c.FlowPin != Active.Tree` | "card is on flow <pin12>, the board is on <tree12>: `berimbau take <card>` continues on the new flow" |
 
 Tick treats `Hold` as `Nothing`: no act and no event. `CardTick` gains `Hold *Hold`. The CLI prints a hold about the
-checkout (`engine_too_old` to `flow_outdated`) once per tick, not once per card, and exits 0.
+checkout (`engine_too_old` to `flow_outdated`, `Hold.AboutCheckout()`) once per tick, not once per card, and exits 0.
+`status` adds a `HOLD` column and prints a checkout hold once below the table; `card` prints the hold's detail.
 
 **Why `flow_changed` is a hold and not a park.** Both of its sides come from the log, so recording it adds nothing. A
 park would need an event to leave `awaiting_human`, and a way to restore the phase it interrupted (`running/exit` with
@@ -1240,18 +1241,18 @@ half the checks done). A hold leaves the phase where it is, and `take` re-pins w
 `after.Active == nil || after.Active.ID != c.Active.ID`. Otherwise `take`, `approve` and `assign` would kill a live
 run.
 
-**Agents cannot use people commands by accident.** `take`, `approve`, `reject`, `assign`, `move` and `update` refuse
-when `BERIMBAU_CONTRACT` is set: "people commands cannot run inside an agent or a check". This guards against accidents
-only (§13.11 C6).
+**Agents cannot use people commands by accident.** `take`, `new --take`, `approve`, `reject`, `assign`, `move` and
+`update` refuse when `BERIMBAU_CONTRACT` is set: "people commands cannot run inside an agent or a check". The CLI checks
+it, before it opens the project. This guards against accidents only (§13.11 C6).
 
 Each refusal comes before any write and exits 1, as today.
 
 ```go
-func (e *Engine) Take(ctx context.Context, ref string) (state.Card, error)
+func (e *Engine) Take(ctx context.Context, ref string) (Took, error)        // Took{Card, Notes}
 func (e *Engine) Approve(ctx context.Context, ref, note string) (state.Card, error)
 func (e *Engine) Reject(ctx context.Context, ref, reason, to string) (state.Card, error)
 func (e *Engine) Assign(ctx context.Context, ref, to string, step bool) (state.Card, error) // to "" clears
-func (e *Engine) Update(ctx context.Context, confirm func(flow.Plan) bool) (flow.Plan, error)
+func (e *Engine) Update(ctx context.Context, confirm func(UpdateReport) (bool, error)) (UpdateReport, error)
 func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error)                            // no lock, no write
 ```
 
@@ -1264,7 +1265,7 @@ func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error)                
 | hold rows `engine_too_old` to `flow_outdated` | the hold's detail: a take pins only a flow this checkout verified |
 | `Active` belongs to another checkout | "card X is running in checkout <id> on <machine>: stop it there first" |
 | `stopped` and `StoppedRun` still in `Open` | "run X is still stopping: run `berimbau tick`, then take" |
-| valid here, `FlowPin == Active.Tree`, not `stopped` | no event, exit 0: "already taken here" |
+| valid here, `FlowPin == Active.Tree`, not `stopped` | no event, exit 0, note "already taken here" |
 
 Event: `taken{scope: config.consent, flow: Active.Tree, epoch: c.Epoch}`.
 
@@ -1277,7 +1278,10 @@ Event: `taken{scope: config.consent, flow: Active.Tree, epoch: c.Epoch}`.
   The output names it.
 - `take` has no owner rule. The owner decides gates; the person who takes the card runs it. The output warns when the
   effective owner is someone else.
-- `new <title> --take` writes `card_created`, then `taken`: two events, each valid alone (R1).
+- The notes ("already taken here", a wait the card stays in, the owner warning) are `Took.Notes`, printed under the
+  card and in `--json` as `notes`.
+- `new <title> --take` writes `card_created`, then `taken`: two events, each valid alone (R1). When the take is refused,
+  the card stays created and the command exits 1 naming it.
 
 **`approve <card> [<note>] [--json]`**
 
@@ -1332,12 +1336,12 @@ owner ("the gate of step S belongs to <owner>; you are <me>"). Otherwise `move` 
 
 | | |
 |---|---|
-| Hash | git tree of `.berimbau/` at a commit, `git rev-parse <commit>:.berimbau`: 40 or 64 hex (SHA-1 or SHA-256 repository). `runs/` and `store/` are git-ignored |
-| Clean | `git status --porcelain --untracked-files=all -- .berimbau` is empty |
+| Hash | git tree of `.berimbau/` at a commit, `git rev-parse <commit>:./.berimbau` run in the project, so a project below the top of its repository reads its own `.berimbau/`: 40 or 64 hex (SHA-1 or SHA-256 repository). `runs/` and `store/` are git-ignored |
+| Clean | `git status --porcelain --untracked-files=all -- .berimbau ':(exclude).berimbau/runs' ':(exclude).berimbau/store'` is empty: the directories berimbau writes never make the flow dirty, ignored or not |
 | Active | `Flow` of `FoldBoard(LoadBoard)`. Only `update` writes it, as a person, after a clean checkout reached that tree |
 | Pin | `Card.FlowPin = taken.flow`. "The flow it started with" is the flow it was taken on. A new active version holds the card `flow_changed` until someone takes it again |
 | Checked | by `take`, and by row H before every board read (each launch, resume, check and advance) |
-| `min_engine` | copied into `flow_version_set` from the target tree's `board.toml`, so a machine learns it is too old before it has, or can parse, the new board. Below it: `engine_too_old` on every card, and `take` refuses |
+| `min_engine` | copied into `flow_version_set` from the target tree's `board.toml`, so a machine learns it is too old before it has, or can parse, the new board. `update` reads it with `Repo.File(To, "board.toml")` and `board.MinEngine`, which decodes that key alone, so a board this engine cannot otherwise parse still gives its `min_engine`. Below it (`board.EngineBelow`; a version that is not `MAJOR.MINOR.PATCH` counts as below): `engine_too_old` on every card, and `take` refuses |
 | Envelope `flow` | `Local.Tree`, or `unversioned`, as today |
 
 **The git seam.**
@@ -1352,17 +1356,22 @@ type Repo interface {
     Fetch(ctx context.Context) error                         // no-op without an upstream
     Upstream(ctx context.Context) (Ref, error)               // @{u}; HEAD when the branch has no upstream
     Diff(ctx context.Context, fromTree, toTree string) (string, error)
-    IsAncestor(ctx context.Context, a, b string) (bool, error)
-    FastForward(ctx context.Context) error                   // merge --ff-only @{u}; ErrDiverged
+    IsAncestor(ctx context.Context, a, b string) (bool, error) // an unknown commit a is no ancestor: false, nil
+    FastForward(ctx context.Context) error                   // merge --ff-only @{u}; ErrDiverged when HEAD is not behind
+    File(ctx context.Context, tree, name string) ([]byte, error) // the blob <tree>:<name>
 }
-type Fake struct{ /* commits {tree, parent}; Head, Remote; Dirty; FetchErr; Calls []string */ }
+// Fake: a commit graph shared by its clones, an upstream, HEAD and a dirty flag; each commit's .berimbau/ is one
+// board.toml and its tree id is FakeTree(board). Push, CommitLocal, ResetUpstream, Clone, SetDirty, Calls.
+type Fake struct{ /* … */ }
 
 package gitrepo // internal/flow/gitrepo: the only package that runs git
 func New(root string) flow.Repo
 ```
 
 `engine.Deps.Flow func() string` becomes `Deps.Repo flow.Repo`. `cli.flowVersion` moves into `gitrepo`. `cli.Main`
-takes the `flow.Repo` constructor, so `main.go` passes `gitrepo.New` and tests pass a `flow.Fake`.
+takes the `flow.Repo` constructor and stdin, `Main(args, stdin, stdout, stderr, newRepo)`, so `main.go` passes
+`gitrepo.New` and tests pass a `flow.Fake`. Every git call runs with `GIT_TERMINAL_PROMPT=0` and
+`GIT_OPTIONAL_LOCKS=0`: it never waits on a credential prompt and never takes the index lock a person's git may want.
 
 **`flow.PlanUpdate`** is pure. `update` gathers the facts and the plan decides.
 
@@ -1395,17 +1404,21 @@ func PlanUpdate(f Facts) Plan
 | | `Up.Tree != Active.Tree`, `!ActiveBehind` | refuse: "upstream is behind the active flow: refusing to roll the board back" (a rollback is a revert commit, which descends) |
 
 **`update [--yes] [--json]`** runs under the project lock (blocking), so no tick reads a half-updated tree.
-1. `Fetch`, then `Local`, `Upstream`, the two `IsAncestor` calls and `FoldBoard(LoadBoard)`.
+1. `FoldBoard(LoadBoard)` and `Local`. A `Local.Problem` goes straight to the plan, which refuses, so nothing is
+   fetched. Otherwise `Fetch`, `Upstream` and the two `IsAncestor` calls.
 2. `PlanUpdate`. A refusal or `none` ends here with no write.
-3. Print the diff and the `min_engine` verdict, then `confirm`. `--yes` skips the prompt; no tty and no `--yes`
-   refuses. Declined: nothing changes.
+3. Print the diff and the `min_engine` verdict (`UpdateReport.Diff`, `MinEngine`, `TooOld`), then `confirm`. `--yes`
+   skips the prompt; no tty and no `--yes` refuses (exit 1). A "no" at the prompt is `Declined`: nothing changes, exit
+   0. With `--json` the diff and prompt go to stderr.
 4. `FastForward` when the plan says so. Then `Local` again: it must be clean and equal `Up.Tree`, or the command
    refuses with "local `.berimbau/` differs from upstream after the fast-forward" and writes nothing.
-5. Publish: `[E flow_version_set{tree, commit, prev, min_engine}]`, with `min_engine` from `board.Load` on the updated
-   tree. Refold the board. When this event is not the active one, another `update` won the race: "flow <tree12> was
-   set by <by> first: run `berimbau update` again".
+5. Publish: `[E flow_version_set{tree, commit, prev, min_engine}]`, with the `min_engine` of step 3. The id is minted
+   right before the write. Refold the board. When this event is not the active one, another `update` won the race:
+   "flow <tree12> was set by <by> first: run `berimbau update` again". The lower id wins, so when a slower writer's id
+   is the lower one, it wins and the faster writer was already told it succeeded. Both published the upstream they
+   fetched; if those differ, the newer checkout holds `flow_outdated` and its next `update` publishes on top.
 6. Below `min_engine`, print "board needs engine ≥ X: run `berimbau upgrade`" (exit 0; the hold enforces it). List the
-   open cards pinned to another flow: "`berimbau take <card>` to continue".
+   open cards pinned to another flow (`UpdateReport.Pinned`, after a pull too): "`berimbau take <card>` to continue".
 
 A crash between 4 and 5 leaves local == upstream != active. Cards hold `flow_outdated`, and a rerun plans a publish
 without a pull, so one event lands. Fast-forwarding before publishing means the active version is always a tree that
@@ -1540,7 +1553,9 @@ reaches envelopes; the `change()` signal fix. No new command; tests append event
 `Deps.Repo` in place of `Deps.Flow`; row H and `HoldFor`; `Take` and `new --take`; `Update`; the hold in `status`,
 `card` and tick output; `config.consent`; the `BERIMBAU_CONTRACT` refusal. The test bench seeds a `flow.Fake` and
 gains `Activate` (an `Update` that confirms) and `Take`. The existing tick tests call them and keep their assertions.
-The built-binary CLI tests that tick move in-process, with a `flow.Fake`. Bar:
+The built-binary CLI tests that tick move in-process, with a `flow.Fake` (`internal/cli`, whose `TestMain` is the
+`__run` supervisor); the built-binary tick cases that stop before any flow read (usage, a held lock, a store down, a
+broken board) stay. Bar:
 - Decide: one test per hold row, in order (an untaken card with an outdated flow reports `needs_take`, not
   `flow_outdated`); consent valid elsewhere → `Nothing`; consent `step` after `step_entered` → `needs_take`; rows 0–8
   still act under every hold (a finished run is `Finish`ed while the flow is outdated);
@@ -1660,3 +1675,22 @@ Rejected:
 
 Slots kept for later: `member_added` (shared mode), `Pages.Changed` behind the notifier feed (step 4), `doctor`
 reading `notify/<name>.log`, `upgrade` and `vendor`.
+
+### 13.12 Where P2 refined this design
+
+Each item is in the code with a test, and §13.3–§13.5 above already say it.
+
+- **`Repo.File`.** The verdict of step 3 comes before the fast-forward, so `update` reads `board.toml` at the target
+  tree from git. `board.MinEngine` decodes `min_engine` alone; `board.Load` on the updated tree would fail on a board
+  with keys this engine does not know, which is the case `min_engine` exists for.
+- **`runs/` and `store/` never dirty the flow.** The engine creates them on the first command. Relying on the person's
+  `.gitignore` would hold every card `flow_dirty` in a project that lacks one.
+- **`./.berimbau`.** `HEAD:.berimbau` is read from the top of the repository; the code before P2 had this bug for a
+  project in a subdirectory.
+- **`Take` and `Update` return reports** (`Took`, `UpdateReport`) instead of a card and a plan, because the notes, the
+  diff and the verdict have to reach the person. `confirm` returns an error to refuse, so "no terminal" is exit 1 and a
+  person's "no" is exit 0.
+- **The race message** reaches the writer whose set lands second with the higher id; the other order is the clock's
+  (step 5) and converges on the next `update`.
+- **`card` and `status --json`** gain `consent`, `pin` and `hold` in P2; `owner`, `effective_owner` and `approvals` come
+  with P3.

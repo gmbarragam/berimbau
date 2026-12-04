@@ -37,6 +37,7 @@ type Env struct {
 	TickStart    time.Time     // a check that said 75 before this runs again
 	InlineLeft   time.Duration // what this tick may still spend waiting for checks
 	KillGrace    time.Duration
+	Flow         FlowFacts
 }
 
 type CheckPhase string
@@ -64,7 +65,7 @@ const (
 	ReasonBoardChanged      = "board_changed"
 )
 
-// Action is what tick does next for a card. Nothing and Yield end the card's turn.
+// Action is what tick does next for a card. Nothing, Yield and Hold end the card's turn.
 type Action interface{ action() }
 
 type Nothing struct{}
@@ -172,6 +173,7 @@ type Launch struct {
 }
 
 func (Nothing) action()     {}
+func (Hold) action()        {}
 func (Yield) action()       {}
 func (DropJob) action()     {}
 func (CloseOrphan) action() {}
@@ -336,6 +338,9 @@ func running(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) 
 		if r != nil && r.Checkout != env.Checkout {
 			return Nothing{}
 		}
+		if h := held(c, env); h != nil {
+			return h
+		}
 		if st.ID != c.Step {
 			return stepGone(c)
 		}
@@ -381,8 +386,23 @@ func finishOutcome(r state.Run, ex contract.Exit) string {
 	return string(ex.Class())
 }
 
+// held is row H: it guards every row that reads the board.
+func held(c state.Card, env Env) Action {
+	switch h := HoldFor(c, env); {
+	case h == nil:
+		return nil
+	case h.Reason == HoldTakenElsewhere:
+		return Nothing{}
+	default:
+		return *h
+	}
+}
+
 // interrupted is rows 11 and 12.
 func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Action {
+	if h := held(c, env); h != nil {
+		return h
+	}
 	if st.ID != c.Step {
 		return stepGone(c)
 	}
@@ -404,6 +424,9 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 
 // idle is rows 13 to 18.
 func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
+	if h := held(c, env); h != nil {
+		return h
+	}
 	if st.ID != c.Step {
 		return stepGone(c)
 	}

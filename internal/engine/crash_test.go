@@ -262,8 +262,9 @@ func TestRunEndedWhileTheStoreWasDownIsRecordedOnce(t *testing.T) {
 }
 
 // TestTwoCheckoutsOnOneMachineLaunchOnce is two checkouts of one project under one
-// machine name, sharing a store: separate run directories and locks, so only the claim
-// keeps them from launching twice, and neither may take the other's run for its own.
+// machine name, sharing a store: separate run directories and locks, so only the
+// consent and the claim keep them from launching twice, and neither may take the
+// other's run for its own.
 func TestTwoCheckoutsOnOneMachineLaunchOnce(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"once\" }]\n",
@@ -297,7 +298,7 @@ func TestTwoCheckoutsOnOneMachineLaunchOnce(t *testing.T) {
 			t.FailNow()
 		}
 		v := b.view(c.ID)
-		want := []event.Kind{event.CardCreated, event.Claimed, event.RunStarted, event.RunEnded, event.CardDone}
+		want := []event.Kind{event.CardCreated, event.Taken, event.Claimed, event.RunStarted, event.RunEnded, event.CardDone}
 		if got := kinds(v); !slices.Equal(got, want) {
 			t.Fatalf("card %s: events %v, want %v", c.ID, got, want)
 		}

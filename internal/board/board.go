@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,7 +87,8 @@ var engineDefaults = Resolved{
 var (
 	stepID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	// ownerRE is a step owner; it reaches the envelope of each event that opens a visit.
-	ownerRE = regexp.MustCompile(`^github:[a-z0-9-]{1,39}$`)
+	ownerRE   = regexp.MustCompile(`^github:[a-z0-9-]{1,39}$`)
+	versionRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
 )
 
 // Load reads and validates <root>/.berimbau/board.toml. Unknown keys are errors, and
@@ -124,6 +126,9 @@ func (b *Board) validate() []error {
 	}
 	if len(b.Steps) == 0 {
 		add("no [[step]]: a board needs at least one")
+	}
+	if b.MinEngine != "" && !versionRE.MatchString(b.MinEngine) {
+		add("min_engine %q must be MAJOR.MINOR.PATCH", b.MinEngine)
 	}
 	wrap("[defaults]", b.Defaults.validate())
 	seen := map[string]bool{}
@@ -302,4 +307,36 @@ func (b *Board) executable(dir, what, name string) (string, error) {
 		return "", fmt.Errorf("%s %q: %s is not an executable file", what, name, rel)
 	}
 	return path, nil
+}
+
+// MinEngine reads min_engine from a board.toml and nothing else, so an engine learns
+// it is too old for a board it cannot otherwise read.
+func MinEngine(data []byte) (string, error) {
+	var b struct {
+		MinEngine string `toml:"min_engine"`
+	}
+	if _, err := toml.Decode(string(data), &b); err != nil {
+		return "", fmt.Errorf("board: %w", err)
+	}
+	if b.MinEngine != "" && !versionRE.MatchString(b.MinEngine) {
+		return "", fmt.Errorf("board: min_engine %q must be MAJOR.MINOR.PATCH", b.MinEngine)
+	}
+	return b.MinEngine, nil
+}
+
+// EngineBelow reports whether engine version v is older than min. Either one not
+// being MAJOR.MINOR.PATCH counts as below: the engine cannot tell it may run.
+func EngineBelow(v, min string) bool {
+	have, need := versionRE.FindStringSubmatch(v), versionRE.FindStringSubmatch(min)
+	if have == nil || need == nil {
+		return true
+	}
+	for i := 1; i <= 3; i++ {
+		h, _ := strconv.Atoi(have[i])
+		n, _ := strconv.Atoi(need[i])
+		if h != n {
+			return h < n
+		}
+	}
+	return false
 }

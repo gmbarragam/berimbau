@@ -18,6 +18,7 @@ import (
 	"berimbau/internal/contract"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
+	"berimbau/internal/flow"
 	"berimbau/internal/state"
 )
 
@@ -28,6 +29,7 @@ const (
 	epoch  = "01kc0bbbbbbbbbbbbbbbbbbbbb"
 	runA   = "01kc0ccccccccccccccccccccc"
 	runB   = "01kc0ddddddddddddddddddddd"
+	takeID = "01kc0bbbbbbbbbbbbbbbbbbbbc"
 )
 
 var (
@@ -35,7 +37,11 @@ var (
 	tickStart = now.Add(-time.Minute)
 	limits    = board.Resolved{MaxAttempts: 3, MaxResumes: 2, Timeout: 30 * time.Minute, CheckTimeout: 15 * time.Minute,
 		OnExhausted: "awaiting_human"}
-	machine = engine.Env{Checkout: me, TickStart: tickStart, InlineLeft: 20 * time.Second, KillGrace: 10 * time.Second}
+	treeA, treeB = strings.Repeat("a", 40), strings.Repeat("b", 40)
+	active       = &state.FlowVersion{Event: epoch, Tree: treeA, Commit: strings.Repeat("c", 40), By: "github:ana"}
+	// machine is a checkout whose flow is the board's active one.
+	machine = engine.Env{Checkout: me, TickStart: tickStart, InlineLeft: 20 * time.Second, KillGrace: 10 * time.Second,
+		Flow: engine.FlowFacts{Active: active, Local: flow.Local{Tree: treeA, Commit: active.Commit}, Engine: engine.Version}}
 
 	routed = board.Step{ID: "fix",
 		Agents: []board.AgentEntry{
@@ -56,8 +62,11 @@ var (
 
 func slot(n int) string { return fmt.Sprintf("%s-%d", epoch, n) }
 
+// card is taken by this checkout, on the active flow.
 func card(s state.Status, p state.Phase) state.Card {
-	return state.Card{ID: cardID, Step: "fix", Status: s, Phase: p, Head: epoch, Epoch: epoch}
+	return state.Card{ID: cardID, Step: "fix", Status: s, Phase: p, Head: epoch, Epoch: epoch,
+		Consent: &state.Consent{Event: takeID, By: "github:ana", Machine: "laptop", Checkout: me, Scope: "card", Epoch: epoch},
+		FlowPin: treeA}
 }
 
 func run(id, checkout string) state.Run {

@@ -19,6 +19,7 @@ import (
 	"berimbau/internal/contract"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
+	"berimbau/internal/flow"
 	"berimbau/internal/ids"
 	"berimbau/internal/page"
 	"berimbau/internal/proc"
@@ -59,12 +60,14 @@ func TestMain(m *testing.M) {
 }
 
 // bench is a project whose agents and checks are shell scripts. Each script starts
-// with OUT set to a directory where it can leave what it saw.
+// with OUT set to a directory where it can leave what it saw. Its flow is a fake git
+// checkout, already active on the board.
 type bench struct {
 	t     *testing.T
 	root  string
 	out   string
 	files *filestore.Store
+	fake  *flow.Fake
 	deps  engine.Deps
 	hook  func(point string)
 }
@@ -86,14 +89,38 @@ func newBench(t *testing.T, boardTOML string, scripts map[string]string) *bench 
 		t.Fatal(err)
 	}
 	b.files = &filestore.Store{Root: filepath.Join(root, ".berimbau", "store"), Author: "github:ana"}
+	b.fake = flow.NewFake(boardTOML)
 	b.deps = engine.Deps{
-		Pages: b.files, IDs: ids.New(), Clock: ids.System(), Flow: func() string { return "f0" },
-		Config: &config.Config{Identity: "github:ana", Machine: "laptop", KillGrace: 2 * time.Second,
+		Pages: b.files, IDs: ids.New(), Clock: ids.System(), Repo: b.fake,
+		Config: &config.Config{Identity: "github:ana", Machine: "laptop", Consent: "card", KillGrace: 2 * time.Second,
 			InlineWait: 10 * time.Second, Env: map[string][]string{}},
 		Root: root, Board: brd, Actor: ana, Supervisor: []string{self},
 	}
 	t.Cleanup(func() { b.nothingLeftIn(root) })
+	b.activate(b.deps)
 	return b
+}
+
+// activate is `update --yes` in the checkout d.
+func (b *bench) activate(d engine.Deps) engine.UpdateReport {
+	b.t.Helper()
+	rep, err := engine.Open(d).Update(ctx, yes)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return rep
+}
+
+func yes(engine.UpdateReport) (bool, error) { return true, nil }
+
+// take is `take` in b's checkout.
+func (b *bench) take(card string) state.Card {
+	b.t.Helper()
+	took, err := engine.Open(b.deps).Take(ctx, card)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return took.Card
 }
 
 // checkout is a second checkout of b's project on the same machine: its own root, run
@@ -109,7 +136,7 @@ func (b *bench) checkout() engine.Deps {
 		b.t.Fatal(err)
 	}
 	d := b.deps
-	d.Root, d.Board = root, brd
+	d.Root, d.Board, d.Repo = root, brd, b.fake.Clone()
 	b.t.Cleanup(func() { b.nothingLeftIn(root) })
 	return d
 }
@@ -132,13 +159,14 @@ func (b *bench) engine() *engine.Engine {
 	return e
 }
 
+// newCard is `new --take` in b's checkout. It is setup, so b.hook does not see it.
 func (b *bench) newCard(body string) state.Card {
 	b.t.Helper()
-	c, err := b.engine().New(ctx, "a card", body)
+	c, err := engine.Open(b.deps).New(ctx, "a card", body)
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	return c
+	return b.take(c.ID)
 }
 
 // tick runs one tick on a fresh engine and fails on any error.
@@ -302,7 +330,7 @@ func TestTrueAdvancesToDone(t *testing.T) {
 	b := newBench(t, twoSteps, map[string]string{"agents/ok": `echo "$BERIMBAU_STEP" >> "$OUT/ran"`})
 	c := b.newCard("")
 	b.until(c.ID, "done", is(state.Done))
-	want := []event.Kind{event.CardCreated, event.Claimed, event.RunStarted, event.RunEnded, event.StepEntered,
+	want := []event.Kind{event.CardCreated, event.Taken, event.Claimed, event.RunStarted, event.RunEnded, event.StepEntered,
 		event.Claimed, event.RunStarted, event.RunEnded, event.CardDone}
 	if got := kinds(b.view(c.ID)); !slices.Equal(got, want) {
 		t.Fatalf("events %v, want %v", got, want)
@@ -508,7 +536,7 @@ wait`})
 	if seen := b.read("seen"); seen != "1|\n1|"+jwt+"\n" {
 		t.Fatalf("attempt|resume per run:\n%s", seen)
 	}
-	want := []event.Kind{event.CardCreated, event.Claimed, event.RunStarted, event.Interrupted, event.Claimed,
+	want := []event.Kind{event.CardCreated, event.Taken, event.Claimed, event.RunStarted, event.Interrupted, event.Claimed,
 		event.Resumed, event.Interrupted, event.Parked}
 	if k := kinds(b.view(c.ID)); !slices.Equal(k, want) {
 		t.Fatalf("events %v, want %v", k, want)
@@ -628,7 +656,7 @@ func TestTickSkipsWhileTheLockIsHeld(t *testing.T) {
 	if err != nil || !res.Busy || len(res.Cards) != 0 {
 		t.Fatalf("tick under a held lock = %+v, %v", res, err)
 	}
-	if k := kinds(b.view(c.ID)); len(k) != 1 {
+	if k := kinds(b.view(c.ID)); len(k) != 2 {
 		t.Fatalf("a busy tick wrote %v", k)
 	}
 	release()

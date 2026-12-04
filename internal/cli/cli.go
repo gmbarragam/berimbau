@@ -3,20 +3,23 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/unix"
 
 	"berimbau/internal/board"
 	"berimbau/internal/config"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
+	"berimbau/internal/flow"
 	"berimbau/internal/ids"
 	"berimbau/internal/store"
 	"berimbau/internal/store/filestore"
@@ -26,16 +29,21 @@ import (
 const usage = `berimbau sets the rhythm of a board of cards.
 
 usage:
-  berimbau new <title> [--body <text>] [--json]
+  berimbau new <title> [--body <text>] [--take] [--json]
+  berimbau take <card> [--json]
   berimbau move <card> <step> [<reason>] [--json]
   berimbau stop <card> [<reason>] [--json]
   berimbau cancel <card> [<reason>] [--json]
   berimbau status [--json]
   berimbau card <card> [--json]
   berimbau tick [--json]
+  berimbau update [--yes] [--json]
 
 <card> is a card id or a unique prefix of one. Run berimbau inside a project: a
 directory that holds .berimbau/board.toml, or one below it.
+
+take says this checkout runs the card; tick runs only the cards taken here.
+update brings .berimbau/ and the board's active flow to the upstream's.
 
 tick launches agents and checks that keep running after it returns; run it again,
 by hand or from a timer, to see them through.
@@ -50,38 +58,102 @@ const (
 	exitUnavailable = 3
 )
 
+// NewRepo opens the git checkout that holds a project's .berimbau/.
+type NewRepo func(root string) flow.Repo
+
 type command struct {
-	args    string // positional arguments, for the usage error
-	min     int    // fewest positional arguments
-	max     int    // most, or -1 for no limit
-	hasBody bool
-	board   bool // needs board.toml; the others run, with a warning, when it does not load
-	run     func(ctx context.Context, e *engine.Engine, pos []string, body string) (any, error)
+	args   string // positional arguments, for the usage error
+	min    int    // fewest positional arguments
+	max    int    // most, or -1 for no limit
+	flags  string // what it takes besides --json: body, take, yes
+	board  bool   // needs board.toml; the others run, with a warning, when it does not load
+	people bool   // a person's command: refused inside an agent or a check
+	run    func(ctx context.Context, e *engine.Engine, a call) (any, error)
+}
+
+// call is one command's parsed arguments and its terminal.
+type call struct {
+	pos             []string
+	body            string
+	take, yes, json bool
+	in              io.Reader
+	out             io.Writer // where update shows its diff and asks; stderr with --json
 }
 
 var commands = map[string]command{
-	"new": {"<title>", 1, -1, true, true, func(ctx context.Context, e *engine.Engine, pos []string, body string) (any, error) {
-		return e.New(ctx, strings.Join(pos, " "), body)
+	"new": {"<title>", 1, -1, "body take", true, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		c, err := e.New(ctx, strings.Join(a.pos, " "), a.body)
+		if err != nil || !a.take {
+			return c, err
+		}
+		took, err := e.Take(ctx, c.ID)
+		if err != nil {
+			return nil, fmt.Errorf("card %s is created, but not taken: %w", c.ID, err)
+		}
+		return took, nil
 	}},
-	"move": {"<card> <step> [<reason>]", 2, -1, false, true, func(ctx context.Context, e *engine.Engine, pos []string, _ string) (any, error) {
-		return e.Move(ctx, pos[0], pos[1], strings.Join(pos[2:], " "))
+	"take": {"<card>", 1, 1, "", false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		return e.Take(ctx, a.pos[0])
 	}},
-	"stop": {"<card> [<reason>]", 1, -1, false, false, func(ctx context.Context, e *engine.Engine, pos []string, _ string) (any, error) {
-		return e.Stop(ctx, pos[0], strings.Join(pos[1:], " "))
+	"move": {"<card> <step> [<reason>]", 2, -1, "", true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		return e.Move(ctx, a.pos[0], a.pos[1], strings.Join(a.pos[2:], " "))
 	}},
-	"cancel": {"<card> [<reason>]", 1, -1, false, false, func(ctx context.Context, e *engine.Engine, pos []string, _ string) (any, error) {
-		return e.Cancel(ctx, pos[0], strings.Join(pos[1:], " "))
+	"stop": {"<card> [<reason>]", 1, -1, "", false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		return e.Stop(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
 	}},
-	"status": {"", 0, 0, false, false, func(ctx context.Context, e *engine.Engine, _ []string, _ string) (any, error) {
+	"cancel": {"<card> [<reason>]", 1, -1, "", false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		return e.Cancel(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
+	}},
+	"status": {"", 0, 0, "", false, false, func(ctx context.Context, e *engine.Engine, _ call) (any, error) {
 		return e.Status(ctx)
 	}},
-	"card": {"<card>", 1, 1, false, false, func(ctx context.Context, e *engine.Engine, pos []string, _ string) (any, error) {
-		return e.Card(ctx, pos[0])
+	"card": {"<card>", 1, 1, "", false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		return e.Card(ctx, a.pos[0])
+	}},
+	"update": {"", 0, 0, "yes", false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		return e.Update(ctx, a.confirm)
 	}},
 }
 
-// Main runs one command and returns the process exit code.
-func Main(args []string, stdout, stderr io.Writer) int {
+// confirm shows the update about to happen and asks for it, unless --yes. With no
+// terminal to ask on, it refuses.
+func (a call) confirm(r engine.UpdateReport) (bool, error) {
+	fmt.Fprint(a.out, r.Diff)
+	fmt.Fprintln(a.out, verdict(r))
+	if a.yes {
+		return true, nil
+	}
+	if !isTerminal(a.in) {
+		return false, errors.New("update changes the flow every checkout runs: confirm it from a terminal, or pass --yes")
+	}
+	fmt.Fprintf(a.out, "%s flow %s? [y/N] ", r.Plan.Action, flow.Short(r.Plan.To))
+	line, _ := bufio.NewReader(a.in).ReadString('\n')
+	answer := strings.ToLower(strings.TrimSpace(line))
+	return answer == "y" || answer == "yes", nil
+}
+
+func verdict(r engine.UpdateReport) string {
+	switch {
+	case r.MinEngine == "":
+		return "min_engine: none"
+	case r.TooOld:
+		return fmt.Sprintf("board needs engine ≥ %s: run `berimbau upgrade` (this engine is %s)", r.MinEngine, engine.Version)
+	}
+	return fmt.Sprintf("min_engine %s: this engine (%s) meets it", r.MinEngine, engine.Version)
+}
+
+func isTerminal(r io.Reader) bool {
+	f, ok := r.(*os.File)
+	if !ok {
+		return false
+	}
+	_, err := unix.IoctlGetTermios(int(f.Fd()), ioctlReadTermios)
+	return err == nil
+}
+
+// Main runs one command and returns the process exit code. newRepo opens the
+// project's git checkout.
+func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return exitInvalid
@@ -98,19 +170,26 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		return supervise.Main(args[1])
 	case "tick":
-		return tick(args[1:], stdout, stderr)
+		return tick(args[1:], stdout, stderr, newRepo)
 	}
 	cmd, ok := commands[name]
 	if !ok {
 		fmt.Fprintf(stderr, "berimbau: unknown command %q\n\n%s", name, usage)
 		return exitInvalid
 	}
-	pos, asJSON, body, err := parse(name, cmd, args[1:])
+	a, err := parse(name, cmd, args[1:])
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau %s: %v\nusage: berimbau %s %s\n", name, err, name, cmd.args)
 		return exitInvalid
 	}
-	e, boardErr, err := open()
+	a.in, a.out = stdin, stdout
+	if a.json {
+		a.out = stderr
+	}
+	if (cmd.people || a.take) && os.Getenv("BERIMBAU_CONTRACT") != "" {
+		return exitCode(stderr, name, errors.New("people commands cannot run inside an agent or a check"))
+	}
+	e, boardErr, err := open(newRepo)
 	if err == nil && boardErr != nil {
 		if cmd.board {
 			err = boardErr
@@ -120,21 +199,21 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	}
 	if err == nil {
 		var out any
-		if out, err = cmd.run(context.Background(), e, pos, body); err == nil {
-			err = render(stdout, out, asJSON)
+		if out, err = cmd.run(context.Background(), e, a); err == nil {
+			err = render(stdout, out, a.json)
 		}
 	}
 	return exitCode(stderr, name, err)
 }
 
 // tick runs one tick and reports each card it failed on.
-func tick(args []string, stdout, stderr io.Writer) int {
-	_, asJSON, _, err := parse("tick", command{max: 0}, args)
+func tick(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
+	a, err := parse("tick", command{max: 0}, args)
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau tick: %v\nusage: berimbau tick [--json]\n", err)
 		return exitInvalid
 	}
-	e, boardErr, err := open()
+	e, boardErr, err := open(newRepo)
 	if err == nil {
 		err = boardErr
 	}
@@ -143,7 +222,7 @@ func tick(args []string, stdout, stderr io.Writer) int {
 	}
 	res, err := e.Tick(context.Background())
 	if err == nil {
-		err = render(stdout, res, asJSON)
+		err = render(stdout, res, a.json)
 	}
 	if err != nil {
 		return exitCode(stderr, "tick", err)
@@ -171,39 +250,46 @@ func exitCode(stderr io.Writer, name string, err error) int {
 }
 
 // parse reads flags anywhere among the positional arguments; "--" ends the flags.
-func parse(name string, cmd command, args []string) (pos []string, asJSON bool, body string, err error) {
+func parse(name string, cmd command, args []string) (a call, err error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.BoolVar(&asJSON, "json", false, "")
-	if cmd.hasBody {
-		fs.StringVar(&body, "body", "", "")
+	fs.BoolVar(&a.json, "json", false, "")
+	for _, f := range strings.Fields(cmd.flags) {
+		switch f {
+		case "body":
+			fs.StringVar(&a.body, "body", "", "")
+		case "take":
+			fs.BoolVar(&a.take, "take", false, "")
+		case "yes":
+			fs.BoolVar(&a.yes, "yes", false, "")
+		}
 	}
 	for {
 		if err := fs.Parse(args); err != nil {
-			return nil, false, "", err
+			return call{}, err
 		}
 		rest := fs.Args()
 		if n := len(args) - len(rest); n > 0 && args[n-1] == "--" {
-			pos = append(pos, rest...)
+			a.pos = append(a.pos, rest...)
 			break
 		}
 		if len(rest) == 0 {
 			break
 		}
-		pos, args = append(pos, rest[0]), rest[1:]
+		a.pos, args = append(a.pos, rest[0]), rest[1:]
 	}
 	switch {
-	case len(pos) < cmd.min:
-		return nil, false, "", fmt.Errorf("missing arguments")
-	case cmd.max >= 0 && len(pos) > cmd.max:
-		return nil, false, "", fmt.Errorf("too many arguments")
+	case len(a.pos) < cmd.min:
+		return call{}, fmt.Errorf("missing arguments")
+	case cmd.max >= 0 && len(a.pos) > cmd.max:
+		return call{}, fmt.Errorf("too many arguments")
 	}
-	return pos, asJSON, body, nil
+	return a, nil
 }
 
 // open finds the project above the working directory and wires the engine to it. A
 // board.toml that does not load is boardErr, and the engine has no board.
-func open() (e *engine.Engine, boardErr error, err error) {
+func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 	wd, err := os.Getwd()
 	if err != nil {
 		return nil, nil, err
@@ -230,7 +316,7 @@ func open() (e *engine.Engine, boardErr error, err error) {
 		Pages:      store.Cached(unavailable{files}, filepath.Join(root, ".berimbau", "runs", "cache")),
 		IDs:        ids.New(),
 		Clock:      ids.System(),
-		Flow:       func() string { return flowVersion(root) },
+		Repo:       newRepo(root),
 		Config:     cfg,
 		Root:       root,
 		Board:      b,
@@ -250,16 +336,6 @@ func findProject(dir string) (string, error) {
 		}
 		d = parent
 	}
-}
-
-// flowVersion is the git tree hash of .berimbau/ at HEAD, or "unversioned" when the
-// board is not committed (the flow check that needs it is step 3).
-func flowVersion(root string) string {
-	out, err := exec.Command("git", "-C", root, "rev-parse", "HEAD:.berimbau").Output()
-	if err != nil {
-		return "unversioned"
-	}
-	return strings.TrimSpace(string(out))
 }
 
 // unavailable reports the file store's I/O failures as store.ErrUnavailable, as the

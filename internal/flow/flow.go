@@ -1,0 +1,94 @@
+// Package flow is the flow version seam (design §13.5): what this checkout's
+// .berimbau/ is in git, the Repo interface that reads it, and the pure plan of
+// `update`. It runs no git; internal/flow/gitrepo does.
+package flow
+
+import (
+	"context"
+	"errors"
+)
+
+// Local is this checkout's .berimbau/: the tree at HEAD and what is wrong with it.
+type Local struct {
+	Tree    string // `HEAD:.berimbau`; "" when Problem is not_git or uncommitted
+	Commit  string // HEAD; "" when Problem is not_git
+	Problem string // "" | NotGit | Uncommitted | Dirty
+}
+
+// Problems with a checkout's .berimbau/.
+const (
+	NotGit      = "not_git"     // the project is not in a git work tree
+	Uncommitted = "uncommitted" // HEAD has no .berimbau/
+	Dirty       = "dirty"       // .berimbau/ differs from HEAD, untracked files included
+)
+
+// Ref is a commit and the tree of .berimbau/ in it.
+type Ref struct{ Commit, Tree string }
+
+// ErrDiverged is FastForward's refusal: HEAD is not an ancestor of the upstream.
+var ErrDiverged = errors.New("flow: diverged")
+
+// Repo reads and moves the checkout's git state.
+type Repo interface {
+	Local(ctx context.Context) (Local, error)
+	Fetch(ctx context.Context) error                                   // no-op without an upstream
+	Upstream(ctx context.Context) (Ref, error)                         // @{u}; HEAD when the branch has no upstream
+	Diff(ctx context.Context, fromTree, toTree string) (string, error) // fromTree "" diffs from the empty tree
+	IsAncestor(ctx context.Context, a, b string) (bool, error)         // an unknown a is no ancestor
+	FastForward(ctx context.Context) error                             // merge --ff-only @{u}; ErrDiverged
+	File(ctx context.Context, tree, name string) ([]byte, error)       // the blob at <tree>:<name>
+}
+
+// Facts are what `update` read before it plans.
+type Facts struct {
+	Local        Local
+	Up           Ref
+	Active       Ref  // zero: no active version
+	LocalBehind  bool // Local.Commit == Up.Commit, or IsAncestor(Local.Commit, Up.Commit)
+	ActiveBehind bool // IsAncestor(Active.Commit, Up.Commit)
+}
+
+// What a plan does.
+const (
+	None    = "none"
+	Pull    = "pull"
+	Publish = "publish"
+	Refuse  = "refuse"
+)
+
+type Plan struct {
+	Action      string // None | Pull | Publish | Refuse
+	FastForward bool
+	From, To    string // trees: the diff shown; From "" is the empty tree
+	Reason      string // why None or Refuse
+}
+
+// PlanUpdate is the table of design §13.5: the first row that matches.
+func PlanUpdate(f Facts) Plan {
+	switch f.Local.Problem {
+	case Dirty:
+		return refuse("`.berimbau/` has uncommitted changes")
+	case NotGit, Uncommitted:
+		return refuse("`.berimbau/` is not committed: commit it first")
+	}
+	if !f.LocalBehind {
+		return refuse("branch has diverged from upstream: merge or rebase by hand")
+	}
+	ff := f.Local.Tree != f.Up.Tree
+	switch {
+	case f.Active == Ref{}:
+		return Plan{Action: Publish, FastForward: ff, To: f.Up.Tree}
+	case f.Up.Tree == f.Active.Tree && !ff:
+		return Plan{Action: None, Reason: "flow up to date (" + Short(f.Up.Tree) + ")"}
+	case f.Up.Tree == f.Active.Tree:
+		return Plan{Action: Pull, FastForward: true, From: f.Local.Tree, To: f.Up.Tree}
+	case f.ActiveBehind:
+		return Plan{Action: Publish, FastForward: ff, From: f.Active.Tree, To: f.Up.Tree}
+	}
+	return refuse("upstream is behind the active flow: refusing to roll the board back")
+}
+
+func refuse(why string) Plan { return Plan{Action: Refuse, Reason: why} }
+
+// Short is the first 12 characters of a tree or commit id, as people read it.
+func Short(id string) string { return id[:min(12, len(id))] }

@@ -1,0 +1,270 @@
+package cli_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"berimbau/internal/cli"
+	"berimbau/internal/contract"
+	"berimbau/internal/flow"
+	"berimbau/internal/proc"
+)
+
+// TestMain makes the test binary the `berimbau __run` supervisor that tick launches.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "__run" {
+		os.Exit(cli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
+	}
+	os.Exit(m.Run())
+}
+
+// project is a temp project the test runs berimbau in, in-process, with a fake git
+// checkout. Tests that use one cannot run in parallel: it is the working directory.
+type project struct {
+	t    *testing.T
+	root string
+	fake *flow.Fake
+	in   io.Reader
+}
+
+func newProject(t *testing.T, board string, scripts map[string]string) *project {
+	t.Helper()
+	root := t.TempDir()
+	write(t, filepath.Join(root, ".berimbau", "board.toml"), board, 0o644)
+	for name, body := range scripts {
+		write(t, filepath.Join(root, ".berimbau", name), "#!/bin/sh\n"+body+"\n", 0o755)
+	}
+	write(t, filepath.Join(root, "config.toml"), "identity = \"github:ana\"\nmachine = \"laptop\"\n", 0o644)
+	t.Setenv("BERIMBAU_CONFIG", filepath.Join(root, "config.toml"))
+	t.Setenv("HOME", t.TempDir())
+	if err := os.MkdirAll(filepath.Join(root, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Join(root, "src"))
+	t.Cleanup(func() { nothingLeft(t, filepath.Join(root, ".berimbau", "runs")) })
+	return &project{t: t, root: root, fake: flow.NewFake(board), in: strings.NewReader("")}
+}
+
+func write(t *testing.T, path, data string, mode os.FileMode) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (p *project) run(args ...string) (stdout, stderr string, code int) {
+	p.t.Helper()
+	var out, errb bytes.Buffer
+	code = cli.Main(args, p.in, &out, &errb, func(root string) flow.Repo {
+		if root != p.root {
+			p.t.Errorf("the repo was opened at %s, not the project %s", root, p.root)
+		}
+		return p.fake
+	})
+	return out.String(), errb.String(), code
+}
+
+// ok runs a command with --json, requires success and decodes its output into v.
+func (p *project) ok(v any, args ...string) {
+	p.t.Helper()
+	out, errOut, code := p.run(append(args, "--json")...)
+	if code != 0 {
+		p.t.Fatalf("berimbau %v: exit %d\n%s", args, code, errOut)
+	}
+	if err := json.Unmarshal([]byte(out), v); err != nil {
+		p.t.Fatalf("berimbau %v: %v\n%s", args, err, out)
+	}
+}
+
+// pages counts the file store's pages: one directory each, holding its versions.
+func (p *project) pages() int {
+	n := 0
+	filepath.WalkDir(filepath.Join(p.root, ".berimbau", "store"), func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && strings.HasSuffix(path, ".md") {
+			n++
+		}
+		return nil
+	})
+	return n
+}
+
+type hold struct{ Reason, Detail string }
+
+type card struct {
+	ID, Title, Step, Status, Phase string
+	Hold                           *hold
+	Pin                            string
+	Consent                        *struct{ By, Scope string }
+	Notes                          []string
+	Events                         []struct{ Kind string }
+}
+
+func (c card) kinds() []string {
+	var out []string
+	for _, e := range c.Events {
+		out = append(out, e.Kind)
+	}
+	return out
+}
+
+const (
+	twoSteps   = "[[step]]\nid = \"plan\"\nagents = [{ name = \"ok\" }]\nnext = \"build\"\n\n[[step]]\nid = \"build\"\nagents = [{ name = \"ok\" }]\n"
+	plainSteps = "[[step]]\nid = \"plan\"\nnext = \"build\"\n\n[[step]]\nid = \"build\"\n"
+)
+
+// TestTickRunsACardToDone drives real `berimbau __run` supervisors, the test binary,
+// from update to done.
+func TestTickRunsACardToDone(t *testing.T) {
+	p := newProject(t, twoSteps, map[string]string{"agents/ok": `echo "$BERIMBAU_STEP" >> "$BERIMBAU_PROJECT/ran"`})
+	var upd struct{ Action, Event, To string }
+	p.ok(&upd, "update", "--yes")
+	if upd.Action != flow.Publish || upd.Event == "" || upd.To != flow.FakeTree(twoSteps) {
+		t.Fatalf("update = %+v", upd)
+	}
+	var created card
+	p.ok(&created, "new", "ship", "it", "--take")
+	if created.Title != "ship it" || created.Consent == nil || created.Consent.Scope != "card" || created.Pin != upd.To {
+		t.Fatalf("new --take = %+v", created)
+	}
+
+	var status struct{ Cards []card }
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		var res struct {
+			Cards []struct{ Card, Error string }
+		}
+		p.ok(&res, "tick")
+		for _, r := range res.Cards {
+			if r.Error != "" {
+				t.Fatalf("tick: card %s: %s", r.Card, r.Error)
+			}
+		}
+		p.ok(&status, "status")
+		if status.Cards[0].Status == "done" || time.Now().After(end) {
+			break
+		}
+	}
+	if len(status.Cards) != 1 || status.Cards[0].Status != "done" || status.Cards[0].Step != "build" || status.Cards[0].Hold != nil {
+		t.Fatalf("status = %+v", status)
+	}
+	if ran, err := os.ReadFile(filepath.Join(p.root, "ran")); err != nil || string(ran) != "plan\nbuild\n" {
+		t.Fatalf("agents ran %q, %v", ran, err)
+	}
+	var view card
+	p.ok(&view, "card", created.ID)
+	want := []string{"card_created", "taken", "claimed", "run_started", "run_ended", "step_entered", "claimed", "run_started", "run_ended", "card_done"}
+	if !slices.Equal(view.kinds(), want) {
+		t.Fatalf("events %v, want %v", view.kinds(), want)
+	}
+}
+
+// TestHoldsShowInTickStatusAndCard: a card hold is shown per card; a hold about the
+// checkout once.
+func TestHoldsShowInTickStatusAndCard(t *testing.T) {
+	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
+	if _, errOut, code := p.run("update", "--yes"); code != 0 {
+		t.Fatalf("update: exit %d\n%s", code, errOut)
+	}
+	var a, b card
+	p.ok(&a, "new", "first")
+	p.ok(&b, "new", "second")
+	needs := "needs_take: run `berimbau take " + a.ID + "`"
+
+	out, _, code := p.run("tick")
+	if code != 0 || !strings.Contains(out, a.ID+"  hold: "+needs) || !strings.Contains(out, b.ID+"  hold: needs_take") {
+		t.Fatalf("tick: exit %d\n%s", code, out)
+	}
+	var status struct{ Cards []card }
+	p.ok(&status, "status")
+	if h := status.Cards[0].Hold; h == nil || h.Reason+": "+h.Detail != needs {
+		t.Fatalf("status --json hold %+v", h)
+	}
+	if out, _, _ := p.run("card", a.ID); !strings.Contains(out, "hold: "+needs) {
+		t.Fatalf("card:\n%s", out)
+	}
+
+	p.ok(&a, "take", a.ID)
+	p.ok(&b, "take", b.ID)
+	p.fake.SetDirty(true)
+	out, _, code = p.run("tick")
+	if code != 0 || strings.Count(out, "flow_dirty") != 1 || !strings.HasPrefix(out, "hold: flow_dirty: `.berimbau/` has uncommitted changes\n") {
+		t.Fatalf("tick with a dirty flow: exit %d\n%s", code, out)
+	}
+	out, _, _ = p.run("status")
+	if strings.Count(out, "flow_dirty") != 3 || !strings.Contains(out, "\nhold: flow_dirty: `.berimbau/` has uncommitted changes\n") {
+		t.Fatalf("status with a dirty flow:\n%s", out)
+	}
+}
+
+func TestUpdateAsksOrNeedsYes(t *testing.T) {
+	p := newProject(t, plainSteps, nil)
+	before := p.pages()
+	out, errOut, code := p.run("update")
+	if code != 1 || !strings.Contains(errOut, "confirm it from a terminal, or pass --yes") || !strings.Contains(out, "diff ") || p.pages() != before {
+		t.Fatalf("update with no terminal: exit %d, %d new pages\nstdout %s\nstderr %s", code, p.pages()-before, out, errOut)
+	}
+	out, _, code = p.run("update", "--yes")
+	if code != 0 || !strings.Contains(out, "min_engine: none") || !strings.Contains(out, "flow "+flow.Short(flow.FakeTree(plainSteps))+" is active") {
+		t.Fatalf("update --yes: exit %d\n%s", code, out)
+	}
+	if out, _, code := p.run("update"); code != 0 || out != "flow up to date ("+flow.Short(flow.FakeTree(plainSteps))+")\n" {
+		t.Fatalf("update when up to date: exit %d, %q", code, out)
+	}
+}
+
+// TestPeopleCommandsRefuseInsideAContract: an agent or a check, which runs with
+// BERIMBAU_CONTRACT set, cannot take, move or update by accident.
+func TestPeopleCommandsRefuseInsideAContract(t *testing.T) {
+	p := newProject(t, plainSteps, nil)
+	p.run("update", "--yes")
+	var c card
+	p.ok(&c, "new", "a card")
+	t.Setenv("BERIMBAU_CONTRACT", "1")
+	before := p.pages()
+	for _, args := range [][]string{{"take", c.ID}, {"new", "another", "--take"}, {"move", c.ID, "build"}, {"update", "--yes"}} {
+		_, errOut, code := p.run(args...)
+		if code != 1 || !strings.Contains(errOut, "people commands cannot run inside an agent or a check") {
+			t.Errorf("berimbau %v: exit %d, %q", args, code, errOut)
+		}
+	}
+	if n := p.pages() - before; n != 0 {
+		t.Fatalf("refused people commands wrote %d pages", n)
+	}
+	if _, errOut, code := p.run("status"); code != 0 {
+		t.Fatalf("status inside a contract: exit %d, %s", code, errOut)
+	}
+}
+
+// nothingLeft fails when a supervisor or an agent group under runs outlives the test.
+func nothingLeft(t *testing.T, runs string) {
+	var sys proc.OS
+	filepath.WalkDir(runs, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.Name() != contract.ProcFile {
+			return nil
+		}
+		p, err := contract.ReadProc(filepath.Dir(path))
+		if err != nil {
+			return nil
+		}
+		for end := time.Now().Add(10 * time.Second); proc.Alive(sys, p.Supervisor) || sys.GroupAlive(p.PGID()); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Errorf("supervisor %d or group %d outlived the test", p.Supervisor.PID, p.PGID())
+				syscall.Kill(p.Supervisor.PID, syscall.SIGKILL)
+				proc.KillGroup(sys, p.Agent, syscall.SIGKILL)
+				break
+			}
+		}
+		return nil
+	})
+}

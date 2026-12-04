@@ -26,11 +26,12 @@ type TickResult struct {
 }
 
 // CardTick is what one tick did to one card. Err stopped the card's turn; the other
-// cards went on.
+// cards went on. Hold is what ended the turn, when a hold did.
 type CardTick struct {
 	Card     string
 	Acts     []string
 	Warnings []string
+	Hold     *Hold
 	Err      error
 }
 
@@ -54,7 +55,11 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		return TickResult{}, err
 	}
 	defer unlock()
-	t := &ticker{e: e, log: e.writer(), runs: runsDir(e.d.Root), running: map[string]bool{}}
+	ff, err := e.flowFacts(ctx, e.log())
+	if err != nil {
+		return TickResult{}, err
+	}
+	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, running: map[string]bool{}}
 	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine, Checkout: e.d.Actor.Checkout}
 	hs, err := t.log.LoadAll(ctx)
 	if err != nil {
@@ -70,7 +75,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		if errors.Is(ct.Err, store.ErrUnavailable) {
 			return res, ct.Err
 		}
-		if len(ct.Acts) > 0 || len(ct.Warnings) > 0 || ct.Err != nil {
+		if len(ct.Acts) > 0 || len(ct.Warnings) > 0 || ct.Hold != nil || ct.Err != nil {
 			res.Cards = append(res.Cards, ct)
 		}
 	}
@@ -83,6 +88,7 @@ type ticker struct {
 	log     *eventlog.Log
 	runs    string
 	start   time.Time
+	flow    FlowFacts       // read once, at the start
 	waited  time.Duration   // spent in WaitCheck so far
 	running map[string]bool // by card, as last folded
 }
@@ -107,8 +113,11 @@ func (t *ticker) card(ctx context.Context, id string) CardTick {
 		}
 		st, _ := t.e.d.Board.Step(c.Step)
 		a := Decide(c, st, t.e.d.Board.Limits(c.Step), f, t.env(id))
-		switch a.(type) {
+		switch a := a.(type) {
 		case Nothing, Yield:
+			return ct
+		case Hold:
+			ct.Hold = &a
 			return ct
 		}
 		if s := describe(a); s != "" {
@@ -147,7 +156,7 @@ func (t *ticker) env(card string) Env {
 	}
 	cfg := t.e.d.Config
 	return Env{Checkout: t.e.d.Actor.Checkout, OtherRunning: other, TickStart: t.start,
-		InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace}
+		InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
 }
 
 func (t *ticker) cardDir(card string) string      { return filepath.Join(t.runs, card) }

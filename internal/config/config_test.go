@@ -36,6 +36,7 @@ func TestLoad(t *testing.T) {
 	c, err := load(t, `
 identity = "github:ana"
 machine = "laptop"
+consent = "step"
 kill_grace = "3s"
 [store]
 root = "data/events"
@@ -45,7 +46,7 @@ root = "data/events"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Identity != "github:ana" || c.Machine != "laptop" || c.KillGrace != 3*time.Second || c.InlineWait != 20*time.Second {
+	if c.Identity != "github:ana" || c.Machine != "laptop" || c.Consent != "step" || c.KillGrace != 3*time.Second || c.InlineWait != 20*time.Second {
 		t.Fatalf("config = %+v", c)
 	}
 	if c.Store.Kind != "file" || c.Store.Root != "/work/proj/data/events" {
@@ -59,8 +60,8 @@ func TestLoadDefaultsMachineToHostname(t *testing.T) {
 	if want := config.MachineFromHostname(host); err != nil || c.Machine != want {
 		t.Fatalf("Load = %+v, %v; want machine %q", c, err, want)
 	}
-	if c.Store.Root != "/work/proj/.berimbau/store" {
-		t.Fatalf("store root = %q", c.Store.Root)
+	if c.Store.Root != "/work/proj/.berimbau/store" || c.Consent != "card" {
+		t.Fatalf("store root = %q, consent %q; want the defaults", c.Store.Root, c.Consent)
 	}
 }
 
@@ -71,7 +72,8 @@ func TestLoadRejects(t *testing.T) {
 		{"no identity", "machine = \"laptop\"\n", "identity is not set"},
 		{"ai-memory store", "identity = \"github:ana\"\nmachine = \"pc\"\n[store]\nkind = \"ai-memory\"\n", "not built yet"},
 		{"bad duration", "identity = \"github:ana\"\nmachine = \"pc\"\nkill_grace = \"soon\"\n", "kill_grace"},
-		{"unknown key", "identity = \"github:ana\"\nmachine = \"pc\"\nconsent = \"card\"\n", `unknown key "consent"`},
+		{"unknown key", "identity = \"github:ana\"\nmachine = \"pc\"\nconsent_scope = \"card\"\n", `unknown key "consent_scope"`},
+		{"bad consent", "identity = \"github:ana\"\nmachine = \"pc\"\nconsent = \"run\"\n", `consent "run" must be card or step`},
 		{"bad env key", "identity = \"github:ana\"\nmachine = \"pc\"\n[env]\nfixer = [\"X\"]\n", `env key "fixer"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

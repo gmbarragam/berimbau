@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"berimbau/internal/board"
+	"berimbau/internal/config"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
+	"berimbau/internal/flow"
 	"berimbau/internal/ids"
 	"berimbau/internal/state"
 	"berimbau/internal/store"
@@ -29,6 +31,7 @@ var (
 type project struct {
 	root  string
 	pages store.Pages
+	fake  *flow.Fake
 	deps  engine.Deps
 }
 
@@ -38,8 +41,7 @@ func newProject(t *testing.T) *project {
 	if err := os.MkdirAll(filepath.Join(root, ".berimbau"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	toml := "[[step]]\nid = \"plan\"\nexit = []\nnext = \"build\"\n[[step]]\nid = \"build\"\n"
-	if err := os.WriteFile(filepath.Join(root, ".berimbau", "board.toml"), []byte(toml), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ".berimbau", "board.toml"), []byte(board1), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	b, err := board.Load(root)
@@ -47,13 +49,21 @@ func newProject(t *testing.T) *project {
 		t.Fatal(err)
 	}
 	pages := &filestore.Store{Root: filepath.Join(root, ".berimbau", "store"), Author: "github:ana"}
-	return &project{root: root, pages: pages, deps: engine.Deps{
-		Pages: pages, IDs: ids.New(), Clock: ids.System(), Flow: func() string { return "f0" },
-		Root: root, Board: b, Actor: ana,
+	fake := flow.NewFake(board1)
+	return &project{root: root, pages: pages, fake: fake, deps: engine.Deps{
+		Pages: pages, IDs: ids.New(), Clock: ids.System(), Repo: fake,
+		Config: &config.Config{Identity: "github:ana", Machine: "laptop", Consent: "card"},
+		Root:   root, Board: b, Actor: ana,
 	}}
 }
 
 func (p *project) engine() *engine.Engine { return engine.Open(p.deps) }
+
+// localTree is the tree of the fake checkout's HEAD.
+func localTree(f *flow.Fake) string {
+	l, _ := f.Local(ctx)
+	return l.Tree
+}
 
 func (p *project) pageCount(t *testing.T) int {
 	t.Helper()
@@ -114,7 +124,7 @@ func TestNewIsIdleAtFirstStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cards) != 1 || cards[0].ID != c.ID || cards[0].Status != state.Idle || cards[0].Step != "plan" {
+	if len(cards) != 1 || cards[0].Card.ID != c.ID || cards[0].Card.Status != state.Idle || cards[0].Card.Step != "plan" {
 		t.Fatalf("status = %+v", cards)
 	}
 	v, err := e.Card(ctx, c.ID)
@@ -124,7 +134,7 @@ func TestNewIsIdleAtFirstStep(t *testing.T) {
 	r := v.Records[0]
 	want := ana
 	want.Checkout = engine.ActorOf(e).Checkout
-	if len(v.Records) != 1 || r.Kind != event.CardCreated || r.Actor != want || want.Checkout == "" || r.Author != "github:ana" || r.Flow != "f0" {
+	if len(v.Records) != 1 || r.Kind != event.CardCreated || r.Actor != want || want.Checkout == "" || r.Author != "github:ana" || r.Flow != localTree(p.fake) {
 		t.Fatalf("records = %+v", v.Records)
 	}
 	refused(t, p, "title", func() (state.Card, error) { return e.New(ctx, " ", "") })
@@ -361,7 +371,7 @@ func TestStopAndCancelWithoutABoard(t *testing.T) {
 	noBoard.Board, noBoard.Signaler, noBoard.LockWait = nil, sig, 100*time.Millisecond
 	e := engine.Open(noBoard)
 
-	if cards, err := e.Status(ctx); err != nil || len(cards) != 1 || cards[0].ID != c.ID || cards[0].Status != state.Running {
+	if cards, err := e.Status(ctx); err != nil || len(cards) != 1 || cards[0].Card.ID != c.ID || cards[0].Card.Status != state.Running {
 		t.Fatalf("status = %+v, %v", cards, err)
 	}
 	if v, err := e.Card(ctx, c.ID[:8]); err != nil || v.Card.ID != c.ID {

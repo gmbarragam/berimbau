@@ -1,0 +1,169 @@
+package flow
+
+import (
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"fmt"
+	"sync"
+)
+
+// Fake is an in-memory git checkout for tests: a commit graph shared with its
+// clones, an upstream branch, and this checkout's HEAD. A commit's .berimbau/ holds
+// only board.toml, and its tree id is the hash of that file.
+type Fake struct {
+	o     *origin
+	head  string
+	dirty bool
+	calls []string
+}
+
+// origin is what the clones of one repository share.
+type origin struct {
+	mu       sync.Mutex
+	commits  map[string]fakeCommit
+	upstream string
+	n        int
+}
+
+type fakeCommit struct{ tree, parent, board string }
+
+// NewFake is a repository with one commit whose board.toml is board, checked out
+// and pushed.
+func NewFake(board string) *Fake {
+	o := &origin{commits: map[string]fakeCommit{}}
+	c := o.commit("", board)
+	o.upstream = c
+	return &Fake{o: o, head: c}
+}
+
+// FakeTree is the tree id a Fake gives the .berimbau/ whose board.toml is board.
+func FakeTree(board string) string { return hashOf("tree\x00" + board) }
+
+func (o *origin) commit(parent, board string) string {
+	o.n++
+	id := hashOf(fmt.Sprintf("commit\x00%s\x00%s\x00%d", parent, board, o.n))
+	o.commits[id] = fakeCommit{tree: FakeTree(board), parent: parent, board: board}
+	return id
+}
+
+func hashOf(s string) string {
+	sum := sha1.Sum([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+// Clone is another checkout of the same repository, at the upstream commit.
+func (f *Fake) Clone() *Fake {
+	f.o.mu.Lock()
+	defer f.o.mu.Unlock()
+	return &Fake{o: f.o, head: f.o.upstream}
+}
+
+// Push adds a commit on top of the upstream whose board.toml is board, as another
+// person's push would, and returns it.
+func (f *Fake) Push(board string) string {
+	f.o.mu.Lock()
+	defer f.o.mu.Unlock()
+	f.o.upstream = f.o.commit(f.o.upstream, board)
+	return f.o.upstream
+}
+
+// CommitLocal adds a commit on top of HEAD that the upstream does not have.
+func (f *Fake) CommitLocal(board string) string {
+	f.o.mu.Lock()
+	defer f.o.mu.Unlock()
+	f.head = f.o.commit(f.head, board)
+	return f.head
+}
+
+// ResetUpstream moves the upstream to commit, as a force push would.
+func (f *Fake) ResetUpstream(commit string) {
+	f.o.mu.Lock()
+	defer f.o.mu.Unlock()
+	f.o.upstream = commit
+}
+
+func (f *Fake) SetDirty(dirty bool) {
+	f.o.mu.Lock()
+	defer f.o.mu.Unlock()
+	f.dirty = dirty
+}
+
+// Head is this checkout's HEAD commit.
+func (f *Fake) Head() string {
+	f.o.mu.Lock()
+	defer f.o.mu.Unlock()
+	return f.head
+}
+
+// Calls are the Repo methods called so far, by name, in order.
+func (f *Fake) Calls() []string {
+	f.o.mu.Lock()
+	defer f.o.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+func (f *Fake) call(name string) func() {
+	f.o.mu.Lock()
+	f.calls = append(f.calls, name)
+	return f.o.mu.Unlock
+}
+
+func (f *Fake) Local(context.Context) (Local, error) {
+	defer f.call("Local")()
+	l := Local{Tree: f.o.commits[f.head].tree, Commit: f.head}
+	if f.dirty {
+		l.Problem = Dirty
+	}
+	return l, nil
+}
+
+func (f *Fake) Fetch(context.Context) error {
+	defer f.call("Fetch")()
+	return nil
+}
+
+func (f *Fake) Upstream(context.Context) (Ref, error) {
+	defer f.call("Upstream")()
+	return Ref{Commit: f.o.upstream, Tree: f.o.commits[f.o.upstream].tree}, nil
+}
+
+func (f *Fake) Diff(_ context.Context, from, to string) (string, error) {
+	defer f.call("Diff")()
+	return fmt.Sprintf("diff %s..%s\n", Short(from), Short(to)), nil
+}
+
+func (f *Fake) IsAncestor(_ context.Context, a, b string) (bool, error) {
+	defer f.call("IsAncestor")()
+	return f.o.ancestor(a, b), nil
+}
+
+func (o *origin) ancestor(a, b string) bool {
+	for c := b; c != ""; c = o.commits[c].parent {
+		if c == a {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *Fake) FastForward(context.Context) error {
+	defer f.call("FastForward")()
+	if !f.o.ancestor(f.head, f.o.upstream) {
+		return ErrDiverged
+	}
+	f.head = f.o.upstream
+	return nil
+}
+
+func (f *Fake) File(_ context.Context, tree, name string) ([]byte, error) {
+	defer f.call("File")()
+	for _, c := range f.o.commits {
+		if c.tree == tree && name == "board.toml" {
+			return []byte(c.board), nil
+		}
+	}
+	return nil, fmt.Errorf("flow: no %s in tree %s", name, Short(tree))
+}
+
+var _ Repo = (*Fake)(nil)
