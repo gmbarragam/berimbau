@@ -2,7 +2,7 @@
 
 Status: proposed 2026-12-03. Input: `docs/v1-brief.md`. Scope: build-order steps 1–2 (events, store, state, `new`,
 `move`, `status`, `card`, `stop`, `cancel`, `tick` with fake agents). Step 3 (people) is designed in §13, added
-2026-12-04. Step 4 (the ai-memory store) is built in §14. Steps 5+ get named slots, not code.
+2026-12-04. Step 4 (the ai-memory store) is built in §14. Step 5 (the Claude runner kit and `report`) is built in §15. Steps 6+ get named slots, not code.
 
 Language: **Go**. One static binary, cross-compiled for Linux, macOS and WSL. It uses `Setsid` and `kill(-pgid)` and
 needs only the standard library for JSON and HTTP. Dependencies: `github.com/BurntSushi/toml`, `github.com/oklog/ulid/v2`,
