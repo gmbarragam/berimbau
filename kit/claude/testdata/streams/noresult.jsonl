@@ -1,0 +1,6 @@
+{"type": "system", "subtype": "init", "session_id": "{{SESSION}}", "model": "{{MODEL}}", "tools": ["Read", "Bash"], "mcp_servers": [], "cwd": "/x"}
+{"type": "assistant", "session_id": "{{SESSION}}", "message": {"id": "msg_1", "model": "{{MODEL}}", "role": "assistant", "content": [{"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "ls"}}], "usage": {"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 500}}}
+{"type": "assistant", "session_id": "{{SESSION}}", "message": {"id": "msg_1", "model": "{{MODEL}}", "role": "assistant", "content": [{"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "ls"}}], "usage": {"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 500}}}
+{"type": "user", "session_id": "{{SESSION}}", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": "README.md"}]}}
+{"type": "assistant", "session_id": "{{SESSION}}", "message": {"id": "msg_2", "model": "{{MODEL}}", "role": "assistant", "content": [{"type": "text", "text": "partial"}], "usage": {"input_tokens": 50, "output_tokens": 30, "cache_read_input_tokens": 2000, "cache_creation_input_tokens": 0}}}
+{"fake": "exit", "code": 1}

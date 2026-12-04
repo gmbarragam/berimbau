@@ -1990,6 +1990,18 @@ No engine-side `Scrub`: the store owns redaction (filestore `Scrub` nil in prod,
   prints the result text (the findings) to stdout. Final line `VERDICT: pass|fail|not_yet|needs_human` → 0/1/75/76;
   none, an error result, or no result → 76. TERM → 143.
 
+**K-a as built.** `kit/claude/` also holds `kit_test.go` (`go list -deps ./cmd/berimbau` has no `kit/` path; the
+runner's `meta.json` decodes with `contract.ReadMeta`). agent.md refusals (exit 76, `meta.json` with only
+`text.summary`, no claude call) add: a duplicate key, no closing `---`, an empty list item, empty `tools` (write
+`tools: none`), a missing `BERIMBAU_PROJECT`/`BERIMBAU_RUN_DIR`. Lists split at top-level commas, so `Bash(git log, -n *)`
+stays one rule (smoke: whether claude splits it again). `argv[0]` is the absolute `claude` found on the run's PATH;
+`--allowedTools` is left out when `allow` is empty. The runner waits for `capture.json` only when the `result` line
+gave no usage. The summary is the reason line, then the scribe output or fallback, then notes ("usage approximate",
+task.md problems). **Known limit:** `changes` diffs the working tree against `head_before`, so uncommitted edits left
+by an earlier run show again; agents that commit avoid it. "dirty" in the fingerprint means `git diff --binary HEAD` is
+non-empty (untracked files do not count). The fake `claude` (`testdata/bin/claude`) is stricter than the real one: a
+positional argument, a variadic option without `=`, a forbidden flag or invalid settings JSON makes it exit 9.
+
 #### 15.2.4 Auth, `isolated_home`, auto-memory
 | Agent | HOME | Credential |
 |---|---|---|

@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""A fake claude for the kit's tests. It never calls a model.
+
+It checks argv against the real CLI's option shapes (variadic options must use
+--opt=value; no positional argument; no forbidden flag), logs one JSON line per call
+(argv, env var names, stdin) to $FAKE_CLAUDE_LOG or else <dir of --settings>/fake-claude.log,
+replays testdata/streams/<scenario>.jsonl to stdout, writes a transcript with a fake
+email and a cost-state line under $HOME/.claude/projects/, and runs the SessionEnd
+hook from --settings when it ends, by itself or on TERM.
+
+Scenario: $FAKE_CLAUDE_SCENARIO, else a `fake-scenario: <name>` line in stdin or the
+--append-system-prompt-file, else `done`. Stream lines may hold {{SESSION}} and
+{{MODEL}}; lines {"fake": ...} are directives, not output:
+  {"fake":"sleep","s":N}               sleep N seconds
+  {"fake":"write","run":"task.md","text":T}      write T into the run dir
+  {"fake":"write","project":"f.txt","text":T}    write T into the working directory
+  {"fake":"exit","code":N}             exit code at the end (default 0)
+"""
+
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+FLAGS = {"-p", "--print", "--verbose", "--strict-mcp-config", "--no-session-persistence", "--safe-mode"}
+VALUED = {"--output-format", "--setting-sources", "--settings", "--session-id", "--resume", "--model",
+          "--permission-mode", "--max-budget-usd", "--append-system-prompt-file"}
+VARIADIC = {"--mcp-config", "--plugin-dir", "--tools", "--allowedTools", "--disallowedTools"}
+FORBIDDEN = {"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--bare", "--continue", "-c"}
+FAKE_EMAIL = "fake.person@example.com"
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def die(msg):
+    sys.stderr.write("fake claude: %s\n" % msg)
+    sys.exit(9)
+
+
+def parse(argv):
+    """Return (opts, problems). opts maps an option to its list of values."""
+    opts, problems, i = {}, [], 0
+    while i < len(argv):
+        a = argv[i]
+        name, eq, val = a.partition("=")
+        if a in FORBIDDEN or name in FORBIDDEN:
+            problems.append("forbidden flag " + a)
+        elif a in FLAGS:
+            opts.setdefault(a, []).append("")
+        elif name in VARIADIC:
+            if not eq:
+                problems.append("variadic option %s without =value" % a)
+            opts.setdefault(name, []).append(val)
+        elif a in VALUED:
+            if i + 1 >= len(argv) or argv[i + 1].startswith("-"):
+                problems.append("option %s needs a value" % a)
+            else:
+                i += 1
+                opts.setdefault(a, []).append(argv[i])
+        elif a.startswith("-"):
+            problems.append("unknown option " + a)
+        else:
+            problems.append("positional argument %r" % a)
+        i += 1
+    return opts, problems
+
+
+def one(opts, name):
+    v = opts.get(name)
+    return v[-1] if v else ""
+
+
+def main():
+    argv = sys.argv[1:]
+    opts, problems = parse(argv)
+    stdin = sys.stdin.buffer.read().decode("utf-8", "replace")
+    settings_path = one(opts, "--settings")
+    run_dir = os.path.dirname(settings_path) if settings_path else ""
+    log = os.environ.get("FAKE_CLAUDE_LOG") or (os.path.join(run_dir, "fake-claude.log") if run_dir else "")
+
+    settings, settings_ok = {}, True
+    if settings_path:
+        try:
+            with open(settings_path) as f:
+                settings = json.load(f)
+            settings_ok = isinstance(settings, dict)
+        except (OSError, ValueError):
+            settings_ok = False
+    if not settings_ok:
+        problems.append("--settings is not a JSON object")
+
+    system = ""
+    if one(opts, "--append-system-prompt-file"):
+        try:
+            with open(one(opts, "--append-system-prompt-file")) as f:
+                system = f.read()
+        except OSError:
+            problems.append("cannot read --append-system-prompt-file")
+
+    scenario = os.environ.get("FAKE_CLAUDE_SCENARIO", "")
+    if not scenario:
+        m = re.search(r"^fake-scenario: *([a-z_]+) *$", stdin + "\n" + system, re.M)
+        scenario = m.group(1) if m else "done"
+    session = one(opts, "--session-id") or one(opts, "--resume")
+
+    if log:
+        with open(log, "a") as f:
+            f.write(json.dumps({"argv": sys.argv, "env": sorted(os.environ), "stdin": stdin,
+                                "cwd": os.getcwd(), "scenario": scenario, "session": session,
+                                "problems": problems}) + "\n")
+    if problems:
+        die("; ".join(problems))
+
+    ended = [False]
+
+    def session_end(reason):
+        if ended[0]:
+            return
+        ended[0] = True
+        transcript = write_transcript(session)
+        for group in (settings.get("hooks") or {}).get("SessionEnd") or []:
+            for h in group.get("hooks") or []:
+                if h.get("type") != "command":
+                    continue
+                payload = json.dumps({"session_id": session, "transcript_path": transcript,
+                                      "cwd": os.getcwd(), "hook_event_name": "SessionEnd", "reason": reason})
+                try:
+                    rc = subprocess.run(["/bin/sh", "-c", h["command"]], input=payload.encode(),
+                                        timeout=h.get("timeout", 60)).returncode
+                except subprocess.TimeoutExpired:
+                    rc = "timeout"
+                if log:
+                    with open(log, "a") as f:
+                        f.write(json.dumps({"hook": h["command"], "rc": rc, "reason": reason}) + "\n")
+
+    def on_term(signum, frame):
+        session_end("other")
+        sys.exit(143)
+
+    signal.signal(signal.SIGTERM, on_term)
+
+    stream = os.path.join(HERE, "..", "streams", scenario + ".jsonl")
+    try:
+        with open(stream) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        die("no stream for scenario %r" % scenario)
+    code = 0
+    for line in lines:
+        if not line.strip():
+            continue
+        line = line.replace("{{SESSION}}", session).replace("{{MODEL}}", one(opts, "--model"))
+        ev = json.loads(line)
+        d = ev.get("fake")
+        if d is None:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+        elif d == "sleep":
+            time.sleep(float(ev["s"]))
+        elif d == "write":
+            base = run_dir if "run" in ev else os.getcwd()
+            with open(os.path.join(base, ev.get("run") or ev["project"]), "w") as f:
+                f.write(ev["text"])
+        elif d == "exit":
+            code = int(ev["code"])
+    session_end("other")
+    sys.exit(code)
+
+
+def write_transcript(session):
+    """A transcript like claude's: a user line carrying an email, then a cost-state line."""
+    slug = re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
+    d = os.path.join(os.environ.get("HOME", "/nonexistent"), ".claude", "projects", slug)
+    try:
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, session + ".jsonl")
+        with open(path, "a") as f:
+            f.write(json.dumps({"type": "user", "sessionId": session,
+                                "message": {"role": "user", "content": "account " + FAKE_EMAIL}}) + "\n")
+            f.write(json.dumps({"type": "cost-state", "sessionId": session, "totalCostUSD": 0.0123,
+                                "modelUsage": {"claude-fake-5": {"inputTokens": 10, "outputTokens": 20,
+                                                                 "cacheReadInputTokens": 30,
+                                                                 "cacheCreationInputTokens": 40,
+                                                                 "webSearchRequests": 0, "costUSD": 0.0123}}}) + "\n")
+        return path
+    except OSError:
+        return ""
+
+
+if __name__ == "__main__":
+    main()
