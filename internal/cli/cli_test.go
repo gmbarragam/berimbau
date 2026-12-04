@@ -107,6 +107,9 @@ type card struct {
 	Hold                           *hold
 	Pin                            string
 	Consent                        *struct{ By, Scope string }
+	Owner                          string
+	EffectiveOwner                 string `json:"effective_owner"`
+	Approvals                      []struct{ Step, By string }
 	Notes                          []string
 	Events                         []struct{ Kind string }
 }
@@ -232,7 +235,8 @@ func TestPeopleCommandsRefuseInsideAContract(t *testing.T) {
 	p.ok(&c, "new", "a card")
 	t.Setenv("BERIMBAU_CONTRACT", "1")
 	before := p.pages()
-	for _, args := range [][]string{{"take", c.ID}, {"new", "another", "--take"}, {"move", c.ID, "build"}, {"update", "--yes"}} {
+	for _, args := range [][]string{{"take", c.ID}, {"new", "another", "--take"}, {"move", c.ID, "build"}, {"update", "--yes"},
+		{"approve", c.ID}, {"reject", c.ID, "use X"}, {"assign", c.ID, "bob"}} {
 		_, errOut, code := p.run(args...)
 		if code != 1 || !strings.Contains(errOut, "people commands cannot run inside an agent or a check") {
 			t.Errorf("berimbau %v: exit %d, %q", args, code, errOut)
@@ -243,6 +247,59 @@ func TestPeopleCommandsRefuseInsideAContract(t *testing.T) {
 	}
 	if _, errOut, code := p.run("status"); code != 0 {
 		t.Fatalf("status inside a contract: exit %d, %s", code, errOut)
+	}
+}
+
+// as makes the next commands run as login, over the same store.
+func (p *project) as(login string) {
+	path := filepath.Join(p.root, login+".toml")
+	write(p.t, path, "identity = \"github:"+login+"\"\nmachine = \"laptop\"\n", 0o644)
+	p.t.Setenv("BERIMBAU_CONFIG", path)
+}
+
+// TestGateCommands: ana's gate refuses bob; reject --to, assign and approve show in
+// the card's owner fields and approvals.
+func TestGateCommands(t *testing.T) {
+	p := newProject(t, "[[step]]\nid = \"plan\"\nagents = [{ name = \"ok\" }]\nnext = \"review\"\n\n"+
+		"[[step]]\nid = \"review\"\ngate = \"human\"\nowner = \"github:ana\"\nnext = \"build\"\n\n[[step]]\nid = \"build\"\n",
+		map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	var c card
+	p.ok(&c, "new", "a card", "--take")
+	tickUntil := func(status, step string) {
+		for end := time.Now().Add(20 * time.Second); c.Status != status || c.Step != step; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("card never got %s at %s: %+v", status, step, c)
+			}
+			p.run("tick")
+			p.ok(&c, "card", c.ID)
+		}
+	}
+	tickUntil("awaiting_human", "review")
+	if c.EffectiveOwner != "github:ana" || c.Owner != "" || len(c.Approvals) != 0 {
+		t.Fatalf("at the gate: %+v", c)
+	}
+
+	p.as("bob")
+	before := p.pages()
+	if _, errOut, code := p.run("approve", c.ID); code != 1 || errOut != "berimbau approve: the gate of step review belongs to github:ana; you are github:bob\n" || p.pages() != before {
+		t.Fatalf("bob's approve: exit %d, %q, %d new pages", code, errOut, p.pages()-before)
+	}
+
+	p.as("ana")
+	p.ok(&c, "reject", c.ID, "redo", "the", "plan", "--to", "plan")
+	if c.Step != "plan" || c.Status != "idle" {
+		t.Fatalf("after reject --to plan: %+v", c)
+	}
+	tickUntil("awaiting_human", "review")
+	p.ok(&c, "assign", c.ID, "github:ana", "--step")
+	p.ok(&c, "approve", c.ID, "looks", "good")
+	tickUntil("done", "build")
+	if c.EffectiveOwner != "" || len(c.Approvals) != 1 || c.Approvals[0].Step != "review" || c.Approvals[0].By != "github:ana" {
+		t.Fatalf("done: %+v", c)
+	}
+	if _, errOut, code := p.run("assign", c.ID, "bob"); code != 1 || !strings.Contains(errOut, "card "+c.ID+" is done") {
+		t.Fatalf("assign on a done card: exit %d, %q", code, errOut)
 	}
 }
 

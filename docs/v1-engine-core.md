@@ -1158,7 +1158,7 @@ that did not pass. It sets `StepOwner`. It clears `StepAssignee`, `GateApproved`
 | ↳ transfer | status `interrupted`, or `running/exit` with a `LastRun`, and `LastRun.Checkout != actor.Checkout` | `idle/enter`, `ExitPassed = nil`, `Resumes = 0`, same epoch and attempts: the run's directory, token and exit-check jobs live in the other checkout, so the agent runs again here |
 | `stopped{run}` | as §4.2 | as §4.2, plus `StoppedRun = run` and `StoppedFrom` = status, phase, reason and detail before the change. A card already `stopped` keeps both, so a second stop never makes `take` restore `stopped` |
 | `run_ended`, run not `Active` | as §4.2 | as §4.2; when `stopped` and `run == StoppedRun`: `LastRun` = that run, with `ResumeToken` and `ResumeHint` |
-| `approved{epoch, run, fp}` | people kind; `awaiting_human/gate`; `epoch == Epoch`; `MayDecide(who)` | append `{…, Step: c.Step}` to `Approvals`, `GateApproved = true`, `running/exit` (`ExitPassed` kept) |
+| `approved{epoch, run, fp}` | people kind; `awaiting_human/gate`; `epoch == Epoch`; `MayDecide(who)`; `fingerprint_hex` is hex | append `{…, Step: c.Step}` to `Approvals`, `GateApproved = true`, `running/exit` (`ExitPassed` kept) |
 | `rejected{epoch, from, to, step_owner}` | people kind; status `awaiting_human` or `failed`; `epoch == Epoch`; `MayDecide(who)`; reason not empty | `enterStep(to, step_owner, from)`, then `Feedback = {From: e.ID, Source: "reject", Text: reason}` |
 | `assigned{to, scope, epoch}` | people kind; not closed; `MayDecide(who)` before the change | scope `card`: `Owner = to`. Scope `step`: `StepAssignee = to` when `epoch == Epoch`, else a warning |
 
@@ -1181,7 +1181,8 @@ The `prev` compare-and-set makes two concurrent `update`s deterministic: the low
 with a warning. A tampered page counts by its first version, as on cards. A card kind in the board stream and a
 skipped board page each add a warning.
 
-`card` and `status --json` gain `consent`, `pin`, `owner`, `effective_owner`, `approvals` and `hold` (§13.3).
+`card` and `status --json` gain `consent`, `pin`, `owner`, `effective_owner`, `approvals` and `hold` (§13.3). An
+approval there is `{event, step, by, epoch, at, run, fingerprint_hex}`: the fold's `Approval`, still hex.
 
 ### 13.3 Decide: holds
 
@@ -1305,7 +1306,8 @@ move through row 10, under the hold, so an approval from a stale machine never p
 | `to` is a checks-only step | "step <to> has no agent to redo the work: use --to <step>" |
 
 Write order, as for a failing `check_result` (§6.1): mint the event id, write `runs/<card>/feedback/<id>.txt` with the
-reason unredacted, then append `rejected{epoch, from: c.Step, to, step_owner}` with text `reason`. The epoch resets
+reason unredacted, then append `rejected{epoch, from: c.Step, to, step_owner}` with text `reason` and envelope step
+`to`, as `moved` has. The epoch resets
 (attempts 0), the approvals of `from` and `to` are dropped, and the reason becomes `BERIMBAU_FEEDBACK`. `--to` sends a
 validate-gate rejection back to `fix` with its feedback, which `move` cannot do.
 
@@ -1694,3 +1696,14 @@ Each item is in the code with a test, and §13.3–§13.5 above already say it.
   (step 5) and converges on the next `update`.
 - **`card` and `status --json`** gain `consent`, `pin` and `hold` in P2; `owner`, `effective_owner` and `approvals` come
   with P3.
+
+### 13.13 Where P3 refined this design
+
+- **`approved` checks its `fingerprint_hex`.** `prepare` decodes every approval into `approvals.json`, so the fold
+  ignores an `approved` whose `fingerprint_hex` is not lowercase hex, as it ignores a `run_ended` with a bad
+  `resume_hex`. A hand-written page could otherwise stop every later launch of the card.
+- **The "no gate" refusal** names the reason only when the card has one: "card X is idle: there is no gate to approve".
+- **Owner logins** are checked by `board.ValidOwner`, which `assign` shares with the step `owner` rule of §13.8.
+- **Crash points.** `reject` has the hook point `before rejected`, between its feedback file and its event; every
+  command has `before signal`, right after its append. The crash table retries a command only while its event is
+  missing, as a person who reads the card would.

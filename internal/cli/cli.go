@@ -31,6 +31,9 @@ const usage = `berimbau sets the rhythm of a board of cards.
 usage:
   berimbau new <title> [--body <text>] [--take] [--json]
   berimbau take <card> [--json]
+  berimbau approve <card> [<note>] [--json]
+  berimbau reject <card> <reason> [--to <step>] [--json]
+  berimbau assign <card> <github:login|none> [--step] [--json]
   berimbau move <card> <step> [<reason>] [--json]
   berimbau stop <card> [<reason>] [--json]
   berimbau cancel <card> [<reason>] [--json]
@@ -43,6 +46,9 @@ usage:
 directory that holds .berimbau/board.toml, or one below it.
 
 take says this checkout runs the card; tick runs only the cards taken here.
+approve passes the gate a card waits at; reject sends it back, its own step by
+default, with the reason as the agent's feedback. Only the card's owner decides
+its gates: the card owner, else the step's assignee, else the step's owner.
 update brings .berimbau/ and the board's active flow to the upstream's.
 
 tick launches agents and checks that keep running after it returns; run it again,
@@ -65,7 +71,7 @@ type command struct {
 	args   string // positional arguments, for the usage error
 	min    int    // fewest positional arguments
 	max    int    // most, or -1 for no limit
-	flags  string // what it takes besides --json: body, take, yes
+	flags  string // what it takes besides --json: body, take, yes, to, step
 	board  bool   // needs board.toml; the others run, with a warning, when it does not load
 	people bool   // a person's command: refused inside an agent or a check
 	run    func(ctx context.Context, e *engine.Engine, a call) (any, error)
@@ -73,11 +79,11 @@ type command struct {
 
 // call is one command's parsed arguments and its terminal.
 type call struct {
-	pos             []string
-	body            string
-	take, yes, json bool
-	in              io.Reader
-	out             io.Writer // where update shows its diff and asks; stderr with --json
+	pos                   []string
+	body, to              string
+	take, yes, step, json bool
+	in                    io.Reader
+	out                   io.Writer // where update shows its diff and asks; stderr with --json
 }
 
 var commands = map[string]command{
@@ -94,6 +100,15 @@ var commands = map[string]command{
 	}},
 	"take": {"<card>", 1, 1, "", false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Take(ctx, a.pos[0])
+	}},
+	"approve": {"<card> [<note>]", 1, -1, "", false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		return e.Approve(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
+	}},
+	"reject": {"<card> <reason> [--to <step>]", 2, -1, "to", true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		return e.Reject(ctx, a.pos[0], strings.Join(a.pos[1:], " "), a.to)
+	}},
+	"assign": {"<card> <github:login|none> [--step]", 2, 2, "step", false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		return e.Assign(ctx, a.pos[0], a.pos[1], a.step)
 	}},
 	"move": {"<card> <step> [<reason>]", 2, -1, "", true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Move(ctx, a.pos[0], a.pos[1], strings.Join(a.pos[2:], " "))
@@ -262,6 +277,10 @@ func parse(name string, cmd command, args []string) (a call, err error) {
 			fs.BoolVar(&a.take, "take", false, "")
 		case "yes":
 			fs.BoolVar(&a.yes, "yes", false, "")
+		case "to":
+			fs.StringVar(&a.to, "to", "", "")
+		case "step":
+			fs.BoolVar(&a.step, "step", false, "")
 		}
 	}
 	for {

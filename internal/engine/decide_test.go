@@ -445,12 +445,21 @@ func withStale(rc engine.RunCheck, p contract.Proc) engine.RunCheck {
 
 func TestRow10AfterExitChecks(t *testing.T) {
 	a := run(runA, me)
-	gated, last := routed, routed
-	gated.Gate = "human"
-	last.Next = ""
+	gated, last, gatedLast, gatedChecks := routed, routed, routed, checksOnly
+	gated.Gate, gatedLast.Gate, gatedChecks.Gate = "human", "human", "human"
+	last.Next, gatedLast.Next = "", ""
+	approved := func(c state.Card) state.Card { c.GateApproved = true; return c }
+	checksPassed := card(state.Running, state.Exit)
+	checksPassed.ExitPassed = []int{0}
 	decide(t, []row{
 		{"next step", at(exitCard(a, 1, 0)), engine.Advance{To: "validate"}},
 		{"human gate", at(exitCard(a, 0, 1)).inStep(gated), engine.Park{Status: state.AwaitingHuman, Reason: engine.ReasonGate}},
+		{"human gate approved", at(approved(exitCard(a, 0, 1))).inStep(gated), engine.Advance{To: "validate"}},
+		{"human gate approved on the last step", at(approved(exitCard(a, 0, 1))).inStep(gatedLast), engine.Done{}},
+		{"human gate of a checks-only step approved", at(approved(checksPassed)).inStep(gatedChecks), engine.Advance{To: "ship"}},
+		{"near miss: approval while the flow is outdated holds", at(approved(exitCard(a, 0, 1))).inStep(gated).with(func(x *in) {
+			x.env.Flow.Local.Tree = treeB
+		}), engine.Hold{Reason: engine.HoldFlowOutdated, Detail: "flow outdated: run `berimbau update`"}},
 		{"last step", at(exitCard(a, 0, 1)).inStep(last), engine.Done{}},
 		{"near miss: one check left falls back to row 9", at(exitCard(a, 1)),
 			engine.RunCheck{Job: exitJob(runA, 0), Check: routed.Exit[0], Timeout: limits.CheckTimeout, Run: ptr(ended(a, "done"))}},

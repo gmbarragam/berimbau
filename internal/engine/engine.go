@@ -109,13 +109,19 @@ func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error
 	return e.fold(ctx, l, ev.Card)
 }
 
-// Move sends the card to a step, re-entering it when it is the card's own step.
+// Move sends the card to a step, re-entering it when it is the card's own step. It
+// bypasses gates, except that only its owner moves a card out of an owned gate.
 func (e *Engine) Move(ctx context.Context, ref, to, reason string) (state.Card, error) {
 	st, ok := e.d.Board.Step(to)
 	if !ok {
 		return state.Card{}, fmt.Errorf("no step %q in the board (steps: %s)", to, strings.Join(e.d.Board.StepIDs(), ", "))
 	}
 	return e.change(ctx, ref, func(l *eventlog.Log, c state.Card) (event.Event, error) {
+		if c.AtGate() {
+			if err := e.mayDecide(c); err != nil {
+				return event.Event{}, err
+			}
+		}
 		d := event.MovedData{From: c.Step, To: to, StepOwner: st.Owner}
 		return l.NewEvent(c.ID, c.Head, event.Moved, to, nil, d, reasonText(reason)), nil
 	})

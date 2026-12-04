@@ -107,6 +107,9 @@ type Place struct {
 	Reason, Detail string
 }
 
+// AtGate reports whether the card waits for a person to pass its step's human gate.
+func (c Card) AtGate() bool { return c.Status == AwaitingHuman && c.Reason == ReasonGate }
+
 func (c Card) NextSlot() string { return fmt.Sprintf("%s-%d", c.Epoch, c.Launches+1) }
 
 // EffectiveOwner is who decides the card's gates: the card owner, else this visit's
@@ -178,6 +181,11 @@ var rules = map[event.Kind]rule{
 		return ""
 	},
 	event.Moved: func(c *Card, r eventlog.Record, d any) string {
+		if c.AtGate() {
+			if why := c.gateOwner(r); why != "" {
+				return why
+			}
+		}
 		data := d.(*event.MovedData)
 		c.enterStep(r, data.To, data.StepOwner, true)
 		return ""
@@ -475,8 +483,11 @@ func approved(c *Card, r eventlog.Record, d any) string {
 	if why := c.decision(r, data.Epoch); why != "" {
 		return why
 	}
-	if c.Status != AwaitingHuman || c.Reason != ReasonGate {
+	switch {
+	case !c.AtGate():
 		return "the card is not at a gate"
+	case !event.IsHex(data.FingerprintHex):
+		return "fingerprint_hex is not lowercase hex"
 	}
 	c.Approvals = append(c.Approvals, Approval{Event: r.ID, Step: c.Step, By: r.Actor.ID, Epoch: data.Epoch, At: r.TS,
 		Run: data.Run, FingerprintHex: data.FingerprintHex})
@@ -528,14 +539,18 @@ func assigned(c *Card, r eventlog.Record, d any) string {
 // author may decide the card. The author is the store's; with none, only a card
 // nobody owns may be decided.
 func (c *Card) decision(r eventlog.Record, epoch string) string {
-	switch {
-	case epoch != c.Epoch:
+	if epoch != c.Epoch {
 		return fmt.Sprintf("epoch %s is not this visit %s", epoch, c.Epoch)
-	case !c.MayDecide(r.Author):
-		return fmt.Sprintf("the gate of step %s belongs to %s, not %s", c.Step, c.EffectiveOwner(),
-			cmp.Or(r.Author, "an unknown author"))
 	}
-	return ""
+	return c.gateOwner(r)
+}
+
+// gateOwner is why r's author may not decide the card's gate, or "".
+func (c *Card) gateOwner(r eventlog.Record) string {
+	if c.MayDecide(r.Author) {
+		return ""
+	}
+	return fmt.Sprintf("the gate of step %s belongs to %s, not %s", c.Step, c.EffectiveOwner(), cmp.Or(r.Author, "an unknown author"))
 }
 
 func cancelled(c *Card, _ eventlog.Record, _ any) string {

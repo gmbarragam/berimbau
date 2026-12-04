@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -146,7 +147,7 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch) error {
 // feedback is the full local output of the check behind c.Feedback, or the stdout the
 // event stored when this checkout has no file for it (design §6.1).
 func (t *ticker) feedback(c state.Card) []byte {
-	if b, err := os.ReadFile(t.feedbackFile(c.ID, c.Feedback.From)); err == nil {
+	if b, err := os.ReadFile(feedbackFile(t.runs, c.ID, c.Feedback.From)); err == nil {
 		return b
 	}
 	return []byte(c.Feedback.Text)
@@ -165,7 +166,11 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 	in.Project, in.CardID, in.Step = t.e.d.Root, c.ID, c.Step
 	in.Card = filepath.Join(t.cardDir(c.ID), "card.md")
 	in.Params, in.Approvals = filepath.Join(dir, "params.toml"), filepath.Join(dir, "approvals.json")
-	for path, data := range map[string][]byte{in.Card: []byte(c.Body), in.Params: p.Bytes(), in.Approvals: []byte("[]\n")} {
+	approvals, err := approvalsJSON(c.Approvals)
+	if err != nil {
+		return contract.Spec{}, err
+	}
+	for path, data := range map[string][]byte{in.Card: []byte(c.Body), in.Params: p.Bytes(), in.Approvals: approvals} {
 		if err := os.WriteFile(path, data, 0o644); err != nil {
 			return contract.Spec{}, err
 		}
@@ -175,6 +180,21 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 		Timeout: timeout, Grace: t.e.d.Config.KillGrace, LaunchBy: t.now().Add(launchWindow),
 		Stdout: stdoutLog, Stderr: stderrLog,
 	}, nil
+}
+
+// approvalsJSON is approvals.json: the card's approvals, already pruned by its epoch
+// resets, each with its fingerprint decoded so a check compares it byte for byte.
+func approvalsJSON(as []state.Approval) ([]byte, error) {
+	out := make([]contract.Approval, len(as))
+	for i, a := range as {
+		fp, err := event.FromHex(a.FingerprintHex)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = contract.Approval{Event: a.Event, Step: a.Step, By: a.By, At: a.At, Run: a.Run, Fingerprint: fp}
+	}
+	b, err := json.Marshal(out)
+	return append(b, '\n'), err
 }
 
 func (t *ticker) adopt(ctx context.Context, c state.Card, a Adopt, ct *CardTick) error {
@@ -346,7 +366,7 @@ func (t *ticker) recordCheck(ctx context.Context, c state.Card, a RecordCheck) e
 	d := event.CheckResultData{Phase: string(a.Job.Phase), Entry: a.Job.Entry, ForRun: a.ForRun, CheckRun: a.Result}
 	ev := t.event(c, event.CheckResult, a.ForRun, d, text)
 	if failed {
-		path := t.feedbackFile(c.ID, ev.ID)
+		path := feedbackFile(t.runs, c.ID, ev.ID)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}

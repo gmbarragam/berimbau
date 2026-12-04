@@ -799,8 +799,9 @@ id = "ship"
 	if len(entered) != 1 || entered[0].StepOwner != "github:bob" || at.Step != "build" || at.StepOwner != "github:bob" {
 		t.Fatalf("after advance: step_entered %+v, card at %s owned by %q", entered, at.Step, at.StepOwner)
 	}
+	bob := engine.Open(b.as("github:bob", b.deps)) // the build gate is bob's to move out of
 	for _, m := range []struct{ to, owner string }{{"plan", "github:carol"}, {"ship", ""}} {
-		moved, err := b.engine().Move(ctx, c.ID, m.to, "")
+		moved, err := bob.Move(ctx, c.ID, m.to, "")
 		if err != nil {
 			t.Fatal(err)
 		}

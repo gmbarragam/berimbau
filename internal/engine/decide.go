@@ -503,7 +503,7 @@ func exitChecks(c state.Card, st board.Step, lim board.Resolved, f Facts, env En
 		return RecordCheck{Job: id, ForRun: forRun, Result: res}
 	}
 	switch {
-	case st.Gate == "human":
+	case st.Gate == "human" && !c.GateApproved:
 		return Park{Status: state.AwaitingHuman, Reason: ReasonGate}
 	case st.Next != "":
 		return Advance{To: st.Next}

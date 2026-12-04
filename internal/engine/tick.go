@@ -171,8 +171,10 @@ func jobDir(runs, card string, j JobID) string {
 
 func cardJobs(runs, card string) string { return filepath.Join(runs, card, "jobs") }
 
-func (t *ticker) feedbackFile(card, eventID string) string {
-	return filepath.Join(t.runs, card, "feedback", eventID+".txt")
+// feedbackFile holds the whole text behind a feedback event: a failing check's output
+// or a reject's reason. It stays in this checkout.
+func feedbackFile(runs, card, eventID string) string {
+	return filepath.Join(runs, card, "feedback", eventID+".txt")
 }
 
 // observe reads this checkout's run and job directories of c. Now is taken first, so

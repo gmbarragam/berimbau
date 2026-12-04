@@ -116,6 +116,23 @@ var peopleRows = []row{
 					c.StepOwner, c.StepAssignee)
 			}
 		}},
+	{"bob's moved out of ana's gate", func() *hist { return ownedBy("github:ana").atGate() },
+		fixedEvent(ev{kind: event.Moved, step: "fix", actor: bob, author: "bob", data: event.MovedData{From: "plan", To: "fix"}}), nil},
+	{"moved with no author out of ana's gate", func() *hist { return ownedBy("github:ana").atGate() },
+		fixedEvent(ev{kind: event.Moved, step: "fix", actor: ana, data: event.MovedData{From: "plan", To: "fix"}}), nil},
+	{"ana's moved out of her gate", func() *hist { return ownedBy("github:ana").atGate() },
+		fixedEvent(ev{kind: event.Moved, step: "fix", actor: ana, author: "ana", data: event.MovedData{From: "plan", To: "fix"}}),
+		func(t *testing.T, _ *hist, _, c state.Card) { is(t, c, state.Idle, state.Enter) }},
+	{"bob's moved out of a gate nobody owns", func() *hist { return ownedBy("").atGate() },
+		fixedEvent(ev{kind: event.Moved, step: "fix", actor: bob, author: "bob", data: event.MovedData{From: "plan", To: "fix"}}),
+		func(t *testing.T, _ *hist, _, c state.Card) { is(t, c, state.Idle, state.Enter) }},
+	{"bob's moved of ana's card away from its gate", func() *hist { return ownedBy("github:ana").claim(nil).start().end("done") },
+		fixedEvent(ev{kind: event.Moved, step: "fix", actor: bob, author: "bob", data: event.MovedData{From: "plan", To: "fix"}}),
+		func(t *testing.T, _ *hist, _, c state.Card) {
+			if c.Step != "fix" {
+				t.Errorf("step %s: a move bypasses everything but an owned gate", c.Step)
+			}
+		}},
 	{"moved by the engine", func() *hist { return newHist().created() },
 		fixedEvent(ev{kind: event.Moved, step: "fix", actor: robot, data: event.MovedData{From: "plan", To: "fix"}}), nil},
 	{"moved whose actor is not its author", func() *hist { return newHist().created() },
@@ -241,6 +258,14 @@ var peopleRows = []row{
 		func(b *hist, c state.Card) ev { c.Epoch = otherID; return approve(ana, "ana")(b, c) }, nil},
 	{"approved away from a gate", func() *hist { return newHist().running().end("needs_human") }, approve(ana, "ana"), nil},
 	{"approved by the engine", func() *hist { return ownedBy("").atGate() }, approve(robot, ""), nil},
+	{"approved with a fingerprint that is not hex", func() *hist { return ownedBy("").atGate() },
+		func(b *hist, c state.Card) ev {
+			e := approve(ana, "ana")(b, c)
+			d := e.data.(event.ApprovedData)
+			d.FingerprintHex = "fp"
+			e.data = d
+			return e
+		}, nil},
 
 	{"rejected at ana's gate by ana", func() *hist { return ownedBy("github:ana").atGate() }, reject(ana, "ana", "use X"),
 		func(t *testing.T, b *hist, _, c state.Card) {

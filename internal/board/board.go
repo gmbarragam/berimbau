@@ -213,6 +213,10 @@ func (b *Board) agentlessCycle() []string {
 	return nil
 }
 
+// ValidOwner reports whether owner is github:<login>, as a step owner or an assignee
+// must be: it reaches page envelopes, so it must also survive the store's scrub.
+func ValidOwner(owner string) bool { return ownerRE.MatchString(owner) && page.SafeName(owner) == nil }
+
 // Step returns the step with this id.
 func (b *Board) Step(id string) (Step, bool) {
 	i := slices.IndexFunc(b.Steps, func(s Step) bool { return s.ID == id })

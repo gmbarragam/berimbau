@@ -131,6 +131,71 @@ exec sleep 30`},
 	points:  []string{"before parked"},
 }}
 
+// retried runs a person's command again after a crash, as the person would, until
+// its event of kind k is in the card's log.
+func retried(b *bench, card string, k event.Kind, cmd func(e *engine.Engine) error) {
+	count := func() (n int) {
+		for _, got := range kinds(b.view(card)) {
+			if got == k {
+				n++
+			}
+		}
+		return n
+	}
+	for before := count(); survive(func() {
+		if err := cmd(b.engine()); err != nil {
+			b.t.Fatal(err)
+		}
+	}) && count() == before; {
+	}
+}
+
+// atAGate is a card whose agent ran and whose step waits for a person's decision.
+const atAGate = `
+[[step]]
+id = "review"
+agents = [{ name = "work" }]
+gate = "human"
+next = "ship"
+
+[[step]]
+id = "ship"
+agents = [{ name = "ship" }]
+`
+
+var gateScripts = map[string]string{"agents/work": `echo work >> "$OUT/invocations"`, "agents/ship": `echo ship >> "$OUT/invocations"`}
+
+// The people commands crash after their event is appended, and reject also between its
+// feedback file and its event; each converges once the person runs it again.
+var peopleScenarios = []scenario{{
+	name: "a person rejects, then approves", board: atAGate, scripts: gateScripts,
+	drive: func(b *bench, card string) {
+		b.settle(card)
+		retried(b, card, event.Rejected, func(e *engine.Engine) error { _, err := e.Reject(ctx, card, "use X", ""); return err })
+		b.settle(card)
+		retried(b, card, event.Approved, func(e *engine.Engine) error { _, err := e.Approve(ctx, card, ""); return err })
+		b.settle(card)
+	},
+	points: []string{"before rejected", "before signal"},
+}, {
+	name: "a person approves", board: atAGate, scripts: gateScripts,
+	drive: func(b *bench, card string) {
+		b.settle(card)
+		retried(b, card, event.Approved, func(e *engine.Engine) error { _, err := e.Approve(ctx, card, "lgtm"); return err })
+		b.settle(card)
+	},
+	points: []string{"before signal"},
+}, {
+	name: "a person assigns, then approves", board: atAGate, scripts: gateScripts,
+	drive: func(b *bench, card string) {
+		b.settle(card)
+		retried(b, card, event.Assigned, func(e *engine.Engine) error { _, err := e.Assign(ctx, card, "github:ana", true); return err })
+		retried(b, card, event.Approved, func(e *engine.Engine) error { _, err := e.Approve(ctx, card, ""); return err })
+		b.settle(card)
+	},
+	points: []string{"before signal"},
+}}
+
 // lostLaunch is how a crash between the claim and the supervisor recovers (design
 // §7.3): the claimed run is interrupted as launch_lost and a fresh claim resumes it.
 func lostLaunch(uncrashed []event.Kind) []event.Kind {
@@ -140,7 +205,7 @@ func lostLaunch(uncrashed []event.Kind) []event.Kind {
 
 func TestCrashAtEveryBoundaryConverges(t *testing.T) {
 	t.Parallel()
-	for _, sc := range scenarios {
+	for _, sc := range slices.Concat(scenarios, peopleScenarios) {
 		t.Run(sc.name, func(t *testing.T) {
 			t.Parallel()
 			run := func(t *testing.T, point string) (*bench, state.Card) {

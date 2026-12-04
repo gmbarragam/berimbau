@@ -15,19 +15,32 @@ import (
 )
 
 type cardJSON struct {
-	ID       string       `json:"id"`
-	Title    string       `json:"title"`
-	Step     string       `json:"step"`
-	Status   string       `json:"status"`
-	Phase    string       `json:"phase"`
-	Reason   string       `json:"reason"`
-	Detail   string       `json:"detail"`
-	Attempts int          `json:"attempts"`
-	Resumes  int          `json:"resumes"`
-	Active   *runJSON     `json:"active"`
-	Consent  *consentJSON `json:"consent"`
-	Pin      string       `json:"pin"`
-	Warnings []string     `json:"warnings"`
+	ID             string         `json:"id"`
+	Title          string         `json:"title"`
+	Step           string         `json:"step"`
+	Status         string         `json:"status"`
+	Phase          string         `json:"phase"`
+	Reason         string         `json:"reason"`
+	Detail         string         `json:"detail"`
+	Attempts       int            `json:"attempts"`
+	Resumes        int            `json:"resumes"`
+	Active         *runJSON       `json:"active"`
+	Consent        *consentJSON   `json:"consent"`
+	Pin            string         `json:"pin"`
+	Owner          string         `json:"owner"`
+	EffectiveOwner string         `json:"effective_owner"`
+	Approvals      []approvalJSON `json:"approvals"`
+	Warnings       []string       `json:"warnings"`
+}
+
+type approvalJSON struct {
+	Event          string    `json:"event"`
+	Step           string    `json:"step"`
+	By             string    `json:"by"`
+	Epoch          string    `json:"epoch"`
+	At             time.Time `json:"at"`
+	Run            *string   `json:"run"`
+	FingerprintHex string    `json:"fingerprint_hex"`
 }
 
 type consentJSON struct {
@@ -112,7 +125,11 @@ func toJSON(c state.Card) cardJSON {
 	j := cardJSON{
 		ID: c.ID, Title: c.Title, Step: c.Step, Status: string(c.Status), Phase: string(c.Phase),
 		Reason: c.Reason, Detail: c.Detail, Attempts: c.Attempts, Resumes: c.Resumes,
+		Owner: c.Owner, EffectiveOwner: c.EffectiveOwner(), Approvals: []approvalJSON{},
 		Warnings: append([]string{}, c.Warnings...),
+	}
+	for _, a := range c.Approvals {
+		j.Approvals = append(j.Approvals, approvalJSON{a.Event, a.Step, a.By, a.Epoch, a.At, a.Run, a.FingerprintHex})
 	}
 	if r := c.Active; r != nil {
 		j.Active = &runJSON{ID: r.ID, Agent: r.Agent, Machine: r.Machine, Attempt: r.Attempt}
@@ -315,6 +332,12 @@ func cardText(w io.Writer, v engine.View) error {
 	}
 	if k := c.Consent; k != nil {
 		fmt.Fprintf(&b, "taken by %s on %s (checkout %s, scope %s), flow %s\n", k.By, k.Machine, k.Checkout, k.Scope, flow.Short(c.FlowPin))
+	}
+	if o := c.EffectiveOwner(); o != "" {
+		fmt.Fprintf(&b, "owner: %s decides the gates\n", o)
+	}
+	for _, a := range c.Approvals {
+		fmt.Fprintf(&b, "approved: step %s by %s\n", a.Step, a.By)
 	}
 	if c.Detail != "" {
 		fmt.Fprintf(&b, "detail: %s\n", c.Detail)

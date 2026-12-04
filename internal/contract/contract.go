@@ -73,6 +73,17 @@ type Meta struct {
 	Usage       *event.Usage `json:"usage"`
 }
 
+// Approval is one entry of approvals.json (BERIMBAU_APPROVALS): a person passed the
+// gate of Step, judging Run, whose meta.json fingerprint was Fingerprint, raw.
+type Approval struct {
+	Event       string    `json:"event"`
+	Step        string    `json:"step"`
+	By          string    `json:"by"`
+	At          time.Time `json:"at"`
+	Run         *string   `json:"run"`
+	Fingerprint string    `json:"fingerprint"`
+}
+
 // WriteSpec writes spec.json atomically.
 func WriteSpec(dir string, s Spec) error {
 	return writeJSON(filepath.Join(dir, SpecFile), s, os.Rename)
