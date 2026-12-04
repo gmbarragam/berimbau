@@ -2068,6 +2068,13 @@ text with email, HOME and paths normalised) are written to `<work dir>/fixtures/
 `~/.claude` it writes and removes only `projects/<slug>/` of the throwaway project, and only when that dir did not
 exist; any other new dir there is listed, not removed. It was not run in this unit (no model call).
 
+**Intent placeholders.** A builder told to name its branch `card/<first 8 chars of the card id>` invented one that
+was not the card's. So the runner fills `{{card_id}}`, `{{step}}` and `{{attempt}}` in the body of an agent.md or a
+check .md before it writes `system.md`, with the exact values of `$BERIMBAU_CARD_ID`, `$BERIMBAU_STEP` and
+`$BERIMBAU_ATTEMPT` (empty in a check). It is one pass of exact text matches, with no other templating and no escapes;
+any other `{{...}}` stays as written. Only the intent is filled: the card, feedback and params blocks are data and
+stay verbatim. Write `card/{{card_id}}`, not "the first 8 chars of the card id".
+
 **Resume baseline as built.** The smoke run showed that on `claude --resume` the result's `total_cost_usd` and
 `modelUsage` and the transcript's cost-state count the whole session, earlier processes included. So every agent run
 whose usage comes from the result or the capture writes a runner-private `session.json` in its run dir:

@@ -250,6 +250,16 @@ def render_blocks(blocks: List[Tuple[str, str]], rand=lambda: secrets.token_hex(
     return "".join(out)
 
 
+PLACEHOLDER = re.compile(r"\{\{(card_id|step|attempt)\}\}")
+
+
+def fill_intent(intent: str, card_id: str, step: str, attempt: str) -> str:
+    """Put the contract's exact values for {{card_id}}, {{step}} and {{attempt}} in the intent,
+    in one pass, so an agent never retypes an id. Any other {{...}} stays as written."""
+    values = {"card_id": card_id, "step": step, "attempt": attempt}
+    return PLACEHOLDER.sub(lambda m: values[m.group(1)], intent)
+
+
 def system_prompt(spec: Spec, run: Run) -> str:
     env = run.env
     lines = [
@@ -268,7 +278,9 @@ def system_prompt(spec: Spec, run: Run) -> str:
     if spec.writes_card:
         lines.append("Before you end, write the full task to %s; it becomes the card's text."
                      % run.path("task.md"))
-    return "\n".join(lines) + "\n\n" + spec.intent + "\n"
+    intent = fill_intent(spec.intent, env.get("BERIMBAU_CARD_ID", ""), env.get("BERIMBAU_STEP", ""),
+                         env.get("BERIMBAU_ATTEMPT", ""))
+    return "\n".join(lines) + "\n\n" + intent + "\n"
 
 
 def user_prompt(run: Run, resuming: bool) -> str:
@@ -1010,7 +1022,8 @@ def check(md: str) -> int:
         except Refusal as e:
             print("runner refused: %s" % e, file=sys.stderr)
             return EXIT_NEEDS_HUMAN
-        system = CHECK_PREAMBLE % (env.get("BERIMBAU_STEP", ""), env.get("BERIMBAU_CARD_ID", "")) + "\n" + spec.intent + "\n"
+        step, card_id = env.get("BERIMBAU_STEP", ""), env.get("BERIMBAU_CARD_ID", "")
+        system = CHECK_PREAMBLE % (step, card_id) + "\n" + fill_intent(spec.intent, card_id, step, "") + "\n"
         write_atomic(run.path("system.md"), system.encode())
         write_atomic(run.path("prompt.md"), user_prompt(run, False).encode())
         write_json(run.path("settings.json"), {"autoMemoryEnabled": False})

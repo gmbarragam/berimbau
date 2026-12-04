@@ -244,6 +244,20 @@ class Kit(unittest.TestCase):
         self.assertIn(os.path.join(r.run_dir, "task.md"), system)
         self.assertTrue(system.rstrip().endswith("Plan the card. Write the task."))
 
+    def test_intent_placeholders_take_the_contract_values(self):
+        self.write_agent("named.md", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 0.50\n---\n"
+                                     "Branch card/{{card_id}} for {{step}}, attempt {{attempt}}. "
+                                     "Keep {{card}}, {{ step }} and {{STEP}}.\n")
+        card = "Name the branch card/{{card_id}}; {{step}} and {{attempt}} too.\n"
+        r = self.run_agent("named.md", card=card, extra={"BERIMBAU_CARD_ID": "01m90yhkxac3yhp22exqagkdr8",
+                                                         "BERIMBAU_ATTEMPT": "3"})
+        system = read(os.path.join(r.run_dir, "system.md"))
+        self.assertTrue(system.endswith("\n\nBranch card/01m90yhkxac3yhp22exqagkdr8 for build, attempt 3. "
+                                        "Keep {{card}}, {{ step }} and {{STEP}}.\n"), system)
+        stdin = r.calls[0]["stdin"]
+        body = re.search(r"<<<card (\w+)>>>\n(.*)<<<end card \1>>>", stdin, re.S).group(2)
+        self.assertEqual(body, card, "the card block is data: never templated")
+
     def test_resume(self):
         sid = "11111111-2222-3333-4444-555555555555"
         r = self.run_agent(extra={"BERIMBAU_RESUME": sid})
@@ -674,6 +688,13 @@ class Kit(unittest.TestCase):
         self.assertEqual(call["cwd"], self.project)
         self.assertIn("CLAUDE_CODE_DISABLE_AUTO_MEMORY", call["env"])
         self.assertRegex(call["stdin"], r"^<<<card [0-9a-f]{16}>>>\nMake the thing.\n<<<end card [0-9a-f]{16}>>>\n$")
+
+    def test_check_intent_placeholders(self):
+        self.write_agent("basic.md", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 0.50\n---\n"
+                                     "Review card/{{card_id}} at {{step}}, attempt [{{attempt}}], {{other}}.\n")
+        _, _, _, calls, _, _ = self.run_check("check_pass", extra={"BERIMBAU_CARD_ID": "01m90yhkxac3yhp22exqagkdr8"})
+        self.assertTrue(calls[0]["system"].endswith(
+            "\nReview card/01m90yhkxac3yhp22exqagkdr8 at build, attempt [], {{other}}.\n"), calls[0]["system"])
 
     def test_check_term(self):
         t0 = time.monotonic()

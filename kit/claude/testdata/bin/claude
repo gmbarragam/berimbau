@@ -3,7 +3,7 @@
 
 It checks argv against the real CLI's option shapes (variadic options must use
 --opt=value; no positional argument; no forbidden flag), logs one JSON line per call
-(argv, env var names, stdin) to $FAKE_CLAUDE_LOG or else <dir of --settings or of
+(argv, env var names, stdin, the system prompt file's text) to $FAKE_CLAUDE_LOG or else <dir of --settings or of
 --append-system-prompt-file>/fake-claude.log,
 replays testdata/streams/<scenario>.jsonl to stdout, writes a transcript with a fake
 email and a cost-state line under $HOME/.claude/projects/, and runs the SessionEnd
@@ -117,7 +117,7 @@ def main():
 
     if log:
         with open(log, "a") as f:
-            f.write(json.dumps({"argv": sys.argv, "env": sorted(os.environ), "stdin": stdin,
+            f.write(json.dumps({"argv": sys.argv, "env": sorted(os.environ), "stdin": stdin, "system": system,
                                 "cwd": os.getcwd(), "scenario": scenario, "session": session,
                                 "problems": problems}) + "\n")
     if problems:
