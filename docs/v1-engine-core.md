@@ -1478,20 +1478,22 @@ env     = ["DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"]  # passed t
   event from a machine with a slow clock, which a high-water id alone would skip. Step 4 replaces the `List` scan with
   `Pages.Changed`.
 - **Filter.** `kinds`. `about = "me"` keeps events on my cards (§13.6), `assigned` to me, gates I may decide, and
-  board events. `self = false` drops events whose author is me.
+  board events. `self = false` drops the events I wrote as a person; the engine's events are nobody's (§13.14).
 - **At most once.** Before an event is handed to its notifiers, its id is added to `delivered` and the file is written
   (temp + rename). A crash or a failing notifier loses that notification, and the inbox still shows the card.
   Duplicates on a desktop are worse than a miss the inbox keeps.
 - **First pass** (no cursor file): every event in the window is recorded as delivered, and nothing is delivered.
-  Turning a notifier on never replays history.
+  Turning a notifier on never replays history. A pass with no notifier removes the cursor, so turning one on again is
+  a first pass too.
 - **Exec.** Own process group; a clean environment (`PATH`, `HOME`, `BERIMBAU_NOTIFIER` and the listed names); stdin is
-  one JSON object. On timeout: TERM, then KILL to the group.
+  one JSON object; stdout and stderr go to `/dev/null`. On timeout: TERM to the group, KILL 1 s later, and KILL again
+  once the leader is reaped, for what it left behind.
 - **Failure.** A non-zero exit, a timeout or a missing executable writes one line to
   `.berimbau/runs/notify/<name>.log` and a warning from the command. It is never retried, never an event, and never
   fails the tick.
 - **Scope.** The cursor is per checkout, so two checkouts of one project on one machine each deliver. Events from
   other machines arrive through the same scan on the next pass. This is the brief's "poll and filter for events about
-  itself".
+  itself". Two people who share one checkout share its cursor: the first pass after an event marks it for both.
 
 ```json
 {"notify":1,"notifier":"desktop","why":"gate_owner",
@@ -1707,3 +1709,34 @@ Each item is in the code with a test, and §13.3–§13.5 above already say it.
 - **Crash points.** `reject` has the hook point `before rejected`, between its feedback file and its event; every
   command has `before signal`, right after its append. The crash table retries a command only while its event is
   missing, as a person who reads the card would.
+
+### 13.14 Where P4 refined this design
+
+Each item is in the code with a test, and §13.6–§13.7 above already say it.
+
+- **The CLI runs the pass.** `Engine.Notify` is one pass. `cli.Main` calls it after `tick` (busy or not) and after
+  every command that writes, once the engine has returned, so the project lock is released. Its warnings go to stderr
+  as `berimbau <command>: warning: …` and never change the exit code. `status`, `card` and `inbox` run no pass.
+- **"I wrote" means a person's event.** `self = false` and the inbox's "a later record is mine" both match a record
+  whose actor is human and whose author (else actor id) is my login. The file store stamps the configured identity as
+  the author of every page, the engine events of my own tick included, so a rule on the author alone would drop my
+  gate parks.
+- **No notifier, no cursor.** With no `[[notifier]]`, the pass deletes `cursor.json` and returns, with no lock and no
+  scan. A cursor kept from before would put the whole gap in the window when a notifier is turned on again.
+- **One write per handed event.** An event no notifier wants is marked in memory and saved with the next write. The
+  crash points are `before notifier exec`, after the cursor write, and `after notifier exec`, after each notifier.
+- **`why`** is checked in this order: `board`, `gate_owner` (a `parked{gate}` on a card I may decide), `assignee` (an
+  `assigned` to me), `owner`, `consent`, then `all` when `about = "all"`. It reads the card as folded at the pass.
+- **Exec.** `argv[0]` is resolved to an absolute path at load. The defaults are `about = "me"`, `timeout = "5s"` and
+  every kind. A log line is `<RFC 3339 time> <event id> <error>`.
+- **The fold stamps what the inbox shows.** `Card.Since` is the record that last changed status, phase or reason;
+  `OwnerSet` and `AssigneeSet` are the `assigned` records behind `Owner` and `StepAssignee`, each a
+  `state.Stamp{Event, Author, At}`. `assigned` items use their stamp; `blocked` uses the active `flow_version_set`
+  when the hold comes from the board's flow (`engine_too_old`, `flow_outdated`, `flow_changed`); the others use
+  `Since`.
+- **The window compares ids.** `ids.Time` reads an id's minting millisecond and `ids.Last(t)` is the greatest id of
+  a millisecond, so the cursor keeps `delivered` sorted and drops the ids at or below `ids.Last(high_water − 24h)`.
+- **Items per card.** A card gives at most one of `gate`, `held`, `failed` and `stopped`, then `assigned`, then
+  `needs_take` or `blocked`. `needs_take` is `HoldFor`'s own reason, and `HoldFor` checks consent first, so a checkout
+  hold on a card means its consent is valid here.
+- **`inbox --json`** is `{"items": […]}`, as `status --json` is `{"cards": […]}`. `status --mine` is `Engine.Mine`.

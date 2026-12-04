@@ -55,8 +55,6 @@ type Log struct {
 	Actor  event.Actor
 	Engine string
 	Flow   string
-
-	hooks []func(Record)
 }
 
 // NewEvent builds an event whose id is greater than after. A card_created event is
@@ -99,7 +97,6 @@ func (l *Log) Append(ctx context.Context, e event.Event) error {
 	if derr != nil || !sameEnvelope(e, stored) {
 		return err
 	}
-	l.notify(e, p.Path)
 	return nil
 }
 
@@ -116,9 +113,6 @@ func (l *Log) Claim(ctx context.Context, e event.Event) (created bool, err error
 	return err == nil, err
 }
 
-// Hook registers f to run after each successful write.
-func (l *Log) Hook(f func(Record)) { l.hooks = append(l.hooks, f) }
-
 func (l *Log) create(ctx context.Context, e event.Event) (page.Page, error) {
 	p, err := page.Encode(e)
 	if err != nil {
@@ -127,16 +121,7 @@ func (l *Log) create(ctx context.Context, e event.Event) (page.Page, error) {
 	err = l.Pages.Create(ctx, store.NewPage{
 		Path: p.Path, Body: p.Body, Kind: p.Kind, Abstract: p.Abstract, Tier: p.Tier, Tags: p.Tags, Pinned: p.Pinned,
 	})
-	if err == nil {
-		l.notify(e, p.Path)
-	}
 	return p, err
-}
-
-func (l *Log) notify(e event.Event, path string) {
-	for _, f := range l.hooks {
-		f(Record{Event: e, Path: path})
-	}
 }
 
 func sameEnvelope(a, b event.Event) bool {

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -164,6 +165,15 @@ func (e *Engine) Status(ctx context.Context) ([]View, error) {
 		views[i] = View{Card: c, Hold: HoldFor(c, env)}
 	}
 	return views, nil
+}
+
+// Mine is Status for the cards taken in this checkout: their consent is valid here.
+func (e *Engine) Mine(ctx context.Context) ([]View, error) {
+	views, err := e.Status(ctx)
+	return slices.DeleteFunc(views, func(v View) bool {
+		valid, _ := v.Card.ConsentFor(e.d.Actor.Checkout)
+		return !valid
+	}), err
 }
 
 // Card folds one card; ref is its id or a unique prefix of it.

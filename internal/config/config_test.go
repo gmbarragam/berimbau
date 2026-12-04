@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"berimbau/internal/config"
+	"berimbau/internal/event"
 )
 
 func load(t *testing.T, toml string) (*config.Config, error) {
@@ -75,12 +76,51 @@ func TestLoadRejects(t *testing.T) {
 		{"unknown key", "identity = \"github:ana\"\nmachine = \"pc\"\nconsent_scope = \"card\"\n", `unknown key "consent_scope"`},
 		{"bad consent", "identity = \"github:ana\"\nmachine = \"pc\"\nconsent = \"run\"\n", `consent "run" must be card or step`},
 		{"bad env key", "identity = \"github:ana\"\nmachine = \"pc\"\n[env]\nfixer = [\"X\"]\n", `env key "fixer"`},
+		{"notifier without a name", notifier(`argv = ["true"]`), "notifier 1: name is not set"},
+		{"unsafe notifier name", notifier(`name = "Desk"`, `argv = ["true"]`), `notifier "Desk": name "Desk" must match`},
+		{"notifier name twice", notifier(`name = "d"`, `argv = ["true"]`) + notifier(`name = "d"`, `argv = ["true"]`)[len(base):],
+			`notifier "d": the name is used twice`},
+		{"empty argv", notifier(`name = "d"`), `notifier "d": argv is empty`},
+		{"relative argv", notifier(`name = "d"`, `argv = ["bin/notify"]`), "must be an absolute path or a name found in PATH"},
+		{"argv not on PATH", notifier(`name = "d"`, `argv = ["berimbau-no-such-notifier"]`), `notifier "d": argv[0]`},
+		{"unknown kind", notifier(`name = "d"`, `argv = ["true"]`, `kinds = ["gate"]`), `notifier "d": "gate" is not an event kind`},
+		{"bad about", notifier(`name = "d"`, `argv = ["true"]`, `about = "team"`), `about "team" must be me or all`},
+		{"zero timeout", notifier(`name = "d"`, `argv = ["true"]`, `timeout = "0s"`), `timeout "0s" is not a positive duration`},
+		{"bad env name", notifier(`name = "d"`, `argv = ["true"]`, `env = ["A=B"]`), `env "A=B" is not a variable name`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := load(t, tc.toml); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("Load = %v, want an error mentioning %q", err, tc.want)
 			}
 		})
+	}
+}
+
+const base = "identity = \"github:ana\"\nmachine = \"pc\"\n"
+
+func notifier(lines ...string) string {
+	return base + "[[notifier]]\n" + strings.Join(lines, "\n") + "\n"
+}
+
+func TestLoadNotifiers(t *testing.T) {
+	c, err := load(t, notifier(`name = "desktop"`, `argv = ["true", "-x"]`, `kinds = ["parked", "assigned"]`, `env = ["DISPLAY"]`)+
+		"[[notifier]]\n"+`name = "all"`+"\n"+`argv = ["/bin/sh"]`+"\n"+`about = "all"`+"\n"+`self = true`+"\n"+`timeout = "250ms"`+"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Notifiers) != 2 {
+		t.Fatalf("notifiers = %+v", c.Notifiers)
+	}
+	d, a := c.Notifiers[0], c.Notifiers[1]
+	if !filepath.IsAbs(d.Argv[0]) || filepath.Base(d.Argv[0]) != "true" || d.Argv[1] != "-x" || d.About != "me" || d.Self ||
+		d.Timeout != 5*time.Second || d.Env[0] != "DISPLAY" {
+		t.Errorf("desktop = %+v, want true resolved on PATH and the defaults", d)
+	}
+	if !d.Wants(event.Parked) || d.Wants(event.Approved) || !a.Wants(event.Approved) {
+		t.Errorf("kinds: desktop %v, all %v", d.Kinds, a.Kinds)
+	}
+	if a.Argv[0] != "/bin/sh" || a.About != "all" || !a.Self || a.Timeout != 250*time.Millisecond {
+		t.Errorf("all = %+v", a)
 	}
 }
 

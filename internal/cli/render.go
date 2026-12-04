@@ -178,6 +178,8 @@ func render(w io.Writer, out any, asJSON bool) error {
 	case engine.UpdateReport:
 		_, err := io.WriteString(w, updateText(v))
 		return err
+	case []engine.InboxItem:
+		return inboxTable(w, v)
 	}
 	return fmt.Errorf("cli: nothing renders %T", out)
 }
@@ -194,6 +196,8 @@ func jsonOf(out any) any {
 			cards[i] = toHeldJSON(c)
 		}
 		return map[string]any{"cards": cards}
+	case []engine.InboxItem:
+		return map[string]any{"items": v}
 	case engine.UpdateReport:
 		p := v.Plan
 		return updateJSON{Action: p.Action, FastForward: p.FastForward, From: p.From, To: p.To, Reason: p.Reason, Diff: v.Diff,
@@ -283,6 +287,24 @@ func statusTable(w io.Writer, views []engine.View) error {
 	}
 	_, err := fmt.Fprintf(w, "\nhold: %s: %s\n", checkout.Reason, checkout.Detail)
 	return err
+}
+
+// inboxTable is one line per item, newest first.
+func inboxTable(w io.Writer, items []engine.InboxItem) error {
+	if len(items) == 0 {
+		_, err := fmt.Fprintln(w, "nothing waits for you")
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "KIND\tCARD\tSTEP\tWHY\tTITLE")
+	for _, it := range items {
+		why := it.Reason
+		if it.Detail != "" {
+			why = strings.TrimPrefix(why+": "+firstLine(it.Detail), ": ")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", it.Kind, it.Card, it.Step, why, firstLine(it.Title))
+	}
+	return tw.Flush()
 }
 
 func updateText(r engine.UpdateReport) string {

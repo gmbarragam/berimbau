@@ -37,7 +37,8 @@ usage:
   berimbau move <card> <step> [<reason>] [--json]
   berimbau stop <card> [<reason>] [--json]
   berimbau cancel <card> [<reason>] [--json]
-  berimbau status [--json]
+  berimbau status [--mine] [--json]
+  berimbau inbox [--json]
   berimbau card <card> [--json]
   berimbau tick [--json]
   berimbau update [--yes] [--json]
@@ -50,6 +51,12 @@ approve passes the gate a card waits at; reject sends it back, its own step by
 default, with the reason as the agent's feedback. Only the card's owner decides
 its gates: the card owner, else the step's assignee, else the step's owner.
 update brings .berimbau/ and the board's active flow to the upstream's.
+inbox lists what waits for you: gates you decide, cards assigned to you, your
+cards that are held, failed or stopped, cards nobody has taken, and cards taken
+here that this checkout holds back. status --mine lists the cards taken here.
+
+tick and every command that writes end with a pass of your [[notifier]]s, which
+get each new event about you once.
 
 tick launches agents and checks that keep running after it returns; run it again,
 by hand or from a timer, to see them through.
@@ -71,9 +78,10 @@ type command struct {
 	args   string // positional arguments, for the usage error
 	min    int    // fewest positional arguments
 	max    int    // most, or -1 for no limit
-	flags  string // what it takes besides --json: body, take, yes, to, step
+	flags  string // what it takes besides --json: body, take, yes, to, step, mine
 	board  bool   // needs board.toml; the others run, with a warning, when it does not load
 	people bool   // a person's command: refused inside an agent or a check
+	writes bool   // writes events, so a notifier pass follows it
 	run    func(ctx context.Context, e *engine.Engine, a call) (any, error)
 }
 
@@ -81,13 +89,14 @@ type command struct {
 type call struct {
 	pos                   []string
 	body, to              string
-	take, yes, step, json bool
+	take, yes, step, mine bool
+	json                  bool
 	in                    io.Reader
 	out                   io.Writer // where update shows its diff and asks; stderr with --json
 }
 
 var commands = map[string]command{
-	"new": {"<title>", 1, -1, "body take", true, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"new": {"<title>", 1, -1, "body take", true, false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		c, err := e.New(ctx, strings.Join(a.pos, " "), a.body)
 		if err != nil || !a.take {
 			return c, err
@@ -98,34 +107,40 @@ var commands = map[string]command{
 		}
 		return took, nil
 	}},
-	"take": {"<card>", 1, 1, "", false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"take": {"<card>", 1, 1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Take(ctx, a.pos[0])
 	}},
-	"approve": {"<card> [<note>]", 1, -1, "", false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"approve": {"<card> [<note>]", 1, -1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Approve(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
 	}},
-	"reject": {"<card> <reason> [--to <step>]", 2, -1, "to", true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"reject": {"<card> <reason> [--to <step>]", 2, -1, "to", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Reject(ctx, a.pos[0], strings.Join(a.pos[1:], " "), a.to)
 	}},
-	"assign": {"<card> <github:login|none> [--step]", 2, 2, "step", false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"assign": {"<card> <github:login|none> [--step]", 2, 2, "step", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Assign(ctx, a.pos[0], a.pos[1], a.step)
 	}},
-	"move": {"<card> <step> [<reason>]", 2, -1, "", true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"move": {"<card> <step> [<reason>]", 2, -1, "", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Move(ctx, a.pos[0], a.pos[1], strings.Join(a.pos[2:], " "))
 	}},
-	"stop": {"<card> [<reason>]", 1, -1, "", false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"stop": {"<card> [<reason>]", 1, -1, "", false, false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Stop(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
 	}},
-	"cancel": {"<card> [<reason>]", 1, -1, "", false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"cancel": {"<card> [<reason>]", 1, -1, "", false, false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Cancel(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
 	}},
-	"status": {"", 0, 0, "", false, false, func(ctx context.Context, e *engine.Engine, _ call) (any, error) {
+	"status": {"[--mine]", 0, 0, "mine", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		if a.mine {
+			return e.Mine(ctx)
+		}
 		return e.Status(ctx)
 	}},
-	"card": {"<card>", 1, 1, "", false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"inbox": {"", 0, 0, "", false, false, false, func(ctx context.Context, e *engine.Engine, _ call) (any, error) {
+		return e.Inbox(ctx)
+	}},
+	"card": {"<card>", 1, 1, "", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Card(ctx, a.pos[0])
 	}},
-	"update": {"", 0, 0, "yes", false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"update": {"", 0, 0, "yes", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Update(ctx, a.confirm)
 	}},
 }
@@ -217,8 +232,23 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 		if out, err = cmd.run(context.Background(), e, a); err == nil {
 			err = render(stdout, out, a.json)
 		}
+		if cmd.writes {
+			notifyPass(stderr, name, e)
+		}
 	}
 	return exitCode(stderr, name, err)
+}
+
+// notifyPass runs the notifier pass that ends every writing command and tick. Its
+// failures are warnings: they never change the exit code.
+func notifyPass(stderr io.Writer, name string, e *engine.Engine) {
+	warnings, err := e.Notify(context.Background())
+	if err != nil {
+		warnings = append(warnings, fmt.Sprintf("notifier pass: %v", err))
+	}
+	for _, w := range warnings {
+		fmt.Fprintf(stderr, "berimbau %s: warning: %s\n", name, w)
+	}
 }
 
 // tick runs one tick and reports each card it failed on.
@@ -239,6 +269,7 @@ func tick(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	if err == nil {
 		err = render(stdout, res, a.json)
 	}
+	notifyPass(stderr, "tick", e)
 	if err != nil {
 		return exitCode(stderr, "tick", err)
 	}
@@ -281,6 +312,8 @@ func parse(name string, cmd command, args []string) (a call, err error) {
 			fs.StringVar(&a.to, "to", "", "")
 		case "step":
 			fs.BoolVar(&a.step, "step", false, "")
+		case "mine":
+			fs.BoolVar(&a.mine, "mine", false, "")
 		}
 	}
 	for {

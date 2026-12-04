@@ -325,3 +325,72 @@ func nothingLeft(t *testing.T, runs string) {
 		return nil
 	})
 }
+
+// TestInboxAndMine: the gate at ana's step is in ana's inbox, not bob's; status
+// --mine lists the cards taken here.
+func TestInboxAndMine(t *testing.T) {
+	p := newProject(t, "[[step]]\nid = \"review\"\nagents = [{ name = \"ok\" }]\ngate = \"human\"\nowner = \"github:ana\"\n",
+		map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	var c, other card
+	p.ok(&c, "new", "gated work", "--take")
+	p.ok(&other, "new", "nobody took this")
+	for end := time.Now().Add(20 * time.Second); c.Status != "awaiting_human"; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the card never reached the gate: %+v", c)
+		}
+		p.run("tick")
+		p.ok(&c, "card", c.ID)
+	}
+
+	var inbox struct {
+		Items []struct{ Kind, Card, Step, Reason, Owner, Since string }
+	}
+	p.ok(&inbox, "inbox")
+	if len(inbox.Items) != 2 || inbox.Items[0].Kind != "gate" || inbox.Items[0].Card != c.ID || inbox.Items[0].Owner != "github:ana" ||
+		inbox.Items[0].Since == "" || inbox.Items[1].Kind != "needs_take" || inbox.Items[1].Card != other.ID {
+		t.Fatalf("ana's inbox --json = %+v", inbox.Items)
+	}
+	out, _, code := p.run("inbox")
+	if code != 0 || !strings.HasPrefix(out, "KIND") || !strings.Contains(out, "gate        "+c.ID+"  review  gate") ||
+		!strings.Contains(out, "run `berimbau take "+other.ID+"`") {
+		t.Fatalf("ana's inbox: exit %d\n%s", code, out)
+	}
+	var mine struct{ Cards []card }
+	p.ok(&mine, "status", "--mine")
+	if len(mine.Cards) != 1 || mine.Cards[0].ID != c.ID {
+		t.Fatalf("status --mine = %+v, want only the card taken here", mine.Cards)
+	}
+
+	p.as("bob")
+	if out, _, code := p.run("inbox"); code != 0 || out != "nothing waits for you\n" {
+		t.Fatalf("bob's inbox: exit %d\n%s", code, out)
+	}
+}
+
+// TestFailingNotifierWarnsAndTickExitsZero: a notifier that fails is a warning on
+// stderr and a line in its log; tick still exits 0.
+func TestFailingNotifierWarnsAndTickExitsZero(t *testing.T) {
+	p := newProject(t, plainSteps, nil)
+	path := filepath.Join(p.root, "ana.toml")
+	write(t, path, "identity = \"github:ana\"\nmachine = \"laptop\"\n[[notifier]]\nname = \"broken\"\nargv = [\"false\"]\n", 0o644)
+	t.Setenv("BERIMBAU_CONFIG", path)
+	if _, errOut, code := p.run("update", "--yes"); code != 0 || errOut != "" {
+		t.Fatalf("update: exit %d\n%s", code, errOut)
+	}
+	var c card
+	p.ok(&c, "new", "a card", "--take")
+	out, errOut, code := p.run("tick")
+	log := filepath.Join(p.root, ".berimbau", "runs", "notify", "broken.log")
+	if code != 0 || !strings.Contains(out, c.ID+"  enter step build") ||
+		!strings.Contains(errOut, "berimbau tick: warning: notifier broken: event ") || !strings.Contains(errOut, "exit status 1 (see "+log+")") {
+		t.Fatalf("tick: exit %d\nstdout %s\nstderr %s", code, out, errOut)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil || strings.Count(string(data), "\n") != strings.Count(errOut, "warning:") {
+		t.Fatalf("%s = %q, %v: want one line per warning", log, data, err)
+	}
+	if _, errOut, code := p.run("status"); code != 0 || errOut != "" {
+		t.Fatalf("status runs no pass: exit %d, %q", code, errOut)
+	}
+}

@@ -1,0 +1,113 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strings"
+	"time"
+
+	"berimbau/internal/eventlog"
+	"berimbau/internal/state"
+)
+
+// InboxItem is one thing that waits for me (design §13.6).
+type InboxItem struct {
+	Kind   string    `json:"kind"` // gate | assigned | held | failed | stopped | needs_take | blocked
+	Card   string    `json:"card"`
+	Title  string    `json:"title"`
+	Step   string    `json:"step"`
+	Reason string    `json:"reason"`
+	Detail string    `json:"detail"`
+	Owner  string    `json:"owner"` // effective owner
+	Since  string    `json:"since"` // id of the event that put it here
+	At     time.Time `json:"at"`
+}
+
+// Inbox is what waits for me, config.identity, newest first. It is computed from the
+// log and this checkout's flow, with no lock and no write.
+func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error) {
+	l := e.log()
+	hs, err := l.LoadAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	env, err := e.holdEnv(ctx, l)
+	if err != nil {
+		return nil, err
+	}
+	items := []InboxItem{}
+	for _, h := range hs {
+		items = append(items, inboxOf(state.Fold(h), h.Records, env, e.d.Config.Identity)...)
+	}
+	slices.SortStableFunc(items, func(a, b InboxItem) int {
+		return cmp.Or(b.At.Compare(a.At), strings.Compare(a.Card, b.Card), strings.Compare(a.Kind, b.Kind))
+	})
+	return items, nil
+}
+
+// inboxOf is the items one card gives me: at most one of gate, held, failed and
+// stopped, then assigned, needs_take and blocked, each by its rule in §13.6.
+func inboxOf(c state.Card, records []eventlog.Record, env Env, me string) []InboxItem {
+	if c.Phase == state.Closed {
+		return nil
+	}
+	owner := c.EffectiveOwner()
+	forMe := owner == "" || state.SameLogin(owner, me)
+	myCard := state.SameLogin(owner, me) || c.Consent != nil && state.SameLogin(c.Consent.By, me)
+	item := func(kind, reason, detail string, since state.Stamp) InboxItem {
+		return InboxItem{Kind: kind, Card: c.ID, Title: c.Title, Step: c.Step, Reason: reason, Detail: detail,
+			Owner: owner, Since: since.Event, At: since.At}
+	}
+	var items []InboxItem
+	switch {
+	case c.AtGate() && forMe:
+		items = append(items, item("gate", c.Reason, c.Detail, c.Since))
+	case c.Status == state.AwaitingHuman && !c.AtGate() && myCard:
+		items = append(items, item("held", c.Reason, c.Detail, c.Since))
+	case (c.Status == state.Failed || c.Status == state.Stopped) && myCard:
+		items = append(items, item(string(c.Status), c.Reason, c.Detail, c.Since))
+	}
+	if a, ok := assignedToMe(c, records, me); ok {
+		items = append(items, item("assigned", a.scope, "assigned by "+cmp.Or(a.set.Author, "an unknown author"), a.set))
+	}
+	// HoldFor checks consent first: needs_take means no checkout holds a valid consent,
+	// and a checkout hold means the card is taken here.
+	switch hold := HoldFor(c, env); {
+	case hold != nil && hold.Reason == HoldNeedsTake && forMe:
+		items = append(items, item("needs_take", hold.Reason, hold.Detail, c.Since))
+	case hold != nil && (hold.AboutCheckout() || hold.Reason == HoldFlowChanged):
+		since := c.Since
+		if f := env.Flow.Active; f != nil && hold.Reason != HoldFlowUnversioned && hold.Reason != HoldFlowDirty {
+			since = state.Stamp{Event: f.Event, At: f.At} // the active flow put it here
+		}
+		items = append(items, item("blocked", hold.Reason, hold.Detail, since))
+	}
+	return items
+}
+
+type assignment struct {
+	scope string
+	set   state.Stamp
+}
+
+// assignedToMe is the latest assignment of the card to me by someone else that I have
+// not acted on since: a record of mine after it acknowledges it.
+func assignedToMe(c state.Card, records []eventlog.Record, me string) (assignment, bool) {
+	var found []assignment
+	if state.SameLogin(c.Owner, me) {
+		found = append(found, assignment{"card", c.OwnerSet})
+	}
+	if state.SameLogin(c.StepAssignee, me) {
+		found = append(found, assignment{"step", c.AssigneeSet})
+	}
+	found = slices.DeleteFunc(found, func(a assignment) bool {
+		return state.SameLogin(a.set.Author, me) || slices.ContainsFunc(records, func(r eventlog.Record) bool {
+			return r.ID > a.set.Event && mine(r, me)
+		})
+	})
+	if len(found) == 0 {
+		return assignment{}, false
+	}
+	return slices.MaxFunc(found, func(a, b assignment) int { return strings.Compare(a.set.Event, b.set.Event) }), true
+}

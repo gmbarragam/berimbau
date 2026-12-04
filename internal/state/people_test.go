@@ -431,3 +431,32 @@ func TestSameLogin(t *testing.T) {
 		}
 	}
 }
+
+// TestStampsNameTheRecordsTheInboxShows: Since is the record that last moved the card;
+// an ignored record and one that leaves the place alone do not change it. OwnerSet
+// and AssigneeSet are the assignments, and a new visit drops the step's.
+func TestStampsNameTheRecordsTheInboxShows(t *testing.T) {
+	b := ownedBy("").atGate()
+	park := b.h.Records[len(b.h.Records)-1]
+	b.add(approve(ana, "ana")(b, b.fold())) // passes the gate: moves the card
+	b.add(ev{kind: event.Parked, data: event.ParkedData{Status: "awaiting_human", Reason: "gate"}})
+	again := b.h.Records[len(b.h.Records)-1]
+	if c := b.fold(); c.Since.Event != again.ID || c.Since.At != again.TS || park.ID == again.ID {
+		t.Fatalf("Since %+v, want the second park %s", c.Since, again.ID)
+	}
+	b.add(assign(ana, "ana", "github:bob", "card")(b, b.fold()))
+	owner := b.h.Records[len(b.h.Records)-1]
+	b.add(assign(bob, "bob", "github:bob", "step")(b, b.fold()))
+	step := b.h.Records[len(b.h.Records)-1]
+	b.add(approve(carol, "carol")(b, b.fold())) // carol is not the owner: ignored
+	c := b.fold()
+	if c.Since.Event != again.ID || c.OwnerSet != (state.Stamp{owner.ID, "ana", owner.TS}) || c.AssigneeSet != (state.Stamp{step.ID, "bob", step.TS}) {
+		t.Fatalf("Since %+v, OwnerSet %+v, AssigneeSet %+v", c.Since, c.OwnerSet, c.AssigneeSet)
+	}
+	mv := moved("build")
+	mv.actor, mv.author = bob, "bob" // bob owns the card now
+	b.add(mv)
+	if c := b.fold(); c.AssigneeSet != (state.Stamp{}) || c.OwnerSet.Event != owner.ID || c.Since.Event != b.head {
+		t.Fatalf("after a move: Since %+v, OwnerSet %+v, AssigneeSet %+v", c.Since, c.OwnerSet, c.AssigneeSet)
+	}
+}

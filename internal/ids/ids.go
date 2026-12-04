@@ -37,6 +37,28 @@ var lowerULID = regexp.MustCompile(`^[0-7][0-9a-hjkmnp-tv-z]{25}$`)
 // Valid reports whether s is a ULID in the lowercase form berimbau writes.
 func Valid(s string) bool { return lowerULID.MatchString(s) }
 
+// Time is the millisecond an id was minted at, by its writer's clock.
+func Time(id string) (time.Time, error) {
+	u, err := ulid.ParseStrict(id)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("ids: %q: %w", id, err)
+	}
+	return ulid.Time(u.Time()), nil
+}
+
+// Last is the greatest id that can be minted at t's millisecond: every id minted
+// later sorts above it.
+func Last(t time.Time) string {
+	var u ulid.ULID
+	if err := u.SetTime(ulid.Timestamp(t)); err != nil {
+		panic(fmt.Sprintf("ids: Last(%s): %v", t, err))
+	}
+	for i := 6; i < len(u); i++ {
+		u[i] = 0xff
+	}
+	return strings.ToLower(u.String())
+}
+
 // Gen is the IDGen. When the clock is at or behind after's millisecond, the new id
 // takes after's time plus one millisecond, so one card's events sort causally across
 // processes with skewed clocks.

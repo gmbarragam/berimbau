@@ -3,15 +3,19 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
 
+	"berimbau/internal/event"
 	"berimbau/internal/page"
 )
 
@@ -23,7 +27,23 @@ type Config struct {
 	InlineWait time.Duration // per tick, total wait for checks before yielding
 	Store      Store
 	Env        map[string][]string // "agent:<name>" | "check:<name>" → variables passed through
+	Notifiers  []Notifier
 }
+
+// Notifier is a program that gets the events about this person, one JSON object on
+// stdin each (design §13.7).
+type Notifier struct {
+	Name    string       // names the log file, runs/notify/<name>.log
+	Argv    []string     // Argv[0] resolved to an absolute path at load
+	Kinds   []event.Kind // empty: every kind
+	About   string       // me | all
+	Self    bool         // deliver the events this person wrote
+	Timeout time.Duration
+	Env     []string // variables passed through, besides PATH and HOME
+}
+
+// Wants reports whether n takes events of kind k.
+func (n Notifier) Wants(k event.Kind) bool { return len(n.Kinds) == 0 || slices.Contains(n.Kinds, k) }
 
 type Store struct {
 	Kind string // file
@@ -40,7 +60,16 @@ type file struct {
 		Kind string `toml:"kind"`
 		Root string `toml:"root"`
 	} `toml:"store"`
-	Env map[string][]string `toml:"env"`
+	Env      map[string][]string `toml:"env"`
+	Notifier []struct {
+		Name    string   `toml:"name"`
+		Argv    []string `toml:"argv"`
+		Kinds   []string `toml:"kinds"`
+		About   string   `toml:"about"`
+		Self    bool     `toml:"self"`
+		Timeout string   `toml:"timeout"`
+		Env     []string `toml:"env"`
+	} `toml:"notifier"`
 }
 
 // DefaultPath is $BERIMBAU_CONFIG, else $XDG_CONFIG_HOME/berimbau/config.toml, else
@@ -132,10 +161,66 @@ func Load(path, project string) (*Config, error) {
 			add("env key %q must be agent:<name> or check:<name>", k)
 		}
 	}
+	names := map[string]bool{}
+	for i, raw := range f.Notifier {
+		n := Notifier{Name: raw.Name, Argv: raw.Argv, About: cmp.Or(raw.About, "me"), Self: raw.Self, Timeout: 5 * time.Second, Env: raw.Env}
+		at := fmt.Sprintf("notifier %q", raw.Name)
+		switch err := page.SafeName(n.Name); {
+		case n.Name == "":
+			at = fmt.Sprintf("notifier %d", i+1)
+			add("%s: name is not set", at)
+		case err != nil:
+			add("%s: %v", at, err)
+		case names[n.Name]:
+			add("%s: the name is used twice", at)
+		}
+		names[n.Name] = true
+		if len(n.Argv) == 0 {
+			add("%s: argv is empty", at)
+		} else if exe, err := resolve(n.Argv[0]); err != nil {
+			add("%s: %v", at, err)
+		} else {
+			n.Argv = append([]string{exe}, n.Argv[1:]...)
+		}
+		for _, k := range raw.Kinds {
+			if !slices.Contains(event.Kinds(), event.Kind(k)) {
+				add("%s: %q is not an event kind", at, k)
+			}
+			n.Kinds = append(n.Kinds, event.Kind(k))
+		}
+		if n.About != "me" && n.About != "all" {
+			add("%s: about %q must be me or all", at, n.About)
+		}
+		if raw.Timeout != "" {
+			v, err := time.ParseDuration(raw.Timeout)
+			if err != nil || v <= 0 {
+				add("%s: timeout %q is not a positive duration such as \"5s\"", at, raw.Timeout)
+			}
+			n.Timeout = v
+		}
+		for _, name := range n.Env {
+			if name == "" || strings.ContainsAny(name, "=\x00") {
+				add("%s: env %q is not a variable name", at, name)
+			}
+		}
+		c.Notifiers = append(c.Notifiers, n)
+	}
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("config: %s:\n%w", path, errors.Join(errs...))
 	}
 	return c, nil
+}
+
+// resolve finds a notifier's program: an absolute path, or a name on PATH.
+func resolve(name string) (string, error) {
+	if strings.Contains(name, "/") && !filepath.IsAbs(name) {
+		return "", fmt.Errorf("argv[0] %q must be an absolute path or a name found in PATH", name)
+	}
+	exe, err := exec.LookPath(name)
+	if err != nil {
+		return "", fmt.Errorf("argv[0]: %w", err)
+	}
+	return filepath.Abs(exe)
 }
 
 // MachineFromHostname lowercases host, turns every character outside [a-z0-9_.:-] into

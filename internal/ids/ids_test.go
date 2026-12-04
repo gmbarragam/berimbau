@@ -50,3 +50,30 @@ func TestValidRejectsUppercase(t *testing.T) {
 		t.Error("Valid must accept only the lowercase form")
 	}
 }
+
+func TestTimeIsTheMintingMillisecond(t *testing.T) {
+	now := time.Date(2026, 12, 3, 14, 0, 0, 123_000_000, time.UTC)
+	got, err := Time(NewSeeded(NewFakeClock(now), 1).New(""))
+	if err != nil || !got.Equal(now) {
+		t.Fatalf("Time = %s, %v; want %s", got, err, now)
+	}
+	if _, err := Time("not-an-id"); err == nil {
+		t.Fatal("Time accepted a non-id")
+	}
+}
+
+func TestLastBoundsTheIDsOfItsMillisecond(t *testing.T) {
+	now := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
+	last := Last(now)
+	if !Valid(last) {
+		t.Fatalf("Last = %q, not an id", last)
+	}
+	for range 100 {
+		if id := NewSeeded(NewFakeClock(now), 1).New(""); id > last {
+			t.Fatalf("%s minted at the same millisecond sorts above Last %s", id, last)
+		}
+		if id := New().New(Last(now)); id <= last {
+			t.Fatalf("%s minted after it sorts below Last %s", id, last)
+		}
+	}
+}

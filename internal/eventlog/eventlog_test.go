@@ -438,23 +438,6 @@ func TestLoadMergesEventsAndClaimsByID(t *testing.T) {
 	}
 }
 
-func TestHookRunsAfterEachWrite(t *testing.T) {
-	alice, _ := people(t)
-	l := newLog(alice, engine)
-	var seen []event.Kind
-	l.Hook(func(r eventlog.Record) { seen = append(seen, r.Kind) })
-	created := newCard(t, l)
-	_, c := fold(t, l, created.ID)
-	claim := claimEvent(l, c, "coder")
-	for range 2 {
-		_, err := l.Claim(ctx, claim)
-		must(t, err)
-	}
-	if want := []event.Kind{event.CardCreated, event.Claimed}; !slices.Equal(seen, want) {
-		t.Errorf("hook saw %v, want %v", seen, want)
-	}
-}
-
 func flowSet(l *eventlog.Log, after, tree, prev string) event.Event {
 	return l.NewEvent("", after, event.FlowVersionSet, "", nil,
 		event.FlowVersionSetData{Tree: tree, Commit: strings.Repeat("c", 40), Prev: prev}, nil)

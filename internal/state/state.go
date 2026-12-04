@@ -77,17 +77,28 @@ type Card struct {
 	ExitPassed      []int // exit-check indexes passed for LastRun, or for the epoch in a checks-only step
 	Open            []Run // claimed or started and not ended, including orphans of stop, move and cancel
 	Warnings        []string
+	Since           Stamp // the record that last changed Status, Phase or Reason
 
 	Consent      *Consent   // the latest accepted taken
 	FlowPin      string     // the flow of the latest accepted taken
 	Owner        string     // card-scope assignment
+	OwnerSet     Stamp      // the assigned that set Owner
 	StepOwner    string     // the board's owner of this step, from the event that opened the visit
 	StepAssignee string     // step-scope assignment for this visit
+	AssigneeSet  Stamp      // the assigned that set StepAssignee
 	GateApproved bool       // this visit's gate passed
 	Approvals    []Approval // kept across visits until their step is entered again, or left by a move or a reject
 	StoppedRun   string     // the run a stopped took away
 	StoppedFrom  *Place     // where the card was when it was stopped; nil unless Stopped
 }
+
+// Stamp names a record: its id, its time and the store's author.
+type Stamp struct {
+	Event, Author string
+	At            time.Time
+}
+
+func stampOf(r eventlog.Record) Stamp { return Stamp{Event: r.ID, Author: r.Author, At: r.TS} }
 
 // Consent is the latest accepted taken: the checkout that runs the card.
 type Consent struct{ Event, By, Machine, Checkout, Scope, Epoch string }
@@ -157,8 +168,11 @@ func Fold(h eventlog.History) Card {
 		if !r.Kind.People() && r.Author != "" && r.Actor.Kind == event.ActorHuman && !SameLogin(r.Actor.ID, r.Author) {
 			c.warn("%s %s: actor %s is not the author %s", r.Kind, r.ID, r.Actor.ID, r.Author)
 		}
+		before := Place{c.Status, c.Phase, c.Reason, ""}
 		if why := c.apply(r); why != "" {
 			c.warn("ignored %s %s: %s", r.Kind, r.ID, why)
+		} else if (Place{c.Status, c.Phase, c.Reason, ""}) != before {
+			c.Since = stampOf(r)
 		}
 		c.Head = r.ID
 	}
@@ -264,7 +278,7 @@ func (c *Card) enterStep(r eventlog.Record, step, owner string, dropLeft bool) {
 	c.Epoch = r.ID
 	c.Launches, c.Attempts, c.Resumes = 0, 0, 0
 	c.Feedback, c.ExitPassed, c.LastRun, c.Active = nil, nil, nil, nil
-	c.StepAssignee, c.GateApproved, c.StoppedRun, c.StoppedFrom = "", false, "", nil
+	c.StepAssignee, c.AssigneeSet, c.GateApproved, c.StoppedRun, c.StoppedFrom = "", Stamp{}, false, "", nil
 }
 
 func claimed(c *Card, r eventlog.Record, d any) string {
@@ -523,12 +537,12 @@ func assigned(c *Card, r eventlog.Record, d any) string {
 	}
 	switch data.Scope {
 	case "card":
-		c.Owner = data.To
+		c.Owner, c.OwnerSet = data.To, stampOf(r)
 	case "step":
 		if data.Epoch != c.Epoch {
 			return fmt.Sprintf("epoch %s is not this visit %s", data.Epoch, c.Epoch)
 		}
-		c.StepAssignee = data.To
+		c.StepAssignee, c.AssigneeSet = data.To, stampOf(r)
 	default:
 		return fmt.Sprintf("scope %q is not card or step", data.Scope)
 	}
