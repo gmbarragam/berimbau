@@ -1,0 +1,329 @@
+package engine_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"berimbau/internal/board"
+	"berimbau/internal/engine"
+	"berimbau/internal/event"
+	"berimbau/internal/eventlog"
+	"berimbau/internal/ids"
+	"berimbau/internal/state"
+	"berimbau/internal/store"
+	"berimbau/internal/store/filestore"
+)
+
+var (
+	ctx = context.Background()
+	ana = event.Actor{Kind: event.ActorHuman, ID: "github:ana", Machine: "laptop"}
+)
+
+type project struct {
+	root  string
+	pages store.Pages
+	deps  engine.Deps
+}
+
+func newProject(t *testing.T) *project {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, ".berimbau"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	toml := "[[step]]\nid = \"plan\"\nexit = []\nnext = \"build\"\n[[step]]\nid = \"build\"\n"
+	if err := os.WriteFile(filepath.Join(root, ".berimbau", "board.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := board.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := &filestore.Store{Root: filepath.Join(root, ".berimbau", "store"), Author: "github:ana"}
+	return &project{root: root, pages: pages, deps: engine.Deps{
+		Pages: pages, IDs: ids.New(), Clock: ids.System(), Flow: func() string { return "f0" },
+		Board: b, Actor: ana,
+	}}
+}
+
+func (p *project) engine() *engine.Engine { return engine.Open(p.deps) }
+
+func (p *project) pageCount(t *testing.T) int {
+	t.Helper()
+	rows, err := p.pages.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(rows)
+}
+
+func (p *project) kinds(t *testing.T, card string) []event.Kind {
+	t.Helper()
+	v, err := p.engine().Card(ctx, card)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []event.Kind
+	for _, r := range v.Records {
+		out = append(out, r.Kind)
+	}
+	return out
+}
+
+// onePage runs cmd and fails unless it wrote exactly one page.
+func onePage[T any](t *testing.T, p *project, cmd func() (T, error)) T {
+	t.Helper()
+	before := p.pageCount(t)
+	v, err := cmd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := p.pageCount(t) - before; n != 1 {
+		t.Fatalf("the command wrote %d pages, want 1", n)
+	}
+	return v
+}
+
+// refused runs cmd and fails unless it errors, mentioning want, without writing.
+func refused[T any](t *testing.T, p *project, want string, cmd func() (T, error)) {
+	t.Helper()
+	before := p.pageCount(t)
+	if _, err := cmd(); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want one mentioning %q", err, want)
+	}
+	if n := p.pageCount(t) - before; n != 0 {
+		t.Fatalf("a refused command wrote %d pages", n)
+	}
+}
+
+func TestNewIsIdleAtFirstStep(t *testing.T) {
+	p := newProject(t)
+	e := p.engine()
+	c := onePage(t, p, func() (state.Card, error) { return e.New(ctx, "  fix the login  ", "steps to reproduce") })
+	if c.Step != "plan" || c.Status != state.Idle || c.Phase != state.Enter || c.Title != "fix the login" || c.Body != "steps to reproduce" {
+		t.Fatalf("card = %+v", c)
+	}
+	cards, err := e.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cards) != 1 || cards[0].ID != c.ID || cards[0].Status != state.Idle || cards[0].Step != "plan" {
+		t.Fatalf("status = %+v", cards)
+	}
+	v, err := e.Card(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := v.Records[0]
+	if len(v.Records) != 1 || r.Kind != event.CardCreated || r.Actor != ana || r.Author != "github:ana" || r.Flow != "f0" {
+		t.Fatalf("records = %+v", v.Records)
+	}
+	refused(t, p, "title", func() (state.Card, error) { return e.New(ctx, " ", "") })
+}
+
+func TestMove(t *testing.T) {
+	p := newProject(t)
+	e := p.engine()
+	c, err := e.New(ctx, "a card", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused(t, p, `no step "ship"`, func() (state.Card, error) { return e.Move(ctx, c.ID, "ship", "") })
+
+	moved := onePage(t, p, func() (state.Card, error) { return e.Move(ctx, c.ID, "build", "plan agreed") })
+	if moved.Step != "build" || moved.Status != state.Idle || moved.Epoch == c.Epoch {
+		t.Fatalf("after move = %+v", moved)
+	}
+
+	// What tick would write when attempts run out: the card waits for a person.
+	tick := &eventlog.Log{Pages: p.pages, IDs: ids.New(), Clock: ids.System(), Engine: "0.1.0", Flow: "f0",
+		Actor: event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: "laptop"}}
+	parked := tick.NewEvent(c.ID, moved.Head, event.Parked, "build", nil,
+		event.ParkedData{Status: "awaiting_human", Reason: "attempts_exhausted"}, nil)
+	if err := tick.Append(ctx, parked); err != nil {
+		t.Fatal(err)
+	}
+
+	again := onePage(t, p, func() (state.Card, error) { return e.Move(ctx, c.ID, "build", "") })
+	if again.Step != "build" || again.Status != state.Idle || again.Phase != state.Enter || again.Reason != "" || again.Attempts != 0 {
+		t.Fatalf("moving to its own step should re-enter it: %+v", again)
+	}
+}
+
+func TestStopAndCancel(t *testing.T) {
+	p := newProject(t)
+	e := p.engine()
+	c, err := e.New(ctx, "a card", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped := onePage(t, p, func() (state.Card, error) { return e.Stop(ctx, c.ID, "waiting on design") })
+	if stopped.Status != state.Stopped || stopped.Step != "plan" {
+		t.Fatalf("after stop = %+v", stopped)
+	}
+	refused(t, p, "nothing to stop", func() (state.Card, error) { return e.Stop(ctx, c.ID, "") })
+
+	resumed := onePage(t, p, func() (state.Card, error) { return e.Move(ctx, c.ID, "plan", "") })
+	if resumed.Status != state.Idle {
+		t.Fatalf("move after stop = %+v", resumed)
+	}
+
+	cancelled := onePage(t, p, func() (state.Card, error) { return e.Cancel(ctx, c.ID, "") })
+	if cancelled.Status != state.Cancelled {
+		t.Fatalf("after cancel = %+v", cancelled)
+	}
+	refused(t, p, "cancelled", func() (state.Card, error) { return e.Move(ctx, c.ID, "build", "") })
+	refused(t, p, "cancelled", func() (state.Card, error) { return e.Stop(ctx, c.ID, "") })
+	refused(t, p, "cancelled", func() (state.Card, error) { return e.Cancel(ctx, c.ID, "") })
+
+	want := []event.Kind{event.CardCreated, event.Stopped, event.Moved, event.Cancelled}
+	if got := p.kinds(t, c.ID); !slices.Equal(got, want) {
+		t.Fatalf("log = %v, want %v", got, want)
+	}
+}
+
+func TestCardRefs(t *testing.T) {
+	p := newProject(t)
+	e := p.engine()
+	a, _ := e.New(ctx, "first", "")
+	b, err := e.New(ctx, "second", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := e.Card(ctx, strings.ToUpper(b.ID[:20]))
+	if err != nil || v.Card.ID != b.ID {
+		t.Fatalf("Card(prefix) = %v, %v", v.Card.ID, err)
+	}
+	if _, err := e.Card(ctx, "0"); err == nil || !strings.Contains(err.Error(), "ambiguous") ||
+		!strings.Contains(err.Error(), a.ID) || !strings.Contains(err.Error(), b.ID) {
+		t.Fatalf("Card(0) = %v, want an ambiguity error naming both cards", err)
+	}
+	refused(t, p, "no card", func() (state.Card, error) { return e.Stop(ctx, "zzzz", "") })
+}
+
+func TestConcurrentCommandsSerialize(t *testing.T) {
+	p := newProject(t)
+	c, err := p.engine().New(ctx, "a card", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 8
+	var wg sync.WaitGroup
+	errs := make([]error, n)
+	for i := range n {
+		wg.Go(func() { _, errs[i] = p.engine().Cancel(ctx, c.ID, "") })
+	}
+	wg.Wait()
+	ok := 0
+	for _, err := range errs {
+		if err == nil {
+			ok++
+		} else if !strings.Contains(err.Error(), "cancelled") {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if ok != 1 {
+		t.Fatalf("%d cancels succeeded, want 1: each must fold the log the previous one wrote", ok)
+	}
+	if got := p.kinds(t, c.ID); !slices.Equal(got, []event.Kind{event.CardCreated, event.Cancelled}) {
+		t.Fatalf("log = %v", got)
+	}
+}
+
+func TestCommandsWaitForTheLock(t *testing.T) {
+	p := newProject(t)
+	c, err := p.engine().New(ctx, "a card", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := holdLock(t, filepath.Join(p.root, ".berimbau", "runs", ".lock"))
+
+	impatient := p.deps
+	impatient.LockWait = 100 * time.Millisecond
+	refused(t, p, "held", func() (state.Card, error) { return engine.Open(impatient).Stop(ctx, c.ID, "") })
+
+	done := make(chan error)
+	go func() { _, err := p.engine().Stop(ctx, c.ID, ""); done <- err }()
+	select {
+	case err := <-done:
+		t.Fatalf("Stop returned %v while the lock was held", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func holdLock(t *testing.T, path string) func() {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return func() { f.Close() }
+}
+
+type signals struct {
+	p    *project
+	t    *testing.T
+	runs []string
+	seen []event.Kind // the card's log when the signal came
+}
+
+func (s *signals) Signal(card string, run state.Run) error {
+	s.runs = append(s.runs, run.ID)
+	s.seen = s.p.kinds(s.t, card)
+	return nil
+}
+
+func TestStopSignalsThisMachinesRunAfterTheEvent(t *testing.T) {
+	for _, tc := range []struct {
+		machine string
+		want    int
+	}{{"laptop", 1}, {"desktop", 0}} {
+		t.Run(tc.machine, func(t *testing.T) {
+			p := newProject(t)
+			sig := &signals{p: p, t: t}
+			p.deps.Signaler = sig
+			e := p.engine()
+			c, err := e.New(ctx, "a card", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tick := &eventlog.Log{Pages: p.pages, IDs: ids.New(), Clock: ids.System(), Engine: "0.1.0", Flow: "f0",
+				Actor: event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: tc.machine}}
+			run := ids.New().New(c.Head)
+			claim := tick.NewEvent(c.ID, c.Head, event.Claimed, "plan", &run,
+				event.ClaimedData{Slot: c.NextSlot(), Agent: "planner", Attempt: 1}, nil)
+			if _, err := tick.Claim(ctx, claim); err != nil {
+				t.Fatal(err)
+			}
+
+			stopped, err := e.Stop(ctx, c.ID, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stopped.Status != state.Stopped || stopped.Active != nil || len(stopped.Open) != 1 {
+				t.Fatalf("after stop = %+v", stopped)
+			}
+			if len(sig.runs) != tc.want {
+				t.Fatalf("signalled %v, want %d signal(s)", sig.runs, tc.want)
+			}
+			if tc.want == 1 && (sig.runs[0] != run || !slices.Equal(sig.seen, []event.Kind{event.CardCreated, event.Claimed, event.Stopped})) {
+				t.Fatalf("signalled %v with log %v: the stop must be in the log first", sig.runs, sig.seen)
+			}
+		})
+	}
+}
