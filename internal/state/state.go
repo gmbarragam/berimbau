@@ -279,6 +279,9 @@ func parked(c *Card, r eventlog.Record, d any) string {
 		return "the card is closed"
 	}
 	data := d.(*event.ParkedData)
+	if s := Status(data.Status); s != AwaitingHuman && s != Failed {
+		return fmt.Sprintf("parked status %q is not awaiting_human or failed", data.Status)
+	}
 	c.set(Status(data.Status), Held)
 	c.Reason, c.Detail = data.Reason, r.Text["detail"]
 	return ""

@@ -358,6 +358,7 @@ var rows = []row{
 			}
 		}},
 	{"parked when closed", func() *hist { return newHist().created().then(done) }, fixedEvent(parked("failed", "gate")), nil},
+	{"parked with a status the engine never parks in", func() *hist { return newHist().created() }, fixedEvent(parked("running", "gate")), nil},
 
 	{"card_done", func() *hist { return newHist().atExit() }, fixedEvent(done),
 		func(t *testing.T, _ *hist, _, c state.Card) { is(t, c, state.Done, state.Closed) }},
