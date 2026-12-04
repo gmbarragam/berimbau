@@ -1,0 +1,456 @@
+package eventlog_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"berimbau/internal/event"
+	"berimbau/internal/eventlog"
+	"berimbau/internal/ids"
+	"berimbau/internal/page"
+	"berimbau/internal/state"
+	"berimbau/internal/store"
+	"berimbau/internal/store/filestore"
+)
+
+var (
+	ctx    = context.Background()
+	engine = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: "laptop"}
+)
+
+// people returns two people's file stores on one root. They redact like ai-memory, and
+// their clock moves a second per write so every version has its own UpdatedAt.
+func people(t *testing.T) (alice, bob *filestore.Store) {
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(time.Second)
+		return now
+	}
+	root := t.TempDir()
+	alice = &filestore.Store{Root: root, Workspace: "ws", Project: "proj", Author: "alice", Now: clock, Scrub: page.Scrub}
+	bob = &filestore.Store{Root: root, Workspace: "ws", Project: "proj", Author: "bob", Now: clock, Scrub: page.Scrub}
+	return alice, bob
+}
+
+func newLog(p store.Pages, actor event.Actor) *eventlog.Log {
+	return &eventlog.Log{Pages: p, IDs: ids.New(), Clock: ids.System(), Actor: actor, Engine: "0.1.0", Flow: "f0"}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newCard(t *testing.T, l *eventlog.Log) event.Event {
+	t.Helper()
+	e := l.NewEvent("", "", event.CardCreated, "plan", nil, event.CardCreatedData{Step: "plan"},
+		map[string]string{"title": "a card"})
+	must(t, l.Append(ctx, e))
+	return e
+}
+
+func fold(t *testing.T, l *eventlog.Log, card string) (eventlog.History, state.Card) {
+	t.Helper()
+	h, err := l.Load(ctx, card)
+	must(t, err)
+	return h, state.Fold(h)
+}
+
+func claimEvent(l *eventlog.Log, c state.Card, agent string) event.Event {
+	run := ids.New().New(c.Head)
+	return l.NewEvent(c.ID, c.Head, event.Claimed, c.Step, &run, event.ClaimedData{Slot: c.NextSlot(), Agent: agent}, nil)
+}
+
+func record(t *testing.T, h eventlog.History, path string) eventlog.Record {
+	t.Helper()
+	for _, r := range h.Records {
+		if r.Path == path {
+			return r
+		}
+	}
+	t.Fatalf("no record at %s in %+v", path, h)
+	return eventlog.Record{}
+}
+
+func hasWarning(c state.Card, part string) bool {
+	return slices.ContainsFunc(c.Warnings, func(w string) bool { return strings.Contains(w, part) })
+}
+
+// tamperCase writes one page of a card, then a forged envelope for the same path.
+type tamperCase struct {
+	name    string
+	write   func(t *testing.T, l *eventlog.Log, c state.Card) (path string, orig event.Event)
+	forge   func(l *eventlog.Log, orig event.Event) event.Event
+	isFirst func(r eventlog.Record) bool
+}
+
+var tamperCases = []tamperCase{
+	{
+		name: "event",
+		write: func(t *testing.T, l *eventlog.Log, c state.Card) (string, event.Event) {
+			e := l.NewEvent(c.ID, c.Head, event.Moved, "fix", nil, event.MovedData{From: "plan", To: "fix"}, nil)
+			must(t, l.Append(ctx, e))
+			return page.EventPath(c.ID, e.ID), e
+		},
+		forge: func(l *eventlog.Log, orig event.Event) event.Event {
+			f := orig
+			f.Data = []byte(`{"from":"plan","to":"ship"}`)
+			return f
+		},
+		isFirst: func(r eventlog.Record) bool { return strings.Contains(string(r.Data), `"to":"fix"`) },
+	},
+	{
+		name: "claim",
+		write: func(t *testing.T, l *eventlog.Log, c state.Card) (string, event.Event) {
+			e := claimEvent(l, c, "coder")
+			created, err := l.Claim(ctx, e)
+			must(t, err)
+			if !created {
+				t.Fatal("first claim not created")
+			}
+			return page.ClaimPath(c.ID, c.NextSlot()), e
+		},
+		forge: func(l *eventlog.Log, orig event.Event) event.Event {
+			f := orig
+			f.Data = []byte(`{"slot":"` + orig.Card + `-1","agent":"intruder","entry":0,"attempt":0,"resume_of":null,"enter":null,"when":null}`)
+			return f
+		},
+		isFirst: func(r eventlog.Record) bool { return strings.Contains(string(r.Data), `"agent":"coder"`) },
+	},
+}
+
+func encode(t *testing.T, e event.Event) page.Page {
+	t.Helper()
+	p, err := page.Encode(e)
+	must(t, err)
+	return p
+}
+
+func TestOverwrittenPageKeepsItsFirstVersion(t *testing.T) {
+	for _, tc := range tamperCases {
+		t.Run(tc.name, func(t *testing.T) {
+			alice, bob := people(t)
+			l := newLog(alice, engine)
+			created := newCard(t, l)
+			_, c := fold(t, l, created.ID)
+			path, orig := tc.write(t, l, c)
+			must(t, bob.Overwrite(path, encode(t, tc.forge(l, orig)).Body))
+
+			h, c := fold(t, l, created.ID)
+			r := record(t, h, path)
+			if !r.Tampered || !tc.isFirst(r) || r.Author != "alice" {
+				t.Errorf("record = tampered %v, author %q, data %s; want the first version, tampered", r.Tampered, r.Author, r.Data)
+			}
+			if !hasWarning(c, orig.ID) {
+				t.Errorf("warnings %q name no tampered %s", c.Warnings, orig.ID)
+			}
+		})
+	}
+}
+
+func TestDeleteAndRecreateBehindTheCacheKeepsTheFirstVersion(t *testing.T) {
+	for _, tc := range tamperCases {
+		t.Run(tc.name, func(t *testing.T) {
+			alice, bob := people(t)
+			l := newLog(store.Cached(alice, t.TempDir()), engine)
+			created := newCard(t, l)
+			_, c := fold(t, l, created.ID)
+			path, orig := tc.write(t, l, c)
+			fold(t, l, created.ID)
+
+			must(t, alice.Delete(path))
+			forged := encode(t, tc.forge(l, orig))
+			must(t, bob.Create(ctx, store.NewPage{Path: forged.Path, Body: forged.Body, Kind: forged.Kind}))
+			if v, err := bob.Latest(ctx, path); err != nil || v.Supersedes != "" {
+				t.Fatalf("the store should show one version after delete and create: %+v %v", v, err)
+			}
+
+			h, c := fold(t, l, created.ID)
+			r := record(t, h, path)
+			if !r.Tampered || !tc.isFirst(r) || r.Author != "alice" {
+				t.Errorf("record = tampered %v, author %q, data %s; want the cached first version, tampered", r.Tampered, r.Author, r.Data)
+			}
+			if !hasWarning(c, orig.ID) {
+				t.Errorf("warnings %q name no tampered %s", c.Warnings, orig.ID)
+			}
+		})
+	}
+}
+
+type unrecoverable struct{ store.Pages }
+
+func (unrecoverable) First(context.Context, string) (store.Version, error) {
+	return store.Version{}, store.ErrUnrecoverable
+}
+
+func TestUnreadableFirstVersionSkipsThePageAndParksTheCard(t *testing.T) {
+	alice, bob := people(t)
+	l := newLog(alice, engine)
+	created := newCard(t, l)
+	_, c := fold(t, l, created.ID)
+	path, orig := tamperCases[0].write(t, l, c)
+	must(t, bob.Overwrite(path, encode(t, tamperCases[0].forge(l, orig)).Body))
+
+	h, c := fold(t, newLog(unrecoverable{alice}, engine), created.ID)
+	if want := []eventlog.Skip{{Path: path, Why: eventlog.TamperedUnrecoverable}}; !slices.Equal(h.Skipped, want) {
+		t.Errorf("Skipped = %+v, want %+v", h.Skipped, want)
+	}
+	if len(h.Records) != 1 {
+		t.Errorf("records = %d, want only card_created", len(h.Records))
+	}
+	if c.Status != state.AwaitingHuman || c.Phase != state.Held || c.Reason != state.ReasonLogTampered {
+		t.Errorf("card = %s/%s %q, want awaiting_human/held log_tampered", c.Status, c.Phase, c.Reason)
+	}
+}
+
+func TestAuthorWarning(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		author string
+		actor  event.Actor
+		warn   bool
+	}{
+		{"human is the author", "alice", event.Actor{Kind: event.ActorHuman, ID: "alice", Machine: "laptop"}, false},
+		{"human is not the author", "alice", event.Actor{Kind: event.ActorHuman, ID: "mallory", Machine: "laptop"}, true},
+		{"engine", "alice", engine, false},
+		{"root key", "", event.Actor{Kind: event.ActorHuman, ID: "mallory", Machine: "laptop"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := people(t)
+			s.Author = tc.author
+			l := newLog(s, tc.actor)
+			created := newCard(t, l)
+			h, c := fold(t, l, created.ID)
+			if h.Records[0].Author != tc.author {
+				t.Errorf("Author = %q, want %q", h.Records[0].Author, tc.author)
+			}
+			if got := hasWarning(c, "is not the author"); got != tc.warn {
+				t.Errorf("author warning %v, want %v: %q", got, tc.warn, c.Warnings)
+			}
+		})
+	}
+}
+
+type countingLatest struct {
+	store.Pages
+	n atomic.Int32
+}
+
+func (c *countingLatest) Latest(ctx context.Context, path string) (store.Version, error) {
+	c.n.Add(1)
+	return c.Pages.Latest(ctx, path)
+}
+
+func TestCachedLoadDoesNotRefetch(t *testing.T) {
+	alice, _ := people(t)
+	inner := &countingLatest{Pages: alice}
+	l := newLog(store.Cached(inner, t.TempDir()), engine)
+	created := newCard(t, l)
+	_, c := fold(t, l, created.ID)
+	must(t, l.Append(ctx, l.NewEvent(c.ID, c.Head, event.Moved, "fix", nil, event.MovedData{From: "plan", To: "fix"}, nil)))
+
+	first, _ := fold(t, l, created.ID)
+	if inner.n.Load() == 0 {
+		t.Fatal("the first Load never reached the store")
+	}
+	inner.n.Store(0)
+	second, _ := fold(t, l, created.ID)
+	if n := inner.n.Load(); n != 0 {
+		t.Errorf("second Load called Latest %d times, want 0", n)
+	}
+	if len(second.Records) != 2 || len(second.Records) != len(first.Records) {
+		t.Errorf("second Load = %d records, first %d", len(second.Records), len(first.Records))
+	}
+}
+
+func checkFailure(l *eventlog.Log, c state.Card, output string) event.Event {
+	return l.NewEvent(c.ID, c.Head, event.CheckResult, c.Step, nil, event.CheckResultData{
+		Phase: "exit", CheckRun: event.CheckRun{Check: "review", Outcome: "fail", Code: 1},
+	}, map[string]string{"output": output})
+}
+
+func TestAppendRetryAfterTheStoreRedactedText(t *testing.T) {
+	alice, _ := people(t)
+	l := newLog(alice, engine)
+	created := newCard(t, l)
+	_, c := fold(t, l, created.ID)
+	e := checkFailure(l, c, "config:\nDB_PASSWORD: x\n")
+	must(t, l.Append(ctx, e))
+	v, err := alice.Latest(ctx, page.EventPath(c.ID, e.ID))
+	must(t, err)
+	if strings.Contains(v.Body, "DB_PASSWORD: x") {
+		t.Fatal("the store did not redact the output; the retry proves nothing")
+	}
+	if err := l.Append(ctx, e); err != nil {
+		t.Errorf("retry of a landed event = %v, want nil", err)
+	}
+}
+
+func TestAppendOfAnotherEnvelopeAtATakenID(t *testing.T) {
+	alice, _ := people(t)
+	l := newLog(alice, engine)
+	created := newCard(t, l)
+	_, c := fold(t, l, created.ID)
+	e := checkFailure(l, c, "first")
+	must(t, l.Append(ctx, e))
+	other := e
+	other.Data = []byte(`{"phase":"exit","entry":0,"for_run":null,"check":"review","index":0,"outcome":"pass","code":0,"ms":0}`)
+	if err := l.Append(ctx, other); !errors.Is(err, store.ErrExists) {
+		t.Errorf("Append of another envelope = %v, want ErrExists", err)
+	}
+}
+
+func TestOneClaimPerSlot(t *testing.T) {
+	alice, bob := people(t)
+	la, lb := newLog(alice, engine), newLog(bob, engine)
+	created := newCard(t, la)
+	_, c := fold(t, la, created.ID)
+
+	claims := []event.Event{claimEvent(la, c, "coder"), claimEvent(lb, c, "coder")}
+	results := make([]bool, len(claims))
+	var wg sync.WaitGroup
+	for i, l := range []*eventlog.Log{la, lb} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			created, err := l.Claim(ctx, claims[i])
+			if err != nil {
+				t.Error(err)
+			}
+			results[i] = created
+		}()
+	}
+	wg.Wait()
+	if results[0] == results[1] {
+		t.Fatalf("created = %v; want exactly one", results)
+	}
+	winner := claims[slices.Index(results, true)]
+	_, after := fold(t, la, created.ID)
+	if after.Active == nil || after.Active.ID != *winner.Run || len(after.Open) != 1 {
+		t.Errorf("Active = %+v, Open = %+v; want the winner's run %s", after.Active, after.Open, *winner.Run)
+	}
+}
+
+func TestStaleClaimIsCreatedButNeverActive(t *testing.T) {
+	alice, bob := people(t)
+	la, lb := newLog(alice, engine), newLog(bob, engine)
+	created := newCard(t, la)
+	_, stale := fold(t, la, created.ID)
+
+	must(t, lb.Append(ctx, lb.NewEvent(stale.ID, stale.Head, event.Moved, "fix", nil, event.MovedData{From: "plan", To: "fix"}, nil)))
+
+	claim := claimEvent(la, stale, "coder")
+	ok, err := la.Claim(ctx, claim)
+	must(t, err)
+	if !ok {
+		t.Fatal("the stale claim's slot is uncontended, so its create succeeds")
+	}
+	h, c := fold(t, la, created.ID)
+	if len(h.Records) != 3 {
+		t.Fatalf("records = %d, want card_created, moved, claimed", len(h.Records))
+	}
+	if c.Active != nil || c.Status != state.Idle || len(c.Open) != 0 {
+		t.Errorf("card = %s, Active %+v, Open %+v; the stale run must be neither active nor open", c.Status, c.Active, c.Open)
+	}
+	if !hasWarning(c, claim.ID) {
+		t.Errorf("warnings %q do not name the ignored claim", c.Warnings)
+	}
+}
+
+func TestLoadSkipsBrokenAndForeignPages(t *testing.T) {
+	alice, _ := people(t)
+	l := newLog(alice, engine)
+	one, two := newCard(t, l), newCard(t, l)
+	other := encode(t, l.NewEvent(two.ID, two.ID, event.Moved, "fix", nil, event.MovedData{From: "plan", To: "fix"}, nil))
+	junk := ids.New().New(one.ID)
+	foreign := page.EventPath(one.ID, ids.New().New(junk))
+	pages := map[string]string{
+		page.EventPath(one.ID, junk):    "# not an event\n",
+		foreign:                         other.Body,
+		"cards/" + one.ID + "/notes.md": "# notes\n",
+		"board/events/" + ids.New().New(one.ID) + ".md": "# elsewhere\n",
+		page.EventPath(one.ID, "not-an-id"):             strings.ReplaceAll(other.Body, two.ID, one.ID),
+	}
+	for path, body := range pages {
+		must(t, alice.Create(ctx, store.NewPage{Path: path, Body: body}))
+	}
+
+	h, err := l.Load(ctx, one.ID)
+	must(t, err)
+	got := map[string]string{}
+	for _, s := range h.Skipped {
+		got[s.Path] = s.Why
+	}
+	want := map[string]string{
+		page.EventPath(one.ID, junk):        eventlog.Undecodable,
+		"cards/" + one.ID + "/notes.md":     eventlog.UnknownLayout,
+		page.EventPath(one.ID, "not-an-id"): eventlog.PathMismatch,
+		foreign:                             eventlog.PathMismatch,
+	}
+	for path, why := range want {
+		if got[path] != why {
+			t.Errorf("skip %s = %q, want %q", path, got[path], why)
+		}
+	}
+	if len(h.Records) != 1 || h.Records[0].ID != one.ID {
+		t.Errorf("records = %+v, want only card_created", h.Records)
+	}
+
+	all, err := l.LoadAll(ctx)
+	must(t, err)
+	if len(all) != 2 || all[0].Card != min(one.ID, two.ID) || all[1].Card != max(one.ID, two.ID) {
+		t.Errorf("LoadAll cards = %+v, want %s and %s in order", all, one.ID, two.ID)
+	}
+}
+
+func TestLoadMergesEventsAndClaimsByID(t *testing.T) {
+	alice, _ := people(t)
+	l := newLog(alice, engine)
+	created := newCard(t, l)
+	_, c := fold(t, l, created.ID)
+	claim := claimEvent(l, c, "coder")
+	_, err := l.Claim(ctx, claim)
+	must(t, err)
+	started := l.NewEvent(c.ID, claim.ID, event.RunStarted, c.Step, claim.Run, event.RunStartedData{Agent: "coder"}, nil)
+	must(t, l.Append(ctx, started))
+
+	h, c := fold(t, l, created.ID)
+	var got []string
+	for _, r := range h.Records {
+		got = append(got, r.ID)
+	}
+	if want := []string{created.ID, claim.ID, started.ID}; !slices.Equal(got, want) {
+		t.Errorf("order = %v, want %v", got, want)
+	}
+	if c.Status != state.Running || c.Phase != state.Agent || c.Active.Machine != "laptop" {
+		t.Errorf("card = %s/%s, Active %+v", c.Status, c.Phase, c.Active)
+	}
+}
+
+func TestHookRunsAfterEachWrite(t *testing.T) {
+	alice, _ := people(t)
+	l := newLog(alice, engine)
+	var seen []event.Kind
+	l.Hook(func(r eventlog.Record) { seen = append(seen, r.Kind) })
+	created := newCard(t, l)
+	_, c := fold(t, l, created.ID)
+	claim := claimEvent(l, c, "coder")
+	for range 2 {
+		_, err := l.Claim(ctx, claim)
+		must(t, err)
+	}
+	if want := []event.Kind{event.CardCreated, event.Claimed}; !slices.Equal(seen, want) {
+		t.Errorf("hook saw %v, want %v", seen, want)
+	}
+}
