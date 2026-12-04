@@ -415,15 +415,17 @@ func TestExitCheckNotYetWritesNoEvent(t *testing.T) {
 		return c.Phase == state.Exit && b.read("runs") != ""
 	})
 	before := kinds(b.view(c.ID))
-	for range 5 {
+	// A tick waits on a check job still running, so count runs, not ticks.
+	deadline := time.Now().Add(10 * time.Second)
+	for strings.Count(b.read("runs"), "x") < 6 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the check ran %d times in 10s; want it rerun on later ticks", strings.Count(b.read("runs"), "x"))
+		}
 		time.Sleep(10 * time.Millisecond)
 		b.tick()
 	}
 	if after := kinds(b.view(c.ID)); !slices.Equal(after, before) {
 		t.Fatalf("events went from %v to %v", before, after)
-	}
-	if n := strings.Count(b.read("runs"), "x"); n < 6 {
-		t.Fatalf("the check ran %d times over 6 ticks", n)
 	}
 }
 
