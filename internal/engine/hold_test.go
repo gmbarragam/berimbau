@@ -45,8 +45,9 @@ var (
 	noActive     = hold(engine.HoldNoActiveFlow, "no active flow version: run `berimbau update`")
 	unversioned  = hold(engine.HoldFlowUnversioned, "`.berimbau/` is not committed")
 	flowDirty    = hold(engine.HoldFlowDirty, "`.berimbau/` has uncommitted changes")
-	flowOutdated = hold(engine.HoldFlowOutdated, "flow outdated: run `berimbau update`")
-	flowChanged  = hold(engine.HoldFlowChanged, "card is on flow bbbbbbbbbbbb, the board is on aaaaaaaaaaaa: `berimbau take "+cardID+"` continues on the new flow")
+	flowOutdated = hold(engine.HoldFlowOutdated, "flow outdated: this checkout's `.berimbau/` is bbbbbbbbbbbb, the board runs aaaaaaaaaaaa: "+
+		"run `berimbau update` if this branch's upstream has aaaaaaaaaaaa or a newer flow, or switch to (or merge in) a branch that has aaaaaaaaaaaa")
+	flowChanged = hold(engine.HoldFlowChanged, "card is on flow bbbbbbbbbbbb, the board is on aaaaaaaaaaaa: `berimbau take "+cardID+"` continues on the new flow")
 )
 
 // TestRowHHolds is one row per hold, in HoldFor's order, each with the next hold

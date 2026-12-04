@@ -84,7 +84,10 @@ func checkoutHold(f FlowFacts) *Hold {
 	case f.Local.Problem == flow.Dirty:
 		return &Hold{HoldFlowDirty, "`.berimbau/` has uncommitted changes"}
 	case f.Local.Tree != f.Active.Tree:
-		return &Hold{HoldFlowOutdated, "flow outdated: run `berimbau update`"}
+		local, active := flow.Short(f.Local.Tree), flow.Short(f.Active.Tree)
+		return &Hold{HoldFlowOutdated, fmt.Sprintf("flow outdated: this checkout's `.berimbau/` is %s, the board runs %s: "+
+			"run `berimbau update` if this branch's upstream has %s or a newer flow, or switch to (or merge in) a branch that has %s",
+			local, active, active, active)}
 	}
 	return nil
 }

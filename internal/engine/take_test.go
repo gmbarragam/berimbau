@@ -83,8 +83,10 @@ func TestTakeRefusals(t *testing.T) {
 	}
 
 	b.fake.Push(board + "# t2\n")
-	b.activate(other)
-	b.refusedTake(b.deps, fresh.ID, "flow outdated: run `berimbau update`")
+	published := b.activate(other).Plan
+	b.refusedTake(b.deps, fresh.ID, fmt.Sprintf("flow outdated: this checkout's `.berimbau/` is %s, the board runs %[2]s: "+
+		"run `berimbau update` if this branch's upstream has %[2]s or a newer flow, or switch to (or merge in) a branch that has %[2]s",
+		flow.Short(published.From), flow.Short(published.To)))
 
 	b.activate(b.deps)
 	b.fake.Push("min_engine = \"9.0.0\"\n" + board)

@@ -1261,7 +1261,7 @@ its "LastRun is another checkout's → `Nothing`" test ahead of it.
 | `no_active_flow` | `Active == nil` | "no active flow version: run `berimbau update`" |
 | `flow_unversioned` | `Local.Problem` is `not_git` or `uncommitted` | "`.berimbau/` is not committed" |
 | `flow_dirty` | `Local.Problem == dirty` | "`.berimbau/` has uncommitted changes" |
-| `flow_outdated` | `Local.Tree != Active.Tree` | "flow outdated: run `berimbau update`" |
+| `flow_outdated` | `Local.Tree != Active.Tree` | "flow outdated: this checkout's `.berimbau/` is <local12>, the board runs <tree12>: run `berimbau update` if this branch's upstream has <tree12> or a newer flow, or switch to (or merge in) a branch that has <tree12>". No ancestry check: a branch cut before the last `update` has an upstream behind the board, and `update` refuses there |
 | `flow_changed` | `c.FlowPin != Active.Tree` | "card is on flow <pin12>, the board is on <tree12>: `berimbau take <card>` continues on the new flow" |
 
 Tick treats `Hold` as `Nothing`: no act and no event. `CardTick` gains `Hold *Hold`. The CLI prints a hold about the

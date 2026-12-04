@@ -468,7 +468,7 @@ func TestRow10AfterExitChecks(t *testing.T) {
 		{"human gate of a checks-only step approved", at(approved(checksPassed)).inStep(gatedChecks), engine.Advance{To: "ship"}},
 		{"near miss: approval while the flow is outdated holds", at(approved(exitCard(a, 0, 1))).inStep(gated).with(func(x *in) {
 			x.env.Flow.Local.Tree = treeB
-		}), engine.Hold{Reason: engine.HoldFlowOutdated, Detail: "flow outdated: run `berimbau update`"}},
+		}), flowOutdated},
 		{"last step", at(exitCard(a, 0, 1)).inStep(last), engine.Done{}},
 		{"near miss: one check left falls back to row 9", at(exitCard(a, 1)),
 			engine.RunCheck{Job: exitJob(runA, 0), Check: routed.Exit[0], Timeout: limits.CheckTimeout, Run: ptr(ended(a, "done"))}},
