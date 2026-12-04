@@ -59,7 +59,8 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	if err != nil {
 		return TickResult{}, err
 	}
-	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, running: map[string]bool{}}
+	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, running: map[string]bool{},
+		launched: map[string]map[JobID]bool{}}
 	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine, Checkout: e.d.Actor.Checkout}
 	hs, err := t.log.LoadAll(ctx)
 	if err != nil {
@@ -68,7 +69,6 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	for _, h := range hs {
 		t.running[h.Card] = state.Fold(h).Status == state.Running
 	}
-	t.start = t.now()
 	var res TickResult
 	for _, h := range hs {
 		ct := t.card(ctx, h.Card)
@@ -84,13 +84,13 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 
 // ticker is one tick in progress.
 type ticker struct {
-	e       *Engine
-	log     *eventlog.Log
-	runs    string
-	start   time.Time
-	flow    FlowFacts       // read once, at the start
-	waited  time.Duration   // spent in WaitCheck so far
-	running map[string]bool // by card, as last folded
+	e        *Engine
+	log      *eventlog.Log
+	runs     string
+	flow     FlowFacts                 // read once, at the start
+	waited   time.Duration             // spent in WaitCheck so far
+	running  map[string]bool           // by card, as last folded
+	launched map[string]map[JobID]bool // check jobs this tick started, by card
 }
 
 var errStaleClaim = errors.New("stale claim")
@@ -155,7 +155,7 @@ func (t *ticker) env(card string) Env {
 		other = other || running && id != card
 	}
 	cfg := t.e.d.Config
-	return Env{Checkout: t.e.d.Actor.Checkout, OtherRunning: other, TickStart: t.start,
+	return Env{Checkout: t.e.d.Actor.Checkout, OtherRunning: other, Launched: t.launched[card],
 		InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
 }
 

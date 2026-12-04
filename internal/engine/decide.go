@@ -32,10 +32,10 @@ type RunFacts struct {
 
 // Env is the tick around the card.
 type Env struct {
-	Checkout     string        // a run is this tick's to act on when its claim came from here
-	OtherRunning bool          // another card is running: one at a time in v1
-	TickStart    time.Time     // a check that said 75 before this runs again
-	InlineLeft   time.Duration // what this tick may still spend waiting for checks
+	Checkout     string         // a run is this tick's to act on when its claim came from here
+	OtherRunning bool           // another card is running: one at a time in v1
+	Launched     map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
+	InlineLeft   time.Duration  // what this tick may still spend waiting for checks
 	KillGrace    time.Duration
 	Flow         FlowFacts
 }
@@ -70,7 +70,8 @@ type Action interface{ action() }
 
 type Nothing struct{}
 
-// Yield: a check job is still running past the inline budget, or said 75 in this tick.
+// Yield: a check job is still running past the inline budget, or a job this tick
+// started said 75.
 type Yield struct{}
 
 // CloseOrphan ends an Open run that is no longer Active: kill what is left of Proc's
@@ -549,10 +550,10 @@ func (k checker) result(id JobID, ref board.CheckRef) (event.CheckRun, Action) {
 		}
 		switch ex.Class() {
 		case contract.ClassNotYet:
-			if ex.EndedAt.Before(k.env.TickStart) {
-				return res, k.start(id, ref, nil)
+			if k.env.Launched[id] {
+				return res, Yield{}
 			}
-			return res, Yield{}
+			return res, k.start(id, ref, nil)
 		case contract.ClassDone:
 			res.Outcome = outcomePass
 		case contract.ClassNeedsHuman:

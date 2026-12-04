@@ -457,6 +457,38 @@ func TestExitCheckNotYetWritesNoEvent(t *testing.T) {
 	}
 }
 
+// TestNotYetCheckRunsOncePerTick: the engine's wall clock disagrees with the
+// supervisor's, as when the host steps its clock between the two processes' reads.
+// Ahead, a 75 written in this tick ends before the tick began; behind, a 75 written
+// in the last tick ends after this one began. A check that says 75 still runs once a
+// tick.
+func TestNotYetCheckRunsOncePerTick(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		off  time.Duration
+	}{{"engine clock ahead", 10 * time.Second}, {"engine clock behind", -10 * time.Second}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"ok\" }]\nexit = [{ check = \"later\" }]\n", map[string]string{
+				"agents/ok":    "true",
+				"checks/later": `echo x >> "$OUT/runs"; exit 75`,
+			})
+			b.until(b.newCard("").ID, "its exit check", func(c state.Card) bool {
+				return c.Phase == state.Exit && b.read("runs") != ""
+			})
+			b.deps.Clock = ids.NewFakeClock(time.Now().Add(tc.off))
+			for i := range 3 {
+				before := strings.Count(b.read("runs"), "x")
+				b.tick()
+				if n := strings.Count(b.read("runs"), "x") - before; n != 1 {
+					t.Fatalf("tick %d ran the check %d times, want once", i+1, n)
+				}
+			}
+		})
+	}
+}
+
 func TestFailedEnterCheckKeepsTheAgentOut(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"fixer\" }]\nenter = [{ check = \"ready\" }]\n", map[string]string{

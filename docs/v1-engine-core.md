@@ -1025,6 +1025,12 @@ Each item is in the code with a test; the code is the reference where this list 
   steps its wall clock back 1–2 s under load, and `ms` and `duration_ms` were `EndedAt − StartedAt` across two wall
   reads. The supervisor now writes its monotonic `duration_ms` to `exit.json` and the engine records that. An
   `exit.json` without it, or a run with no `exit.json`, falls back to the wall-clock difference clamped at 0.
+- **Stale 75 (§7.2; as built in step 6).** A 75 from a check job this tick started yields, and a 75 from a job an
+  earlier tick started runs the check again, even when it ended while this tick waited on it. The tick remembers the
+  jobs it started, so no clock takes part and a tick runs each job at most once. The engine used to compare
+  `exit.json`'s `ended_at`, read on the supervisor's wall clock, with the tick's start on its own. With the engine's
+  clock ahead, a check reran up to the 16-act cap in one tick. With it behind, a 75 sat out ticks until the clocks
+  agreed. A tick that crashes forgets its jobs, so the next tick runs every 75 it finds again.
 
 ## 13. People (build step 3)
 
@@ -1206,7 +1212,7 @@ approval there is `{event, step, by, epoch, at, run, fingerprint_hex}`: the fold
 
 ```go
 type Env struct {
-    // existing: Checkout, OtherRunning, TickStart, InlineLeft, KillGrace
+    // existing: Checkout, OtherRunning, Launched, InlineLeft, KillGrace
     Flow FlowFacts
 }
 type FlowFacts struct {

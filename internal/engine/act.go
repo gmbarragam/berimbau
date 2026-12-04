@@ -361,6 +361,10 @@ func (t *ticker) runCheck(c state.Card, a RunCheck) error {
 	if _, err := supervise.Launch(t.e.d.Supervisor, dir, spec); err != nil {
 		return err
 	}
+	if t.launched[c.ID] == nil {
+		t.launched[c.ID] = map[JobID]bool{}
+	}
+	t.launched[c.ID][a.Job] = true
 	t.at("check launched")
 	return nil
 }

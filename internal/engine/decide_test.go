@@ -33,14 +33,13 @@ const (
 )
 
 var (
-	now       = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
-	tickStart = now.Add(-time.Minute)
-	limits    = board.Resolved{MaxAttempts: 3, MaxResumes: 2, Timeout: 30 * time.Minute, CheckTimeout: 15 * time.Minute,
+	now    = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	limits = board.Resolved{MaxAttempts: 3, MaxResumes: 2, Timeout: 30 * time.Minute, CheckTimeout: 15 * time.Minute,
 		OnExhausted: "awaiting_human"}
 	treeA, treeB = strings.Repeat("a", 40), strings.Repeat("b", 40)
 	active       = &state.FlowVersion{Event: epoch, Tree: treeA, Commit: strings.Repeat("c", 40), By: "github:ana"}
 	// machine is a checkout whose flow is the board's active one.
-	machine = engine.Env{Checkout: me, TickStart: tickStart, InlineLeft: 20 * time.Second, KillGrace: 10 * time.Second,
+	machine = engine.Env{Checkout: me, InlineLeft: 20 * time.Second, KillGrace: 10 * time.Second,
 		Flow: engine.FlowFacts{Active: active, Local: flow.Local{Tree: treeA, Commit: active.Commit}, Engine: engine.Version}}
 
 	routed = board.Step{ID: "fix",
@@ -207,6 +206,16 @@ func (x in) job(id engine.JobID, rf engine.RunFacts) in {
 }
 
 func (x in) with(f func(*in)) in { f(&x); return x }
+
+// launched marks jobs as started by this tick.
+func launched(jobs ...engine.JobID) func(*in) {
+	return func(x *in) {
+		x.env.Launched = map[engine.JobID]bool{}
+		for _, j := range jobs {
+			x.env.Launched[j] = true
+		}
+	}
+}
 
 type row struct {
 	name string
@@ -413,7 +422,6 @@ func TestRow09ExitChecks(t *testing.T) {
 	record := func(res event.CheckRun) engine.RecordCheck {
 		return engine.RecordCheck{Job: exitJob(runA, 0), ForRun: ptr(runA), Result: res}
 	}
-	earlier75 := contract.Exit{Code: 75, EndedAt: tickStart.Add(-time.Second)}
 	timedOut := contract.Exit{Code: 143, Signal: "term", TimedOut: true, EndedAt: now.Add(-time.Second)}
 	staleRun := withStale(start(0), proc0)
 	decide(t, []row{
@@ -429,8 +437,9 @@ func TestRow09ExitChecks(t *testing.T) {
 		{"fail", at(exitCard(a)).job(exitJob(runA, 0), exited(exitWith(1))), record(result(review.Check, 0, "fail", 1))},
 		{"76", at(exitCard(a)).job(exitJob(runA, 0), exited(exitWith(76))), record(result(review.Check, 0, "needs_human", 76))},
 		{"timed out", at(exitCard(a)).job(exitJob(runA, 0), exited(timedOut)), record(result(review.Check, 0, "fail", 143))},
-		{"75 in this tick", at(exitCard(a)).job(exitJob(runA, 0), exited(exitWith(75))), engine.Yield{}},
-		{"75 before this tick runs again", at(exitCard(a)).job(exitJob(runA, 0), exited(earlier75)), start(0)},
+		{"75 from a job this tick started", at(exitCard(a)).job(exitJob(runA, 0), exited(exitWith(75))).with(launched(exitJob(runA, 0))),
+			engine.Yield{}},
+		{"75 from a job an earlier tick started runs again", at(exitCard(a)).job(exitJob(runA, 0), exited(exitWith(75))), start(0)},
 		{"supervisor died: start over", at(exitCard(a)).job(exitJob(runA, 0), dead()), staleRun},
 		{"launch lost: start over", at(exitCard(a)).job(exitJob(runA, 0), launchBy(now.Add(-10*time.Second))), start(0)},
 		{"another checkout's run", at(exitCard(run(runA, other))), engine.Nothing{}},
@@ -547,7 +556,9 @@ func TestRow15EnterChecks(t *testing.T) {
 			engine.RecordCheck{Job: enterJob(1, 0), Result: result("pr-exists", 0, "fail", 1)}},
 		{"76", at(idleCard()).job(enterJob(1, 0), exited(exitWith(76))),
 			engine.RecordCheck{Job: enterJob(1, 0), Result: result("pr-exists", 0, "needs_human", 76)}},
-		{"75 in this tick", at(idleCard()).job(enterJob(1, 0), exited(exitWith(75))), engine.Yield{}},
+		{"75 from a job this tick started", at(idleCard()).job(enterJob(1, 0), exited(exitWith(75))).with(launched(enterJob(1, 0))),
+			engine.Yield{}},
+		{"75 from a job an earlier tick started runs again", at(idleCard()).job(enterJob(1, 0), exited(exitWith(75))), start},
 		{"near miss: passed falls to row 16", at(idleCard()).job(enterJob(1, 0), exited(exitWith(0))),
 			engine.RunCheck{Job: whenJob(1, 0, 0), Check: routed.Agents[0].When[0], Timeout: limits.CheckTimeout}},
 	})
@@ -560,13 +571,14 @@ func TestRow16WhenRouting(t *testing.T) {
 		{Name: "fixer-api", When: []board.CheckRef{{Check: "touches-backend"}}},
 	}
 	entered := at(idleCard()).job(enterJob(1, 0), exited(exitWith(0)))
-	earlier75 := contract.Exit{Code: 75, EndedAt: tickStart.Add(-time.Second)}
 	decide(t, []row{
 		{"first entry's when", entered, engine.RunCheck{Job: whenJob(1, 0, 0), Check: routed.Agents[0].When[0],
 			Timeout: limits.CheckTimeout}},
 		{"when running, budget spent", entered.job(whenJob(1, 0, 0), alive()).with(func(x *in) { x.env.InlineLeft = 0 }),
 			engine.Yield{}},
-		{"75 before this tick runs again", entered.job(whenJob(1, 0, 0), exited(earlier75)),
+		{"75 from a job this tick started", entered.job(whenJob(1, 0, 0), exited(exitWith(75))).with(launched(whenJob(1, 0, 0))),
+			engine.Yield{}},
+		{"75 from a job an earlier tick started runs again", entered.job(whenJob(1, 0, 0), exited(exitWith(75))),
 			engine.RunCheck{Job: whenJob(1, 0, 0), Check: routed.Agents[0].When[0], Timeout: limits.CheckTimeout}},
 		{"a when check needs a human", entered.job(whenJob(1, 0, 0), exited(exitWith(76))),
 			engine.RecordCheck{Job: whenJob(1, 0, 0), Result: result("touches-frontend", 0, "needs_human", 76)}},
