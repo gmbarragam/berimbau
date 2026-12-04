@@ -467,7 +467,9 @@ class Smoke:
         why.append("mcp servers %s" % mcp)
         if "plugins" in init:
             plugins = sorted(x.get("name") if isinstance(x, dict) else str(x) for x in init.get("plugins") or [])
-            if plugins != ["smokeplug"]:
+            # cc-plugin-* are built into the claude binary (they ship with its version, like
+            # built-in tools); anything else besides the board plugin is a leak.
+            if [x for x in plugins if not x.startswith("cc-plugin-")] != ["smokeplug"]:
                 ok = False
             why.append("plugins %s" % plugins)
         else:
