@@ -2234,21 +2234,38 @@ check_timeout = "10m"
 on_exhausted  = "awaiting_human"
 
 [[step]]                       # writes the task into the card
-id = "plan";     role = "plan";       agents = [{ name = "planner" }];  next = "build"
+id = "plan"
+role = "plan"
+agents = [{ name = "planner" }]
+next = "build"
 
 [[step]]                       # implements on branch card/<id8>, commits, tests pass
-id = "build";    role = "execution";  agents = [{ name = "builder" }];  exit = [{ check = "tests" }]; next = "pr"
+id = "build"
+role = "execution"
+agents = [{ name = "builder" }]
+exit = [{ check = "tests" }]
+next = "pr"
 
 [[step]]                       # pushes and opens the PR; never in the same call as a check (brief §10)
-id = "pr";       role = "execution";  agents = [{ name = "shipper" }]
-enter = [{ check = "tests" }];  exit = [{ check = "pr-synced" }];  next = "review"
+id = "pr"
+role = "execution"
+agents = [{ name = "shipper" }]
+enter = [{ check = "tests" }]
+exit = [{ check = "pr-synced" }]
+next = "review"
 
 [[step]]                       # review ⇄ fix: the reviewer is the fix step's exit check (brief §5)
-id = "review";   role = "execution";  agents = [{ name = "fixer" }]
-exit = [{ check = "tests" }, { check = "review" }, { check = "pr-synced" }];  max_attempts = 3;  next = "validate"
+id = "review"
+role = "execution"
+agents = [{ name = "fixer" }]
+exit = [{ check = "tests" }, { check = "review" }, { check = "pr-synced" }]
+max_attempts = 3
+next = "validate"
 
 [[step]]                       # checks-only: evidence that what is on the PR is what was tested
-id = "validate"; role = "validation"; exit = [{ check = "tests" }, { check = "pr-synced" }]
+id = "validate"
+role = "validation"
+exit = [{ check = "tests" }, { check = "pr-synced" }]
 ```
 
 | File | Kind | Model, cap | Job |
