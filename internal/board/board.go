@@ -4,6 +4,7 @@ package board
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 type Board struct {
 	Root      string `toml:"-"` // the project: the directory holding .berimbau/
 	MinEngine string `toml:"min_engine"`
+	Runner    string `toml:"runner"` // runs agents/<n>.md and checks/<n>.md: .berimbau/runners/<Runner>
 	Defaults  Limits `toml:"defaults"`
 	Steps     []Step `toml:"step"` // Steps[0] is where `new` puts a card
 }
@@ -131,6 +133,10 @@ func (b *Board) validate() []error {
 		add("min_engine %q must be MAJOR.MINOR.PATCH", b.MinEngine)
 	}
 	wrap("[defaults]", b.Defaults.validate())
+	if b.Runner != "" {
+		_, err := b.executable("runners", "runner", b.Runner)
+		wrap("runner", err)
+	}
 	seen := map[string]bool{}
 	for _, s := range b.Steps {
 		switch {
@@ -259,27 +265,16 @@ func (b *Board) Limits(step string) Resolved {
 	return r
 }
 
-// Agent resolves .berimbau/agents/<name> and hashes the file.
+// Agent resolves .berimbau/agents/<name>, run as is and hashed as its file, or
+// .berimbau/agents/<name>.md, run by the board's runner and hashed with it.
 func (b *Board) Agent(name string) (argv []string, sha string, err error) {
-	path, err := b.executable("agents", "agent", name)
-	if err != nil {
-		return nil, "", err
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, "", err
-	}
-	sum := sha256.Sum256(data)
-	return []string{path}, hex.EncodeToString(sum[:]), nil
+	return b.resolve("agents", "agent", name)
 }
 
-// Check resolves .berimbau/checks/<name>.
+// Check resolves .berimbau/checks/<name> or .berimbau/checks/<name>.md, as Agent does.
 func (b *Board) Check(name string) (argv []string, err error) {
-	path, err := b.executable("checks", "check", name)
-	if err != nil {
-		return nil, err
-	}
-	return []string{path}, nil
+	argv, _, err = b.resolve("checks", "check", name)
+	return argv, err
 }
 
 func (b *Board) agentErr(name string) error {
@@ -290,6 +285,60 @@ func (b *Board) agentErr(name string) error {
 func (b *Board) checkErr(name string) error {
 	_, err := b.Check(name)
 	return err
+}
+
+// resolve finds dir/<name> or dir/<name>.md, never both. A .md runs as
+// [runner, what, md]; its hash covers the runner and the md, each length-prefixed,
+// so a change to either one gives a new hash.
+func (b *Board) resolve(dir, what, name string) (argv []string, sha string, err error) {
+	if err := page.SafeName(name); err != nil {
+		return nil, "", fmt.Errorf("%s %w", what, err)
+	}
+	rel := filepath.Join(".berimbau", dir, name)
+	md, err := filepath.Abs(filepath.Join(b.Root, rel+".md"))
+	if err != nil {
+		return nil, "", err
+	}
+	mdInfo, mdErr := os.Stat(md)
+	if errors.Is(mdErr, os.ErrNotExist) {
+		path, err := b.executable(dir, what, name)
+		if err != nil {
+			return nil, "", err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, "", err
+		}
+		sum := sha256.Sum256(data)
+		return []string{path}, hex.EncodeToString(sum[:]), nil
+	}
+	switch {
+	case mdErr != nil:
+		return nil, "", fmt.Errorf("%s %q: %w", what, name, mdErr)
+	case !mdInfo.Mode().IsRegular():
+		return nil, "", fmt.Errorf("%s %q: %s.md is not a regular file", what, name, rel)
+	}
+	if _, err := os.Lstat(filepath.Join(b.Root, rel)); !errors.Is(err, os.ErrNotExist) {
+		return nil, "", fmt.Errorf("%s %q: both %s and %s.md exist; keep one", what, name, rel, rel)
+	}
+	if b.Runner == "" {
+		return nil, "", fmt.Errorf("%s %q: %s.md needs runner = \"<name>\" in board.toml", what, name, rel)
+	}
+	runner, err := b.executable("runners", "runner", b.Runner)
+	if err != nil {
+		return nil, "", err
+	}
+	h := sha256.New()
+	h.Write([]byte("berimbau-agent/1\x00"))
+	for _, path := range []string{runner, md} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, "", err
+		}
+		h.Write(binary.BigEndian.AppendUint64(nil, uint64(len(data))))
+		h.Write(data)
+	}
+	return []string{runner, what, md}, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func (b *Board) executable(dir, what, name string) (string, error) {

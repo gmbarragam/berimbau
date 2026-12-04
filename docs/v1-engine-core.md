@@ -498,6 +498,7 @@ after a refold shows the run `Active` (§3.4).
 
 ```toml
 min_engine = "0.1.0"                 # step 3: travels in flow_version_set; below it, engine_too_old (§13.5)
+runner     = "claude"                # step 5: runs agents/<n>.md and checks/<n>.md (§15.2.2 E1)
 
 [defaults]                           # each [[step]] can override any of these
 max_attempts  = 3
@@ -522,7 +523,7 @@ requires = ["claude>=2"]             # recorded only
 
 ```go
 package board
-type Board struct { MinEngine string; Defaults Limits; Steps []Step } // Steps[0] is where `new` puts a card
+type Board struct { MinEngine, Runner string; Defaults Limits; Steps []Step } // Steps[0] is where `new` puts a card
 type Step struct {
     ID string; Agents []AgentEntry; Enter, Exit []CheckRef
     Gate, Owner, Next string; Requires []string
@@ -533,13 +534,13 @@ type AgentEntry struct { Name string; When []CheckRef; Params map[string]any; Is
 type CheckRef   struct { Check string; Params map[string]any }
 func Load(root string) (*Board, error)                      // strict: unknown keys are errors
 func (b *Board) Limits(step string) Resolved                // step > defaults > engine defaults
-func (b *Board) Agent(name string) (argv []string, sha256 string, err error) // .berimbau/agents/<name>; slot step 5: agent.md + runner
-func (b *Board) Check(name string) (argv []string, err error)                // .berimbau/checks/<name>
+func (b *Board) Agent(name string) (argv []string, sha256 string, err error) // .berimbau/agents/<name> or <name>.md (§15.2.2 E1)
+func (b *Board) Check(name string) (argv []string, err error)                // .berimbau/checks/<name> or <name>.md
 ```
 
 Validation: step ids are unique and match `^[a-z0-9][a-z0-9_-]{0,63}$`. Every `next` exists, and no cycle runs only
-through agentless steps. Every agent and check resolves to an executable. `gate` and `on_exhausted` take only their
-listed values. A step with no agents is a checks-only step: enter checks, then exit checks, then gate, `next` or done.
+through agentless steps. Every agent and check resolves to an executable, or to a `.md` run by `runner` (§15.2.2 E1).
+`gate` and `on_exhausted` take only their listed values. A step with no agents is a checks-only step: enter checks, then exit checks, then gate, `next` or done.
 
 ```toml
 # ~/.config/berimbau/config.toml
@@ -1921,6 +1922,8 @@ smallest 3/2/1 · claude claims honestly flagged 4/2/2 (C1 marks strings-only fa
 | E6 | `contract.EnvInput.Timeout time.Duration` → `BERIMBAU_TIMEOUT=<whole seconds>` (agents and checks; unset when 0) | R3 |
 | E7 | `engine.View.Progress json.RawMessage` = `contract.ReadProgress(runDir)` (≤ 16 KiB, a JSON object, else nil) for the Active run of this checkout; `status` prints its top-level string `line` (≤ 120 runes, control chars stripped); `card --json`/`status --json` embed it. Lock-free, writes nothing | read-only |
 | E8 | `internal/report` (pure; imports event, eventlog, state): `Build(h eventlog.History) Report`, `(Report) Markdown() []byte`; CLI `berimbau report <card>`: no lock, no write, no board/config/run dir; allowed inside agents | R2, read-only |
+E1 as built: a set `runner` is checked at load even when no `.md` uses it; `<n>` and `<n>.md` both present is an error
+whatever their modes; a `.md` must be a regular file and need not be executable.
 No `config.toml` change: an isolated agent's token goes through the existing `[env] "agent:<n>" = [...]` allow list.
 No engine-side `Scrub`: the store owns redaction (filestore `Scrub` nil in prod, ai-memory server-side).
 

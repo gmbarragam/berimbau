@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -206,5 +207,158 @@ func TestMinEngineReadsOnlyThatKey(t *testing.T) {
 	}
 	if _, err := board.MinEngine([]byte("min_engine = \"9\"\n")); err == nil {
 		t.Fatal("MinEngine accepted a min_engine that is not MAJOR.MINOR.PATCH")
+	}
+}
+
+// mdProject is a project whose agent "a" and check "c" are .md files run by runners/r.
+func mdProject(t *testing.T, boardTOML string) string {
+	t.Helper()
+	root := t.TempDir()
+	write(t, filepath.Join(root, ".berimbau", "runners", "r"), "#!/bin/sh\necho \"$@\"\n", 0o755)
+	write(t, filepath.Join(root, ".berimbau", "agents", "a.md"), "---\nmodel: x\n---\nfix it\n", 0o644)
+	write(t, filepath.Join(root, ".berimbau", "agents", "b.md"), "---\nmodel: y\n---\nplan it\n", 0o644)
+	write(t, filepath.Join(root, ".berimbau", "checks", "c.md"), "---\nmodel: x\n---\nreview it\n", 0o644)
+	write(t, filepath.Join(root, ".berimbau", "board.toml"), boardTOML, 0o644)
+	return root
+}
+
+const mdBoard = "runner = \"r\"\n[[step]]\nid = \"s\"\nagents = [{ name = \"a\" }, { name = \"b\" }]\nexit = [{ check = \"c\" }]\n"
+
+func TestMarkdownAgentRunsByRunner(t *testing.T) {
+	root := mdProject(t, mdBoard)
+	b, err := board.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dot := filepath.Join(root, ".berimbau")
+	argv, _, err := b.Agent("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.Join(dot, "runners", "r"), "agent", filepath.Join(dot, "agents", "a.md")}; !slices.Equal(argv, want) {
+		t.Fatalf("Agent argv = %q, want %q", argv, want)
+	}
+	argv, err = b.Check("c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.Join(dot, "runners", "r"), "check", filepath.Join(dot, "checks", "c.md")}; !slices.Equal(argv, want) {
+		t.Fatalf("Check argv = %q, want %q", argv, want)
+	}
+}
+
+func TestMarkdownAgentHashCoversRunnerAndMarkdown(t *testing.T) {
+	root := mdProject(t, mdBoard)
+	dot := filepath.Join(root, ".berimbau")
+	hash := func() string {
+		t.Helper()
+		b, err := board.Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, sha, err := b.Agent("a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sha
+	}
+	first := hash()
+	write(t, filepath.Join(dot, "agents", "b.md"), "---\nmodel: z\n---\nplan more\n", 0o644)
+	if got := hash(); got != first {
+		t.Fatalf("editing agent b changed a's hash: %s → %s", first, got)
+	}
+	write(t, filepath.Join(dot, "runners", "r"), "#!/bin/sh\necho runner v2 \"$@\"\n", 0o755)
+	second := hash()
+	if second == first {
+		t.Fatal("editing the runner left a's hash unchanged")
+	}
+	write(t, filepath.Join(dot, "agents", "a.md"), "---\nmodel: x\n---\nfix it well\n", 0o644)
+	if got := hash(); got == second {
+		t.Fatal("editing a.md left its hash unchanged")
+	}
+}
+
+// The hash is length-prefixed: moving bytes from the end of the runner to the start
+// of the md must not give the same hash.
+func TestMarkdownAgentHashIsLengthPrefixed(t *testing.T) {
+	root := mdProject(t, mdBoard)
+	dot := filepath.Join(root, ".berimbau")
+	hash := func(runner, md string) string {
+		t.Helper()
+		write(t, filepath.Join(dot, "runners", "r"), runner, 0o755)
+		write(t, filepath.Join(dot, "agents", "a.md"), md, 0o644)
+		b, err := board.Load(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, sha, err := b.Agent("a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sha
+	}
+	if hash("#!/bin/sh\nab", "cd") == hash("#!/bin/sh\na", "bcd") {
+		t.Fatal("hash ignores where the runner ends and the md begins")
+	}
+}
+
+func TestMarkdownAgentRejects(t *testing.T) {
+	for _, tc := range []struct {
+		name, toml string
+		setup      func(dot string)
+		want       []string
+	}{
+		{"both forms", mdBoard, func(dot string) {
+			write(t, filepath.Join(dot, "agents", "a"), "#!/bin/sh\n", 0o755)
+		}, []string{`agent "a": both .berimbau/agents/a and .berimbau/agents/a.md exist`}},
+		{"both check forms", mdBoard, func(dot string) {
+			write(t, filepath.Join(dot, "checks", "c"), "#!/bin/sh\n", 0o755)
+		}, []string{`check "c": both .berimbau/checks/c and .berimbau/checks/c.md exist`}},
+		{"no runner", strings.TrimPrefix(mdBoard, "runner = \"r\"\n"), nil,
+			[]string{`agent "a": .berimbau/agents/a.md needs runner`, `check "c": .berimbau/checks/c.md needs runner`}},
+		{"runner not a safe name", strings.Replace(mdBoard, `"r"`, `"R"`, 1), nil, []string{`runner name "R" must match`}},
+		{"runner missing", strings.Replace(mdBoard, `"r"`, `"ghost"`, 1), nil,
+			[]string{`runner "ghost": .berimbau/runners/ghost does not exist`}},
+		{"runner not executable", mdBoard, func(dot string) {
+			os.Chmod(filepath.Join(dot, "runners", "r"), 0o644)
+		}, []string{`runner "r": .berimbau/runners/r is not an executable file`}},
+		{"runner a directory", mdBoard, func(dot string) {
+			os.Remove(filepath.Join(dot, "runners", "r"))
+			os.MkdirAll(filepath.Join(dot, "runners", "r"), 0o755)
+		}, []string{`runner "r": .berimbau/runners/r is not an executable file`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := mdProject(t, tc.toml)
+			if tc.setup != nil {
+				tc.setup(filepath.Join(root, ".berimbau"))
+			}
+			_, err := board.Load(root)
+			if err == nil {
+				t.Fatal("Load = nil error")
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error does not mention %q:\n%v", w, err)
+				}
+			}
+		})
+	}
+}
+
+// A board with a runner still runs plain executable agents as before, hashed as their file.
+func TestPlainAgentBesideRunner(t *testing.T) {
+	root := project(t, "runner = \"r\"\n"+sample)
+	write(t, filepath.Join(root, ".berimbau", "runners", "r"), "#!/bin/sh\n", 0o755)
+	b, err := board.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv, sha, err := b.Agent("fixer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := sha256.Sum256([]byte("#!/bin/sh\nexit 0\n"))
+	if len(argv) != 1 || sha != hex.EncodeToString(want[:]) {
+		t.Fatalf("Agent(fixer) = %q, %s; want the file alone and its sha256", argv, sha)
 	}
 }
