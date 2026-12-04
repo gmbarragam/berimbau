@@ -2311,3 +2311,22 @@ agent environment keeps `PATH` and `HOME` (git and gh credentials come from `HOM
 - **Rejected: review as the build step's exit check**, PR after review. It needs no empty fixer call, but the review
   rounds never reach the PR, and the brief wants them there. A shell wrapper agent that exits 0 without feedback would
   skip the call, but then the agent hash would not cover the prompt file it runs.
+
+### 16.3 What the first real run showed
+
+Card `01m90yhk…` (book appointments without double-booking) ran plan → build → pr → review → validate → done in 4 min
+on sonnet (agents) and haiku (shipper, scribe), and opened gmbarragam/webshop#1. Recorded spend for the whole card,
+re-runs included: $0.41. The planner's task (10 acceptance criteria, 13 named tests) and the builder's code passed the
+review check on the first round.
+
+| What hurt | Fix |
+|---|---|
+| `berimbau report` inside the shipper read the wrong config: `[env]` silently dropped `BERIMBAU_CONFIG` | the engine passes its config path to agents and checks; `config.Load` rejects reserved `[env]` names |
+| a check's duration was recorded as -2 s (the host's wall clock steps back) | the supervisor measures durations on the monotonic clock (§12, "Durations") |
+| the builder invented `card/0e8958f3` when told to retype part of the card id | the runner fills `{{card_id}}`, `{{step}}`, `{{attempt}}` in the intent |
+| the shipper chained `echo` between commands, which `dontAsk` denies (a free 75, then a retry) | flow: one command per call (webshop#2) |
+| the PR could pass with an empty body | flow: `pr-synced` requires the report as the body (webshop#2) |
+
+Still open: review-check spend is not recorded; the agent and the scribe on the same model show as two rows with one
+name; `decide.go` compares wall times from two processes for a stale 75. Flow changes reach a card only after a person
+merges them and runs `berimbau update`, so webshop#2 waits for a merge.
