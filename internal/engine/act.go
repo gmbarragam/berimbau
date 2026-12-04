@@ -165,7 +165,7 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 	if err := toml.NewEncoder(&p).Encode(params); err != nil {
 		return contract.Spec{}, err
 	}
-	in.Project, in.CardID, in.Step, in.Timeout = t.e.d.Root, c.ID, c.Step, timeout
+	in.Project, in.CardID, in.Step, in.Timeout, in.Config = t.e.d.Root, c.ID, c.Step, timeout, t.e.d.Config.Path
 	in.Card = filepath.Join(t.cardDir(c.ID), "card.md")
 	in.Params, in.Approvals = filepath.Join(dir, "params.toml"), filepath.Join(dir, "approvals.json")
 	approvals, err := approvalsJSON(c.Approvals)

@@ -550,7 +550,7 @@ func TestAgentGetsTheContractEnvironment(t *testing.T) {
 	}
 	b := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"dump\", params = { lang = \"go\" } }]\n"+
 		"exit = [{ check = \"look\" }]\ntimeout = \"90s\"\ncheck_timeout = \"45s\"\n", map[string]string{
-		"checks/look": `echo "$BERIMBAU_TIMEOUT" > "$OUT/check-timeout"`,
+		"checks/look": `echo "$BERIMBAU_TIMEOUT" > "$OUT/check-timeout"; echo "$BERIMBAU_CONFIG" > "$OUT/check-config"`,
 		"agents/dump": `
 tr '\0' '\n' < /proc/$$/environ > "$OUT/env"
 if read x; then echo data; else echo eof; fi > "$OUT/stdin"
@@ -560,6 +560,7 @@ cat "$BERIMBAU_PARAMS" > "$OUT/params"
 cat "$BERIMBAU_APPROVALS" > "$OUT/approvals"`,
 	})
 	b.deps.Config.Env["agent:dump"] = []string{"LANG"}
+	b.deps.Config.Path = "/etc/berimbau/config.toml"
 	c := b.until(b.newCard("the card text").ID, "done", is(state.Done))
 
 	env := map[string]string{}
@@ -574,7 +575,7 @@ cat "$BERIMBAU_APPROVALS" > "$OUT/approvals"`,
 			}
 		}
 	})
-	want := []string{"BERIMBAU_APPROVALS", "BERIMBAU_ATTEMPT", "BERIMBAU_CARD", "BERIMBAU_CARD_ID", "BERIMBAU_CONTRACT",
+	want := []string{"BERIMBAU_APPROVALS", "BERIMBAU_ATTEMPT", "BERIMBAU_CARD", "BERIMBAU_CARD_ID", "BERIMBAU_CONFIG", "BERIMBAU_CONTRACT",
 		"BERIMBAU_PARAMS", "BERIMBAU_PROJECT", "BERIMBAU_RUN_DIR", "BERIMBAU_RUN_ID", "BERIMBAU_STEP", "BERIMBAU_TIMEOUT",
 		"HOME", "LANG", "PATH"}
 	if !slices.Equal(names, want) {
@@ -584,7 +585,7 @@ cat "$BERIMBAU_APPROVALS" > "$OUT/approvals"`,
 	run := b.view(c.ID).Card.LastRun.ID
 	for k, v := range map[string]string{"PATH": "/usr/bin:/bin", "HOME": testEnv["HOME"], "LANG": "C", "BERIMBAU_CONTRACT": "1",
 		"BERIMBAU_PROJECT": b.root, "BERIMBAU_CARD_ID": c.ID, "BERIMBAU_STEP": "fix", "BERIMBAU_RUN_ID": run, "BERIMBAU_ATTEMPT": "1",
-		"BERIMBAU_TIMEOUT": "90"} {
+		"BERIMBAU_TIMEOUT": "90", "BERIMBAU_CONFIG": "/etc/berimbau/config.toml"} {
 		if env[k] != v {
 			t.Errorf("%s=%q, want %q", k, env[k], v)
 		}
@@ -594,6 +595,9 @@ cat "$BERIMBAU_APPROVALS" > "$OUT/approvals"`,
 	}
 	if got := b.read("check-timeout"); got != "45\n" {
 		t.Errorf("exit check BERIMBAU_TIMEOUT=%q, want the step's check_timeout 45", got)
+	}
+	if got := b.read("check-config"); got != "/etc/berimbau/config.toml\n" {
+		t.Errorf("exit check BERIMBAU_CONFIG=%q, want the engine's config path", got)
 	}
 	if b.read("stdin") != "eof\n" {
 		t.Errorf("stdin read %q, want eof", b.read("stdin"))

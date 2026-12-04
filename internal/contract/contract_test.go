@@ -22,15 +22,15 @@ func lookupFrom(m map[string]string) func(string) (string, bool) {
 
 var host = map[string]string{
 	"PATH": "/usr/bin:/bin", "HOME": "/home/me", "GH_TOKEN": "secret", "LANG": "C.UTF-8",
-	"BERIMBAU_RUN_ID": "leaked", "TERM": "xterm",
+	"BERIMBAU_RUN_ID": "leaked", "BERIMBAU_CONFIG": "/home/me/.config/berimbau/config.toml", "TERM": "xterm",
 }
 
 func TestEnvAgent(t *testing.T) {
 	got := contract.Env(contract.EnvInput{
 		Project: "/p", CardID: "c1", Card: "/p/.berimbau/runs/c1/card.md", Step: "build",
 		RunID: "r1", RunDir: "/p/.berimbau/runs/c1/r1", Attempt: 2, Resume: "t1",
-		Approvals: "/a.json", Params: "/p.toml", IsolatedHome: true,
-		Allow: []string{"LANG", "LANG", "MISSING", "BERIMBAU_RUN_ID", "PATH"},
+		Approvals: "/a.json", Params: "/p.toml", IsolatedHome: true, Config: "/scratch/config.toml",
+		Allow: []string{"LANG", "LANG", "MISSING", "BERIMBAU_RUN_ID", "BERIMBAU_CONFIG", "PATH"},
 	}, lookupFrom(host))
 	want := []string{
 		"PATH=/usr/bin:/bin",
@@ -46,6 +46,7 @@ func TestEnvAgent(t *testing.T) {
 		"BERIMBAU_RESUME=t1",
 		"BERIMBAU_APPROVALS=/a.json",
 		"BERIMBAU_PARAMS=/p.toml",
+		"BERIMBAU_CONFIG=/scratch/config.toml",
 		"LANG=C.UTF-8",
 	}
 	if !slices.Equal(got, want) {

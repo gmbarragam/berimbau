@@ -21,6 +21,7 @@ import (
 )
 
 type Config struct {
+	Path       string // absolute path of the file Load read; agents and checks get it as BERIMBAU_CONFIG
 	Identity   string // github:login; the actor id of every command
 	Machine    string
 	Consent    string        // card | step: how long a take holds (design §13.4)
@@ -112,7 +113,11 @@ func Load(path, project string) (*Config, error) {
 		add("unknown key %q", k.String())
 	}
 
-	c := &Config{Identity: f.Identity, Machine: f.Machine, Consent: f.Consent, Env: f.Env,
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	c := &Config{Path: abs, Identity: f.Identity, Machine: f.Machine, Consent: f.Consent, Env: f.Env,
 		Store: Store{Kind: f.Store.Kind, Root: f.Store.Root, URL: f.Store.URL, Workspace: f.Store.Workspace,
 			Project: f.Store.Project, KeyFile: f.Store.KeyFile}}
 	switch err := page.SafeName(c.Identity); {
@@ -190,9 +195,17 @@ func Load(path, project string) (*Config, error) {
 	default:
 		add("store kind %q must be file or ai-memory", c.Store.Kind)
 	}
-	for k := range c.Env {
+	for k, names := range c.Env {
 		if !strings.HasPrefix(k, "agent:") && !strings.HasPrefix(k, "check:") {
 			add("env key %q must be agent:<name> or check:<name>", k)
+		}
+		for _, name := range names {
+			switch {
+			case name == "" || strings.ContainsAny(name, "=\x00"):
+				add("env %q: %q is not a variable name", k, name)
+			case name == "PATH" || name == "HOME" || strings.HasPrefix(name, "BERIMBAU_"):
+				add("env %q: %s is set by the engine; remove it from the list", k, name)
+			}
 		}
 	}
 	names := map[string]bool{}

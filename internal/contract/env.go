@@ -12,6 +12,7 @@ import (
 // their variable unset.
 type EnvInput struct {
 	Project      string // BERIMBAU_PROJECT, also the working directory
+	Config       string // optional: BERIMBAU_CONFIG, the absolute path of the engine's config.toml
 	CardID       string
 	Card         string // path of card.md
 	Step         string
@@ -63,6 +64,7 @@ func Env(in EnvInput, lookup func(string) (string, bool)) []string {
 	if in.Timeout > 0 {
 		set("BERIMBAU_TIMEOUT", strconv.FormatInt(max(1, int64(in.Timeout/time.Second)), 10))
 	}
+	setOpt("BERIMBAU_CONFIG", in.Config)
 
 	allow := slices.Clone(in.Allow)
 	slices.Sort(allow)

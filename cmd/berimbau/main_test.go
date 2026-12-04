@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // cli is the built binary, run from a directory below a temp project with
@@ -271,3 +272,46 @@ func TestCLIWithABrokenBoard(t *testing.T) {
 }
 
 func (c *cli) root() string { return filepath.Dir(filepath.Dir(c.dir)) }
+
+// TestAgentReadsTheEnginesConfig: an agent that runs `berimbau report` reads the
+// config the engine loaded, not the one in its HOME, which has none.
+func TestAgentReadsTheEnginesConfig(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skipf("needs git: %v", err)
+	}
+	c := newCLI(t, build(t), config)
+	root := c.root()
+	write(t, filepath.Join(root, ".berimbau", "board.toml"), "[[step]]\nid = \"ship\"\nagents = [{ name = \"shipper\" }]\n")
+	write(t, filepath.Join(root, ".berimbau", ".gitignore"), "runs/\nstore/\n")
+	write(t, filepath.Join(root, ".berimbau", "agents", "shipper"),
+		"#!/bin/sh\nberimbau report \"$BERIMBAU_CARD_ID\" > \"$BERIMBAU_RUN_DIR/report.out\" 2>&1\nexit 0\n")
+	if err := os.Chmod(filepath.Join(root, ".berimbau", "agents", "shipper"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := exec.Command("/bin/sh", "-c", "git init -q -b main && git add -A && git commit -qm board")
+	git.Dir = root
+	git.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com"}
+	if out, err := git.CombinedOutput(); err != nil {
+		t.Fatalf("git: %v\n%s", err, out)
+	}
+	c.ok(&struct{}{}, "update", "--yes")
+	var created card
+	c.ok(&created, "new", "ship", "it", "--take")
+	var view card
+	for end := time.Now().Add(20 * time.Second); view.Status != "done" && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		c.ok(&struct{}{}, "tick")
+		c.ok(&view, "card", created.ID)
+	}
+	if view.Status != "done" {
+		t.Fatalf("card did not finish: %+v", view)
+	}
+	outs, _ := filepath.Glob(filepath.Join(root, ".berimbau", "runs", created.ID, "*", "report.out"))
+	if len(outs) != 1 {
+		t.Fatalf("report outputs %v, want one", outs)
+	}
+	got, err := os.ReadFile(outs[0])
+	if err != nil || !strings.HasPrefix(string(got), "# Report · card "+created.ID+"\n") {
+		t.Fatalf("the agent's report: %v\n%s", err, got)
+	}
+}

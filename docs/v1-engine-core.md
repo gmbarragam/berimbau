@@ -561,6 +561,9 @@ root = ".berimbau/store"            # git-ignored, like runs/
 "check:tests-pass"   = ["CI"]
 ```
 
+An `[env]` list may not name `PATH`, `HOME` or a `BERIMBAU_` variable: the engine sets those, so `Load` rejects the
+name with an error that says so, instead of dropping it.
+
 ## 6. Runs
 
 ### 6.1 Run directory (`.berimbau/runs/`, git-ignored)
@@ -666,7 +669,8 @@ func contract.Env(in EnvInput, lookup func(string) (string, bool)) []string
 // BERIMBAU_RUN_ID/RUN_DIR (check: LastRun; unset when none), BERIMBAU_ATTEMPT (agent only),
 // BERIMBAU_FEEDBACK (when Feedback), BERIMBAU_RESUME (resume launch with a token), BERIMBAU_APPROVALS (always a file),
 // BERIMBAU_PARAMS (always a file), BERIMBAU_TIMEOUT (step 5: the resolved timeout, check_timeout for a check, in
-// whole seconds rounded down and at least 1), plus config [env] names for that agent/check. HOME = runDir/home when isolated_home.
+// whole seconds rounded down and at least 1), BERIMBAU_CONFIG (the absolute path of the config.toml the engine loaded;
+// unset for a Config built in code), plus config [env] names for that agent/check. HOME = runDir/home when isolated_home.
 ```
 
 ## 7. Tick
@@ -1663,7 +1667,8 @@ Rejected:
   whose actor is not its author is now ignored, not only warned about.
 - **C6 (risk, v1 only).** With the file store, an agent can run `berimbau approve` as the person through their
   `config.toml` in `HOME` (when `isolated_home` is off). The `BERIMBAU_CONTRACT` refusal stops accidents only. The fix
-  is step 4's per-person key, which the clean agent environment never gets.
+  is step 4's per-person key, which the clean agent environment never gets. Since `BERIMBAU_CONFIG`, an agent gets the
+  config path whether or not `isolated_home` is on; `isolated_home` moves `HOME` and does not hide files.
 - **C7 (§7.3 `change()`).** It signalled the active run for any event. It now signals only when the event took the run
   away.
 - **C8 (envelope).** A board event has no card or step, while the brief's sketch has `card` on every event.
@@ -1946,6 +1951,8 @@ No engine-side `Scrub`: the store owns redaction (filestore `Scrub` nil in prod,
 E2 and E8 as built (E-d): `role` is checked at board load and written by `new`, `move`, `reject` and tick's advance,
 the four writers of `step_owner`. `report` reads `config.toml` to find the store and nothing else of the project: no
 board, no lock, and the store **uncached**, because the page cache lives under `.berimbau/runs/`. It writes no file.
+Agents and checks get `BERIMBAU_CONFIG`, so `report` run inside one reads the config the engine loaded, not one in
+`HOME`, which an isolated agent does not have.
 Card-prefix resolution moved from the engine to `eventlog.Log.Resolve` so `report` needs no engine; `report --json`
 is refused. `Build` sorts its own copy of `Records` by id and `Skipped` by path. A visit opens only where the fold
 accepts the record as the new epoch (it refolds the prefix at each candidate), so a stale reject or a refused move
@@ -2210,7 +2217,7 @@ scribe outputs are re-recorded (emails/paths normalized) as fixtures.
 4. §9 "hook does not keep the transcript": the transcript stays where claude writes it (`~/.claude/projects/…`, local);
    the hook copies nothing out. "Not kept" = never copied or shared.
 5. §9 "hash of its file": an `.md` agent's hash covers md + runner. §5 "checks/<name> executable": `.md` checks added.
-6. Contract v1 additive: `meta.json` `models` and `text`, `BERIMBAU_TIMEOUT`, `progress.json` `line` convention;
+6. Contract v1 additive: `meta.json` `models` and `text`, `BERIMBAU_TIMEOUT`, `BERIMBAU_CONFIG`, `progress.json` `line` convention;
    `BERIMBAU_CONTRACT` stays 1.
 7. Engine-core §2.2 step-5 slots `summary, decisions, session, head-before, head-after, diffstat` become
    `summary, decisions, changes, card`; `card_edited` (engine-core C3 slot) stays unused: the plan's task rides its

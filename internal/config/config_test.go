@@ -50,6 +50,9 @@ root = "data/events"
 	if c.Identity != "github:ana" || c.Machine != "laptop" || c.Consent != "step" || c.KillGrace != 3*time.Second || c.InlineWait != 20*time.Second {
 		t.Fatalf("config = %+v", c)
 	}
+	if !filepath.IsAbs(c.Path) || filepath.Base(c.Path) != "config.toml" {
+		t.Fatalf("path = %q, want the absolute path of the file read", c.Path)
+	}
 	if c.Store.Kind != "file" || c.Store.Root != "/work/proj/data/events" {
 		t.Fatalf("store = %+v, want file at the project-relative root", c.Store)
 	}
@@ -99,6 +102,11 @@ func TestLoadRejects(t *testing.T) {
 		{"unknown key", "identity = \"github:ana\"\nmachine = \"pc\"\nconsent_scope = \"card\"\n", `unknown key "consent_scope"`},
 		{"bad consent", "identity = \"github:ana\"\nmachine = \"pc\"\nconsent = \"run\"\n", `consent "run" must be card or step`},
 		{"bad env key", "identity = \"github:ana\"\nmachine = \"pc\"\n[env]\nfixer = [\"X\"]\n", `env key "fixer"`},
+		{"engine-set env name", base + "[env]\n\"agent:shipper\" = [\"GOFLAGS\", \"BERIMBAU_CONFIG\"]\n",
+			`env "agent:shipper": BERIMBAU_CONFIG is set by the engine`},
+		{"env PATH", base + "[env]\n\"check:ci\" = [\"PATH\"]\n", `env "check:ci": PATH is set by the engine`},
+		{"env HOME", base + "[env]\n\"agent:fixer\" = [\"HOME\"]\n", `env "agent:fixer": HOME is set by the engine`},
+		{"env not a name", base + "[env]\n\"agent:fixer\" = [\"A=B\"]\n", `env "agent:fixer": "A=B" is not a variable name`},
 		{"notifier without a name", notifier(`argv = ["true"]`), "notifier 1: name is not set"},
 		{"unsafe notifier name", notifier(`name = "Desk"`, `argv = ["true"]`), `notifier "Desk": name "Desk" must match`},
 		{"notifier name twice", notifier(`name = "d"`, `argv = ["true"]`) + notifier(`name = "d"`, `argv = ["true"]`)[len(base):],
@@ -151,5 +159,17 @@ func TestLoadMissingFileNeedsIdentity(t *testing.T) {
 	_, err := config.Load(filepath.Join(t.TempDir(), "absent.toml"), "/p")
 	if err == nil || !strings.Contains(err.Error(), "identity is not set") {
 		t.Fatalf("Load = %v", err)
+	}
+}
+
+func TestLoadRecordsTheAbsolutePath(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(base), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	c, err := config.Load("config.toml", "/p")
+	if want := filepath.Join(dir, "config.toml"); err != nil || c.Path != want {
+		t.Fatalf("Load(relative) = %+v, %v; want Path %q", c, err, want)
 	}
 }
