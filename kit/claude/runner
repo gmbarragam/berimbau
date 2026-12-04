@@ -38,8 +38,10 @@ GIT_TIMEOUT = 2
 CAPTURE_WAIT, STOP_CAPTURE_WAIT = 5.0, 2.0
 STOP_WAIT, STOP_TERM_WAIT = 5.0, 1.0
 
-RESUME_PROMPT = ("You were interrupted. Continue where you stopped; do not redo finished work; "
-                 "end with the BERIMBAU line.\n")
+RESUME_PROMPT = ("You were interrupted by berimbau (a stop or a crash), not by a failure of your work. "
+                 "A command that was still running when that happened was killed by the interruption "
+                 "(for example exit 137 or 143): run it again. Continue where you stopped; do not redo "
+                 "steps that finished; end with the BERIMBAU line.\n")
 NO_MCP = '{"mcpServers":{}}'
 
 
