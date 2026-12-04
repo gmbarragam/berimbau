@@ -961,8 +961,9 @@ Each item is in the code with a test; the code is the reference where this list 
   - A `parked` event whose status is not `awaiting_human` or `failed` is ignored with a warning.
 - **CLI.** `tick` exits 0 when it ran or when the lock is held, 1 when a card failed, and 3 when the store is
   unavailable. File I/O errors map to `ErrUnavailable`. Read commands take no lock.
+  A `board.toml` that does not load fails only `new`, `move` and `tick`; `status`, `card`, `stop` and `cancel` run
+  and warn on stderr.
 - **Open.**
   - In a checks-only step, enter-check pass dirs stay on disk.
   - A check job still running when its card is moved, stopped or cancelled runs until `check_timeout`.
   - Two checkouts sharing one store root under one machine name have separate locks and can launch twice.
-  - An invalid `board.toml` blocks every command, `cancel` included.

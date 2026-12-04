@@ -49,7 +49,7 @@ func newProject(t *testing.T) *project {
 	pages := &filestore.Store{Root: filepath.Join(root, ".berimbau", "store"), Author: "github:ana"}
 	return &project{root: root, pages: pages, deps: engine.Deps{
 		Pages: pages, IDs: ids.New(), Clock: ids.System(), Flow: func() string { return "f0" },
-		Board: b, Actor: ana,
+		Root: root, Board: b, Actor: ana,
 	}}
 }
 
@@ -326,4 +326,45 @@ func TestStopSignalsThisMachinesRunAfterTheEvent(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestStopAndCancelWithoutABoard is a board.toml that no longer loads: a person can
+// still read the board, stop the live run and cancel the card.
+func TestStopAndCancelWithoutABoard(t *testing.T) {
+	p := newProject(t)
+	c, err := p.engine().New(ctx, "a card", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tick := &eventlog.Log{Pages: p.pages, IDs: ids.New(), Clock: ids.System(), Engine: "0.1.0", Flow: "f0",
+		Actor: event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: "laptop"}}
+	run := ids.New().New(c.Head)
+	claim := tick.NewEvent(c.ID, c.Head, event.Claimed, "plan", &run,
+		event.ClaimedData{Slot: c.NextSlot(), Agent: "planner", Attempt: 1}, nil)
+	if _, err := tick.Claim(ctx, claim); err != nil {
+		t.Fatal(err)
+	}
+
+	sig := &signals{p: p, t: t}
+	noBoard := p.deps
+	noBoard.Board, noBoard.Signaler, noBoard.LockWait = nil, sig, 100*time.Millisecond
+	e := engine.Open(noBoard)
+
+	if cards, err := e.Status(ctx); err != nil || len(cards) != 1 || cards[0].ID != c.ID || cards[0].Status != state.Running {
+		t.Fatalf("status = %+v, %v", cards, err)
+	}
+	if v, err := e.Card(ctx, c.ID[:8]); err != nil || v.Card.ID != c.ID {
+		t.Fatalf("card = %+v, %v", v.Card, err)
+	}
+	stopped := onePage(t, p, func() (state.Card, error) { return e.Stop(ctx, c.ID, "") })
+	if stopped.Status != state.Stopped || !slices.Equal(sig.runs, []string{run}) {
+		t.Fatalf("after stop = %+v, signalled %v", stopped, sig.runs)
+	}
+	cancelled := onePage(t, p, func() (state.Card, error) { return e.Cancel(ctx, c.ID, "") })
+	if cancelled.Status != state.Cancelled {
+		t.Fatalf("after cancel = %+v", cancelled)
+	}
+
+	holdLock(t, filepath.Join(p.root, ".berimbau", "runs", ".lock"))
+	refused(t, p, "held", func() (state.Card, error) { return e.Cancel(ctx, c.ID, "") })
 }

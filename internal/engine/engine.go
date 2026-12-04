@@ -33,7 +33,8 @@ type Deps struct {
 	Clock      ids.Clock
 	Flow       func() string // the .berimbau tree hash
 	Config     *config.Config
-	Board      *board.Board
+	Root       string        // the project: the directory holding .berimbau/
+	Board      *board.Board  // nil when board.toml does not load; New, Move and Tick need it
 	Actor      event.Actor   // who runs commands; tick writes as the engine on Actor.Machine
 	Supervisor []string      // the command that is `berimbau __run`; tick appends the run directory
 	Signaler   Signaler      // nil: the run's supervisor, through supervise.Signal
@@ -51,7 +52,7 @@ func Open(d Deps) *Engine {
 		d.LockWait = 15 * time.Second
 	}
 	if d.Signaler == nil {
-		d.Signaler = supervisors{runs: runsDir(d.Board)}
+		d.Signaler = supervisors{runs: runsDir(d.Root)}
 	}
 	return &Engine{d: d}
 }
@@ -232,7 +233,7 @@ func (e *Engine) lock(wait time.Duration) (func(), error) {
 	if e.noLock {
 		return func() {}, nil
 	}
-	return lock(filepath.Join(runsDir(e.d.Board), ".lock"), wait)
+	return lock(filepath.Join(runsDir(e.d.Root), ".lock"), wait)
 }
 
 func (e *Engine) at(point string) {
@@ -241,7 +242,7 @@ func (e *Engine) at(point string) {
 	}
 }
 
-func runsDir(b *board.Board) string { return filepath.Join(b.Root, ".berimbau", "runs") }
+func runsDir(root string) string { return filepath.Join(root, ".berimbau", "runs") }
 
 func activeRun(c state.Card) *string {
 	if c.Active == nil {

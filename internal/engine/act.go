@@ -159,7 +159,7 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 	if err := toml.NewEncoder(&p).Encode(params); err != nil {
 		return contract.Spec{}, err
 	}
-	in.Project, in.CardID, in.Step = t.e.d.Board.Root, c.ID, c.Step
+	in.Project, in.CardID, in.Step = t.e.d.Root, c.ID, c.Step
 	in.Card = filepath.Join(t.cardDir(c.ID), "card.md")
 	in.Params, in.Approvals = filepath.Join(dir, "params.toml"), filepath.Join(dir, "approvals.json")
 	for path, data := range map[string][]byte{in.Card: []byte(c.Body), in.Params: p.Bytes(), in.Approvals: []byte("[]\n")} {
@@ -168,7 +168,7 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 		}
 	}
 	return contract.Spec{
-		Argv: argv, Dir: t.e.d.Board.Root, Env: contract.Env(in, os.LookupEnv),
+		Argv: argv, Dir: t.e.d.Root, Env: contract.Env(in, os.LookupEnv),
 		Timeout: timeout, Grace: t.e.d.Config.KillGrace, LaunchBy: t.now().Add(launchWindow),
 		Stdout: stdoutLog, Stderr: stderrLog,
 	}, nil

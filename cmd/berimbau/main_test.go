@@ -235,6 +235,46 @@ func TestCLIExitCodes(t *testing.T) {
 	}
 }
 
+// TestCLIWithABrokenBoard: a board.toml that does not load still lets a person read
+// the board and stop or cancel a card; the commands that need the board refuse.
+func TestCLIWithABrokenBoard(t *testing.T) {
+	c := newCLI(t, build(t), config)
+	var created card
+	c.ok(&created, "new", "a card")
+	write(t, filepath.Join(c.root(), ".berimbau", "board.toml"), "bogus = true\n\n[[step]]\nid = \"plan\"\n")
+	const boardErr = `unknown key "bogus"`
+
+	for _, args := range [][]string{{"new", "another"}, {"move", created.ID, "plan"}, {"tick"}} {
+		if _, errOut, code := c.run(args...); code != 1 || !strings.Contains(errOut, boardErr) {
+			t.Errorf("berimbau %v: exit %d, stderr %q; want exit 1 naming the board error", args, code, errOut)
+		}
+	}
+
+	out, errOut, code := c.run("status", "--json")
+	var status struct{ Cards []card }
+	if code != 0 || json.Unmarshal([]byte(out), &status) != nil || len(status.Cards) != 1 || status.Cards[0].ID != created.ID {
+		t.Fatalf("status: exit %d\n%s", code, out)
+	}
+	if !strings.Contains(errOut, "warning") || !strings.Contains(errOut, boardErr) {
+		t.Errorf("status stderr %q, want a warning naming the board error", errOut)
+	}
+	if _, _, code := c.run("card", created.ID); code != 0 {
+		t.Errorf("card: exit %d", code)
+	}
+
+	var stopped, cancelled, view card
+	c.ok(&stopped, "stop", created.ID)
+	c.ok(&cancelled, "cancel", created.ID)
+	c.ok(&view, "card", created.ID)
+	var kinds []string
+	for _, e := range view.Events {
+		kinds = append(kinds, e.Kind)
+	}
+	if stopped.Status != "stopped" || view.Status != "cancelled" || !slices.Equal(kinds, []string{"card_created", "stopped", "cancelled"}) {
+		t.Fatalf("stop = %+v, card = %+v, events %v", stopped, view, kinds)
+	}
+}
+
 func (c *cli) root() string { return filepath.Dir(filepath.Dir(c.dir)) }
 
 // TestCLITickRunsACardToDone drives real `berimbau __run` supervisors through the

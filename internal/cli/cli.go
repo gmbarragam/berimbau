@@ -55,26 +55,27 @@ type command struct {
 	min     int    // fewest positional arguments
 	max     int    // most, or -1 for no limit
 	hasBody bool
+	board   bool // needs board.toml; the others run, with a warning, when it does not load
 	run     func(ctx context.Context, e *engine.Engine, pos []string, body string) (any, error)
 }
 
 var commands = map[string]command{
-	"new": {"<title>", 1, -1, true, func(ctx context.Context, e *engine.Engine, pos []string, body string) (any, error) {
+	"new": {"<title>", 1, -1, true, true, func(ctx context.Context, e *engine.Engine, pos []string, body string) (any, error) {
 		return e.New(ctx, strings.Join(pos, " "), body)
 	}},
-	"move": {"<card> <step> [<reason>]", 2, -1, false, func(ctx context.Context, e *engine.Engine, pos []string, _ string) (any, error) {
+	"move": {"<card> <step> [<reason>]", 2, -1, false, true, func(ctx context.Context, e *engine.Engine, pos []string, _ string) (any, error) {
 		return e.Move(ctx, pos[0], pos[1], strings.Join(pos[2:], " "))
 	}},
-	"stop": {"<card> [<reason>]", 1, -1, false, func(ctx context.Context, e *engine.Engine, pos []string, _ string) (any, error) {
+	"stop": {"<card> [<reason>]", 1, -1, false, false, func(ctx context.Context, e *engine.Engine, pos []string, _ string) (any, error) {
 		return e.Stop(ctx, pos[0], strings.Join(pos[1:], " "))
 	}},
-	"cancel": {"<card> [<reason>]", 1, -1, false, func(ctx context.Context, e *engine.Engine, pos []string, _ string) (any, error) {
+	"cancel": {"<card> [<reason>]", 1, -1, false, false, func(ctx context.Context, e *engine.Engine, pos []string, _ string) (any, error) {
 		return e.Cancel(ctx, pos[0], strings.Join(pos[1:], " "))
 	}},
-	"status": {"", 0, 0, false, func(ctx context.Context, e *engine.Engine, _ []string, _ string) (any, error) {
+	"status": {"", 0, 0, false, false, func(ctx context.Context, e *engine.Engine, _ []string, _ string) (any, error) {
 		return e.Status(ctx)
 	}},
-	"card": {"<card>", 1, 1, false, func(ctx context.Context, e *engine.Engine, pos []string, _ string) (any, error) {
+	"card": {"<card>", 1, 1, false, false, func(ctx context.Context, e *engine.Engine, pos []string, _ string) (any, error) {
 		return e.Card(ctx, pos[0])
 	}},
 }
@@ -109,7 +110,14 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "berimbau %s: %v\nusage: berimbau %s %s\n", name, err, name, cmd.args)
 		return exitInvalid
 	}
-	e, err := open()
+	e, boardErr, err := open()
+	if err == nil && boardErr != nil {
+		if cmd.board {
+			err = boardErr
+		} else {
+			fmt.Fprintf(stderr, "berimbau %s: warning: no card advances until the board loads: %v\n", name, boardErr)
+		}
+	}
 	if err == nil {
 		var out any
 		if out, err = cmd.run(context.Background(), e, pos, body); err == nil {
@@ -126,7 +134,10 @@ func tick(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "berimbau tick: %v\nusage: berimbau tick [--json]\n", err)
 		return exitInvalid
 	}
-	e, err := open()
+	e, boardErr, err := open()
+	if err == nil {
+		err = boardErr
+	}
 	if err != nil {
 		return exitCode(stderr, "tick", err)
 	}
@@ -190,31 +201,29 @@ func parse(name string, cmd command, args []string) (pos []string, asJSON bool, 
 	return pos, asJSON, body, nil
 }
 
-// open finds the project above the working directory and wires the engine to it.
-func open() (*engine.Engine, error) {
+// open finds the project above the working directory and wires the engine to it. A
+// board.toml that does not load is boardErr, and the engine has no board.
+func open() (e *engine.Engine, boardErr error, err error) {
 	wd, err := os.Getwd()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	root, err := findProject(wd)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	path, err := config.DefaultPath()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cfg, err := config.Load(path, root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	b, err := board.Load(root)
-	if err != nil {
-		return nil, err
-	}
+	b, boardErr := board.Load(root)
 	exe, err := os.Executable()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	files := &filestore.Store{Root: cfg.Store.Root, Author: cfg.Identity}
 	return engine.Open(engine.Deps{
@@ -223,10 +232,11 @@ func open() (*engine.Engine, error) {
 		Clock:      ids.System(),
 		Flow:       func() string { return flowVersion(root) },
 		Config:     cfg,
+		Root:       root,
 		Board:      b,
 		Actor:      event.Actor{Kind: event.ActorHuman, ID: cfg.Identity, Machine: cfg.Machine},
 		Supervisor: []string{exe, "__run"},
-	}), nil
+	}), boardErr, nil
 }
 
 func findProject(dir string) (string, error) {

@@ -90,7 +90,7 @@ func newBench(t *testing.T, boardTOML string, scripts map[string]string) *bench 
 		Pages: b.files, IDs: ids.New(), Clock: ids.System(), Flow: func() string { return "f0" },
 		Config: &config.Config{Identity: "github:ana", Machine: "laptop", KillGrace: 2 * time.Second,
 			InlineWait: 10 * time.Second, Env: map[string][]string{}},
-		Board: brd, Actor: ana, Supervisor: []string{self},
+		Root: root, Board: brd, Actor: ana, Supervisor: []string{self},
 	}
 	t.Cleanup(b.nothingLeft)
 	return b

@@ -54,7 +54,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		return TickResult{}, err
 	}
 	defer unlock()
-	t := &ticker{e: e, log: e.writer(), runs: runsDir(e.d.Board), running: map[string]bool{}}
+	t := &ticker{e: e, log: e.writer(), runs: runsDir(e.d.Root), running: map[string]bool{}}
 	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine}
 	hs, err := t.log.LoadAll(ctx)
 	if err != nil {
