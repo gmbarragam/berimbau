@@ -12,6 +12,7 @@ Stdlib only, Python >= 3.9. A project copies this file to .berimbau/runners/clau
 
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -33,7 +34,7 @@ FEEDBACK_MAX = 64 << 10
 TASK_MAX = 64 << 10
 FALLBACK_MAX = 2 << 10
 GIT_TIMEOUT = 2
-CAPTURE_WAIT = 5.0
+CAPTURE_WAIT, STOP_CAPTURE_WAIT = 5.0, 2.0
 STOP_WAIT, STOP_TERM_WAIT = 5.0, 1.0
 
 RESUME_PROMPT = ("You were interrupted. Continue where you stopped; do not redo finished work; "
@@ -458,7 +459,7 @@ def usage_from_result(result: Optional[dict]) -> Optional[List[dict]]:
 
 def read_capture(run: Run, wait: float) -> Optional[List[dict]]:
     """(b) capture.json, written by the SessionEnd hook: {session, source, cost, models[]}
-    with models rows shaped like meta usage. The hook that writes it is K-b's."""
+    with models rows shaped like meta usage."""
     deadline = time.monotonic() + wait
     path = run.path("capture.json")
     while not os.path.exists(path) and time.monotonic() < deadline:
@@ -646,12 +647,10 @@ def agent(md: str) -> int:
     termed = False
     while True:
         try:
-            proc.wait(timeout=1)
+            proc.wait(timeout=0.1 if stop.stopping else 1)
             break
         except subprocess.TimeoutExpired:
             pass
-        reader.poll()
-        write_json(run.path("progress.json"), progress(fold, "running"))
         if stop.stopping:
             waited = time.monotonic() - stop.at
             if not termed and waited >= STOP_WAIT:
@@ -659,13 +658,16 @@ def agent(md: str) -> int:
                 termed = True
             elif termed and waited >= STOP_WAIT + STOP_TERM_WAIT:
                 break
+        else:
+            reader.poll()
+            write_json(run.path("progress.json"), progress(fold, "running"))
     reader.poll()
 
     rows = usage_from_result(fold.result)
     approx = False
     cost = fold.result.get("total_cost_usd") if rows is not None else None
     if rows is None:
-        rows = read_capture(run, 2.0 if stop.stopping else CAPTURE_WAIT)
+        rows = read_capture(run, STOP_CAPTURE_WAIT if stop.stopping else CAPTURE_WAIT)
     if rows is None:
         rows, approx = fold.approx_rows(), True
 
@@ -703,14 +705,53 @@ def agent(md: str) -> int:
 # ---------------------------------------------------------------- other modes
 
 def hook(run_dir: str) -> int:
-    """SessionEnd hook. K-b: read transcript_path from stdin, keep the last cost-state
-    line, write capture.json. Until then it only drains stdin."""
+    """claude's SessionEnd hook: find the transcript's last cost-state line and write
+    capture.json from its numbers and model names. Nothing else leaves the transcript.
+    It ignores TERM (the stop that ended claude reaches it too) and always exits 0."""
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     try:
-        sys.stdin.buffer.read(1 << 20)
-    except OSError:
-        pass
+        payload = json.loads(sys.stdin.buffer.read(1 << 20))
+        last = None
+        with open(str(payload["transcript_path"]), "rb") as f:
+            for line in f:
+                if b"cost-state" not in line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict) and ev.get("type") == "cost-state":
+                    last = ev
+        if last is not None and os.path.isdir(run_dir):
+            write_json(os.path.join(run_dir, "capture.json"), capture(last), sync=True)
+    except Exception as e:  # a hook never fails claude's exit
+        print("runner hook: %s" % type(e).__name__, file=sys.stderr)
     return 0
+
+
+SESSION_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+
+
+def number(v, kind=int):
+    """v when it is a finite JSON number, else 0."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return kind(0)
+    return kind(v)
+
+
+def capture(cost_state: dict) -> dict:
+    """capture.json from a cost-state line: numbers and model names, nothing else."""
+    session = cost_state.get("sessionId")
+    rows = []
+    usage = cost_state.get("modelUsage")
+    for name, u in (usage.items() if isinstance(usage, dict) else []):
+        if isinstance(u, dict):
+            rows.append(usage_row(model_name(name)[:100], number(u.get("inputTokens")), number(u.get("outputTokens")),
+                                  number(u.get("cacheReadInputTokens")), number(u.get("cacheCreationInputTokens")),
+                                  number(u.get("costUSD"), float)))
+    return {"session": session if isinstance(session, str) and SESSION_RE.match(session) else "",
+            "source": "cost-state", "cost": number(cost_state.get("totalCostUSD"), float),
+            "models": sorted(rows, key=lambda r: r["model"])[:16]}
 
 
 def check(md: str) -> int:

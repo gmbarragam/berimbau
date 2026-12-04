@@ -2015,6 +2015,14 @@ by an earlier run show again; agents that commit avoid it. "dirty" in the finger
 non-empty (untracked files do not count). The fake `claude` (`testdata/bin/claude`) is stricter than the real one: a
 positional argument, a variadic option without `=`, a forbidden flag or invalid settings JSON makes it exit 9.
 
+**K-b as built.** The hook reads at most 1 MiB of stdin and writes `capture.json` only when the transcript has a
+cost-state line that parses. Each field is rebuilt, never copied: `session` is kept only when it matches
+`[A-Za-z0-9-]{1,64}` (else ""), a value that is not a finite JSON number becomes 0, model names go through the same
+lowercase rule as `meta.models`, and at most 16 rows are kept. While `stopping`, the runner checks claude every 0.1 s
+and stops writing `progress.json`. A stop with no hook waits the full 2 s for `capture.json`, so it takes about 2 s.
+The fake skips the hook when `FAKE_CLAUDE_NO_HOOK` is set. `kit_test.go` builds `berimbau` and stops a `slow` run
+with `berimbau stop`.
+
 #### 15.2.4 Auth, `isolated_home`, auto-memory
 | Agent | HOME | Credential |
 |---|---|---|

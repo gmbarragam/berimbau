@@ -257,7 +257,7 @@ class Kit(unittest.TestCase):
             ("needs_human", 76, "which database?", False),
             ("budget", 76, "spend cap $0.50 reached", False),
             ("error", 1, "claude failed: error_during_execution", False),
-            ("noresult", 1, "claude ended without a result", True),
+            ("noresult", 1, "claude ended without a result", False),
         ]
         for scenario, code, first, approx in rows:
             with self.subTest(scenario):
@@ -345,6 +345,142 @@ class Kit(unittest.TestCase):
         self.assertEqual(r.code, -signal.SIGKILL)
         self.assertEqual(r.meta, {"resume": "claude --resume " + r.calls[0]["session"],
                                   "resume_token": r.calls[0]["session"]})
+
+    # ------------------------------------------------------------ hook, TERM, usage
+
+    def start(self, scenario, extra=None):
+        run_dir = self.new_run_dir()
+        env = self.env(run_dir, extra=dict({"FAKE_CLAUDE_SCENARIO": scenario}, **(extra or {})))
+        p = subprocess.Popen([RUNNER, "agent", os.path.join(self.board, "agents", "basic.md")], env=env,
+                             cwd=self.project, stdin=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(self.reap, p)
+        return p, run_dir, env
+
+    def reap(self, p):
+        if p.poll() is None:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+
+    def wait_turn(self, run_dir):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            try:
+                if json.loads(read(os.path.join(run_dir, "progress.json"))).get("turns") == 1:
+                    return
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.05)
+        self.fail("the agent never reached its first turn")
+
+    def stop(self, extra=None):
+        """Start the slow scenario, TERM its process group once at the first turn, as the
+        supervisor does, and return (Result, seconds from TERM to the runner's exit)."""
+        p, run_dir, env = self.start("slow", extra)
+        self.wait_turn(run_dir)
+        t0 = time.monotonic()
+        os.killpg(p.pid, signal.SIGTERM)
+        code = p.wait(timeout=30)
+        took = time.monotonic() - t0
+        group_gone = False
+        try:
+            os.killpg(p.pid, 0)
+        except ProcessLookupError:
+            group_gone = True
+        self.assertTrue(group_gone, "processes left in the agent's group after the runner exited")
+        return Result(code, run_dir, env["FAKE_CLAUDE_LOG"]), took
+
+    def test_term_stops_with_capture_usage(self):
+        r, took = self.stop()
+        self.assertEqual(r.code, 143)
+        self.assertLess(took, 8)
+        self.assertEqual([h["reason"] for h in r.hooks], ["other"])
+        self.assertEqual(r.meta["usage"], {"tokens_in": 10, "tokens_out": 20, "cache_read": 30, "cache_write": 40,
+                                           "cost": 0.0123, "model": "opus"})
+        self.assertEqual([m["model"] for m in r.meta["models"]], ["claude-fake-5"])
+        self.assertEqual(r.summary, "(stopped)")
+        self.assertRegex(r.meta["text"]["changes"], r"^head [0-9a-f]{40} → ")
+        self.assertEqual(r.meta["resume_token"], r.calls[0]["session"])
+
+    def test_term_without_hook_is_approximate(self):
+        r, took = self.stop({"FAKE_CLAUDE_NO_HOOK": "1"})
+        self.assertEqual(r.code, 143)
+        self.assertLess(took, 8)
+        self.assertEqual(r.hooks, [])
+        self.assertEqual(r.summary, "(stopped)\nusage approximate")
+        self.assertEqual(r.meta["usage"]["tokens_in"], 100)
+        self.assertEqual(r.meta["usage"]["cost"], 0)
+
+    def test_no_result_uses_capture_then_approximate(self):
+        r = self.run_agent(scenario="noresult")
+        self.assertEqual(r.meta["usage"]["cost"], 0.0123)
+        self.assertNotIn("usage approximate", r.summary)
+        r = self.run_agent(scenario="noresult", extra={"FAKE_CLAUDE_NO_HOOK": "1"})
+        self.assertEqual(r.meta["usage"]["cost"], 0)
+        self.assertTrue(r.summary.endswith("usage approximate"))
+        self.assertEqual(r.meta["usage"]["tokens_in"], 150, "assistant usage deduped by message id")
+
+    def test_result_usage_wins_over_capture(self):
+        r = self.run_agent()
+        self.assertTrue(os.path.exists(os.path.join(r.run_dir, "capture.json")))
+        self.assertEqual(r.meta["usage"]["cost"], 0.0421)
+
+    def test_capture_holds_numbers_and_names_only(self):
+        r, _ = self.stop()
+        cap = r.json("capture.json")
+        self.assertEqual(cap, {"session": r.calls[0]["session"], "source": "cost-state", "cost": 0.0123,
+                               "models": [{"tokens_in": 10, "tokens_out": 20, "cache_read": 30, "cache_write": 40,
+                                           "cost": 0.0123, "model": "claude-fake-5"}]})
+        fake = load_fake()
+        for root, _, files in os.walk(r.run_dir):
+            for name in files:
+                with open(os.path.join(root, name), "rb") as f:
+                    self.assertNotIn(fake.FAKE_EMAIL.encode(), f.read(), os.path.join(root, name))
+
+    def test_hook_keeps_the_last_parseable_cost_state(self):
+        run_dir = self.new_run_dir()
+        transcript = os.path.join(self.tmp, "t.jsonl")
+        with open(transcript, "w") as f:
+            f.write('{"type":"cost-state","sessionId":"s1","totalCostUSD":1,"modelUsage":{"a":{"costUSD":1}}}\n')
+            f.write('{"type":"user","message":{"content":"secret@example.com cost-state"}}\n')
+            f.write('{"type":"cost-state","sessionId":"s2","totalCostUSD":2,"modelUsage":{"Bad Name!":{"inputTokens":"9",'
+                    '"outputTokens":true,"costUSD":2,"note":"secret@example.com"}},"extra":"secret@example.com"}\n')
+            f.write('{"type":"cost-state","sessionId":"s3","totalCost')
+        payload = json.dumps({"transcript_path": transcript, "session_id": "s"})
+        p = subprocess.Popen([RUNNER, "hook", run_dir], stdin=subprocess.PIPE, start_new_session=True)
+        ignoring = wait_ignores_term(p.pid)
+        if os.path.exists("/proc/self/status"):
+            self.assertTrue(ignoring, "the hook never ignored TERM")
+        if ignoring:
+            os.killpg(p.pid, signal.SIGTERM)  # the hook ignores the stop that ended claude
+        p.communicate(payload.encode(), timeout=10)
+        self.assertEqual(p.returncode, 0)
+        cap = json.loads(read(os.path.join(run_dir, "capture.json")))
+        self.assertEqual(cap, {"session": "s2", "source": "cost-state", "cost": 2.0,
+                               "models": [{"tokens_in": 0, "tokens_out": 0, "cache_read": 0, "cache_write": 0,
+                                           "cost": 2.0, "model": "bad-name-"}]})
+        for stdin in (b"not json", json.dumps({"transcript_path": "/nonexistent"}).encode()):
+            p = subprocess.run([RUNNER, "hook", self.new_run_dir()], input=stdin, stderr=subprocess.PIPE, timeout=10)
+            self.assertEqual(p.returncode, 0)
+
+
+def wait_ignores_term(pid):
+    """Wait until pid ignores TERM (Linux /proc); False where that cannot be seen."""
+    status = "/proc/%d/status" % pid
+    deadline = time.monotonic() + 10
+    while os.path.exists(status) and time.monotonic() < deadline:
+        m = re.search(r"^SigIgn:\s*([0-9a-f]+)$", read(status), re.M)
+        if m and int(m.group(1), 16) & (1 << (signal.SIGTERM - 1)):
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def load_fake():
+    loader = importlib.machinery.SourceFileLoader("kit_claude_fake", FAKE)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
 
 
 if __name__ == "__main__":

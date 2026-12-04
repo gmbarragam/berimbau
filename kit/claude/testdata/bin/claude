@@ -6,7 +6,7 @@ It checks argv against the real CLI's option shapes (variadic options must use
 (argv, env var names, stdin) to $FAKE_CLAUDE_LOG or else <dir of --settings>/fake-claude.log,
 replays testdata/streams/<scenario>.jsonl to stdout, writes a transcript with a fake
 email and a cost-state line under $HOME/.claude/projects/, and runs the SessionEnd
-hook from --settings when it ends, by itself or on TERM.
+hook from --settings when it ends, by itself or on TERM (not with $FAKE_CLAUDE_NO_HOOK set).
 
 Scenario: $FAKE_CLAUDE_SCENARIO, else a `fake-scenario: <name>` line in stdin or the
 --append-system-prompt-file, else `done`. Stream lines may hold {{SESSION}} and
@@ -121,6 +121,8 @@ def main():
             return
         ended[0] = True
         transcript = write_transcript(session)
+        if os.environ.get("FAKE_CLAUDE_NO_HOOK"):
+            return
         for group in (settings.get("hooks") or {}).get("SessionEnd") or []:
             for h in group.get("hooks") or []:
                 if h.get("type") != "command":
