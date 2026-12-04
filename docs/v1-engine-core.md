@@ -2212,3 +2212,65 @@ scribe outputs are re-recorded (emails/paths normalized) as fixtures.
 9. Brief §4 boundary test: kit tests need python3 and git; they live in `kit/`, outside `internal/`, and the engine
    build never depends on them. `--setting-sources project,local` keeps `.claude/settings.local.json` and project
    `CLAUDE.md` outside the flow hash (settled; known gap).
+
+## 16. One real flow (build step 6)
+
+Added 2026-12-04. Target: a new private repo, `gmbarragam/webshop`, a small pet-shop system in Python (stdlib only:
+`sqlite3`, `argparse`, `unittest`). Scope from what pet-grooming and pet-shop software offers: customers and their
+pets, a services catalogue (price, duration), appointments, inventory with a reorder level, and simple sales. The
+skeleton (customers, pets, services, products, a CLI, tests) is written by hand; berimbau builds the features. No human
+gate in this run (`gate = "none"` everywhere): the card ends `done` with its PR open, and a person merges.
+
+### 16.1 Board
+
+```toml
+runner = "claude"
+
+[defaults]
+max_attempts  = 2
+max_resumes   = 1
+timeout       = "20m"
+check_timeout = "10m"
+on_exhausted  = "awaiting_human"
+
+[[step]]                       # writes the task into the card
+id = "plan";     role = "plan";       agents = [{ name = "planner" }];  next = "build"
+
+[[step]]                       # implements on branch card/<id8>, commits, tests pass
+id = "build";    role = "execution";  agents = [{ name = "builder" }];  exit = [{ check = "tests" }]; next = "pr"
+
+[[step]]                       # pushes and opens the PR; never in the same call as a check (brief §10)
+id = "pr";       role = "execution";  agents = [{ name = "shipper" }]
+enter = [{ check = "tests" }];  exit = [{ check = "pr-synced" }];  next = "review"
+
+[[step]]                       # review ⇄ fix: the reviewer is the fix step's exit check (brief §5)
+id = "review";   role = "execution";  agents = [{ name = "fixer" }]
+exit = [{ check = "tests" }, { check = "review" }, { check = "pr-synced" }];  max_attempts = 3;  next = "validate"
+
+[[step]]                       # checks-only: evidence that what is on the PR is what was tested
+id = "validate"; role = "validation"; exit = [{ check = "tests" }, { check = "pr-synced" }]
+```
+
+| File | Kind | Model, cap | Job |
+|---|---|---|---|
+| `agents/planner.md` | agent, `writes_card` | sonnet, $0.60 | read the code and the card; write a task with acceptance criteria to `task.md`. Tools `Read,Grep,Glob` |
+| `agents/builder.md` | agent | sonnet, $2.00 | switch to `card/<id8>` (create from `main` if missing), implement with tests, commit. Bash allowed for `python3`, `git` add/commit/switch/status/diff/log |
+| `agents/shipper.md` | agent | haiku, $0.30 | `git push -u origin HEAD`; open the PR (ready, not draft) with `berimbau report` as the body, or update it |
+| `agents/fixer.md` | agent | sonnet, $1.50 | with no feedback block: end at once with `BERIMBAU: done`. Otherwise fix each finding, commit, push, and post one PR comment for the round (findings, then what changed) |
+| `checks/tests` | sh | — | `python3 -m unittest discover -s tests` |
+| `checks/review.md` | `.md` check | sonnet, $0.60 | review `git diff main...HEAD` against the card; findings on stdout; `VERDICT:` line |
+| `checks/pr-synced` | sh | — | the branch's PR is open and its head is the local HEAD (`gh pr view`) |
+
+The scribe runs on haiku. The PR body is the report as of the push; the fixer's comments carry each review round
+(brief §12). The engine runs with a `PATH` holding `claude`, `gh`, `git`, `python3` and the `berimbau` binary, since the
+agent environment keeps `PATH` and `HOME` (git and gh credentials come from `HOME`, checked in a clean env).
+
+### 16.2 Two shapes considered
+
+- **Chosen: review as a step after the PR**, in the brief's order (build + PR, then review ⇄ fix). Each round lands on
+  the PR as a comment, and the fixer pushes its own fixes. Cost: the fixer runs once with no feedback on the first
+  visit, which is one short model call. The engine has no way to skip an agent until feedback exists, because `when`
+  checks do not get `BERIMBAU_FEEDBACK`.
+- **Rejected: review as the build step's exit check**, PR after review. It needs no empty fixer call, but the review
+  rounds never reach the PR, and the brief wants them there. A shell wrapper agent that exits 0 without feedback would
+  skip the call, but then the agent hash would not cover the prompt file it runs.
