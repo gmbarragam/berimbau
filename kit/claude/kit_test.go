@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"berimbau/internal/contract"
+	"berimbau/internal/event"
 	"berimbau/internal/proc"
 )
 
@@ -102,7 +103,8 @@ func TestRunnerMetaReadsAsContract(t *testing.T) {
 	if m.Usage == nil || m.Usage.Cost != 0.0441 || m.Usage.Model != "opus" || m.Usage.TokensIn != 1057 {
 		t.Errorf("usage %+v (the agent's 0.0421 + the scribe's 0.002)", m.Usage)
 	}
-	if len(m.Models) != 3 || m.Models[0].Model != "claude-haiku-4-5" || m.Models[1].Model != "claude-haiku-4.5" || m.Models[2].Model != "opus" {
+	if len(m.Models) != 3 || m.Models[0].Model != "claude-haiku-4-5" || m.Models[1].Model != "claude-haiku-4.5" || m.Models[2].Model != "opus" ||
+		m.Models[0].Role != event.RoleScribe || m.Models[1].Role != "" || m.Models[2].Role != "" {
 		t.Errorf("models %+v", m.Models)
 	}
 	if m.Text.Summary != "The agent listed the files.\nIt changed README.md." || m.Text.Decisions != "- kept the old README title" {

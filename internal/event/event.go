@@ -141,7 +141,11 @@ type Usage struct {
 	CacheWrite int64   `json:"cache_write"`
 	Cost       float64 `json:"cost"`
 	Model      string  `json:"model"`
+	Role       string  `json:"role,omitempty"` // "" for the agent itself, RoleScribe for its scribe
 }
+
+// RoleScribe marks a usage row the runner's scribe call spent.
+const RoleScribe = "scribe"
 
 // MaxModels is the most per-model usage rows a run_ended keeps.
 const MaxModels = 8

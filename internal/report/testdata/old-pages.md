@@ -50,7 +50,7 @@ Decisions: (none)
 - agent: fixer (sha 0123456789ab)
 - outcome: done (exit 0)
 - started: 2026-12-04T09:00:16Z · duration 1h02m03s
-- model claude-opus-5-5: $0.1246 · tokens in 53010 · out 4120 · cache read 0 · cache write 0
+- model claude-opus-5-5: $0.1250 · tokens in 53810 · out 4170 · cache read 0 · cache write 0
 - check review: pass (code 0, 1m24s)
 
 Changes: (none)
@@ -79,8 +79,8 @@ Decisions: (none)
 
 | model | cost | tokens in | tokens out | cache read | cache write |
 |---|---|---|---|---|---|
-| claude-opus-5-5 | 0.4346 | 65010 | 5020 | 0 | 0 |
-| total | 0.4346 | 65010 | 5020 | 0 | 0 |
+| claude-opus-5-5 | 0.4350 | 65810 | 5070 | 0 | 0 |
+| total | 0.4350 | 65810 | 5070 | 0 | 0 |
 
 Skipped pages: (none)
 

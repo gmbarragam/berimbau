@@ -162,6 +162,7 @@ type Usage struct {
     TokensIn int64 `json:"tokens_in"`; TokensOut int64 `json:"tokens_out"`
     CacheRead int64 `json:"cache_read"`; CacheWrite int64 `json:"cache_write"`
     Cost float64 `json:"cost"`; Model string `json:"model"` // model charset-checked, else ""
+    Role string `json:"role,omitempty"` // "" = the agent itself, "scribe" = the runner's scribe call; any other value → ""; absent on older pages
 }
 
 type RunEndedData struct {          // the run record (brief §9)
@@ -1993,7 +1994,8 @@ second.
 8. Claude exits: wait ≤ 5 s for `capture.json`. Usage source, first present: (a) `result` line `total_cost_usd` +
    `modelUsage`; (b) `capture.json`; (c) sum of `assistant.message.usage` deduped by `message.id`, cost 0, summary footer
    "usage approximate". `meta.usage` = totals, `model` = main model from `system/init`; `meta.models` = per-model rows
-   (name lowercased, chars outside `[a-z0-9_.:-]` → `-`), sorted by name.
+   (name lowercased, chars outside `[a-z0-9_.:-]` → `-`), sorted by name, then role. The scribe's rows carry
+   `"role": "scribe"`, so an agent and a scribe on the same model stay two rows a person can tell apart.
 9. `changes` text: `head <before> → <after>`, `git diff --stat=100 --stat-count=50 <before>`, `untracked: N`.
    `fingerprint` = `git:<HEAD>`, or `git:<HEAD>+dirty:<sha256(git diff HEAD)[:16]>`; `runners/claude fingerprint`
    prints the same for checks.
@@ -2141,11 +2143,11 @@ records, each tagged with its recorded `role`.
 |---|---|---|
 | 1 | Request | `card_created` text `title`, `body`, actor, ts |
 | 2 | Plan | runs in `plan` visits: agent, outcome, `summary`, `decisions`; "Task" = last non-empty `card` text |
-| 3 | Execution | runs in `execution`/"" visits: attempt, agent, `agent_sha256[:12]`, outcome, duration, cost + tokens per `models` row, `changes`, `summary`, `decisions`; `interrupted`/`resumed` as one line each; exit checks joined by `for_run` |
+| 3 | Execution | runs in `execution`/"" visits: attempt, agent, `agent_sha256[:12]`, outcome, duration, cost + tokens per `models` row (a scribe row reads `model <name> (scribe)`), `changes`, `summary`, `decisions`; `interrupted`/`resumed` as one line each; exit checks joined by `for_run` |
 | 4 | Review rounds | any visit: exit `check_result{fail\|needs_human}` opens round n (check name + `output` = findings); next `run_ended` in the visit = the fix (`summary`, `changes`). Ends "passed (<check>)" or, on `parked{attempts_exhausted}`, "loop cap hit, human stepped in" + the next people event |
 | 5 | Validation evidence | `validation` visits: every exit `check_result` (check, outcome, code, ms; `output` when not pass) + run summaries |
 | 6 | Human decisions | `taken`, `approved`(note), `rejected`(reason), `moved`(reason), `assigned`, `stopped`, `cancelled`, `parked`: step, who (`Record.Author`, else actor "unverified"), ts, text |
-| — | Totals / notes | cost and tokens per model summed in id order; `Skipped`, tampered pages, fold warnings; "as of <last record id>" |
+| — | Totals / notes | cost and tokens per model and role (`<name> (scribe)` its own row) summed in id order; `Skipped`, tampered pages, fold warnings; "as of <last record id>" |
 Determinism: iterate `Records` in id order only; no unsorted map ranging; no clock ("as of" = last id); times as stored,
 RFC 3339 UTC; durations from `duration_ms` as `1h02m03s`; cost `%.4f`, summed then rounded once; text verbatim in a fence
 one backtick longer than its longest run (page codec rule); missing → `(none)`. Same log → same bytes on any machine.

@@ -291,10 +291,14 @@ func capText(s string, max int) string {
 	return s[:cut] + "\n[truncated]"
 }
 
-// safeUsage keeps u's numbers and drops a model name that could not travel in the envelope.
+// safeUsage keeps u's numbers and drops a model name that could not travel in the
+// envelope and a role that is not one of Usage's.
 func safeUsage(u event.Usage) event.Usage {
 	if page.SafeName(u.Model) != nil {
 		u.Model = ""
+	}
+	if u.Role != event.RoleScribe {
+		u.Role = ""
 	}
 	return u
 }

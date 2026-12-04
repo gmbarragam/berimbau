@@ -553,7 +553,8 @@ class Kit(unittest.TestCase):
                                         "BERIMBAU: done\n<<<end digest %s>>>\n" % (nonce, nonce))
         row = [m for m in r.meta["models"] if m["model"] == "claude-haiku-4-5"]
         self.assertEqual(row, [{"tokens_in": 900, "tokens_out": 60, "cache_read": 0, "cache_write": 0,
-                                "cost": 0.002, "model": "claude-haiku-4-5"}])
+                                "cost": 0.002, "model": "claude-haiku-4-5", "role": "scribe"}])
+        self.assertEqual([m.get("role") for m in r.meta["models"]], ["scribe", None, None], "only the scribe's row")
 
     def test_scribe_fallbacks_keep_the_exit(self):
         self.write_agent("off.md", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 1\nscribe: off\n---\nx\n")

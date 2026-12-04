@@ -31,8 +31,8 @@ type Report struct {
 	Visits              []*Visit
 	Rounds              []*Round
 	Decisions           []Decision
-	Totals              []Total // per model, by name
-	Total               Total   // every row of every run, summed in id order
+	Totals              []event.Usage // per model and role, by model then role
+	Total               event.Usage   // every row of every run, summed in id order
 	Skipped             []eventlog.Skip
 	Warnings            []string // the fold's
 	AsOf                string   // the last record id
@@ -83,11 +83,6 @@ type Decision struct {
 	Text  string
 }
 
-type Total struct {
-	Model string
-	event.Usage
-}
-
 // Build reads h in id order. It never looks at a clock or the board.
 func Build(h eventlog.History) Report {
 	recs := slices.Clone(h.Records)
@@ -100,7 +95,7 @@ func Build(h eventlog.History) Report {
 	slices.SortFunc(rep.Skipped, func(a, b eventlog.Skip) int {
 		return cmp.Or(strings.Compare(a.Path, b.Path), strings.Compare(a.Why, b.Why))
 	})
-	b := builder{rep: &rep, runs: map[string]*Run{}, totals: map[string]*Total{}}
+	b := builder{rep: &rep, runs: map[string]*Run{}, totals: map[event.Usage]*event.Usage{}}
 	for i, r := range recs {
 		if v := b.opens(recs[:i+1], h.Card); v != nil {
 			b.enter(v, r)
@@ -111,24 +106,22 @@ func Build(h eventlog.History) Report {
 	if b.round != nil && b.round.End == "" {
 		b.round.End = "open"
 	}
-	names := make([]string, 0, len(b.totals))
-	for name := range b.totals {
-		names = append(names, name)
+	for _, t := range b.totals {
+		rep.Totals = append(rep.Totals, *t)
 	}
-	slices.Sort(names)
-	for _, name := range names {
-		rep.Totals = append(rep.Totals, *b.totals[name])
-	}
+	slices.SortFunc(rep.Totals, func(x, y event.Usage) int {
+		return cmp.Or(strings.Compare(x.Model, y.Model), strings.Compare(x.Role, y.Role))
+	})
 	return rep
 }
 
 type builder struct {
 	rep       *Report
 	visit     *Visit
-	runs      map[string]*Run // lookup only; order lives in Visit.Runs
-	totals    map[string]*Total
-	round     *Round // the latest round of the current visit
-	waitHuman *Round // a round whose loop cap waits for the next people event
+	runs      map[string]*Run              // lookup only; order lives in Visit.Runs
+	totals    map[event.Usage]*event.Usage // keyed by Model and Role alone
+	round     *Round                       // the latest round of the current visit
+	waitHuman *Round                       // a round whose loop cap waits for the next people event
 }
 
 // opens returns the visit recs' last record opens, or nil: the fold must accept it as
@@ -295,12 +288,13 @@ func rows(d *event.RunEndedData) []event.Usage {
 }
 
 func (b *builder) count(u event.Usage) {
-	t, ok := b.totals[u.Model]
+	k := event.Usage{Model: u.Model, Role: u.Role}
+	t, ok := b.totals[k]
 	if !ok {
-		t = &Total{Model: u.Model}
-		b.totals[u.Model] = t
+		t = &k
+		b.totals[k] = t
 	}
-	for _, s := range []*event.Usage{&t.Usage, &b.rep.Total.Usage} {
+	for _, s := range []*event.Usage{t, &b.rep.Total} {
 		s.TokensIn += u.TokensIn
 		s.TokensOut += u.TokensOut
 		s.CacheRead += u.CacheRead

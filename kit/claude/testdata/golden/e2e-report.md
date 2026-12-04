@@ -54,7 +54,7 @@ Decisions:
 - agent: fixer (sha <sha>)
 - outcome: done (exit 0)
 - started: <time> · duration <dur>
-- model claude-haiku-4-5: $0.0020 · tokens in 900 · out 60 · cache read 0 · cache write 0
+- model claude-haiku-4-5 (scribe): $0.0020 · tokens in 900 · out 60 · cache read 0 · cache write 0
 - model claude-haiku-4.5: $0.0021 · tokens in 7 · out 3 · cache read 0 · cache write 0
 - model sonnet: $0.0400 · tokens in 150 · out 50 · cache read 3000 · cache write 500
 - check review: fail (code 1, <dur>)
@@ -86,7 +86,7 @@ Decisions:
 - agent: fixer (sha <sha>)
 - outcome: done (exit 0)
 - started: <time> · duration <dur>
-- model claude-haiku-4-5: $0.0020 · tokens in 900 · out 60 · cache read 0 · cache write 0
+- model claude-haiku-4-5 (scribe): $0.0020 · tokens in 900 · out 60 · cache read 0 · cache write 0
 - model claude-haiku-4.5: $0.0021 · tokens in 7 · out 3 · cache read 0 · cache write 0
 - model sonnet: $0.0400 · tokens in 150 · out 50 · cache read 3000 · cache write 500
 - check review: pass (code 0, <dur>)
@@ -172,7 +172,7 @@ ship it
 
 | model | cost | tokens in | tokens out | cache read | cache write |
 |---|---|---|---|---|---|
-| claude-haiku-4-5 | 0.0060 | 2700 | 180 | 0 | 0 |
+| claude-haiku-4-5 (scribe) | 0.0060 | 2700 | 180 | 0 | 0 |
 | claude-haiku-4.5 | 0.0063 | 21 | 9 | 0 | 0 |
 | haiku | 0.0400 | 150 | 50 | 3000 | 500 |
 | sonnet | 0.0800 | 300 | 100 | 6000 | 1000 |

@@ -756,7 +756,7 @@ def scribe(claude: str, spec: Spec, run: Run, fold: Fold, budget: float, stop) -
             raise ValueError
     except ValueError:
         return fallback_summary("exit %d, no JSON result" % proc.returncode, fold), "", []
-    rows = usage_from_result(res) or []
+    rows = [dict(r, role="scribe") for r in usage_from_result(res) or []]
     if res.get("subtype") == "error_max_budget_usd":
         return fallback_summary("spend cap $%s reached" % SCRIBE_BUDGET_USD, fold), "", rows
     text = res.get("result") if isinstance(res.get("result"), str) else ""
@@ -898,7 +898,7 @@ def agent(md: str) -> int:
     elif not stop.stopping:
         budget = scribe_budget(env.get("BERIMBAU_TIMEOUT", ""), time.monotonic() - started)
         summary, decisions, spent = scribe(claude, spec, run, fold, budget, stop)
-        rows = sorted(rows + spent, key=lambda r: r["model"])
+        rows = sorted(rows + spent, key=lambda r: (r["model"], r.get("role", "")))
         if cost is not None:
             cost += sum(r["cost"] for r in spent)
     if stop.stopping:  # a stop during the scribe is still a stop

@@ -135,3 +135,16 @@ func TestRunEndedBeforeStepFiveStillDecodes(t *testing.T) {
 		t.Fatal("run_ended accepted a text section outside its set")
 	}
 }
+
+func TestUsageRole(t *testing.T) {
+	var old, scribe Usage
+	if err := json.Unmarshal([]byte(`{"tokens_in":1,"cost":0.5,"model":"m"}`), &old); err != nil || old.Role != "" {
+		t.Fatalf("usage without role = %+v, %v", old, err)
+	}
+	if err := json.Unmarshal([]byte(`{"tokens_in":1,"cost":0.5,"model":"m","role":"scribe"}`), &scribe); err != nil || scribe.Role != RoleScribe {
+		t.Fatalf("scribe usage = %+v, %v", scribe, err)
+	}
+	if b, _ := json.Marshal(old); strings.Contains(string(b), "role") {
+		t.Errorf("the agent's own row writes a role: %s", b)
+	}
+}

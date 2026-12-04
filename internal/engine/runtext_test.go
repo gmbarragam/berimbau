@@ -21,6 +21,8 @@ func metaJSON(t *testing.T) []byte {
 	for i, name := range []string{"claude-opus-5", "Bad Model", "sk-abcdefghijklmnopqrstuvwx", "m3", "m4", "m5", "m6", "m7", "m8"} {
 		models = append(models, map[string]any{"model": name, "tokens_in": i, "cost": 0.5})
 	}
+	models[0]["role"] = "scribe"
+	models[3]["role"] = "Bad Role"
 	b, err := json.Marshal(map[string]any{
 		"usage":  map[string]any{"model": "Bad Model", "tokens_in": 99},
 		"models": models,
@@ -44,6 +46,7 @@ var (
 	wantCard    = strings.Repeat("c", 64<<10) + "\n[truncated]"
 	wantText    = map[string]string{"summary": wantSummary, "decisions": "D1\nD2", "changes": "ok �", "card": wantCard}
 	wantModels  = []string{"claude-opus-5", "", "", "m3", "m4", "m5", "m6", "m7"}
+	wantRoles   = []string{"scribe", "", "", "", "", "", "", ""}
 )
 
 func endedRecords(b *bench, card string) []eventlog.Record {
@@ -67,15 +70,18 @@ func checkRecord(t *testing.T, r eventlog.Record) {
 	if err := json.Unmarshal(r.Data, &d); err != nil {
 		t.Fatal(err)
 	}
-	var names []string
+	var names, roles []string
 	for i, m := range d.Models {
-		names = append(names, m.Model)
+		names, roles = append(names, m.Model), append(roles, m.Role)
 		if m.TokensIn != int64(i) || m.Cost != 0.5 {
 			t.Errorf("models[%d] = %+v, want its numbers kept", i, m)
 		}
 	}
 	if !slices.Equal(names, wantModels) {
 		t.Errorf("run_ended models %q, want %q", names, wantModels)
+	}
+	if !slices.Equal(roles, wantRoles) {
+		t.Errorf("run_ended roles %q, want %q", roles, wantRoles)
 	}
 	if d.Usage == nil || d.Usage.Model != "" || d.Usage.TokensIn != 99 {
 		t.Errorf("run_ended usage %+v", d.Usage)

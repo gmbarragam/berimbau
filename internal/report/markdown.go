@@ -88,9 +88,9 @@ func (r Report) Markdown() []byte {
 	w.f("## Totals and notes\n\n")
 	w.f("| model | cost | tokens in | tokens out | cache read | cache write |\n|---|---|---|---|---|---|\n")
 	for _, t := range r.Totals {
-		w.usageRow(cmp.Or(t.Model, none), t.Usage)
+		w.usageRow(model(t), t)
 	}
-	w.usageRow("total", r.Total.Usage)
+	w.usageRow("total", r.Total)
 	w.f("\n")
 	w.list("Skipped pages", len(r.Skipped), func(i int) string { return r.Skipped[i].Path + ": " + r.Skipped[i].Why })
 	w.list("Fold warnings", len(r.Warnings), func(i int) string { return r.Warnings[i] })
@@ -181,7 +181,7 @@ func (w *writer) full(run *Run) {
 	if e := run.Ended; e != nil {
 		w.f("- started: %s · duration %s\n", stamp(e.StartedAt), duration(e.DurationMs))
 		for _, u := range rows(e) {
-			w.f("- model %s: %s\n", cmp.Or(u.Model, none), usage(u))
+			w.f("- model %s: %s\n", model(u), usage(u))
 		}
 	}
 	for _, l := range run.Lines {
@@ -239,6 +239,14 @@ func outcome(run *Run) string {
 
 func checkLine(ck Check) string {
 	return fmt.Sprintf("check %s: %s (code %d, %s)", ck.Check, ck.Outcome, ck.Code, duration(ck.Ms))
+}
+
+// model names u's row: its model, and its role when it is not the agent's own.
+func model(u event.Usage) string {
+	if u.Role != "" {
+		return cmp.Or(u.Model, none) + " (" + u.Role + ")"
+	}
+	return cmp.Or(u.Model, none)
 }
 
 func usage(u event.Usage) string {

@@ -135,6 +135,10 @@ func opus(cost float64, in, out int64) event.Usage {
 func haiku(cost float64, in, out int64) event.Usage {
 	return event.Usage{Model: "claude-haiku-4-5", Cost: cost, TokensIn: in, TokensOut: out}
 }
+func scribe(u event.Usage) event.Usage {
+	u.Role = event.RoleScribe
+	return u
+}
 func sonnet(cost float64, in, out int64) event.Usage {
 	return event.Usage{Model: "claude-sonnet-5", Cost: cost, TokensIn: in, TokensOut: out, CacheRead: 1000, CacheWrite: 10}
 }
@@ -154,7 +158,8 @@ func straight(t *testing.T) eventlog.History {
 	s := newStory(t, "plan", "plan")
 	s.plan()
 	run := s.launch("fixer", nil)
-	s.end(run, "done", 3_723_000, []event.Usage{opus(0.12345, 50000, 4000), sonnet(0.00005, 10, 20), haiku(0.0011, 3000, 100)},
+	s.end(run, "done", 3_723_000, []event.Usage{opus(0.12345, 50000, 4000), sonnet(0.00005, 10, 20), haiku(0.0011, 3000, 100),
+		scribe(haiku(0.0004, 800, 50))},
 		map[string]string{"summary": "Redirect now honours next.", "changes": "head 1111 → 2222\n auth.go | 4 ++--", "decisions": ""})
 	s.check(run, "review", 0, "pass", 84_120, "")
 	s.enter("validate", "validation")
