@@ -241,6 +241,7 @@ class Kit(unittest.TestCase):
         r = self.run_agent("full.md")
         system = read(os.path.join(r.run_dir, "system.md"))
         self.assertIn("BERIMBAU: needs_human: <why>", system)
+        self.assertIn("A denied call is no reason to stop", system)
         self.assertIn(os.path.join(r.run_dir, "task.md"), system)
         self.assertTrue(system.rstrip().endswith("Plan the card. Write the task."))
 
@@ -711,6 +712,7 @@ class Kit(unittest.TestCase):
         _, _, _, calls, _, _ = self.run_check("check_pass", extra={"BERIMBAU_CARD_ID": "01m90yhkxac3yhp22exqagkdr8"})
         self.assertTrue(calls[0]["system"].endswith(
             "\nReview card/01m90yhkxac3yhp22exqagkdr8 at build, attempt [], {{other}}.\n"), calls[0]["system"])
+        self.assertIn("A denied call is no reason to stop", calls[0]["system"])
 
     def test_check_term(self):
         t0 = time.monotonic()
