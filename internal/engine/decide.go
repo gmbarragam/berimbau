@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -17,7 +18,7 @@ import (
 type Facts struct {
 	Now  time.Time
 	Runs map[string]RunFacts // by run id: the Active run and every Open run of this machine
-	Jobs map[JobID]RunFacts  // the card's check jobs, at least those under NextSlot() and LastRun.ID
+	Jobs map[JobID]RunFacts  // every check job directory of the card on this machine
 }
 
 // RunFacts describe one run or check-job directory. A directory that does not exist
@@ -78,6 +79,13 @@ type CloseOrphan struct {
 	Outcome string        // stopped | cancelled | superseded
 	Proc    contract.Proc // zero when the run never started
 	Exit    *contract.Exit
+}
+
+// DropJob stops a check job the card no longer waits on, through its supervisor, and
+// removes its directory. It writes no event, so the job's result is never recorded.
+type DropJob struct {
+	Job  JobID
+	Proc contract.Proc // zero when the job never started
 }
 
 // Adopt records a launch whose proc.json exists: run_started, or resumed when
@@ -165,6 +173,7 @@ type Launch struct {
 
 func (Nothing) action()     {}
 func (Yield) action()       {}
+func (DropJob) action()     {}
 func (CloseOrphan) action() {}
 func (Adopt) action()       {}
 func (LoseLaunch) action()  {}
@@ -190,6 +199,9 @@ const backstopAfter = 60 * time.Second
 // Decide is the first row of design §7.2 that matches. It is pure. It panics on a
 // status or running phase it has no rule for.
 func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
+	if stale := staleJobs(c, f); len(stale) > 0 {
+		return stale[0]
+	}
 	if a := orphan(c, f, env); a != nil {
 		return a
 	}
@@ -229,6 +241,43 @@ func lifeOf(rf RunFacts, now time.Time) life {
 		return lost
 	}
 	return starting
+}
+
+// staleJobs is row 0: every job of f whose key is not checkKey(c), in JobID order. A
+// job still starting is left until it is alive or lost, so no check starts after its
+// directory is gone.
+func staleJobs(c state.Card, f Facts) []DropJob {
+	key := checkKey(c)
+	var out []DropJob
+	for id, jf := range f.Jobs {
+		if id.Key == key || lifeOf(jf, f.Now) == starting {
+			continue
+		}
+		var p contract.Proc
+		if jf.Proc != nil {
+			p = *jf.Proc
+		}
+		out = append(out, DropJob{Job: id, Proc: p})
+	}
+	slices.SortFunc(out, func(a, b DropJob) int {
+		return cmp.Or(strings.Compare(a.Job.Key, b.Job.Key), strings.Compare(string(a.Job.Phase), string(b.Job.Phase)),
+			cmp.Compare(a.Job.Entry, b.Job.Entry), cmp.Compare(a.Job.Index, b.Job.Index))
+	})
+	return out
+}
+
+// checkKey is the key of the jobs c still waits on, "" when it waits on none: the
+// next slot while idle, the judged run while running its exit checks.
+func checkKey(c state.Card) string {
+	switch {
+	case c.Status == state.Idle:
+		return c.NextSlot()
+	case c.Status == state.Running && c.Phase == state.Exit && c.LastRun != nil:
+		return c.LastRun.ID
+	case c.Status == state.Running && c.Phase == state.Exit:
+		return c.NextSlot()
+	}
+	return ""
 }
 
 // orphan is row 1, for the first Open run of this machine that is not Active.
@@ -412,11 +461,11 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 
 // exitChecks is rows 9 and 10, for the judged run or, with run nil, a checks-only step.
 func exitChecks(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env, run *state.Run) Action {
-	key := c.NextSlot()
+	key := checkKey(c)
 	var forRun *string
 	if run != nil {
 		id := run.ID
-		key, forRun = id, &id
+		forRun = &id
 	}
 	k := checker{f: f, env: env, timeout: lim.CheckTimeout, run: c.LastRun}
 	for i, ref := range st.Exit {

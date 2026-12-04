@@ -554,7 +554,8 @@ root = ".berimbau/store"            # git-ignored, like runs/
 
 A check job's directory is keyed by the claim slot (enter and `when`) or the run (exit). A result therefore cannot
 leak into another launch. The job directory is deleted after a 75 or after its result has been written as an event, so
-the next attempt runs the check again.
+the next attempt runs the check again. It is also deleted, with no event, once the card no longer waits on its key
+(§7.2 row 0), so a stop, cancel or move ends the check and its result is never recorded.
 
 **Feedback stays local.** Before writing a failing `check_result`, the engine writes `feedback/<event id>.txt` with the
 job's stdout then stderr (the event id is minted first, so a crash in between only leaves an unused file). The event
@@ -692,6 +693,7 @@ slot for shared boards.
 
 | # | Condition | Action |
 |---|---|---|
+| 0 | a check job of mine whose key is not the one the card waits on (below), unless it is still starting | `DropJob` (stop it through its supervisor, remove its directory, no event) |
 | 1 | an `Open` run of mine that is not `Active`, with `exit.json`, or a dead supervisor, or no `proc.json` after `LaunchBy`, or no run directory at all | `CloseOrphan` (outcome from status: stopped / cancelled / superseded; kills remnants under the guard) |
 | 2 | status `cancelled`, `done`, `failed`, `stopped`, `awaiting_human` (incl. `log_tampered`) | `Nothing` |
 | 3 | `running/claimed`, `proc.json` present | `Adopt` |
@@ -710,6 +712,12 @@ slot for shared boards.
 | 16 | `idle/enter`, step has agents, routing not decided | `RunCheck{when, entry, index}`; no entry left → `Park{awaiting_human, no_agent_matched}` |
 | 17 | `idle/enter`, step has agents, routing decided | `Launch{entry}` |
 | 18 | `idle/enter`, checks-only step | phase moves to exit: rows 9–10 with run = null |
+
+The key a card waits on: `NextSlot()` while `idle` (enter, `when`, and exit in a checks-only step); `LastRun.ID` while
+`running/exit`; none in every other status and phase. So a `stopped`, `cancelled`, `awaiting_human`, `failed`, `done`
+or `interrupted` card keeps no job, a `running/claimed` or `running/agent` card drops its slot's passes, and a `moved`
+card's new epoch makes every older key stale. A job still starting (no `proc.json` before `LaunchBy + 5s`) is left
+until it is alive or lost, so no check starts after its directory is gone.
 
 `RunCheck` starts the job if its directory is missing, then waits on it within the inline budget. A job that is still
 running gives `Yield`. When the job has ended, its result is handled as follows:
@@ -763,6 +771,10 @@ active run is mine and alive. The next tick (row 1) finds `exit.json{Stopped}` a
 `run_ended{stopped|cancelled|superseded}`. A crash after the event leaves an orphan in `Open`, which row 1 closes.
 **The intent goes into the log before the process dies.** If the kill went first, a crash before the event would turn a
 person's stop into a failed attempt.
+
+The command then applies row 0 to the card as its event left it: each check job on this machine that the card no
+longer waits on is stopped through its supervisor and its directory removed, with no event. A command on another
+machine, a crash after the event or a failed signal leaves the job to the next tick here, where row 0 matches first.
 
 **Offline**: a store error aborts the act before any side effect that depends on the failed write, because the claim
 precedes the spawn. Detached runs keep going, and their `exit.json` waits on disk. The first good tick writes
@@ -963,7 +975,8 @@ Each item is in the code with a test; the code is the reference where this list 
   unavailable. File I/O errors map to `ErrUnavailable`. Read commands take no lock.
   A `board.toml` that does not load fails only `new`, `move` and `tick`; `status`, `card`, `stop` and `cancel` run
   and warn on stderr.
+- **Stale check jobs (§7.2 row 0, §7.3).** `Facts.Jobs` holds every job directory of the card, not only the keys
+  Decide reads, so a job the card no longer waits on is stopped and removed by `stop`, `cancel` and `move` here and by
+  tick everywhere. This also removes a checks-only step's enter passes once the card leaves the step.
 - **Open.**
-  - In a checks-only step, enter-check pass dirs stay on disk.
-  - A check job still running when its card is moved, stopped or cancelled runs until `check_timeout`.
   - Two checkouts sharing one store root under one machine name have separate locks and can launch twice.

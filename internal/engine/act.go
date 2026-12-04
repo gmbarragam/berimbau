@@ -37,6 +37,8 @@ const (
 
 func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) error {
 	switch a := a.(type) {
+	case DropJob:
+		return dropJob(t.jobDir(c.ID, a.Job), a.Proc)
 	case CloseOrphan:
 		if err := killGroup(a.Proc); err != nil {
 			return err
@@ -355,6 +357,19 @@ func (t *ticker) recordCheck(ctx context.Context, c state.Card, a RecordCheck) e
 		return err
 	}
 	t.at("after check_result")
+	return removeJob(dir)
+}
+
+// dropJob stops what is left of a job, through its supervisor so it writes exit.json,
+// then removes the job's directory.
+func dropJob(dir string, p contract.Proc) error {
+	if err := supervise.Signal(dir, p); err != nil {
+		return err
+	}
+	return removeJob(dir)
+}
+
+func removeJob(dir string) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}

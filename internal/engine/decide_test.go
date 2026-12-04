@@ -222,6 +222,49 @@ func show(a engine.Action) string {
 	return fmt.Sprintf("%T %s", a, b)
 }
 
+// held is c after a person's stop: the runs and checks it had stay as they were.
+func held(c state.Card, s state.Status, p state.Phase) state.Card {
+	c.Status, c.Phase = s, p
+	return c
+}
+
+func TestRow00StaleJobs(t *testing.T) {
+	a := run(runA, me)
+	judging := exitCard(a)
+	stopped := held(judging, state.Stopped, state.Held)
+	drop := func(id engine.JobID) engine.DropJob { return engine.DropJob{Job: id, Proc: proc0} }
+	decide(t, []row{
+		{"a stopped card's exit check", at(stopped).job(exitJob(runA, 0), alive()), drop(exitJob(runA, 0))},
+		{"a cancelled card's exit check", at(held(judging, state.Cancelled, state.Closed)).job(exitJob(runA, 0), alive()),
+			drop(exitJob(runA, 0))},
+		{"a moved card's exit check, from the run before the move", at(idleCard()).job(exitJob(runA, 0), alive()),
+			drop(exitJob(runA, 0))},
+		{"a card waiting on a person keeps no job", at(held(idleCard(), state.AwaitingHuman, state.Held)).job(enterJob(1, 0), exited(exitWith(0))),
+			drop(enterJob(1, 0))},
+		{"an exit check of an earlier run", at(judging).job(exitJob(runB, 0), exited(exitWith(0))), drop(exitJob(runB, 0))},
+		{"an enter pass of an earlier slot", at(afterFailures(1)).job(enterJob(1, 0), exited(exitWith(0))), drop(enterJob(1, 0))},
+		{"the claimed slot's passes once the run started", at(agentCard(started(a))).job(enterJob(1, 0), exited(exitWith(0))),
+			drop(enterJob(1, 0))},
+		{"a job whose supervisor died", at(stopped).job(exitJob(runA, 0), dead()), drop(exitJob(runA, 0))},
+		{"a job that never started", at(stopped).job(exitJob(runA, 0), launchBy(now.Add(-10*time.Second))),
+			engine.DropJob{Job: exitJob(runA, 0)}},
+		{"the first stale job in key, phase, entry, index order",
+			at(stopped).job(exitJob(runA, 1), alive()).job(exitJob(runA, 0), dead()).job(enterJob(1, 0), exited(exitWith(0))),
+			drop(enterJob(1, 0))},
+		{"row 0 before row 1", at(withOrphan(stopped, started(run(runB, me)))).run(runB, exited(exitWith(0))).job(exitJob(runA, 0), alive()),
+			drop(exitJob(runA, 0))},
+		{"near miss: a stale job still starting falls to row 2", at(stopped).job(exitJob(runA, 0), launchBy(now.Add(20*time.Second))),
+			engine.Nothing{}},
+		{"near miss: the judged run's exit check falls to row 9", at(judging).job(exitJob(runA, 0), alive()),
+			engine.WaitCheck{Job: exitJob(runA, 0), Max: machine.InlineLeft}},
+		{"near miss: the next slot's enter check falls to row 15", at(idleCard()).job(enterJob(1, 0), alive()),
+			engine.WaitCheck{Job: enterJob(1, 0), Max: machine.InlineLeft}},
+		{"near miss: a checks-only step's exit check under the slot falls to row 18",
+			at(idleCard()).inStep(checksOnly).job(enterJob(1, 0), exited(exitWith(0))).job(exitJob(slot(1), 0), alive()),
+			engine.WaitCheck{Job: exitJob(slot(1), 0), Max: machine.InlineLeft}},
+	})
+}
+
 func TestRow01CloseOrphan(t *testing.T) {
 	a := started(run(runA, me))
 	claimedOnly := run(runA, me)
@@ -367,7 +410,6 @@ func TestRow09ExitChecks(t *testing.T) {
 	decide(t, []row{
 		{"no job yet", at(exitCard(a)), start(0)},
 		{"the first check passed: the next one", at(exitCard(a, 0)), start(1)},
-		{"a job of an earlier run does not count", at(exitCard(a)).job(exitJob(runB, 0), exited(exitWith(0))), start(0)},
 		{"job starting", at(exitCard(a)).job(exitJob(runA, 0), launchBy(now.Add(20*time.Second))),
 			engine.WaitCheck{Job: exitJob(runA, 0), Max: machine.InlineLeft}},
 		{"job running with inline budget left", at(exitCard(a)).job(exitJob(runA, 0), alive()),
@@ -481,8 +523,6 @@ func TestRow15EnterChecks(t *testing.T) {
 	decide(t, []row{
 		{"no job yet", at(idleCard()), start},
 		{"the check sees the epoch's last run", at(retried),
-			engine.RunCheck{Job: enterJob(2, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout, Run: retried.LastRun}},
-		{"a pass for an earlier slot does not count", at(retried).job(enterJob(1, 0), exited(exitWith(0))),
 			engine.RunCheck{Job: enterJob(2, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout, Run: retried.LastRun}},
 		{"job running", at(idleCard()).job(enterJob(1, 0), alive()), engine.WaitCheck{Job: enterJob(1, 0), Max: machine.InlineLeft}},
 		{"fail", at(idleCard()).job(enterJob(1, 0), exited(exitWith(1))),

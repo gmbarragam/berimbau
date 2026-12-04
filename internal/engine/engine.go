@@ -146,7 +146,7 @@ func (e *Engine) Card(ctx context.Context, ref string) (View, error) {
 }
 
 // change writes the one event build makes from the folded card, under the lock, then
-// signals the run the event took away from this machine.
+// signals the run the event took away from this machine and stops its check jobs.
 func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Log, state.Card) (event.Event, error)) (state.Card, error) {
 	unlock, err := e.lock(e.d.LockWait)
 	if err != nil {
@@ -182,7 +182,26 @@ func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Lo
 			return after, fmt.Errorf("%s is recorded, but signalling run %s failed (the next tick retries): %w", ev.Kind, r.ID, err)
 		}
 	}
+	if err := e.dropStaleJobs(after); err != nil {
+		return after, fmt.Errorf("%s is recorded, but stopping its check jobs failed (the next tick retries): %w", ev.Kind, err)
+	}
 	return after, nil
+}
+
+// dropStaleJobs stops and removes the check jobs on this machine that c no longer
+// waits on, as Decide's row 0 does.
+func (e *Engine) dropStaleJobs(c state.Card) error {
+	runs := runsDir(e.d.Root)
+	jobs, err := readJobs(cardJobs(runs, c.ID))
+	if err != nil {
+		return err
+	}
+	for _, d := range staleJobs(c, Facts{Now: e.d.Clock.Now(), Jobs: jobs}) {
+		if err := dropJob(jobDir(runs, c.ID, d.Job), d.Proc); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *Engine) fold(ctx context.Context, l *eventlog.Log, card string) (state.Card, error) {

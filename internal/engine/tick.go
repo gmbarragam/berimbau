@@ -150,15 +150,17 @@ func (t *ticker) env(card string) Env {
 		InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace}
 }
 
-func (t *ticker) cardDir(card string) string     { return filepath.Join(t.runs, card) }
-func (t *ticker) runDir(card, run string) string { return filepath.Join(t.runs, card, run) }
-func (t *ticker) jobsDir(card, key string) string {
-	return filepath.Join(t.runs, card, "jobs", key)
+func (t *ticker) cardDir(card string) string      { return filepath.Join(t.runs, card) }
+func (t *ticker) runDir(card, run string) string  { return filepath.Join(t.runs, card, run) }
+func (t *ticker) jobsDir(card, key string) string { return filepath.Join(cardJobs(t.runs, card), key) }
+
+func (t *ticker) jobDir(card string, j JobID) string { return jobDir(t.runs, card, j) }
+
+func jobDir(runs, card string, j JobID) string {
+	return filepath.Join(cardJobs(runs, card), j.Key, fmt.Sprintf("%s-%d-%d", j.Phase, j.Entry, j.Index))
 }
 
-func (t *ticker) jobDir(card string, j JobID) string {
-	return filepath.Join(t.jobsDir(card, j.Key), fmt.Sprintf("%s-%d-%d", j.Phase, j.Entry, j.Index))
-}
+func cardJobs(runs, card string) string { return filepath.Join(runs, card, "jobs") }
 
 func (t *ticker) feedbackFile(card, eventID string) string {
 	return filepath.Join(t.runs, card, "feedback", eventID+".txt")
@@ -182,31 +184,45 @@ func (t *ticker) observe(c state.Card) (Facts, error) {
 		}
 		f.Runs[r.ID] = rf
 	}
-	keys := []string{c.NextSlot()}
-	if c.LastRun != nil {
-		keys = append(keys, c.LastRun.ID)
+	jobs, err := readJobs(cardJobs(t.runs, c.ID))
+	if err != nil {
+		return Facts{}, err
 	}
-	for _, key := range keys {
-		entries, err := os.ReadDir(t.jobsDir(c.ID, key))
-		if errors.Is(err, fs.ErrNotExist) {
+	f.Jobs = jobs
+	return f, nil
+}
+
+// readJobs reads every job directory under dir, a card's jobs directory.
+func readJobs(dir string) (map[JobID]RunFacts, error) {
+	jobs := map[JobID]RunFacts{}
+	keys, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return jobs, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range keys {
+		if !k.IsDir() {
 			continue
 		}
+		entries, err := os.ReadDir(filepath.Join(dir, k.Name()))
 		if err != nil {
-			return Facts{}, err
+			return nil, err
 		}
 		for _, d := range entries {
-			id, ok := parseJob(key, d.Name())
+			id, ok := parseJob(k.Name(), d.Name())
 			if !ok {
 				continue
 			}
-			rf, err := readRun(filepath.Join(t.jobsDir(c.ID, key), d.Name()), event.ProcID{})
+			rf, err := readRun(filepath.Join(dir, k.Name(), d.Name()), event.ProcID{})
 			if err != nil {
-				return Facts{}, err
+				return nil, err
 			}
-			f.Jobs[id] = rf
+			jobs[id] = rf
 		}
 	}
-	return f, nil
+	return jobs, nil
 }
 
 // readRun reads a run or job directory: spec.json, proc.json, the supervisor's
@@ -257,6 +273,8 @@ func parseJob(key, name string) (JobID, bool) {
 // describe is the line a person reads about an act, or "" for an act that only waits.
 func describe(a Action) string {
 	switch a := a.(type) {
+	case DropJob:
+		return fmt.Sprintf("stop and remove %s check job %s/%s-%d-%d", a.Job.Phase, a.Job.Key, a.Job.Phase, a.Job.Entry, a.Job.Index)
 	case CloseOrphan:
 		return fmt.Sprintf("close run %s: %s", a.Run.ID, a.Outcome)
 	case Adopt:

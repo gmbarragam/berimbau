@@ -638,3 +638,88 @@ func TestBrokenCardDoesNotStopTheOthers(t *testing.T) {
 		t.Fatalf("the healthy card is %s", got.Status)
 	}
 }
+
+// TestStopCancelOrMoveEndsARunningCheck is a person stopping, cancelling or moving a
+// card while its exit check runs. Here the command stops the check; a command made on
+// another machine cannot, so the next tick here does. Either way the check is dead
+// within seconds, its job directory is gone and its result is never recorded.
+func TestStopCancelOrMoveEndsARunningCheck(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		cmd    string
+		do     func(e *engine.Engine, card string) (state.Card, error)
+		status state.Status
+	}{
+		{"stop", func(e *engine.Engine, card string) (state.Card, error) { return e.Stop(ctx, card, "") }, state.Stopped},
+		{"cancel", func(e *engine.Engine, card string) (state.Card, error) { return e.Cancel(ctx, card, "") }, state.Cancelled},
+		{"move", func(e *engine.Engine, card string) (state.Card, error) { return e.Move(ctx, card, "hold", "") }, state.AwaitingHuman},
+	} {
+		for _, where := range []string{"here", "elsewhere"} {
+			t.Run(tc.cmd+"/"+where, func(t *testing.T) {
+				t.Parallel()
+				b := newBench(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"ok\" }]\nexit = [{ check = \"slow\" }]\n\n[[step]]\nid = \"hold\"\ngate = \"human\"\n",
+					map[string]string{"agents/ok": "true", "checks/slow": `sleep 30 & echo $! > "$OUT/sleep"; wait`})
+				b.deps.Config.InlineWait = 0
+				c := b.newCard("")
+				judging := b.until(c.ID, "its exit check running", func(c state.Card) bool { return c.Phase == state.Exit && b.read("sleep") != "" })
+				dir := filepath.Join(b.root, ".berimbau", "runs", c.ID, "jobs", judging.LastRun.ID, "exit-0-0")
+				check, err := contract.ReadProc(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				gone := func() bool {
+					return !proc.Alive(sys, check.Supervisor) && !groupLeft(check.Agent) && !pidAlive(t, b, "sleep")
+				}
+
+				e := b.engine()
+				if where == "elsewhere" {
+					desktop := b.deps
+					desktop.Root, desktop.Actor.Machine = t.TempDir(), "desktop"
+					e = engine.Open(desktop)
+				}
+				began := time.Now()
+				if _, err := tc.do(e, c.ID); err != nil {
+					t.Fatal(err)
+				}
+				if where == "elsewhere" {
+					if gone() {
+						t.Fatal("a command on another machine stopped this machine's check")
+					}
+					b.tick()
+				}
+				if !eventually(t, "the check's supervisor, group and sleep to be gone", gone) {
+					return
+				}
+				if took := time.Since(began); took > 5*time.Second {
+					t.Errorf("the check was stopped %s after the %s", took, tc.cmd)
+				}
+
+				b.tick()
+				if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the job directory is still there after a tick: %v", err)
+				}
+				got := b.until(c.ID, string(tc.status), is(tc.status))
+				if k := kinds(b.view(c.ID)); slices.Contains(k, event.CheckResult) {
+					t.Fatalf("a check_result was recorded for the stopped check: %v", k)
+				}
+				if tc.cmd == "move" && (got.Step != "hold" || got.Reason != engine.ReasonGate) {
+					t.Fatalf("after the move: %+v", got)
+				}
+			})
+		}
+	}
+}
+
+func TestChecksOnlyStepLeavesNoJobDirectories(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, "[[step]]\nid = \"lint\"\nenter = [{ check = \"ready\" }]\nexit = [{ check = \"ready\" }]\nnext = \"ship\"\n\n[[step]]\nid = \"ship\"\nenter = [{ check = \"ready\" }]\n",
+		map[string]string{"checks/ready": "true"})
+	c := b.until(b.newCard("").ID, "done", is(state.Done))
+	jobs, err := os.ReadDir(filepath.Join(b.root, ".berimbau", "runs", c.ID, "jobs"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if len(jobs) != 0 {
+		t.Fatalf("job directories left after done: %v", jobs)
+	}
+}
