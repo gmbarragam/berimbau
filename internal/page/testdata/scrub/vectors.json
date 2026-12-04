@@ -1,0 +1,266 @@
+[
+ {
+  "name": "json_resume_token",
+  "input": "{\"outcome\":\"done\",\"resume_token\": \"abc\", \"exit_code\": 0}"
+ },
+ {
+  "name": "json_resume_token_compact",
+  "input": "{\"resume_token\":\"abc\",\"attempt\":1}"
+ },
+ {
+  "name": "ulid_upper_keaa",
+  "input": "01KEAAK4X0RBG97TRYSN275HMF"
+ },
+ {
+  "name": "ulid_lower_keaa",
+  "input": "01keaak4x0rbg97trysn275hmf"
+ },
+ {
+  "name": "name_task",
+  "input": "task-breakdown-and-plan"
+ },
+ {
+  "name": "name_risk",
+  "input": "risk-assessment-reviewer"
+ },
+ {
+  "name": "name_ask_short",
+  "input": "ask-for-review"
+ },
+ {
+  "name": "name_desk",
+  "input": "desk-cleanup-weekly-job"
+ },
+ {
+  "name": "name_ok",
+  "input": "fix-ui-pr"
+ },
+ {
+  "name": "resume_jwt",
+  "input": "eyJhbGciOiJIUzI1NiJ9.eyJzZXNzaW9uIjoiYWJjZGVmIn0.c2lnbmF0dXJlLXZhbHVlLWhlcmU"
+ },
+ {
+  "name": "resume_b64json",
+  "input": "eyJzZXNzaW9uIjogIjNmMGM5YjFlLTdhNTItNGQwZS05YTZiLTFjMmQzZTRmNWE2YiIsICJ0dXJuIjogN30="
+ },
+ {
+  "name": "resume_keyvalue",
+  "input": "SESSION_KEY=3f0c9b1e;turn=7"
+ },
+ {
+  "name": "resume_header",
+  "input": "session-token: 3f0c9b1e7a524d0e"
+ },
+ {
+  "name": "resume_uuid",
+  "input": "3f1c2d9e-1111-4000-8000-000000000000"
+ },
+ {
+  "name": "hex_lower_64",
+  "input": "9f2c1e0d3b4a5968778695a4b3c2d1e0f9a8b7c69f2c1e0d3b4a5968778695a4"
+ },
+ {
+  "name": "hex_of_jwt",
+  "input": "65794a68624763694f694a49557a49314e694a392e65794a7a5a584e7a61573975496a6f6959574a6a5a47566d496e302e6332"
+ },
+ {
+  "name": "feedback_block",
+  "input": "review: 3 findings\ninternal/auth.go:42: SESSION_TOKEN: is written to the log; drop it\ndeploy/ansible/files/.ssh/config committed; remove from repo\ncmd/seed/main.go:7: DB_PASSWORD:\n  internal/db/conn.go:19 also reads it from a constant\n"
+ },
+ {
+  "name": "db_password",
+  "input": "expected DB_PASSWORD: hunter2 to be read from env"
+ },
+ {
+  "name": "stderr_email",
+  "input": "warning: logged in as jane.doe@example.com (org Example Inc)\ndebug: reading /home/jane/projects/acme/.env"
+ },
+ {
+  "name": "pem",
+  "input": "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\nabc\n-----END RSA PRIVATE KEY-----\nafter"
+ },
+ {
+  "name": "pgp",
+  "input": "-----BEGIN PGP PRIVATE KEY BLOCK-----\nlQOYBF\n-----END PGP PRIVATE KEY BLOCK-----"
+ },
+ {
+  "name": "bearer",
+  "input": "Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345"
+ },
+ {
+  "name": "bearer_lower",
+  "input": "curl -H 'authorization: bearer abc.def.ghi-jkl_mno'"
+ },
+ {
+  "name": "sk_key",
+  "input": "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz"
+ },
+ {
+  "name": "sk_short",
+  "input": "sk-short"
+ },
+ {
+  "name": "stripe",
+  "input": "sk_live_abcdefghijklmnop1234 rk_live_abcdefghijklmnop1234"
+ },
+ {
+  "name": "github",
+  "input": "ghp_abcdefghijklmnopqrstuvwxyz0123 github_pat_abcdefghijklmnopqrstuvwxyz"
+ },
+ {
+  "name": "aws",
+  "input": "AKIAIOSFODNN7EXAMPLE and ASIAIOSFODNN7EXAMPLE"
+ },
+ {
+  "name": "aws_near",
+  "input": "AKIAIOSFODNN7EXAMPLEX"
+ },
+ {
+  "name": "google",
+  "input": "AIzaSyA1234567890abcdefghijklmnopqrstu AQ.Ab1234567890abcdefghijklmnopqrstuvwx 1//0abcdefghijklmnopqrstuvwx"
+ },
+ {
+  "name": "meta",
+  "input": "EAAabcdefghijklmnopqrstuvwxyz"
+ },
+ {
+  "name": "telegram",
+  "input": "123456789:AAabcdefghijklmnopqrstuvwxyz0123456789 and 123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+ },
+ {
+  "name": "telegram_near",
+  "input": "1700000000:12345 10:30 host:8080"
+ },
+ {
+  "name": "ghl",
+  "input": "pit-0123abcd-0123-4abc-8def-0123456789ab and pit-stop-strategy-analysis"
+ },
+ {
+  "name": "slack",
+  "input": "xoxb-1234567890-abcdef xapp-1-ABCDEF-123"
+ },
+ {
+  "name": "url_creds",
+  "input": "postgres://user:s3cret@db.example.com:5432/app and https://example.com/a:b"
+ },
+ {
+  "name": "auth_header",
+  "input": "X-Api-Key: abcdef0123456789 Idempotency-Key: abcdef0123456789 Private-Token: glpat-abcdefgh"
+ },
+ {
+  "name": "auth_header_json",
+  "input": "{\"client-token\": \"abcdefgh12345\", \"password\": \"hunter2hunter2\"}"
+ },
+ {
+  "name": "cors",
+  "input": "Access-Control-Allow-Credentials: true"
+ },
+ {
+  "name": "env_provider",
+  "input": "OPENAI_API_KEY=anything GITHUB_TOKEN: x HF_TOKEN=\"y\""
+ },
+ {
+  "name": "env_generic",
+  "input": "MY_SERVICE_TOKEN=abc123 my_lower_token=abc FOO_SECRET : v"
+ },
+ {
+  "name": "env_generic_quote",
+  "input": "\"API_KEY\": \"abc\", next"
+ },
+ {
+  "name": "env_outside",
+  "input": "LITESTREAM_ACCESS_KEY_ID=AKIA1 GPG_PASSPHRASE=p api_key_id=1 password_salt=x HASH_SALT=s"
+ },
+ {
+  "name": "paths",
+  "input": "/home/u/.ssh/id_rsa C:\\Users\\alice\\.aws\\credentials ~/.kube/config /root/.config/gcloud/creds /x/.gnupg"
+ },
+ {
+  "name": "paths_near",
+  "input": "/home/u/.sshd /home/u/sshkeys"
+ },
+ {
+  "name": "ansi",
+  "input": "\u001b[31mred\u001b[0m and \u001b]0;title\u0007 and \u001bM"
+ },
+ {
+  "name": "controls",
+  "input": "a\u0000b\u0007c\u000bd\fe\u007ff\u0085g\u202eh\u2066i"
+ },
+ {
+  "name": "hidden",
+  "input": "x\u2061y\udb40\udc41z\ufeffw"
+ },
+ {
+  "name": "bom_start",
+  "input": "\ufeffhello"
+ },
+ {
+  "name": "emoji_flag",
+  "input": "\ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc73\udb40\udc63\udb40\udc74\udb40\udc7f flag"
+ },
+ {
+  "name": "zero_width_split",
+  "input": "sk-ab\u200bcdefghijklmnopqrstuv"
+ },
+ {
+  "name": "zero_width_env",
+  "input": "MY\u200b_TOKEN=abc"
+ },
+ {
+  "name": "nbsp",
+  "input": "API_KEY:\u00a0value123"
+ },
+ {
+  "name": "unicode_digits",
+  "input": "\u0661\u0662\u0663\u0664\u0665\u0666\u0667:AAabcdefghijklmnopqrstuvwxyz0123456789"
+ },
+ {
+  "name": "crlf",
+  "input": "line1\r\nAPI_TOKEN=x\r\nline3\r\n"
+ },
+ {
+  "name": "tabs",
+  "input": "a\tb\t SECRET_KEY =\tval"
+ },
+ {
+  "name": "trailing_ws",
+  "input": "keep   \nthese  \n"
+ },
+ {
+  "name": "fence_text",
+  "input": "````text\nX_TOKEN=\n````"
+ },
+ {
+  "name": "last_line_token",
+  "input": "ok\nX_TOKEN="
+ },
+ {
+  "name": "already_redacted",
+  "input": "[REDACTED:api_key] Private-Token: [REDACTED]"
+ },
+ {
+  "name": "envelope",
+  "input": "{\"id\":\"01kbz8q4aaaaaaaaaaaaaaaaaa\",\"ts\":\"2026-12-03T14:02:11Z\",\"card\":\"01kbz7aaaaaaaaaaaaaaaaaaaa\",\"kind\":\"run_ended\",\"step\":\"fix\",\"run\":\"01kbz8bbbbbbbbbbbbbbbbbbbb\",\"actor\":{\"kind\":\"engine\",\"id\":\"engine\",\"machine\":\"laptop\"},\"engine\":\"0.1.0\",\"flow\":\"9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c9f2c\",\"data\":{\"outcome\":\"done\",\"exit_code\":0,\"signal\":\"\",\"resume_hex\":\"74312d7265736f6c76652d7468697320616e642074686174\",\"fingerprint_hex\":\"\",\"usage\":{\"tokens_in\":10,\"tokens_out\":2,\"cache_read\":0,\"cache_write\":0,\"cost\":0.01,\"model\":\"claude-opus-5-5\"}}}"
+ },
+ {
+  "name": "h1",
+  "input": "# check_result \u00b7 fix \u00b7 01kbz8q4aaaaaaaaaaaaaaaaaa"
+ },
+ {
+  "name": "abstract",
+  "input": "run_ended fix attempt 2 failed"
+ },
+ {
+  "name": "tags",
+  "input": "card:01kbz7aaaaaaaaaaaaaaaaaaaa step:task-breakdown-and-plan run:01kbz8bbbbbbbbbbbbbbbbbbbb"
+ },
+ {
+  "name": "start_token",
+  "input": "3f0c9b1e-7a52-4d0e-9a6b-1c2d3e4f5a6b:123456789"
+ },
+ {
+  "name": "rfc3339",
+  "input": "2026-12-03T14:02:11.123456789Z"
+ }
+]
