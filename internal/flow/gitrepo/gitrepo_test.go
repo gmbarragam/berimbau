@@ -299,8 +299,10 @@ func TestSHA256Repository(t *testing.T) {
 	}
 }
 
-// TestOnlyGitrepoRunsGit: every exec.Command or exec.CommandContext whose program
-// is "git" is in this package.
+// TestOnlyGitrepoRunsGit: in the engine's code (internal/ and cmd/), every
+// exec.Command or exec.CommandContext whose program is "git" is in this package.
+// The walk covers only those two trees: kit/ is not the engine (§15), and other
+// checkouts nested in the repo (agent worktrees under .claude/) are not this code.
 func TestOnlyGitrepoRunsGit(t *testing.T) {
 	top, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
@@ -311,7 +313,7 @@ func TestOnlyGitrepoRunsGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var found []string
-	err = filepath.WalkDir(top, func(path string, d fs.DirEntry, err error) error {
+	visit := func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") {
 			return err
 		}
@@ -352,9 +354,11 @@ func TestOnlyGitrepoRunsGit(t *testing.T) {
 			return true
 		})
 		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	}
+	for _, tree := range []string{"internal", "cmd"} {
+		if err := filepath.WalkDir(filepath.Join(top, tree), visit); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if len(found) == 0 {
 		t.Fatal("found no call that runs git; the scan is broken")
