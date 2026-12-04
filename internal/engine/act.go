@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -163,7 +165,7 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 	if err := toml.NewEncoder(&p).Encode(params); err != nil {
 		return contract.Spec{}, err
 	}
-	in.Project, in.CardID, in.Step = t.e.d.Root, c.ID, c.Step
+	in.Project, in.CardID, in.Step, in.Timeout = t.e.d.Root, c.ID, c.Step, timeout
 	in.Card = filepath.Join(t.cardDir(c.ID), "card.md")
 	in.Params, in.Approvals = filepath.Join(dir, "params.toml"), filepath.Join(dir, "approvals.json")
 	approvals, err := approvalsJSON(c.Approvals)
@@ -247,15 +249,54 @@ func (t *ticker) runEnded(card string, r state.Run, outcome string, ex *contract
 		d.DurationMs = d.EndedAt.Sub(d.StartedAt).Milliseconds()
 	}
 	if u := meta.Usage; u != nil {
-		usage := *u
-		if page.SafeName(usage.Model) != nil {
-			usage.Model = ""
-		}
+		usage := safeUsage(*u)
 		d.Usage = &usage
+	}
+	if len(meta.Models) > event.MaxModels {
+		ct.warn("run %s: meta.json has %d models; the first %d were stored", r.ID, len(meta.Models), event.MaxModels)
+	}
+	for _, u := range meta.Models[:min(len(meta.Models), event.MaxModels)] {
+		d.Models = append(d.Models, safeUsage(u))
 	}
 	d.ResumeHex = opaque(r.ID, "resume_token", meta.ResumeToken, ct)
 	d.FingerprintHex = opaque(r.ID, "fingerprint", meta.Fingerprint, ct)
-	return d, textOf("resume", meta.Resume)
+	text := map[string]string{
+		"resume":    meta.Resume,
+		"summary":   capText(meta.Text.Summary, maxRunText),
+		"decisions": capText(meta.Text.Decisions, maxRunText),
+		"changes":   capText(meta.Text.Changes, maxRunText),
+		"card":      capText(meta.Text.Card, maxCardText),
+	}
+	maps.DeleteFunc(text, func(_, v string) bool { return v == "" })
+	return d, text
+}
+
+// Caps on the free text a run leaves in meta.json, in bytes.
+const (
+	maxRunText  = 8 << 10
+	maxCardText = 64 << 10
+)
+
+// capText makes s valid UTF-8 and keeps its head up to max bytes, cut at a rune
+// boundary, marking the cut.
+func capText(s string, max int) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "\n[truncated]"
+}
+
+// safeUsage keeps u's numbers and drops a model name that could not travel in the envelope.
+func safeUsage(u event.Usage) event.Usage {
+	if page.SafeName(u.Model) != nil {
+		u.Model = ""
+	}
+	return u
 }
 
 // meta is the run's meta.json. One that cannot be read is reported and left out of

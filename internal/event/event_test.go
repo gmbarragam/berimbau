@@ -112,3 +112,26 @@ func TestOpaqueHex(t *testing.T) {
 		t.Error("uppercase hex must be refused")
 	}
 }
+
+func TestRunEndedBeforeStepFiveStillDecodes(t *testing.T) {
+	old := `{"outcome":"done","exit_code":0,"signal":"","agent":"a","agent_sha256":"","attempt":1,` +
+		`"started_at":"2026-12-03T10:00:00Z","ended_at":"2026-12-03T10:01:00Z","duration_ms":60000,"usage":null,` +
+		`"resume_hex":"","fingerprint_hex":""}`
+	d, err := DecodeData(RunEnded, json.RawMessage(old))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := d.(*RunEndedData); r.Outcome != "done" || r.Models != nil {
+		t.Fatalf("old run_ended = %+v", r)
+	}
+	e := valid()
+	e.Kind, e.Run, e.Data = RunEnded, &e.ID, json.RawMessage(old)
+	e.Text = map[string]string{"resume": "r", "summary": "s", "decisions": "d", "changes": "c", "card": "k"}
+	if err := Validate(e); err != nil {
+		t.Fatalf("run_ended with every step-5 section: %v", err)
+	}
+	e.Text = map[string]string{"session": "x"}
+	if err := Validate(e); err == nil {
+		t.Fatal("run_ended accepted a text section outside its set")
+	}
+}

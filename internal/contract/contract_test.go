@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -134,7 +135,7 @@ func TestRunFiles(t *testing.T) {
 
 func TestReadMeta(t *testing.T) {
 	dir := t.TempDir()
-	if m, err := contract.ReadMeta(dir); err != nil || m != (contract.Meta{}) {
+	if m, err := contract.ReadMeta(dir); err != nil || !reflect.DeepEqual(m, contract.Meta{}) {
 		t.Fatalf("missing meta.json = %+v, %v", m, err)
 	}
 	write := func(s string) {
@@ -149,6 +150,14 @@ func TestReadMeta(t *testing.T) {
 		m.Usage == nil || *m.Usage != (event.Usage{TokensIn: 10, TokensOut: 2, Cost: 0.5, Model: "m"}) {
 		t.Fatalf("ReadMeta = %+v, %v", m, err)
 	}
+	write(`{"models":[{"model":"opus","tokens_in":7,"cost":0.25},{"model":"haiku"}],
+		"text":{"summary":"S","decisions":"D","changes":"C","card":"TASK"}}`)
+	m, err = contract.ReadMeta(dir)
+	wantModels := []event.Usage{{Model: "opus", TokensIn: 7, Cost: 0.25}, {Model: "haiku"}}
+	if err != nil || !slices.Equal(m.Models, wantModels) ||
+		m.Text != (contract.MetaText{Summary: "S", Decisions: "D", Changes: "C", Card: "TASK"}) {
+		t.Fatalf("ReadMeta with models and text = %+v, %v", m, err)
+	}
 	write(`{"resume_token":"` + strings.Repeat("x", contract.MaxMeta) + `"}`)
 	if _, err := contract.ReadMeta(dir); err == nil {
 		t.Fatal("meta.json over MaxMeta was read")
@@ -156,5 +165,22 @@ func TestReadMeta(t *testing.T) {
 	write(`{"resume_token":`)
 	if _, err := contract.ReadMeta(dir); err == nil {
 		t.Fatal("malformed meta.json was read")
+	}
+}
+
+func TestEnvTimeoutInWholeSeconds(t *testing.T) {
+	for _, tc := range []struct {
+		timeout time.Duration
+		want    string // "" = unset
+	}{{0, ""}, {90 * time.Second, "90"}, {1500 * time.Millisecond, "1"}, {300 * time.Millisecond, "1"}, {30 * time.Minute, "1800"}} {
+		var got string
+		for _, kv := range contract.Env(contract.EnvInput{Timeout: tc.timeout}, lookupFrom(host)) {
+			if v, ok := strings.CutPrefix(kv, "BERIMBAU_TIMEOUT="); ok {
+				got = v
+			}
+		}
+		if got != tc.want {
+			t.Errorf("Timeout %s: BERIMBAU_TIMEOUT=%q, want %q", tc.timeout, got, tc.want)
+		}
 	}
 }

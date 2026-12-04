@@ -580,3 +580,30 @@ func TestAgentFailureKeepsEarlierFeedback(t *testing.T) {
 		t.Errorf("Feedback = %+v, want the check failure %s", c.Feedback, from)
 	}
 }
+
+func TestRunEndedCardTextBecomesTheBodyOnlyOnDone(t *testing.T) {
+	for _, outcome := range []string{"done", "not_yet", "needs_human", "failed", "timeout"} {
+		b := newHist().running()
+		b.add(ev{kind: event.RunEnded, run: b.run, data: event.RunEndedData{Outcome: outcome},
+			text: map[string]string{"summary": "S", "card": "TASK: do X"}})
+		want := "B"
+		if outcome == "done" {
+			want = "TASK: do X"
+		}
+		if got := b.fold().Body; got != want {
+			t.Errorf("run_ended{%s} with card text: Body = %q, want %q", outcome, got, want)
+		}
+	}
+	if got := newHist().atExit().fold().Body; got != "B" {
+		t.Errorf("run_ended{done} without card text (an old page): Body = %q, want B", got)
+	}
+
+	// A stop closes the run as an orphan: its done-looking text does not reach the card.
+	b := newHist().running()
+	run := b.run
+	b.then(ev{kind: event.Stopped, data: event.StoppedData{Run: &run}})
+	b.add(ev{kind: event.RunEnded, run: run, data: event.RunEndedData{Outcome: "done"}, text: map[string]string{"card": "TASK"}})
+	if c := b.fold(); c.Body != "B" || len(c.Open) != 0 {
+		t.Errorf("orphan run_ended with card text: Body = %q, open %d", c.Body, len(c.Open))
+	}
+}

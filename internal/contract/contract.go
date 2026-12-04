@@ -67,10 +67,22 @@ type Exit struct {
 
 // Meta is the optional meta.json an agent writes. The engine stores it, never runs it.
 type Meta struct {
-	Resume      string       `json:"resume"`
-	ResumeToken string       `json:"resume_token"`
-	Fingerprint string       `json:"fingerprint"`
-	Usage       *event.Usage `json:"usage"`
+	Resume      string        `json:"resume"`
+	ResumeToken string        `json:"resume_token"`
+	Fingerprint string        `json:"fingerprint"`
+	Usage       *event.Usage  `json:"usage"`
+	Models      []event.Usage `json:"models"` // per-model rows; the engine keeps at most 8
+	Text        MetaText      `json:"text"`
+}
+
+// MetaText is the free text an agent leaves for the run record. The engine stores
+// it in run_ended text sections, capped, and never reads it back except Card: on a
+// done run it becomes the card's body.
+type MetaText struct {
+	Summary   string `json:"summary"`
+	Decisions string `json:"decisions"`
+	Changes   string `json:"changes"`
+	Card      string `json:"card"`
 }
 
 // Approval is one entry of approvals.json (BERIMBAU_APPROVALS): a person passed the

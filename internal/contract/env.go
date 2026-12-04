@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // EnvInput is what a run's environment is built from. Empty optional fields leave
@@ -14,14 +15,15 @@ type EnvInput struct {
 	CardID       string
 	Card         string // path of card.md
 	Step         string
-	RunID        string // optional; for a check, the agent's last run in the step
-	RunDir       string // optional, with RunID
-	Attempt      int    // optional (0): agents only
-	Feedback     string // optional: path of the feedback file
-	Resume       string // optional: the resume token of the run being resumed
-	Approvals    string // path, always a file
-	Params       string // path, always a file
-	IsolatedHome bool   // HOME = RunDir/home instead of the caller's HOME
+	RunID        string        // optional; for a check, the agent's last run in the step
+	RunDir       string        // optional, with RunID
+	Attempt      int           // optional (0): agents only
+	Feedback     string        // optional: path of the feedback file
+	Resume       string        // optional: the resume token of the run being resumed
+	Approvals    string        // path, always a file
+	Params       string        // path, always a file
+	Timeout      time.Duration // optional (0): BERIMBAU_TIMEOUT, whole seconds rounded down, at least 1
+	IsolatedHome bool          // HOME = RunDir/home instead of the caller's HOME
 	Allow        []string
 }
 
@@ -58,6 +60,9 @@ func Env(in EnvInput, lookup func(string) (string, bool)) []string {
 	setOpt("BERIMBAU_RESUME", in.Resume)
 	set("BERIMBAU_APPROVALS", in.Approvals)
 	set("BERIMBAU_PARAMS", in.Params)
+	if in.Timeout > 0 {
+		set("BERIMBAU_TIMEOUT", strconv.FormatInt(max(1, int64(in.Timeout/time.Second)), 10))
+	}
 
 	allow := slices.Clone(in.Allow)
 	slices.Sort(allow)

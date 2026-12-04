@@ -139,6 +139,9 @@ type Usage struct {
 	Model      string  `json:"model"`
 }
 
+// MaxModels is the most per-model usage rows a run_ended keeps.
+const MaxModels = 8
+
 type RunEndedData struct {
 	Outcome        string    `json:"outcome"`
 	ExitCode       int       `json:"exit_code"`
@@ -150,6 +153,7 @@ type RunEndedData struct {
 	EndedAt        time.Time `json:"ended_at"`
 	DurationMs     int64     `json:"duration_ms"`
 	Usage          *Usage    `json:"usage"`
+	Models         []Usage   `json:"models"` // meta.json models, at most MaxModels; absent on old pages
 	ResumeHex      string    `json:"resume_hex"`
 	FingerprintHex string    `json:"fingerprint_hex"`
 }
@@ -226,7 +230,7 @@ var specs = map[Kind]spec{
 	Claimed:     {func() any { return new(ClaimedData) }, nil},
 	RunStarted:  {func() any { return new(RunStartedData) }, nil},
 	Resumed:     {func() any { return new(RunStartedData) }, nil},
-	RunEnded:    {func() any { return new(RunEndedData) }, []string{"resume"}},
+	RunEnded:    {func() any { return new(RunEndedData) }, []string{"resume", "summary", "decisions", "changes", "card"}},
 	CheckResult: {func() any { return new(CheckResultData) }, []string{"output"}},
 	Interrupted: {func() any { return new(InterruptedData) }, []string{"resume"}},
 	Parked:      {func() any { return new(ParkedData) }, []string{"detail"}},

@@ -355,6 +355,9 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 	case "done":
 		c.set(Running, Exit)
 		c.ExitPassed = nil
+		if task := r.Text["card"]; task != "" {
+			c.Body = task
+		}
 	case "needs_human":
 		c.set(AwaitingHuman, Held)
 		c.Reason = "agent_needs_human"

@@ -175,10 +175,12 @@ type RunEndedData struct {          // the run record (brief §9)
     EndedAt     time.Time `json:"ended_at"`
     DurationMs  int64     `json:"duration_ms"`
     Usage       *Usage    `json:"usage"`     // meta.json usage, stored, not interpreted
+    Models      []Usage   `json:"models"`    // step 5: meta.json models, first 8 kept, each Model checked as Usage's; absent (null) on older pages
     ResumeHex      string `json:"resume_hex"`      // hex(meta.resume_token), "" when none or > 4 KiB
     FingerprintHex string `json:"fingerprint_hex"` // hex(meta.fingerprint), same rule
-}   // text: resume (meta.resume, for a person to copy; redaction there is harmless)
-    // step 5 text slots: summary, decisions, session, head-before, head-after, diffstat
+}   // text: resume (meta.resume, for a person to copy; redaction there is harmless),
+    // and from step 5 summary, decisions, changes, card (meta.text; §15.2.2 E4): made valid UTF-8, summary,
+    // decisions and changes capped at 8 KiB and card at 64 KiB, cut at a rune boundary + "\n[truncated]"
 
 type CheckResultData struct {
     Phase  string  `json:"phase"`   // enter | when | exit
@@ -308,7 +310,8 @@ src/auth.go:42 token is logged ...
 - **`page.Decode`** is tolerant. A text section ends at its closing fence, the next `## text:` heading, or EOF, because a
   redaction can eat a fence. The envelope's `id` and `card` must equal the path segments, or the page is skipped.
   Unknown JSON fields and unknown kinds are kept.
-- Size caps: `output` 32 KiB (tail), card `body` 256 KiB.
+- Size caps: `output` 32 KiB (tail), card `body` 256 KiB; `run_ended` `summary`/`decisions`/`changes` 8 KiB and `card`
+  64 KiB (head, §15.2.2 E4).
 
 ### 3.3 File store
 
@@ -466,7 +469,7 @@ closes its run.
 | `resumed` | `run == Active.ID` | same as `run_started`, and `Resumes++` |
 | `interrupted` | `run == Active.ID` | `interrupted/enter`, close the run, `LastRun = run` with ResumeToken |
 | `run_ended` | run is not `Active` | close it in `Open`, nothing else |
-| `run_ended{done}` | Active | `running/exit`, `LastRun`, `ExitPassed=nil` |
+| `run_ended{done}` | Active | `running/exit`, `LastRun`, `ExitPassed=nil`; text `card` ≠ "" → `Body` = it (step 5, E5) |
 | `run_ended{not_yet}` | Active | `idle/enter`; attempts unchanged |
 | `run_ended{needs_human}` | Active | `awaiting_human/held`, Reason `agent_needs_human` |
 | `run_ended{failed\|timeout}` | Active | `Attempts++`, `Resumes=0`, `idle/enter`, Detail = outcome |
@@ -605,6 +608,8 @@ type Exit struct {
     EndedAt time.Time
 }
 type Meta struct { Resume, ResumeToken, Fingerprint string; Usage *event.Usage } // meta.json ≤256 KiB, brief's names
+// step 5 (E3): + Models []event.Usage `json:"models"`; Text MetaText `json:"text"`,
+// MetaText{Summary, Decisions, Changes, Card string} (json summary, decisions, changes, card)
 
 package supervise
 func Launch(self []string, dir string, s contract.Spec) (contract.Proc, error)
@@ -660,7 +665,8 @@ func contract.Env(in EnvInput, lookup func(string) (string, bool)) []string
 // exactly: PATH, HOME, BERIMBAU_CONTRACT=1, BERIMBAU_PROJECT, BERIMBAU_CARD_ID, BERIMBAU_CARD, BERIMBAU_STEP,
 // BERIMBAU_RUN_ID/RUN_DIR (check: LastRun; unset when none), BERIMBAU_ATTEMPT (agent only),
 // BERIMBAU_FEEDBACK (when Feedback), BERIMBAU_RESUME (resume launch with a token), BERIMBAU_APPROVALS (always a file),
-// BERIMBAU_PARAMS (always a file), plus config [env] names for that agent/check. HOME = runDir/home when isolated_home.
+// BERIMBAU_PARAMS (always a file), BERIMBAU_TIMEOUT (step 5: the resolved timeout, check_timeout for a check, in
+// whole seconds rounded down and at least 1), plus config [env] names for that agent/check. HOME = runDir/home when isolated_home.
 ```
 
 ## 7. Tick
@@ -1924,6 +1930,13 @@ smallest 3/2/1 · claude claims honestly flagged 4/2/2 (C1 marks strings-only fa
 | E8 | `internal/report` (pure; imports event, eventlog, state): `Build(h eventlog.History) Report`, `(Report) Markdown() []byte`; CLI `berimbau report <card>`: no lock, no write, no board/config/run dir; allowed inside agents | R2, read-only |
 E1 as built: a set `runner` is checked at load even when no `.md` uses it; `<n>` and `<n>.md` both present is an error
 whatever their modes; a `.md` must be a regular file and need not be executable.
+E3–E6 as built (E-b): `runEnded` also passes `resume` through unchanged (no cap, as before) and leaves out an empty
+section; more than 8 `models` rows keeps the first 8 and warns. Go's JSON decoder already turns invalid UTF-8 in
+`meta.json` into U+FFFD, so `ToValidUTF8` is the stated rule, not a second filter. `BERIMBAU_TIMEOUT` rounds down but is at
+least 1 for a sub-second timeout, so "unset" only ever means no timeout; it comes after `BERIMBAU_PARAMS` and comes from
+the same resolved value the supervisor enforces (`prepare`'s `timeout`). A `run_ended` written by `CloseOrphan` (stop,
+cancel, move) carries the text and models too; the fold applies `card` only to the Active run, so an orphan's task never
+reaches `Body`.
 No `config.toml` change: an isolated agent's token goes through the existing `[env] "agent:<n>" = [...]` allow list.
 No engine-side `Scrub`: the store owns redaction (filestore `Scrub` nil in prod, ai-memory server-side).
 
