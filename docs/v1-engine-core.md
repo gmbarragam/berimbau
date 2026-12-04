@@ -574,7 +574,7 @@ type Spec struct {
     LaunchBy time.Time                              // refuse to start after this (wall clock)
     Stdout, Stderr string                           // stdout.log, stderr.log for agents and checks
 }
-type Proc struct { Supervisor ProcID; PGID int; StartedAt, Deadline time.Time }
+type Proc struct { Supervisor, Agent ProcID; StartedAt, Deadline time.Time } // PGID() = Agent.PID (§12)
 type Exit struct {
     Code int; Signal string; Err string             // 127 + Err when exec failed
     TimedOut, Stopped, Killed bool
@@ -642,6 +642,8 @@ func contract.Env(in EnvInput, lookup func(string) (string, bool)) []string
 ## 7. Tick
 
 ### 7.1 Loop
+
+The code refined the `Facts` and `Action` shapes below; §12 lists the differences.
 
 ```
 tick:
@@ -925,3 +927,42 @@ parent, so none qualified.
   C1 and C2 confirmed; nine findings changed the design, recorded above as the interrogate notes on C1, C2 and C5, plus
   C7, C8 and the machine-name rule. Dropped: custom `[sanitize].extra_patterns` could corrupt hex values, but it
   needs an operator config change (the user's server ships `extra_patterns = []`).
+
+## 12. Where the implementation refined this design
+
+Each item is in the code with a test; the code is the reference where this list and §6–§7 differ.
+
+- **Group-kill guard (§6.3).** `Proc` records the agent's own start token, and `proc.KillGroup` signals `-pgid` only
+  when the group is alive and the pgid is free or still held by that same leader. The guard as first written refused a
+  live leader, so it could never clean up after a supervisor killed with `-9`.
+- **One supervisor per run dir (§6.2).** `Main` claims `supervisor.lock` with `O_EXCL` before starting the agent, so a
+  second supervisor starts nothing. The handshake fd is announced as `BERIMBAU_READY_FD` and set close-on-exec, so the
+  agent never inherits it. A failed exec writes `exit.json` (127) and then a `proc.json` with a zero agent.
+  `supervise.Signal` waits for `exit.json` before returning.
+- **Facts (§7.1).** `Facts.Runs` (by run id) and `Facts.Jobs` (by `JobID{key, phase, entry, index}`) replace the single
+  `Run`/`Job`; `RunFacts` carries `LaunchBy`. Actions carry everything their act needs (`RunCheck`, `WaitCheck` and
+  `RecordCheck` split the check lifecycle).
+- **Decide (§7.2).**
+  - A launch counts as lost only after `LaunchBy + 5s`.
+  - A live orphan (stopped, moved or cancelled elsewhere) is backstopped.
+  - A `Stopped` exit after the deadline is a `timeout`.
+  - A check's 75 yields within the tick; a stale 75 reruns.
+  - A step missing from the board parks the card with `board_changed`.
+  - A failing `when` only skips the entry; only a 76 is recorded.
+- **Acts (§7.3).**
+  - `run_started`/`resumed` are written by `Adopt` from `proc.json`, so the normal path and crash recovery are one path.
+  - `spec.json` is written only by `supervise.Launch`, so a crash before it gives `launch_lost` at once.
+  - A lost or interrupted resume carries its resume token forward.
+  - Checks get neither `BERIMBAU_FEEDBACK` nor `BERIMBAU_ATTEMPT`.
+  - The 16-act cap per card is a warning; the next tick continues.
+- **Fold (§4.2).**
+  - An exit `check_result` with `for_run = null` counts while `idle/enter` (checks-only steps).
+  - Every status change clears `Reason` and `Detail`.
+  - A `parked` event whose status is not `awaiting_human` or `failed` is ignored with a warning.
+- **CLI.** `tick` exits 0 when it ran or when the lock is held, 1 when a card failed, and 3 when the store is
+  unavailable. File I/O errors map to `ErrUnavailable`. Read commands take no lock.
+- **Open.**
+  - In a checks-only step, enter-check pass dirs stay on disk.
+  - A check job still running when its card is moved, stopped or cancelled runs until `check_timeout`.
+  - Two checkouts sharing one store root under one machine name have separate locks and can launch twice.
+  - An invalid `board.toml` blocks every command, `cancel` included.
