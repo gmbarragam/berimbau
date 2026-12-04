@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"berimbau/internal/contract"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/page"
@@ -309,6 +310,10 @@ func TestRunEndedWhileTheStoreWasDownIsRecordedOnce(t *testing.T) {
 	unavailable()
 	write(t, filepath.Join(b.out, "go"), "")
 	eventually(t, "the run to end", func() bool { return !proc.Alive(sys, r.Started.Supervisor) })
+	exit, err := contract.ReadExit(filepath.Join(b.root, ".berimbau", "runs", c.ID, r.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
 	unavailable()
 	o.down.Store(false)
 	o.writesDown.Store(true)
@@ -317,12 +322,14 @@ func TestRunEndedWhileTheStoreWasDownIsRecordedOnce(t *testing.T) {
 		t.Fatalf("ticks against a store that was down wrote %d pages", n-before)
 	}
 	o.writesDown.Store(false)
-	back := time.Now()
 
+	// The end time is the one the supervisor recorded while the store was down, not
+	// the time the store came back. Compared with exit.json, not with this process's
+	// clock: a wall clock can step back between two processes.
 	b.settle(c.ID)
 	ended := dataOf[event.RunEndedData](t, b.view(c.ID), event.RunEnded)
-	if len(ended) != 1 || ended[0].Outcome != "done" || !ended[0].EndedAt.Before(back) {
-		t.Fatalf("run_ended %+v, store back at %s", ended, back)
+	if len(ended) != 1 || ended[0].Outcome != "done" || !ended[0].EndedAt.Equal(exit.EndedAt) {
+		t.Fatalf("run_ended %+v, exit.json ended at %s", ended, exit.EndedAt)
 	}
 }
 
