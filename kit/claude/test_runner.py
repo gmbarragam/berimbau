@@ -563,6 +563,96 @@ class Kit(unittest.TestCase):
         self.assertTrue(d.endswith("turn 199 " + "y" * 1000))
         self.assertIn("bytes left out", d)
 
+    # ------------------------------------------------------------ check mode
+
+    def run_check(self, scenario, extra=None, term_after_start=False):
+        """Run `runner check basic.md` as an exit check of a finished agent run; return
+        (exit, stdout, stderr, log entries, agent run dir listing before, after)."""
+        run_dir = self.run_agent(extra={"FAKE_CLAUDE_SCRIBE": "fail"}).run_dir
+        before = snapshot(run_dir)
+        job = os.path.join(self.tmp, "job%d" % self.n)
+        os.makedirs(job)
+        tmpdir = os.path.join(self.tmp, "tmp%d" % self.n)
+        os.makedirs(tmpdir)
+        log = os.path.join(job, "fake.log")
+        env = self.env(job, extra=dict({"FAKE_CLAUDE_SCENARIO": scenario, "BERIMBAU_RUN_DIR": run_dir,
+                                        "FAKE_CLAUDE_LOG": log, "TMPDIR": tmpdir}, **(extra or {})))
+        p = subprocess.Popen([RUNNER, "check", os.path.join(self.board, "agents", "basic.md")], env=env,
+                             cwd=self.project, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(self.reap, p)
+        if term_after_start:
+            deadline = time.monotonic() + 20
+            while not os.path.exists(log) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.2)
+            os.killpg(p.pid, signal.SIGTERM)
+        out, err = p.communicate(timeout=30)
+        calls = [json.loads(l) for l in read(log).splitlines()] if os.path.exists(log) else []
+        self.assertEqual(os.listdir(tmpdir), [], "check left temporary files")
+        return p.returncode, out.decode(), err.decode(), calls, before, snapshot(run_dir)
+
+    def test_check_verdict_rows(self):
+        rows = [  # scenario, exit, stdout, stderr has
+            ("check_pass", 0, "Looked at README.md; it is fine.\n", ""),
+            ("check_fail", 1, "README.md: the title still says hello; fix X: it must say berimbau.\n", ""),
+            ("check_not_yet", 75, "CI has not finished.\n", ""),
+            ("check_needs_human", 76, "Two specs disagree; a person must choose.\n", ""),
+            ("check_none", 76, "Looks fine to me.\n", "no VERDICT line"),
+            ("check_late_verdict", 76, "VERDICT: pass\nbut then I kept talking.\n", "no VERDICT line"),
+            ("check_error", 76, "", "claude failed: error_during_execution"),
+            ("check_noresult", 76, "", "claude gave no result"),
+        ]
+        for scenario, code, stdout, problem in rows:
+            with self.subTest(scenario):
+                got, out, err, calls, before, after = self.run_check(scenario)
+                self.assertEqual(got, code, err)
+                self.assertEqual(out, stdout, "stdout is the findings only")
+                self.assertIn(problem, err)
+                self.assertEqual(after, before, "check wrote in BERIMBAU_RUN_DIR")
+                self.assertEqual(len(calls), 1, "one claude call: no scribe, no hook")
+
+    def test_check_argv(self):
+        _, _, _, calls, _, _ = self.run_check("check_pass")
+        call = calls[0]
+        self.assertEqual(call["problems"], [])
+        tmp = os.path.dirname(call["argv"][call["argv"].index("--settings") + 1])
+        got = "\n".join(["claude"] + call["argv"][1:]).replace(tmp, "<TMP>").replace(self.project, "<PROJECT>") + "\n"
+        path = os.path.join(GOLDEN, "check.argv")
+        if os.environ.get("UPDATE_GOLDEN"):
+            with open(path, "w") as f:
+                f.write(got)
+        self.assertEqual(got, read(path))
+        self.assertEqual(call["cwd"], self.project)
+        self.assertIn("CLAUDE_CODE_DISABLE_AUTO_MEMORY", call["env"])
+        self.assertRegex(call["stdin"], r"^<<<card [0-9a-f]{16}>>>\nMake the thing.\n<<<end card [0-9a-f]{16}>>>\n$")
+
+    def test_check_term(self):
+        t0 = time.monotonic()
+        code, out, err, calls, before, after = self.run_check("check_slow", term_after_start=True)
+        self.assertEqual(code, 143)
+        self.assertLess(time.monotonic() - t0, 20)
+        self.assertEqual(out, "")
+        self.assertEqual(after, before)
+
+    def test_check_refusal(self):
+        md = self.write_agent("bad.md", "---\nmodel: opus\n---\n")
+        env = self.env(self.new_run_dir())
+        p = subprocess.run([RUNNER, "check", os.path.join(self.board, "agents", md)], env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        self.assertEqual((p.returncode, p.stdout), (76, b""))
+        self.assertIn(b"runner refused: missing required key 'tools'", p.stderr)
+
+
+def snapshot(d):
+    out = {}
+    for root, _, files in os.walk(d):
+        for name in files:
+            path = os.path.join(root, name)
+            st = os.stat(path)
+            out[os.path.relpath(path, d)] = (st.st_size, st.st_mtime_ns)
+    return out
+
 
 def wait_ignores_term(pid):
     """Wait until pid ignores TERM (Linux /proc); False where that cannot be seen."""

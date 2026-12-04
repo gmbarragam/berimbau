@@ -9,7 +9,8 @@ replays testdata/streams/<scenario>.jsonl to stdout, writes a transcript with a 
 email and a cost-state line under $HOME/.claude/projects/, and runs the SessionEnd
 hook from --settings when it ends, by itself or on TERM (not with $FAKE_CLAUDE_NO_HOOK set).
 
-With --safe-mode it plays the scribe instead (see scribe()).
+With --safe-mode it plays the scribe instead (see scribe()). With --output-format json
+it prints only the stream's result line, as claude does.
 
 Scenario: $FAKE_CLAUDE_SCENARIO, else a `fake-scenario: <name>` line in stdin or the
 --append-system-prompt-file, else `done`. Stream lines may hold {{SESSION}} and
@@ -18,6 +19,8 @@ Scenario: $FAKE_CLAUDE_SCENARIO, else a `fake-scenario: <name>` line in stdin or
   {"fake":"write","run":"task.md","text":T}      write T into the run dir
   {"fake":"write","project":"f.txt","text":T}    write T into the working directory
   {"fake":"exit","code":N}             exit code at the end (default 0)
+  {"fake":"then","scenario":S}         first line only: play this stream once (marker file
+                                       in $HOME), then stream S on every later call
 """
 
 import json
@@ -149,12 +152,15 @@ def main():
 
     signal.signal(signal.SIGTERM, on_term)
 
-    stream = os.path.join(HERE, "..", "streams", scenario + ".jsonl")
-    try:
-        with open(stream) as f:
-            lines = f.read().splitlines()
-    except OSError:
-        die("no stream for scenario %r" % scenario)
+    lines = load_stream(scenario)
+    then = json.loads(lines[0]) if lines else {}
+    if then.get("fake") == "then":
+        marker = os.path.join(os.environ.get("HOME", "/nonexistent"), ".fake-claude-played-" + scenario)
+        if os.path.exists(marker):
+            lines = load_stream(then["scenario"])
+        else:
+            open(marker, "w").close()
+    json_out = one(opts, "--output-format") == "json"
     code = 0
     for line in lines:
         if not line.strip():
@@ -163,6 +169,8 @@ def main():
         ev = json.loads(line)
         d = ev.get("fake")
         if d is None:
+            if json_out and ev.get("type") != "result":
+                continue
             sys.stdout.write(line + "\n")
             sys.stdout.flush()
         elif d == "sleep":
@@ -196,6 +204,14 @@ def scribe(mode):
                    "cacheCreationInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.002}}}, sys.stdout)
     sys.stdout.write("\n")
     sys.exit(1 if sub != "success" else 0)
+
+
+def load_stream(scenario):
+    try:
+        with open(os.path.join(HERE, "..", "streams", scenario + ".jsonl")) as f:
+            return f.read().splitlines()
+    except OSError:
+        die("no stream for scenario %r" % scenario)
 
 
 def write_transcript(session):

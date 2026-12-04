@@ -2033,6 +2033,16 @@ TERM during the scribe kills it and the run ends as stopped (143, summary `(stop
 it sees `--safe-mode` (`FAKE_CLAUDE_SCRIBE` = ok, fail, cap, garbage, slow) and writes no transcript under
 `--no-session-persistence`.
 
+**K-d as built.** Check mode keeps its `system.md`, `prompt.md` (blocks `card`, `feedback` when set, `params`),
+`settings.json` (`{"autoMemoryEnabled":false}`, no hook) and claude's output in a `mkdtemp` directory it removes on
+exit; the preflight's isolated rule therefore never refuses a check (an isolated check without a token fails at
+claude and exits 76). The argv is agent mode's with `--output-format json --no-session-persistence` in place of
+`stream-json --verbose`, `--settings <tmp>/settings.json`, and no `--session-id`. The VERDICT line must be the last
+non-empty line; stdout is the result text without it. A reason for 76 (no VERDICT, error result, no result,
+refusal) goes to stderr, which the engine keeps in the local feedback file, not in `check_result`. The fake prints
+only the result line under `--output-format json`; a stream whose first line is `{"fake":"then","scenario":S}`
+plays once per `$HOME`, then S.
+
 #### 15.2.4 Auth, `isolated_home`, auto-memory
 | Agent | HOME | Credential |
 |---|---|---|

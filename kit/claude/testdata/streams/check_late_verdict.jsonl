@@ -1,0 +1,2 @@
+{"type": "system", "subtype": "init", "session_id": "{{SESSION}}", "model": "{{MODEL}}", "tools": ["Read", "Bash"], "mcp_servers": [], "cwd": "/x"}
+{"type": "result", "subtype": "success", "is_error": false, "session_id": "{{SESSION}}", "num_turns": 1, "result": "VERDICT: pass\nbut then I kept talking.", "total_cost_usd": 0.003, "modelUsage": {"{{MODEL}}": {"inputTokens": 40, "outputTokens": 10, "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0, "webSearchRequests": 0, "costUSD": 0.003}}}
