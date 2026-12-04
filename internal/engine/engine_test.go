@@ -379,3 +379,73 @@ func TestStopAndCancelWithoutABoard(t *testing.T) {
 	holdLock(t, filepath.Join(p.root, ".berimbau", "runs", ".lock"))
 	refused(t, p, "held", func() (state.Card, error) { return e.Cancel(ctx, c.ID, "") })
 }
+
+// TestChangeSignalsOnlyARunTheEventTookAway: a person's event that leaves the run
+// active, such as taken, signals nothing; stop still signals the run once.
+func TestChangeSignalsOnlyARunTheEventTookAway(t *testing.T) {
+	p := newProject(t)
+	sig := &signals{p: p, t: t}
+	p.deps.Signaler = sig
+	e := p.engine()
+	c, err := e.New(ctx, "a card", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := engine.ActorOf(e)
+	actor.Kind, actor.ID = event.ActorEngine, "engine"
+	tick := &eventlog.Log{Pages: p.pages, IDs: ids.New(), Clock: ids.System(), Engine: "0.1.0", Flow: "f0", Actor: actor}
+	run := ids.New().New(c.Head)
+	claim := tick.NewEvent(c.ID, c.Head, event.Claimed, "plan", &run,
+		event.ClaimedData{Slot: c.NextSlot(), Agent: "planner", Attempt: 1}, nil)
+	if _, err := tick.Claim(ctx, claim); err != nil {
+		t.Fatal(err)
+	}
+
+	taken := onePage(t, p, func() (state.Card, error) {
+		return engine.Change(ctx, e, c.ID, func(l *eventlog.Log, c state.Card) (event.Event, error) {
+			return l.NewEvent(c.ID, c.Head, event.Taken, c.Step, nil, event.TakenData{Scope: "card", Flow: "f0", Epoch: c.Epoch}, nil), nil
+		})
+	})
+	if taken.Consent == nil || taken.Active == nil || taken.Active.ID != run {
+		t.Fatalf("after taken: Consent %+v, Active %+v; want the run still active", taken.Consent, taken.Active)
+	}
+	if len(sig.runs) != 0 {
+		t.Fatalf("taken signalled %v: the run is still the card's", sig.runs)
+	}
+	if _, err := e.Stop(ctx, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sig.runs, []string{run}) {
+		t.Fatalf("stop signalled %v, want %s once", sig.runs, run)
+	}
+}
+
+// TestCardRefsSkipBoardEvents: a board event's id is never taken for a card.
+func TestCardRefsSkipBoardEvents(t *testing.T) {
+	p := newProject(t)
+	e := p.engine()
+	c, err := e.New(ctx, "a card", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &eventlog.Log{Pages: p.pages, IDs: ids.New(), Clock: ids.System(), Engine: "0.1.0", Flow: "f0", Actor: ana}
+	set := l.NewEvent("", "", event.FlowVersionSet, "", nil,
+		event.FlowVersionSetData{Tree: strings.Repeat("a", 40), Commit: strings.Repeat("c", 40)}, nil)
+	if err := l.Append(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Card(ctx, set.ID); err == nil || !strings.Contains(err.Error(), "no card") {
+		t.Errorf("Card(board event id) = %v, want no card", err)
+	}
+	common := c.ID[:2]
+	if !strings.HasPrefix(set.ID, common) {
+		t.Fatalf("ids %s and %s share no prefix", c.ID, set.ID)
+	}
+	if v, err := e.Card(ctx, common); err != nil || v.Card.ID != c.ID {
+		t.Errorf("Card(%q) = %v, %v; want the one card, not an ambiguity with the board event", common, v.Card.ID, err)
+	}
+	cards, err := e.Status(ctx)
+	if err != nil || len(cards) != 1 {
+		t.Errorf("status = %d cards, %v; want 1", len(cards), err)
+	}
+}

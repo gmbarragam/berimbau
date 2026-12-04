@@ -741,3 +741,41 @@ func TestChecksOnlyStepLeavesNoJobDirectories(t *testing.T) {
 		t.Fatalf("job directories left after done: %v", jobs)
 	}
 }
+
+// TestEpochOpeningEventsCarryTheStepOwner: new, tick's advance and move each record
+// the board's owner of the step they enter.
+func TestEpochOpeningEventsCarryTheStepOwner(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, `
+[[step]]
+id = "plan"
+owner = "github:carol"
+next = "build"
+
+[[step]]
+id = "build"
+owner = "github:bob"
+gate = "human"
+
+[[step]]
+id = "ship"
+`, nil)
+	c := b.newCard("")
+	if c.StepOwner != "github:carol" {
+		t.Fatalf("after new: StepOwner %q", c.StepOwner)
+	}
+	at := b.until(c.ID, "the build gate", func(c state.Card) bool { return c.Reason == engine.ReasonGate })
+	entered := dataOf[event.StepEnteredData](t, b.view(c.ID), event.StepEntered)
+	if len(entered) != 1 || entered[0].StepOwner != "github:bob" || at.Step != "build" || at.StepOwner != "github:bob" {
+		t.Fatalf("after advance: step_entered %+v, card at %s owned by %q", entered, at.Step, at.StepOwner)
+	}
+	for _, m := range []struct{ to, owner string }{{"plan", "github:carol"}, {"ship", ""}} {
+		moved, err := b.engine().Move(ctx, c.ID, m.to, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if moved.Step != m.to || moved.StepOwner != m.owner {
+			t.Errorf("after move to %s: step %s, StepOwner %q, want %q", m.to, moved.Step, moved.StepOwner, m.owner)
+		}
+	}
+}

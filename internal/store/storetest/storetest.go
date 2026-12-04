@@ -328,6 +328,9 @@ func sampleEvent(t *testing.T, gen *ids.Gen, k event.Kind, run, text string) eve
 		Actor:  event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: "laptop"},
 		Engine: "0.1.0", Flow: "9f2c1e0d", Data: raw, Text: map[string]string{},
 	}
+	if k.Board() {
+		e.Card, e.Step, e.Run = "", "", nil
+	}
 	for _, name := range event.TextNames(k) {
 		e.Text[name] = name + ": " + text
 	}

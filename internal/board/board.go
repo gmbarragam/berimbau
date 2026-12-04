@@ -83,7 +83,11 @@ var engineDefaults = Resolved{
 	OnExhausted: "awaiting_human",
 }
 
-var stepID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+var (
+	stepID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	// ownerRE is a step owner; it reaches the envelope of each event that opens a visit.
+	ownerRE = regexp.MustCompile(`^github:[a-z0-9-]{1,39}$`)
+)
 
 // Load reads and validates <root>/.berimbau/board.toml. Unknown keys are errors, and
 // every problem found is reported, one per line.
@@ -141,6 +145,13 @@ func (b *Board) validate() []error {
 		}
 		if !slices.Contains([]string{"", "none", "human"}, s.Gate) {
 			add("%s: gate %q must be none or human", where, s.Gate)
+		}
+		if s.Owner != "" {
+			if !ownerRE.MatchString(s.Owner) {
+				add("%s: owner %q must be github:<login>", where, s.Owner)
+			} else {
+				wrap(where+" owner", page.SafeName(s.Owner))
+			}
 		}
 		wrap(where, s.Limits.validate())
 		for _, a := range s.Agents {

@@ -19,6 +19,9 @@ const (
 var (
 	ts    = time.Date(2026, 12, 3, 14, 2, 11, 123456789, time.UTC)
 	runID = run
+	// A SHA-256 repository's tree and a SHA-1 commit: the two lengths git ids take.
+	tree   = "4b825dc642cb6eb9a060e54bf8d69288fbee49044b825dc642cb6eb9a060e54b"
+	commit = "e83c5163316f89bfbde7d9ab23ca2e25604af290"
 )
 
 func mustJSON(v any) json.RawMessage {
@@ -33,9 +36,9 @@ func mustJSON(v any) json.RawMessage {
 func sample(k event.Kind, text string) event.Event {
 	checks := []event.CheckRun{{Check: "lint", Index: 0, Outcome: "pass", Code: 0, Ms: 12}}
 	data := map[event.Kind]any{
-		event.CardCreated: event.CardCreatedData{Step: "fix"},
-		event.StepEntered: event.StepEnteredData{From: "plan", Cause: "01kbz8cccccccccccccccccccc"},
-		event.Moved:       event.MovedData{From: "plan", To: "fix"},
+		event.CardCreated: event.CardCreatedData{Step: "fix", StepOwner: "github:ana"},
+		event.StepEntered: event.StepEnteredData{From: "plan", Cause: "01kbz8cccccccccccccccccccc", StepOwner: "github:ana"},
+		event.Moved:       event.MovedData{From: "plan", To: "fix", StepOwner: "github:ana"},
 		event.Claimed: event.ClaimedData{Slot: "3-1", Agent: "coder", Entry: 0, Attempt: 2, ResumeOf: &runID,
 			Enter: checks, When: checks},
 		event.RunStarted: event.RunStartedData{Agent: "coder", AgentSHA256: strings.Repeat("ab", 32), Attempt: 1,
@@ -53,6 +56,12 @@ func sample(k event.Kind, text string) event.Event {
 		event.CardDone:    event.CardDoneData{},
 		event.Stopped:     event.StoppedData{Run: &runID},
 		event.Cancelled:   event.CancelledData{},
+		event.Taken:       event.TakenData{Scope: "card", Flow: tree, Epoch: card},
+		event.Approved:    event.ApprovedData{Epoch: card, Run: &runID, FingerprintHex: "00ff"},
+		event.Rejected:    event.RejectedData{Epoch: card, From: "review", To: "plan", StepOwner: "github:ana"},
+		event.Assigned:    event.AssignedData{To: "github:ana", Scope: "step", Epoch: card},
+		event.FlowVersionSet: event.FlowVersionSetData{Tree: tree, Commit: commit, Prev: strings.Repeat("ab", 20),
+			MinEngine: "0.2.0"},
 	}[k]
 	id := "01kbz8q4aaaaaaaaaaaaaaaaaa"
 	if k == event.CardCreated {
@@ -62,6 +71,12 @@ func sample(k event.Kind, text string) event.Event {
 		ID: id, TS: ts, Card: card, Kind: k, Step: "fix", Run: &runID,
 		Actor:  event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: "laptop", Checkout: "a7d73cf459c3585b"},
 		Engine: "0.1.0", Flow: "9f2c1e0d", Data: mustJSON(data), Text: map[string]string{},
+	}
+	if k.People() {
+		e.Actor.Kind, e.Actor.ID = event.ActorHuman, "github:ana"
+	}
+	if k.Board() {
+		e.Card, e.Step, e.Run = "", "", nil
 	}
 	for _, name := range event.TextNames(k) {
 		e.Text[name] = name + ": " + text
@@ -124,6 +139,59 @@ func TestEncodeShapesThePage(t *testing.T) {
 	}
 	if first := strings.SplitN(c.Body, "\n", 2)[0]; first != "# claimed · fix · 01kbz8q4aaaaaaaaaaaaaaaaaa" {
 		t.Errorf("H1 = %q", first)
+	}
+}
+
+func TestEncodeShapesPeopleAndBoardPages(t *testing.T) {
+	const id = "01kbz8q4aaaaaaaaaaaaaaaaaa"
+	cardTags := []string{"berimbau", "card:" + card, "step:fix", "run:" + run}
+	for _, c := range []struct {
+		kind               event.Kind
+		path, h1, abstract string
+		tags               []string
+	}{
+		{event.Taken, EventPath(card, id), "# taken · fix · " + id, "taken fix by laptop consent card", cardTags},
+		{event.Approved, EventPath(card, id), "# approved · fix · " + id, "approved fix by github:ana", cardTags},
+		{event.Rejected, EventPath(card, id), "# rejected · review · " + id, "rejected review to plan by github:ana", cardTags},
+		{event.Assigned, EventPath(card, id), "# assigned · fix · " + id, "assigned step to github:ana", cardTags},
+		{event.FlowVersionSet, "board/events/" + id + ".md", "# flow_version_set · board · " + id,
+			"flow_version_set 4b825dc642cb min_engine 0.2.0", []string{"berimbau", "board"}},
+	} {
+		p := mustEncode(t, sample(c.kind, "x"))
+		if h1 := strings.SplitN(p.Body, "\n", 2)[0]; p.Path != c.path || h1 != c.h1 || p.Abstract != c.abstract ||
+			!reflect.DeepEqual(p.Tags, c.tags) {
+			t.Errorf("%s: path %s, H1 %q, abstract %q, tags %q", c.kind, p.Path, h1, p.Abstract, p.Tags)
+		}
+	}
+	e := sample(event.Assigned, "x")
+	e.Data = mustJSON(event.AssignedData{Scope: "card"})
+	if p := mustEncode(t, e); p.Abstract != "assigned card to none" {
+		t.Errorf("clearing assignment: abstract %q", p.Abstract)
+	}
+}
+
+func TestParsePathBoardLayout(t *testing.T) {
+	const id = "01kbz8q4aaaaaaaaaaaaaaaaaa"
+	if c, claim, name, ok := ParsePath(BoardEventPath(id)); !ok || c != "" || claim || name != id {
+		t.Errorf("board path = %q %v %q %v, want card \"\" and name %s", c, claim, name, ok, id)
+	}
+	for _, path := range []string{EventPath(card, id), ClaimPath(card, "3-1")} {
+		if c, _, _, ok := ParsePath(path); !ok || c != card {
+			t.Errorf("%s parsed as card %q, %v: a card path is never a board path", path, c, ok)
+		}
+	}
+	for _, path := range []string{"board/events/x/y.md", "board/claims/" + id + ".md", "cards//events/" + id + ".md", "board/" + id + ".md"} {
+		if c, _, _, ok := ParsePath(path); ok {
+			t.Errorf("%s parsed (card %q)", path, c)
+		}
+	}
+	board := mustEncode(t, sample(event.FlowVersionSet, "x"))
+	if _, err := Decode(EventPath(card, id), board.Body); !errors.Is(err, ErrPathMismatch) {
+		t.Errorf("board event at a card path: %v", err)
+	}
+	moved := mustEncode(t, sample(event.Moved, "x"))
+	if _, err := Decode(BoardEventPath(id), moved.Body); !errors.Is(err, ErrPathMismatch) {
+		t.Errorf("card event at a board path: %v", err)
 	}
 }
 
@@ -355,13 +423,13 @@ func TestDecodeChecksThePath(t *testing.T) {
 
 func TestDecodeKeepsUnknownKindsAndFields(t *testing.T) {
 	p := mustEncode(t, sample(event.Moved, "x"))
-	body := strings.Replace(p.Body, `"kind":"moved"`, `"kind":"approved"`, 1)
+	body := strings.Replace(p.Body, `"kind":"moved"`, `"kind":"card_edited"`, 1)
 	body = strings.Replace(body, `"to":"fix"`, `"to":"fix","by":"octo"`, 1)
 	got, err := Decode(p.Path, body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Kind != event.Approved || !strings.Contains(string(got.Data), `"by":"octo"`) {
+	if got.Kind != event.CardEdited || !strings.Contains(string(got.Data), `"by":"octo"`) {
 		t.Errorf("kind %s, data %s", got.Kind, got.Data)
 	}
 }

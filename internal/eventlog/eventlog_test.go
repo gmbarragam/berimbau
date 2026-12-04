@@ -344,7 +344,7 @@ func TestOneClaimPerSlot(t *testing.T) {
 
 func TestStaleClaimIsCreatedButNeverActive(t *testing.T) {
 	alice, bob := people(t)
-	la, lb := newLog(alice, engine), newLog(bob, engine)
+	la, lb := newLog(alice, engine), newLog(bob, event.Actor{Kind: event.ActorHuman, ID: "github:bob", Machine: "desktop"})
 	created := newCard(t, la)
 	_, stale := fold(t, la, created.ID)
 
@@ -452,5 +452,58 @@ func TestHookRunsAfterEachWrite(t *testing.T) {
 	}
 	if want := []event.Kind{event.CardCreated, event.Claimed}; !slices.Equal(seen, want) {
 		t.Errorf("hook saw %v, want %v", seen, want)
+	}
+}
+
+func flowSet(l *eventlog.Log, after, tree, prev string) event.Event {
+	return l.NewEvent("", after, event.FlowVersionSet, "", nil,
+		event.FlowVersionSetData{Tree: tree, Commit: strings.Repeat("c", 40), Prev: prev}, nil)
+}
+
+func TestLoadBoardReadsOnlyTheBoardsEvents(t *testing.T) {
+	alice, _ := people(t)
+	l := newLog(alice, event.Actor{Kind: event.ActorHuman, ID: "github:alice", Machine: "laptop"})
+	created := newCard(t, l)
+	set := flowSet(l, "", strings.Repeat("a", 40), "")
+	must(t, l.Append(ctx, set))
+	must(t, alice.Create(ctx, store.NewPage{Path: "board/notes.md", Body: "# notes\n"}))
+
+	h, err := l.LoadBoard(ctx)
+	must(t, err)
+	if h.Card != "" || len(h.Records) != 1 || h.Records[0].ID != set.ID || h.Records[0].Path != page.BoardEventPath(set.ID) ||
+		h.Records[0].Author != "alice" {
+		t.Errorf("board history = %+v", h)
+	}
+	if want := []eventlog.Skip{{Path: "board/notes.md", Why: eventlog.UnknownLayout}}; !slices.Equal(h.Skipped, want) {
+		t.Errorf("Skipped = %+v, want %+v", h.Skipped, want)
+	}
+	if b := state.FoldBoard(h); b.Flow == nil || b.Flow.Event != set.ID || len(b.Warnings) != 1 {
+		t.Errorf("board = %+v", b)
+	}
+	all, err := l.LoadAll(ctx)
+	must(t, err)
+	if len(all) != 1 || all[0].Card != created.ID || len(all[0].Records) != 1 || len(all[0].Skipped) != 0 {
+		t.Errorf("LoadAll = %+v, want only the card", all)
+	}
+}
+
+func TestTamperedBoardEventCountsByItsFirstVersion(t *testing.T) {
+	alice, bob := people(t)
+	l := newLog(alice, event.Actor{Kind: event.ActorHuman, ID: "github:alice", Machine: "laptop"})
+	first := strings.Repeat("a", 40)
+	set := flowSet(l, "", first, "")
+	must(t, l.Append(ctx, set))
+	forged := set
+	forged.Data = []byte(`{"tree":"` + strings.Repeat("b", 40) + `","commit":"` + strings.Repeat("c", 40) + `","prev":"","min_engine":""}`)
+	must(t, bob.Overwrite(page.BoardEventPath(set.ID), encode(t, forged).Body))
+
+	h, err := l.LoadBoard(ctx)
+	must(t, err)
+	b := state.FoldBoard(h)
+	if len(h.Records) != 1 || !h.Records[0].Tampered || b.Flow == nil || b.Flow.Tree != first {
+		t.Fatalf("records %+v, board %+v; want the first version active", h.Records, b)
+	}
+	if len(b.Warnings) != 1 || !strings.Contains(b.Warnings[0], set.ID) || !strings.Contains(b.Warnings[0], "more than one version") {
+		t.Errorf("warnings %q, want one naming the tampered %s", b.Warnings, set.ID)
 	}
 }

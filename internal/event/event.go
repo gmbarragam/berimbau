@@ -24,13 +24,17 @@ const (
 	Stopped     Kind = "stopped"
 	Cancelled   Kind = "cancelled"
 
-	// Reserved: decoded and kept, folded as no-ops until their step.
+	// People (design §13.1). FlowVersionSet is a board kind.
+	Taken          Kind = "taken"
 	Approved       Kind = "approved"
 	Rejected       Kind = "rejected"
 	Assigned       Kind = "assigned"
 	FlowVersionSet Kind = "flow_version_set"
-	MemberAdded    Kind = "member_added"
-	CardEdited     Kind = "card_edited"
+
+	// Reserved: decoded and kept, folded as no-ops until their step. MemberAdded is a
+	// board kind.
+	MemberAdded Kind = "member_added"
+	CardEdited  Kind = "card_edited"
 )
 
 const (
@@ -64,18 +68,23 @@ type Event struct {
 	Text   map[string]string `json:"-"`
 }
 
+// StepOwner, on each event that opens a visit, is the board's owner of the step entered
+// ("" = none), so the fold applies the owner rule without reading the board.
 type CardCreatedData struct {
-	Step string `json:"step"`
+	Step      string `json:"step"`
+	StepOwner string `json:"step_owner"`
 }
 
 type StepEnteredData struct {
-	From  string `json:"from"`
-	Cause string `json:"cause"`
+	From      string `json:"from"`
+	Cause     string `json:"cause"`
+	StepOwner string `json:"step_owner"`
 }
 
 type MovedData struct {
-	From string `json:"from"`
-	To   string `json:"to"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+	StepOwner string `json:"step_owner"`
 }
 
 type StoppedData struct {
@@ -165,6 +174,44 @@ type ParkedData struct {
 
 type CardDoneData struct{}
 
+// TakenData is a person's consent that the checkout in Actor.Checkout runs the card.
+type TakenData struct {
+	Scope string `json:"scope"` // card | step, from config.toml at take time
+	Flow  string `json:"flow"`  // the active tree the card is pinned to
+	Epoch string `json:"epoch"` // the visit it was taken in; scope step holds only while it lasts
+}
+
+// ApprovedData passes the gate of the visit Epoch. Its text is `note`.
+type ApprovedData struct {
+	Epoch          string  `json:"epoch"`
+	Run            *string `json:"run"`             // the last run judged; null in a checks-only step
+	FingerprintHex string  `json:"fingerprint_hex"` // that run's run_ended fingerprint_hex
+}
+
+// RejectedData sends the card from From back into To. Its text is `reason`.
+type RejectedData struct {
+	Epoch     string `json:"epoch"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+	StepOwner string `json:"step_owner"`
+}
+
+// AssignedData sets the card owner (scope card) or this visit's assignee (scope step).
+type AssignedData struct {
+	To    string `json:"to"` // github:<login>, or "" to clear
+	Scope string `json:"scope"`
+	Epoch string `json:"epoch"`
+}
+
+// FlowVersionSetData makes Tree the board's active flow version. Prev is the active
+// tree its writer saw, so of two racing sets only one applies.
+type FlowVersionSetData struct {
+	Tree      string `json:"tree"`
+	Commit    string `json:"commit"`
+	Prev      string `json:"prev"`
+	MinEngine string `json:"min_engine"`
+}
+
 // spec is what a writable kind carries: its data struct and its text sections, in
 // the order they are written.
 type spec struct {
@@ -186,16 +233,33 @@ var specs = map[Kind]spec{
 	CardDone:    {func() any { return new(CardDoneData) }, nil},
 	Stopped:     {func() any { return new(StoppedData) }, []string{"reason"}},
 	Cancelled:   {func() any { return new(CancelledData) }, []string{"reason"}},
+
+	Taken:          {func() any { return new(TakenData) }, nil},
+	Approved:       {func() any { return new(ApprovedData) }, []string{"note"}},
+	Rejected:       {func() any { return new(RejectedData) }, []string{"reason"}},
+	Assigned:       {func() any { return new(AssignedData) }, nil},
+	FlowVersionSet: {func() any { return new(FlowVersionSetData) }, nil},
 }
 
-var reserved = map[Kind]bool{
-	Approved: true, Rejected: true, Assigned: true, FlowVersionSet: true, MemberAdded: true, CardEdited: true,
-}
+var reserved = map[Kind]bool{MemberAdded: true, CardEdited: true}
 
 // Kinds lists the kinds this version writes.
 func Kinds() []Kind {
 	return []Kind{CardCreated, StepEntered, Moved, Claimed, RunStarted, Resumed, RunEnded, CheckResult,
-		Interrupted, Parked, CardDone, Stopped, Cancelled}
+		Interrupted, Parked, CardDone, Stopped, Cancelled, Taken, Approved, Rejected, Assigned, FlowVersionSet}
+}
+
+// Board reports whether k is about the board, not a card: no card, step or run.
+func (k Kind) Board() bool { return k == FlowVersionSet || k == MemberAdded }
+
+// People reports whether only a person may write k: the fold accepts it only from a
+// human actor who is the store's author.
+func (k Kind) People() bool {
+	switch k {
+	case Approved, Rejected, Assigned, Moved, Stopped, Cancelled, Taken, FlowVersionSet:
+		return true
+	}
+	return false
 }
 
 // Writable reports whether this version can write k.

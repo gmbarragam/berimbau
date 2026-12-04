@@ -1091,11 +1091,11 @@ warning (§4.2).
 | `approved` | `# approved · <step> · <id>` | `approved <step> by <actor.id>` | same, plus `run:` when set |
 | `rejected` | `# rejected · <from> · <id>` | `rejected <from> to <to> by <actor.id>` | same |
 | `assigned` | `# assigned · <step> · <id>` | `assigned <scope> to <to\|none>` | same |
-| `flow_version_set` | `# flow_version_set · board · <id>` | `flow_version_set <tree[:12]> min_engine <v>` | `berimbau`, `board` |
+| `flow_version_set` | `# flow_version_set · board · <id>` | `flow_version_set <tree[:12]> min_engine <v\|none>` | `berimbau`, `board` |
 
 Every page is create-only, pinned and tier `semantic`, as every event. `page.BoardEventPath(id)` is
-`board/events/<id>.md`. `page.ParsePath` gains that layout and reports it as a board page, and `Decode` requires
-`card == ""` there. `event.Validate` refuses a board kind with a card, step or run, and a card kind without a card.
+`board/events/<id>.md`. `page.ParsePath` gains that layout and reports it as a board page: card `""`, which no card
+path has. `Decode` then requires `card == ""` there. `event.Validate` refuses a board kind with a card, step or run, and a card kind without a card.
 `eventlog.LoadAll` still reads only `cards/`. `Log.LoadBoard(ctx) (History, error)` reads `board/events/` with the same
 cache, tamper and author rules. `engine.resolve` skips board pages. A board event id is
 `IDGen.New(<last board event id>)`.
@@ -1112,7 +1112,7 @@ type Approval struct {
     Run                    *string
     FingerprintHex         string
 }
-type Held struct{ Status Status; Phase Phase; Reason, Detail string } // what a `stopped` interrupted
+type Place struct{ Status Status; Phase Phase; Reason, Detail string } // what a `stopped` interrupted; `Held` is a Phase
 
 // Card gains or redefines:
 Consent      *Consent
@@ -1123,7 +1123,7 @@ StepAssignee string     // step-scope assignment for this visit; cleared on epoc
 GateApproved bool       // this visit's gate passed; cleared on epoch reset
 Approvals    []Approval // was []string
 StoppedRun   string     // the run a `stopped` took away (StoppedData.Run)
-StoppedFrom  *Held
+StoppedFrom  *Place
 
 func (c Card) EffectiveOwner() string    // Owner, else StepAssignee, else StepOwner; "" = anyone
 func (c Card) MayDecide(who string) bool // EffectiveOwner() == "" || SameLogin(EffectiveOwner(), who)
@@ -1137,14 +1137,16 @@ func SameLogin(a, b string) bool         // "github:x" == "x": ai-memory authors
 (`StepOwner`), else anyone. A step assignment replaces the step default for one visit. It never outranks the card
 owner.
 
-**Who.** The fold judges a person by `Record.Author`, the store's author, never by the body. When `Author == ""` (a root
-write, or a file store with no author), `who` is the actor id, and an owner check then passes only when
-`EffectiveOwner() == ""`.
+**Who.** The fold judges a person by `Record.Author`, the store's author, never by the body: `who` is
+`Record.Author`. When `Author == ""` (a root write, or a file store with no author), `who` is `""`, which matches no
+owner, so an owner check passes only when `EffectiveOwner() == ""`. `Consent.By` and `Approval.By` record the actor id,
+which the people-kind rule has matched to the author whenever there is one.
 
-**Epoch reset** (§4.2) changes in three ways. `enterStep(to, stepOwner, from)` drops only the `Approvals` whose `Step`
-is `to` or `from` (brief §8: "the approvals for that step"). It sets `StepOwner`. It clears `StepAssignee`,
-`GateApproved`, `StoppedRun` and `StoppedFrom`. `Consent` survives a reset: scope `card` keeps working, and scope `step`
-stops matching because the epoch changed.
+**Epoch reset** (§4.2) changes in three ways. `enterStep` drops only the `Approvals` whose `Step` is the step entered
+(brief §8: "the approvals for that step"), plus, on `moved` and `rejected`, those of the step left. `step_entered`
+leaves a step that passed, so that step's approvals stay for the later steps' checks; a move or a reject leaves a step
+that did not pass. It sets `StepOwner`. It clears `StepAssignee`, `GateApproved`, `StoppedRun` and `StoppedFrom`.
+`Consent` survives a reset: scope `card` keeps working, and scope `step` stops matching because the epoch changed.
 
 | Event | Guard (else: warning, no effect) | Effect |
 |---|---|---|
@@ -1152,9 +1154,9 @@ stops matching because the epoch changed.
 | `step_entered{…, step_owner}` | as §4.2 | as §4.2, with the reset above |
 | `moved{…, step_owner}` | as §4.2; at `awaiting_human/gate` with `EffectiveOwner() != ""`: `MayDecide(who)` | as §4.2, with the reset above |
 | `taken{scope, flow, epoch}` | people kind; not closed; `Active == nil` or `Active.Checkout == actor.Checkout` | `Consent = {…}`, `FlowPin = flow`; then un-stop, then transfer |
-| ↳ un-stop | status `stopped` | `StoppedFrom` `running/claimed` or `running/agent`: `interrupted/enter` when `LastRun.ID == StoppedRun`, the run left a `ResumeToken` and `LastRun.Checkout == actor.Checkout`; otherwise `idle/enter`. Any other `StoppedFrom`: restore its status, phase, reason and detail. `Resumes = 0`; attempts unchanged |
+| ↳ un-stop | status `stopped` | `StoppedFrom` `running/claimed` or `running/agent`: `interrupted/enter` when `LastRun.ID == StoppedRun`, the run left a `ResumeToken` and `LastRun.Checkout == actor.Checkout`; otherwise `idle/enter`. Any other `StoppedFrom`: restore its status, phase, reason and detail. `Resumes = 0`; attempts unchanged; `StoppedRun` and `StoppedFrom` cleared |
 | ↳ transfer | status `interrupted`, or `running/exit` with a `LastRun`, and `LastRun.Checkout != actor.Checkout` | `idle/enter`, `ExitPassed = nil`, `Resumes = 0`, same epoch and attempts: the run's directory, token and exit-check jobs live in the other checkout, so the agent runs again here |
-| `stopped{run}` | as §4.2 | as §4.2, plus `StoppedRun = run` and `StoppedFrom` = status, phase, reason and detail before the change |
+| `stopped{run}` | as §4.2 | as §4.2, plus `StoppedRun = run` and `StoppedFrom` = status, phase, reason and detail before the change. A card already `stopped` keeps both, so a second stop never makes `take` restore `stopped` |
 | `run_ended`, run not `Active` | as §4.2 | as §4.2; when `stopped` and `run == StoppedRun`: `LastRun` = that run, with `ResumeToken` and `ResumeHint` |
 | `approved{epoch, run, fp}` | people kind; `awaiting_human/gate`; `epoch == Epoch`; `MayDecide(who)` | append `{…, Step: c.Step}` to `Approvals`, `GateApproved = true`, `running/exit` (`ExitPassed` kept) |
 | `rejected{epoch, from, to, step_owner}` | people kind; status `awaiting_human` or `failed`; `epoch == Epoch`; `MayDecide(who)`; reason not empty | `enterStep(to, step_owner, from)`, then `Feedback = {From: e.ID, Source: "reject", Text: reason}` |
@@ -1176,7 +1178,8 @@ func FoldBoard(h eventlog.History) BoardState // h from Log.LoadBoard, sorted by
 | `member_added` | — | no-op (reserved) |
 
 The `prev` compare-and-set makes two concurrent `update`s deterministic: the lower id wins, and the other is ignored
-with a warning. A tampered page counts by its first version, as on cards.
+with a warning. A tampered page counts by its first version, as on cards. A card kind in the board stream and a
+skipped board page each add a warning.
 
 `card` and `status --json` gain `consent`, `pin`, `owner`, `effective_owner`, `approvals` and `hold` (§13.3).
 
@@ -1509,8 +1512,8 @@ bar of each unit is the tests it adds.
 **P1. Log and fold.** The kinds, data, validation and pages of §13.1; the board layout in `ParsePath`;
 `Log.LoadBoard`; `FoldBoard`; the card fold rows of §13.2 (`taken` with un-stop and transfer, `approved`, `rejected`,
 `assigned`, the `stopped` and `run_ended` additions, `step_owner`, the approval reset fix, the people-kind author
-rule); `step_owner` written by `new`, `move` and `Advance`; the `change()` signal fix. No new command; tests append
-events directly. Bar:
+rule); `step_owner` written by `new`, `move` and `Advance`, with `board.Load` validating `owner` (§13.8) since it now
+reaches envelopes; the `change()` signal fix. No new command; tests append events directly. Bar:
 - every new kind round-trips under `Scrub`; the `Lint` reflection test covers the new structs; the abstracts survive
   `Scrub`;
 - `Validate` refuses a board kind with a card, step or run, and a card kind without a card; board paths parse, a card
@@ -1623,7 +1626,8 @@ Rejected:
   with no event (§13.3, §13.10). The brief's behaviour holds: the engine refuses, nothing runs, and the inbox says why
   ("the card waits for a human"); a machine below `min_engine` "doesn't claim". `ParkedData` gets no new reasons.
 - **C2 (§4.2 reset).** An epoch reset dropped every approval. The brief says "the approvals for that step". It now
-  drops those of the steps left and entered, so a review approval reaches a later step's checks.
+  drops those of the step entered, and on a move or a reject those of the step left, so a review approval reaches a
+  later step's checks.
 - **C3 (§4.1 `FlowPin`).** It was `card_created`'s envelope flow, which can be dirty or unversioned on the writer's
   machine. It is now `taken.flow`: the flow a card started with is the flow it was taken on. A new active version
   mid-card holds it until a person takes it again.

@@ -3,6 +3,7 @@
 package page
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,11 +37,19 @@ var (
 
 func EventPath(card, id string) string   { return "cards/" + card + "/events/" + id + ".md" }
 func ClaimPath(card, slot string) string { return "cards/" + card + "/claims/" + slot + ".md" }
+func BoardEventPath(id string) string    { return "board/events/" + id + ".md" }
 
-var pathRE = regexp.MustCompile(`^cards/([^/]+)/(events|claims)/([^/]+)\.md$`)
+var (
+	pathRE      = regexp.MustCompile(`^cards/([^/]+)/(events|claims)/([^/]+)\.md$`)
+	boardPathRE = regexp.MustCompile(`^board/events/([^/]+)\.md$`)
+)
 
-// ParsePath splits an event path (name = event id) or a claim path (name = slot).
+// ParsePath splits an event path (name = event id) or a claim path (name = slot). A
+// board event path has card "" and name = event id; a card path never has card "".
 func ParsePath(path string) (card string, claim bool, name string, ok bool) {
+	if m := boardPathRE.FindStringSubmatch(path); m != nil {
+		return "", false, m[1], true
+	}
 	m := pathRE.FindStringSubmatch(path)
 	if m == nil {
 		return "", false, "", false
@@ -74,6 +83,14 @@ func Encode(e event.Event) (Page, error) {
 	}
 	h1 := "# " + string(e.Kind) + " · " + e.Step + " · " + e.ID
 	tags := []string{"berimbau", "card:" + e.Card, "step:" + e.Step}
+	if e.Kind.Board() {
+		path = BoardEventPath(e.ID)
+		h1 = "# " + string(e.Kind) + " · board · " + e.ID
+		tags = []string{"berimbau", "board"}
+	}
+	if r, ok := data.(*event.RejectedData); ok {
+		h1 = "# " + string(e.Kind) + " · " + r.From + " · " + e.ID
+	}
 	if e.Run != nil {
 		tags = append(tags, "run:"+*e.Run)
 	}
@@ -162,6 +179,16 @@ func abstract(e event.Event, data any) string {
 		parts = append(parts, d.Reason)
 	case *event.ParkedData:
 		parts = append(parts, d.Status, d.Reason)
+	case *event.TakenData:
+		parts = append(parts, "by", e.Actor.Machine, "consent", d.Scope)
+	case *event.ApprovedData:
+		parts = append(parts, "by", e.Actor.ID)
+	case *event.RejectedData:
+		parts = []string{string(e.Kind), d.From, "to", d.To, "by", e.Actor.ID}
+	case *event.AssignedData:
+		parts = []string{string(e.Kind), d.Scope, "to", cmp.Or(d.To, "none")}
+	case *event.FlowVersionSetData:
+		parts = []string{string(e.Kind), d.Tree[:min(12, len(d.Tree))], "min_engine", cmp.Or(d.MinEngine, "none")}
 	}
 	return strings.Join(strings.Fields(strings.Join(parts, " ")), " ")
 }

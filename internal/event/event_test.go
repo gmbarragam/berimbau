@@ -27,7 +27,7 @@ func TestValidate(t *testing.T) {
 	}{
 		"uppercase id":     {func(e *Event) { e.ID = strings.ToUpper(e.ID); e.Card = e.ID }, "lowercase ULID"},
 		"step charset":     {func(e *Event) { e.Step = "Fix" }, "step"},
-		"reserved kind":    {func(e *Event) { e.Kind = Approved }, "reserved"},
+		"reserved kind":    {func(e *Event) { e.Kind = CardEdited }, "reserved"},
 		"unknown kind":     {func(e *Event) { e.Kind = "nope" }, "unknown kind"},
 		"unknown data key": {func(e *Event) { e.Data = json.RawMessage(`{"step":"fix","x":1}`) }, "unknown field"},
 		"data not object":  {func(e *Event) { e.Data = nil }, "JSON object"},
@@ -52,9 +52,43 @@ func TestEveryWritableKindHasDataAndOnlyReservedOnesDoNot(t *testing.T) {
 			t.Errorf("%s: writable kinds need a data struct", k)
 		}
 	}
-	for _, k := range []Kind{Approved, Rejected, Assigned, FlowVersionSet, MemberAdded, CardEdited} {
+	for _, k := range []Kind{MemberAdded, CardEdited} {
 		if k.Writable() || !k.Reserved() {
 			t.Errorf("%s must be reserved", k)
+		}
+	}
+}
+
+func boardEvent() Event {
+	return Event{
+		ID: "01kbz7aaaaaaaaaaaaaaaaaaaa", TS: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC), Kind: FlowVersionSet,
+		Actor:  Actor{Kind: ActorHuman, ID: "github:octo", Machine: "laptop"},
+		Engine: "0.1.0", Flow: "9f2c", Data: json.RawMessage(`{"tree":"ab","commit":"cd","prev":"","min_engine":""}`),
+	}
+}
+
+func TestValidateBoardAndCardKinds(t *testing.T) {
+	if err := Validate(boardEvent()); err != nil {
+		t.Fatalf("a board event with no card, step or run: %v", err)
+	}
+	run := "01kbz7bbbbbbbbbbbbbbbbbbbb"
+	for name, edit := range map[string]func(*Event){
+		"board kind with a card": func(e *Event) { e.Card = "01kbz7cccccccccccccccccccc" },
+		"board kind with a step": func(e *Event) { e.Step = "fix" },
+		"board kind with a run":  func(e *Event) { e.Run = &run },
+	} {
+		e := boardEvent()
+		edit(&e)
+		if err := Validate(e); err == nil || !strings.Contains(err.Error(), "board kind") {
+			t.Errorf("%s: err = %v, want a board-kind refusal", name, err)
+		}
+	}
+	for _, k := range []Kind{Taken, Approved, Rejected, Assigned, Moved} {
+		e := valid()
+		e.Kind, e.Card, e.Text = k, "", nil
+		e.Data = json.RawMessage(`{}`)
+		if err := Validate(e); err == nil || !strings.Contains(err.Error(), "card") {
+			t.Errorf("%s without a card: err = %v, want a card refusal", k, err)
 		}
 	}
 }

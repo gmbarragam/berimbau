@@ -135,6 +135,8 @@ func TestLoadRejects(t *testing.T) {
 			[]string{"a → b → a", "cycle with no agent"}},
 		{"self loop", "[[step]]\nid = \"a\"\nnext = \"a\"\n", []string{"a → a"}},
 		{"bad gate", "[[step]]\nid = \"a\"\ngate = \"robot\"\n", []string{`gate "robot" must be none or human`}},
+		{"bare owner", "[[step]]\nid = \"a\"\nowner = \"ana\"\n", []string{`step "a": owner "ana" must be github:<login>`}},
+		{"uppercase owner", "[[step]]\nid = \"a\"\nowner = \"github:Ana\"\n", []string{`owner "github:Ana"`}},
 		{"bad on_exhausted in defaults", "[defaults]\non_exhausted = \"retry\"\n[[step]]\nid = \"a\"\n",
 			[]string{"[defaults]", `on_exhausted "retry"`}},
 		{"bad on_exhausted in step", "[[step]]\nid = \"a\"\non_exhausted = \"retry\"\n", []string{`step "a"`, `on_exhausted "retry"`}},

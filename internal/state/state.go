@@ -3,9 +3,11 @@
 package state
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"berimbau/internal/event"
@@ -38,6 +40,9 @@ const (
 
 // ReasonLogTampered parks a card whose log holds a page with an unreadable first version.
 const ReasonLogTampered = "log_tampered"
+
+// ReasonGate is the reason of a card parked at its step's human gate.
+const ReasonGate = "gate"
 
 type Run struct {
 	ID, Agent, Machine, Slot string
@@ -73,12 +78,71 @@ type Card struct {
 	Open            []Run // claimed or started and not ended, including orphans of stop, move and cancel
 	Warnings        []string
 
-	FlowPin   string
-	Owner     string
-	Approvals []string
+	Consent      *Consent   // the latest accepted taken
+	FlowPin      string     // the flow of the latest accepted taken
+	Owner        string     // card-scope assignment
+	StepOwner    string     // the board's owner of this step, from the event that opened the visit
+	StepAssignee string     // step-scope assignment for this visit
+	GateApproved bool       // this visit's gate passed
+	Approvals    []Approval // kept across visits until their step is entered again, or left by a move or a reject
+	StoppedRun   string     // the run a stopped took away
+	StoppedFrom  *Place     // where the card was when it was stopped; nil unless Stopped
+}
+
+// Consent is the latest accepted taken: the checkout that runs the card.
+type Consent struct{ Event, By, Machine, Checkout, Scope, Epoch string }
+
+// Approval is one accepted approved.
+type Approval struct {
+	Event, Step, By, Epoch string
+	At                     time.Time
+	Run                    *string
+	FingerprintHex         string
+}
+
+// Place is a card's status and phase with why it is there.
+type Place struct {
+	Status         Status
+	Phase          Phase
+	Reason, Detail string
 }
 
 func (c Card) NextSlot() string { return fmt.Sprintf("%s-%d", c.Epoch, c.Launches+1) }
+
+// EffectiveOwner is who decides the card's gates: the card owner, else this visit's
+// assignee, else the step's owner; "" means anyone.
+func (c Card) EffectiveOwner() string {
+	switch {
+	case c.Owner != "":
+		return c.Owner
+	case c.StepAssignee != "":
+		return c.StepAssignee
+	}
+	return c.StepOwner
+}
+
+// MayDecide reports whether who may approve, reject or assign the card. who "" (an
+// unknown author) may decide only a card nobody owns.
+func (c Card) MayDecide(who string) bool {
+	return c.EffectiveOwner() == "" || SameLogin(c.EffectiveOwner(), who)
+}
+
+// ConsentFor reports whether the consent is valid in checkout, and whether it is
+// valid in another checkout instead.
+func (c Card) ConsentFor(checkout string) (valid, elsewhere bool) {
+	if c.Consent == nil {
+		return false, false
+	}
+	own := c.Consent.Scope == "card" || c.Consent.Epoch == c.Epoch
+	return own && c.Consent.Checkout == checkout, own && c.Consent.Checkout != checkout
+}
+
+// SameLogin compares two GitHub logins written with or without "github:": ai-memory
+// stamps a bare username as the author. An empty login matches nothing.
+func SameLogin(a, b string) bool {
+	a, b = strings.TrimPrefix(a, "github:"), strings.TrimPrefix(b, "github:")
+	return a != "" && a == b
+}
 
 // Fold replays h. A record a guard refuses only adds a warning.
 func Fold(h eventlog.History) Card {
@@ -87,7 +151,7 @@ func Fold(h eventlog.History) Card {
 		if r.Tampered {
 			c.warn("%s %s: the page has more than one version; its first version counts", r.Kind, r.ID)
 		}
-		if r.Author != "" && r.Actor.Kind == event.ActorHuman && r.Actor.ID != r.Author {
+		if !r.Kind.People() && r.Author != "" && r.Actor.Kind == event.ActorHuman && !SameLogin(r.Actor.ID, r.Author) {
 			c.warn("%s %s: actor %s is not the author %s", r.Kind, r.ID, r.Actor.ID, r.Author)
 		}
 		if why := c.apply(r); why != "" {
@@ -109,8 +173,15 @@ type rule func(c *Card, r eventlog.Record, data any) string
 
 var rules = map[event.Kind]rule{
 	event.CardCreated: cardCreated,
-	event.StepEntered: func(c *Card, r eventlog.Record, _ any) string { return c.enterStep(r, r.Step) },
-	event.Moved:       func(c *Card, r eventlog.Record, d any) string { return c.enterStep(r, d.(*event.MovedData).To) },
+	event.StepEntered: func(c *Card, r eventlog.Record, d any) string {
+		c.enterStep(r, r.Step, d.(*event.StepEnteredData).StepOwner, false)
+		return ""
+	},
+	event.Moved: func(c *Card, r eventlog.Record, d any) string {
+		data := d.(*event.MovedData)
+		c.enterStep(r, data.To, data.StepOwner, true)
+		return ""
+	},
 	event.Claimed:     claimed,
 	event.RunStarted:  started,
 	event.Resumed:     started,
@@ -121,6 +192,10 @@ var rules = map[event.Kind]rule{
 	event.CardDone:    cardDone,
 	event.Stopped:     stopped,
 	event.Cancelled:   cancelled,
+	event.Taken:       taken,
+	event.Approved:    approved,
+	event.Rejected:    rejected,
+	event.Assigned:    assigned,
 }
 
 func (c *Card) apply(r eventlog.Record) string {
@@ -130,6 +205,9 @@ func (c *Card) apply(r eventlog.Record) string {
 	f, ok := rules[r.Kind]
 	if !ok {
 		return "unknown kind"
+	}
+	if why := personCheck(r); why != "" {
+		return why
 	}
 	if c.Status == Cancelled && r.Kind != event.RunEnded {
 		return "the card is cancelled"
@@ -141,22 +219,44 @@ func (c *Card) apply(r eventlog.Record) string {
 	return f(c, r, data)
 }
 
+// personCheck is the rule for a kind only people write: a human actor who is the
+// store's author, when the store gave one.
+func personCheck(r eventlog.Record) string {
+	switch {
+	case !r.Kind.People():
+		return ""
+	case r.Actor.Kind != event.ActorHuman:
+		return fmt.Sprintf("%s is a person's event, written by %s %s", r.Kind, r.Actor.Kind, r.Actor.ID)
+	case r.Author != "" && !SameLogin(r.Actor.ID, r.Author):
+		return fmt.Sprintf("actor %s is not the author %s", r.Actor.ID, r.Author)
+	}
+	return ""
+}
+
 func cardCreated(c *Card, r eventlog.Record, d any) string {
 	if c.Head != "" {
 		return "not the first record"
 	}
-	c.Title, c.Body, c.FlowPin = r.Text["title"], r.Text["body"], r.Flow
-	c.enterStep(r, d.(*event.CardCreatedData).Step)
+	data := d.(*event.CardCreatedData)
+	c.Title, c.Body = r.Text["title"], r.Text["body"]
+	c.enterStep(r, data.Step, data.StepOwner, false)
 	return ""
 }
 
-func (c *Card) enterStep(r eventlog.Record, step string) string {
-	c.Step = step
+// enterStep opens a new visit to step. It drops the approvals of the step entered, and
+// with dropLeft those of the step left: a move or a reject leaves a step that did not
+// pass, while step_entered leaves one whose approvals later steps read.
+func (c *Card) enterStep(r eventlog.Record, step, owner string, dropLeft bool) {
+	left := c.Step
+	c.Approvals = slices.DeleteFunc(c.Approvals, func(a Approval) bool {
+		return a.Step == step || (dropLeft && a.Step == left)
+	})
+	c.Step, c.StepOwner = step, owner
 	c.set(Idle, Enter)
 	c.Epoch = r.ID
 	c.Launches, c.Attempts, c.Resumes = 0, 0, 0
-	c.Feedback, c.ExitPassed, c.LastRun, c.Active, c.Approvals = nil, nil, nil, nil, nil
-	return ""
+	c.Feedback, c.ExitPassed, c.LastRun, c.Active = nil, nil, nil, nil
+	c.StepAssignee, c.GateApproved, c.StoppedRun, c.StoppedFrom = "", false, "", nil
 }
 
 func claimed(c *Card, r eventlog.Record, d any) string {
@@ -207,9 +307,23 @@ func interrupted(c *Card, r eventlog.Record, d any) string {
 func runEnded(c *Card, r eventlog.Record, d any) string {
 	data := d.(*event.RunEndedData)
 	if !c.isActive(r.Run) {
-		if r.Run == nil || !c.closeOpen(*r.Run) {
+		i := -1
+		if r.Run != nil {
+			i = slices.IndexFunc(c.Open, func(o Run) bool { return o.ID == *r.Run })
+		}
+		if i < 0 {
 			return "the run is not open"
 		}
+		run := c.Open[i]
+		if c.Status == Stopped && run.ID == c.StoppedRun {
+			token, err := event.FromHex(data.ResumeHex)
+			if err != nil {
+				return "resume_hex: " + err.Error()
+			}
+			run.Ended, run.ResumeToken, run.ResumeHint = data, token, r.Text["resume"]
+			c.LastRun = &run
+		}
+		c.closeOpen(run.ID)
 		return ""
 	}
 	if why := c.closeActive(r, data, data.ResumeHex); why != "" {
@@ -296,12 +410,131 @@ func cardDone(c *Card, _ eventlog.Record, _ any) string {
 	return ""
 }
 
-func stopped(c *Card, _ eventlog.Record, _ any) string {
+func stopped(c *Card, _ eventlog.Record, d any) string {
 	if c.Phase == Closed {
 		return "the card is closed"
 	}
+	if c.Status != Stopped {
+		c.StoppedFrom = &Place{c.Status, c.Phase, c.Reason, c.Detail}
+		c.StoppedRun = ""
+		if run := d.(*event.StoppedData).Run; run != nil {
+			c.StoppedRun = *run
+		}
+	}
 	c.set(Stopped, Held)
 	c.Active = nil
+	return ""
+}
+
+func taken(c *Card, r eventlog.Record, d any) string {
+	data := d.(*event.TakenData)
+	switch {
+	case c.Phase == Closed:
+		return "the card is closed"
+	case c.Active != nil && c.Active.Checkout != r.Actor.Checkout:
+		return fmt.Sprintf("run %s is active in checkout %s", c.Active.ID, c.Active.Checkout)
+	}
+	c.Consent = &Consent{Event: r.ID, By: r.Actor.ID, Machine: r.Actor.Machine, Checkout: r.Actor.Checkout,
+		Scope: data.Scope, Epoch: data.Epoch}
+	c.FlowPin = data.Flow
+	if c.Status == Stopped {
+		c.unstop(r.Actor.Checkout)
+	}
+	ranElsewhere := c.LastRun != nil && c.LastRun.Checkout != r.Actor.Checkout
+	if ranElsewhere && (c.Status == Interrupted || (c.Status == Running && c.Phase == Exit)) {
+		// The run's directory, token and exit-check jobs live in its checkout, so the
+		// agent runs again here, on the same attempt.
+		c.set(Idle, Enter)
+		c.ExitPassed, c.Resumes = nil, 0
+	}
+	return ""
+}
+
+// unstop returns a stopped card to where it was. A run the stop took away comes back
+// as interrupted, to be resumed, only in its own checkout and with a resume token.
+func (c *Card) unstop(checkout string) {
+	from := *c.StoppedFrom
+	switch {
+	case from.Status == Running && (from.Phase == Claimed || from.Phase == Agent):
+		lr := c.LastRun
+		if lr != nil && lr.ID == c.StoppedRun && lr.ResumeToken != "" && lr.Checkout == checkout {
+			c.set(Interrupted, Enter)
+		} else {
+			c.set(Idle, Enter)
+		}
+	default:
+		c.set(from.Status, from.Phase)
+		c.Reason, c.Detail = from.Reason, from.Detail
+	}
+	c.Resumes = 0
+	c.StoppedRun, c.StoppedFrom = "", nil
+}
+
+func approved(c *Card, r eventlog.Record, d any) string {
+	data := d.(*event.ApprovedData)
+	if why := c.decision(r, data.Epoch); why != "" {
+		return why
+	}
+	if c.Status != AwaitingHuman || c.Reason != ReasonGate {
+		return "the card is not at a gate"
+	}
+	c.Approvals = append(c.Approvals, Approval{Event: r.ID, Step: c.Step, By: r.Actor.ID, Epoch: data.Epoch, At: r.TS,
+		Run: data.Run, FingerprintHex: data.FingerprintHex})
+	c.GateApproved = true
+	c.set(Running, Exit)
+	return ""
+}
+
+func rejected(c *Card, r eventlog.Record, d any) string {
+	data := d.(*event.RejectedData)
+	reason := r.Text["reason"]
+	if why := c.decision(r, data.Epoch); why != "" {
+		return why
+	}
+	switch {
+	case c.Status != AwaitingHuman && c.Status != Failed:
+		return "the card is " + string(c.Status) + ": nothing to reject"
+	case strings.TrimSpace(reason) == "":
+		return "no reason"
+	}
+	c.enterStep(r, data.To, data.StepOwner, true)
+	c.Feedback = &Feedback{From: r.ID, Source: "reject", Text: reason}
+	return ""
+}
+
+func assigned(c *Card, r eventlog.Record, d any) string {
+	data := d.(*event.AssignedData)
+	switch {
+	case c.Phase == Closed:
+		return "the card is closed"
+	case !c.MayDecide(r.Author):
+		return fmt.Sprintf("the card belongs to %s, not %s", c.EffectiveOwner(), cmp.Or(r.Author, "an unknown author"))
+	}
+	switch data.Scope {
+	case "card":
+		c.Owner = data.To
+	case "step":
+		if data.Epoch != c.Epoch {
+			return fmt.Sprintf("epoch %s is not this visit %s", data.Epoch, c.Epoch)
+		}
+		c.StepAssignee = data.To
+	default:
+		return fmt.Sprintf("scope %q is not card or step", data.Scope)
+	}
+	return ""
+}
+
+// decision is the guard every gate decision shares: it is about this visit, and its
+// author may decide the card. The author is the store's; with none, only a card
+// nobody owns may be decided.
+func (c *Card) decision(r eventlog.Record, epoch string) string {
+	switch {
+	case epoch != c.Epoch:
+		return fmt.Sprintf("epoch %s is not this visit %s", epoch, c.Epoch)
+	case !c.MayDecide(r.Author):
+		return fmt.Sprintf("the gate of step %s belongs to %s, not %s", c.Step, c.EffectiveOwner(),
+			cmp.Or(r.Author, "an unknown author"))
+	}
 	return ""
 }
 

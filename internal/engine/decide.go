@@ -60,7 +60,7 @@ const (
 	ReasonAttemptsExhausted = "attempts_exhausted"
 	ReasonResumesExhausted  = "resumes_exhausted"
 	ReasonNoAgentMatched    = "no_agent_matched"
-	ReasonGate              = "gate"
+	ReasonGate              = state.ReasonGate
 	ReasonBoardChanged      = "board_changed"
 )
 

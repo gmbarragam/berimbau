@@ -39,7 +39,8 @@ const (
 
 type Skip struct{ Path, Why string }
 
-// History is one card's events and claims, merged and sorted by ID.
+// History is one card's events and claims, merged and sorted by ID, or the board's
+// events when Card is "".
 type History struct {
 	Card    string
 	Records []Record
@@ -176,6 +177,21 @@ func (l *Log) Load(ctx context.Context, card string) (History, error) {
 		}
 	}
 	return l.history(ctx, card, paths)
+}
+
+// LoadBoard reads the board's own events, board/events/, as a History with Card "".
+func (l *Log) LoadBoard(ctx context.Context) (History, error) {
+	rows, err := l.Pages.List(ctx)
+	if err != nil {
+		return History{}, err
+	}
+	var paths []string
+	for _, r := range rows {
+		if strings.HasPrefix(r.Path, "board/") {
+			paths = append(paths, r.Path)
+		}
+	}
+	return l.history(ctx, "", paths)
 }
 
 // LoadAll reads every card's history with one List, ordered by card id.

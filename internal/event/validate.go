@@ -73,7 +73,11 @@ func Validate(e Event) error {
 	if !ids.Valid(e.ID) {
 		return fmt.Errorf("event: id %q is not a lowercase ULID", e.ID)
 	}
-	if !ids.Valid(e.Card) {
+	if e.Kind.Board() {
+		if e.Card != "" || e.Step != "" || e.Run != nil {
+			return fmt.Errorf("event: board kind %s has no card, step or run", e.Kind)
+		}
+	} else if !ids.Valid(e.Card) {
 		return fmt.Errorf("event: card %q is not a lowercase ULID", e.Card)
 	}
 	if e.Kind == CardCreated && e.Card != e.ID {
@@ -88,10 +92,13 @@ func Validate(e Event) error {
 	if !slices.Contains([]string{ActorHuman, ActorAgent, ActorEngine}, e.Actor.Kind) {
 		return fmt.Errorf("event: actor kind %q is not human, agent or engine", e.Actor.Kind)
 	}
-	for _, f := range []struct{ name, v string }{
-		{"step", e.Step}, {"actor id", e.Actor.ID}, {"actor machine", e.Actor.Machine},
-		{"engine", e.Engine}, {"flow", e.Flow},
-	} {
+	names := []struct{ name, v string }{
+		{"actor id", e.Actor.ID}, {"actor machine", e.Actor.Machine}, {"engine", e.Engine}, {"flow", e.Flow},
+	}
+	if !e.Kind.Board() {
+		names = append(names, struct{ name, v string }{"step", e.Step})
+	}
+	for _, f := range names {
 		if !SafeID(f.v) {
 			return fmt.Errorf("event: %s %q must match %s", f.name, f.v, safeID)
 		}

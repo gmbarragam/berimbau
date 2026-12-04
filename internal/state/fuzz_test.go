@@ -10,7 +10,7 @@ import (
 var fuzzKinds = []event.Kind{
 	event.CardCreated, event.StepEntered, event.Moved, event.Claimed, event.RunStarted, event.Resumed,
 	event.RunEnded, event.CheckResult, event.Interrupted, event.Parked, event.CardDone, event.Stopped,
-	event.Cancelled, event.Approved, "from_the_future",
+	event.Cancelled, event.Taken, event.Approved, event.Rejected, event.Assigned, event.CardEdited, "from_the_future",
 }
 
 // next turns two bytes into an event that is plausible for c, so guards go both ways.
@@ -27,6 +27,17 @@ func next(b *hist, c state.Card, k, v byte) ev {
 	}
 	pick := func(xs ...string) string { return xs[int(v>>2)%len(xs)] }
 	e := ev{kind: kind, run: run, step: pick("plan", "fix")}
+	if kind.People() {
+		// Two people in two checkouts; the second's author is sometimes not its actor.
+		e.actor, e.author = ana, "ana"
+		if v&32 != 0 {
+			e.actor, e.author = bob, pick("bob", "ana", "")
+		}
+	}
+	epoch := c.Epoch
+	if v&64 != 0 {
+		epoch = card
+	}
 	switch kind {
 	case event.CardCreated:
 		e.data = event.CardCreatedData{Step: "plan"}
@@ -58,10 +69,25 @@ func next(b *hist, c state.Card, k, v byte) ev {
 		e.data = event.InterruptedData{ResumeHex: pick("7431", "", "z")}
 	case event.Parked:
 		e.data = event.ParkedData{Status: pick("awaiting_human", "failed"), Reason: "gate"}
-	case event.Approved:
-		e.data = map[string]int{"n": 1}
-	case event.CardDone, event.Stopped, event.Cancelled:
+	case event.CardDone, event.Cancelled:
 		e.data = map[string]any{}
+	case event.Stopped:
+		var stoppedRun *string
+		if run != "" {
+			stoppedRun = &run
+		}
+		e.data = event.StoppedData{Run: stoppedRun}
+	case event.Taken:
+		e.data = event.TakenData{Scope: pick("card", "step"), Flow: "ab", Epoch: epoch}
+	case event.Approved:
+		e.data = event.ApprovedData{Epoch: epoch, FingerprintHex: pick("", "6670")}
+	case event.Rejected:
+		e.data = event.RejectedData{Epoch: epoch, From: c.Step, To: e.step, StepOwner: pick("", "github:ana", "github:bob")}
+		e.text = map[string]string{"reason": pick("use X", "")}
+	case event.Assigned:
+		e.data = event.AssignedData{To: pick("github:ana", "github:bob", ""), Scope: pick("card", "step", "x"), Epoch: epoch}
+	case event.CardEdited:
+		e.data = map[string]int{"n": 1}
 	}
 	return e
 }
@@ -73,6 +99,10 @@ func FuzzFoldIgnoredEventsOnlyWarn(f *testing.F) {
 	f.Add([]byte{0, 0, 3, 0, 4, 0, 11, 0, 2, 4, 6, 1, 12, 0, 6, 1, 10, 0})
 	f.Add([]byte{3, 0, 0, 0, 0, 0, 3, 16, 7, 2, 1, 8, 13, 0, 1, 0, 3, 0, 9, 0})
 	f.Add([]byte{0, 0, 7, 8, 3, 0, 4, 0, 6, 0, 7, 40, 7, 44, 6, 0, 3, 0, 4, 0, 6, 12})
+	// claim, start, stop the run, its orphan run_ended, then a take: the un-stop path.
+	f.Add([]byte{0, 0, 3, 0, 4, 0, 11, 0, 6, 77, 13, 0})
+	// done run, park at the gate, approve, reject, assign, approve again.
+	f.Add([]byte{0, 0, 3, 0, 4, 0, 6, 0, 9, 0, 14, 0, 15, 0, 16, 0, 14, 64})
 	f.Fuzz(func(t *testing.T, script []byte) {
 		if len(script) > 128 {
 			script = script[:128]

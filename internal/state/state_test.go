@@ -18,22 +18,30 @@ const card = "01kbz7aaaaaaaaaaaaaaaaaaaa"
 
 var t0 = time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 
+// People write people kinds; the fixture's default author is none (a root write).
+var (
+	ana = event.Actor{Kind: event.ActorHuman, ID: "github:ana", Machine: "laptop", Checkout: "aa"}
+	bob = event.Actor{Kind: event.ActorHuman, ID: "github:bob", Machine: "desktop", Checkout: "bb"}
+)
+
 // ev is the part of an event a test chooses; hist fills in the rest.
 type ev struct {
-	kind  event.Kind
-	step  string
-	run   string
-	data  any
-	text  map[string]string
-	actor event.Actor
+	kind   event.Kind
+	step   string
+	run    string
+	data   any
+	text   map[string]string
+	actor  event.Actor
+	author string // the store's author; "" is a root write
 }
 
 // hist builds a card's history one record at a time.
 type hist struct {
-	gen  *ids.Gen
-	h    eventlog.History
-	head string
-	run  string // the last claimed run
+	gen      *ids.Gen
+	h        eventlog.History
+	head     string
+	run      string // the last claimed run
+	checkout string // the checkout claims are made from
 }
 
 func newHist() *hist {
@@ -58,6 +66,9 @@ func (b *hist) add(e ev) eventlog.Record {
 	}
 	if e.actor == (event.Actor{}) {
 		e.actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: "laptop"}
+		if e.kind.People() {
+			e.actor = ana
+		}
 	}
 	var run *string
 	if e.run != "" {
@@ -66,7 +77,7 @@ func (b *hist) add(e ev) eventlog.Record {
 	r := eventlog.Record{Event: event.Event{
 		ID: id, TS: t0, Card: card, Kind: e.kind, Step: e.step, Run: run, Actor: e.actor,
 		Engine: "0.1.0", Flow: "f0", Data: raw, Text: e.text,
-	}, Path: "cards/" + card + "/events/" + id + ".md"}
+	}, Path: "cards/" + card + "/events/" + id + ".md", Author: e.author}
 	b.h.Records = append(b.h.Records, r)
 	return r
 }
@@ -82,7 +93,9 @@ func (b *hist) created() *hist {
 func (b *hist) claim(resumeOf *string) *hist {
 	c := b.fold()
 	b.run = b.gen.New(b.head)
-	b.add(claimedAt(c.NextSlot(), b.run, resumeOf))
+	e := claimedAt(c.NextSlot(), b.run, resumeOf)
+	e.actor.Checkout = b.checkout
+	b.add(e)
 	return b
 }
 
@@ -170,7 +183,7 @@ var rows = []row{
 		text: map[string]string{"title": "T", "body": "B"}}),
 		func(t *testing.T, _ *hist, _, c state.Card) {
 			is(t, c, state.Idle, state.Enter)
-			if c.Step != "plan" || c.Epoch != card || c.Title != "T" || c.Body != "B" || c.FlowPin != "f0" || c.NextSlot() != card+"-1" {
+			if c.Step != "plan" || c.Epoch != card || c.Title != "T" || c.Body != "B" || c.FlowPin != "" || c.NextSlot() != card+"-1" {
 				t.Errorf("card = %+v", c)
 			}
 		}},
@@ -394,7 +407,7 @@ var rows = []row{
 			}
 		}},
 
-	{"reserved kind", func() *hist { return newHist().atExit() }, fixedEvent(ev{kind: event.Approved, data: map[string]any{"x": 1}}),
+	{"reserved kind", func() *hist { return newHist().atExit() }, fixedEvent(ev{kind: event.CardEdited, data: map[string]any{"x": 1}}),
 		func(t *testing.T, _ *hist, before, c state.Card) {
 			before.Head, c.Head = "", ""
 			if !reflect.DeepEqual(before, c) {
@@ -429,7 +442,7 @@ func heldBy(reason string) func(*testing.T, *hist, state.Card, state.Card) {
 }
 
 func TestFoldTable(t *testing.T) {
-	for _, r := range rows {
+	for _, r := range slices.Concat(rows, peopleRows) {
 		t.Run(r.name, func(t *testing.T) {
 			b := r.setup()
 			before := b.fold()
@@ -452,16 +465,19 @@ func TestFoldTable(t *testing.T) {
 	}
 }
 
+// A tampered page and a human actor who is not the author only warn, on a kind any
+// writer may write. A people kind from such an actor is ignored (TestPeopleKindAuthorRule).
 func TestTamperedAndForeignAuthorWarn(t *testing.T) {
-	b := newHist().created()
-	b.h.Records[0].Tampered = true
-	r := b.add(ev{kind: event.Stopped, data: event.StoppedData{}, actor: event.Actor{Kind: event.ActorHuman, ID: "mallory", Machine: "pc"}})
-	b.h.Records[len(b.h.Records)-1].Author = "alice"
+	b := newHist()
+	r := b.add(ev{kind: event.CardCreated, data: event.CardCreatedData{Step: "plan"}, text: map[string]string{"title": "T"},
+		actor: event.Actor{Kind: event.ActorHuman, ID: "mallory", Machine: "pc"}})
+	b.h.Records[0].Tampered, b.h.Records[0].Author = true, "alice"
 	c := b.fold()
-	if len(c.Warnings) != 2 || !strings.Contains(c.Warnings[0], card) || !strings.Contains(c.Warnings[1], r.ID) {
+	if len(c.Warnings) != 2 || !strings.Contains(c.Warnings[0], "more than one version") ||
+		!strings.Contains(c.Warnings[1], r.ID) || !strings.Contains(c.Warnings[1], "is not the author") {
 		t.Errorf("warnings %q, want one for the tampered record and one for the author", c.Warnings)
 	}
-	is(t, c, state.Stopped, state.Held)
+	is(t, c, state.Idle, state.Enter)
 }
 
 func TestUnrecoverableSkipParksAnOpenCard(t *testing.T) {

@@ -93,12 +93,12 @@ func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error
 	}
 	defer unlock()
 	l := e.writer()
-	first := e.d.Board.Steps[0].ID
+	first := e.d.Board.Steps[0]
 	text := map[string]string{"title": title}
 	if body != "" {
 		text["body"] = body
 	}
-	ev := l.NewEvent("", "", event.CardCreated, first, nil, event.CardCreatedData{Step: first}, text)
+	ev := l.NewEvent("", "", event.CardCreated, first.ID, nil, event.CardCreatedData{Step: first.ID, StepOwner: first.Owner}, text)
 	if err := l.Append(ctx, ev); err != nil {
 		return state.Card{}, err
 	}
@@ -107,11 +107,13 @@ func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error
 
 // Move sends the card to a step, re-entering it when it is the card's own step.
 func (e *Engine) Move(ctx context.Context, ref, to, reason string) (state.Card, error) {
-	if _, ok := e.d.Board.Step(to); !ok {
+	st, ok := e.d.Board.Step(to)
+	if !ok {
 		return state.Card{}, fmt.Errorf("no step %q in the board (steps: %s)", to, strings.Join(e.d.Board.StepIDs(), ", "))
 	}
 	return e.change(ctx, ref, func(l *eventlog.Log, c state.Card) (event.Event, error) {
-		return l.NewEvent(c.ID, c.Head, event.Moved, to, nil, event.MovedData{From: c.Step, To: to}, reasonText(reason)), nil
+		d := event.MovedData{From: c.Step, To: to, StepOwner: st.Owner}
+		return l.NewEvent(c.ID, c.Head, event.Moved, to, nil, d, reasonText(reason)), nil
 	})
 }
 
@@ -162,8 +164,9 @@ func (e *Engine) Card(ctx context.Context, ref string) (View, error) {
 	return View{Card: state.Fold(h), Records: h.Records, Skipped: h.Skipped}, nil
 }
 
-// change writes the one event build makes from the folded card, under the lock, then
-// signals the run the event took away from this checkout and stops its check jobs.
+// change writes the one event build makes from the folded card, under the lock. When
+// the event took this checkout's active run away, it then signals that run; either way
+// it stops the check jobs the card no longer waits on.
 func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Log, state.Card) (event.Event, error)) (state.Card, error) {
 	unlock, err := e.lock(e.d.LockWait)
 	if err != nil {
@@ -194,7 +197,7 @@ func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Lo
 		return state.Card{}, err
 	}
 	e.at("before signal")
-	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {
+	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout && (after.Active == nil || after.Active.ID != r.ID) {
 		if err := e.d.Signaler.Signal(c.ID, *r); err != nil {
 			return after, fmt.Errorf("%s is recorded, but signalling run %s failed (the next tick retries): %w", ev.Kind, r.ID, err)
 		}
