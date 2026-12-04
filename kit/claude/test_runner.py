@@ -549,13 +549,24 @@ class Kit(unittest.TestCase):
         self.assertIn("CLAUDE_CODE_DISABLE_AUTO_MEMORY", call["env"])
         self.assertIn("===DECISIONS===", read(os.path.join(r.run_dir, "scribe.md")))
         nonce = re.match(r"<<<digest ([0-9a-f]{16})>>>\n", call["stdin"]).group(1)
-        self.assertEqual(call["stdin"], "<<<digest %s>>>\ntool Bash: {\"command\": \"ls\"}\ntool Bash: {\"command\": "
-                                        "\"ls\"}\nassistant: Did it.\nBERIMBAU: done\nresult (success): Did it.\n"
+        self.assertEqual(call["stdin"], "<<<digest %s>>>\ntool Bash [ok]: {\"command\": \"ls\"}\n"
+                                        "assistant: Did it.\nBERIMBAU: done\nresult (success): Did it.\n"
                                         "BERIMBAU: done\n<<<end digest %s>>>\n" % (nonce, nonce))
         row = [m for m in r.meta["models"] if m["model"] == "claude-haiku-4-5"]
         self.assertEqual(row, [{"tokens_in": 900, "tokens_out": 60, "cache_read": 0, "cache_write": 0,
                                 "cost": 0.002, "model": "claude-haiku-4-5", "role": "scribe"}])
         self.assertEqual([m.get("role") for m in r.meta["models"]], ["scribe", None, None], "only the scribe's row")
+
+    def test_scribe_reads_each_call_outcome(self):
+        r = self.run_agent(scenario="denied")
+        self.assertEqual(r.code, 76)
+        self.assertIn("when the agent's final message claims something the calls do not show, say what the calls "
+                      "show", " ".join(read(os.path.join(r.run_dir, "scribe.md")).split()))
+        tools = [l for l in r.scribes[0]["stdin"].split("\n") if l.startswith("tool ")]
+        self.assertEqual([l.split(":")[0] for l in tools],
+                         ["tool Read [ok]", "tool Bash [ok]", "tool Bash [ok]", "tool Bash [denied]"])
+        self.assertTrue(tools[3].startswith('tool Bash [denied]: {"command": "python3 - <<'), tools[3])
+        self.assertNotIn("Permission to use", r.scribes[0]["stdin"])
 
     def test_scribe_fallbacks_keep_the_exit(self):
         self.write_agent("off.md", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 1\nscribe: off\n---\nx\n")
@@ -607,17 +618,19 @@ class Kit(unittest.TestCase):
         home, project = "/h/ana", "/h/ana/proj"
         lines = [json.dumps({"type": "assistant", "message": {"content": [
             {"type": "text", "text": "reading %s/a.go and %s/.zshrc" % (project, home)},
-            {"type": "tool_use", "name": "Read", "input": {"file_path": project + "/a.go", "pad": "p" * 400}}]}}),
+            {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": project + "/a.go", "pad": "p" * 400}},
+            {"type": "tool_use", "id": "t2", "name": "Read", "input": {}},
+            {"type": "tool_use", "id": "t3", "name": "Read", "input": {}}]}}),
             json.dumps({"type": "user", "message": {"content": [
-                {"type": "tool_result", "is_error": True, "content": "boom"},
-                {"type": "tool_result", "content": "fine output is not in the digest"}]}}),
+                {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "boom"},
+                {"type": "tool_result", "tool_use_id": "t2", "content": "fine output is not in the digest"}]}}),
             "torn {"]
         d = runner.digest("\n".join(lines), home, project)
         first, tool = d.split("\n")[:2]
         self.assertEqual(first, "assistant: reading ./a.go and ~/.zshrc")
-        self.assertTrue(tool.startswith('tool Read: {"file_path": "./a.go", "pad": "ppp') and tool.endswith("p…"), tool)
-        self.assertLess(len(tool), len("tool Read: ") + 301)
-        self.assertEqual(d.split("\n")[2], "error: boom")
+        self.assertTrue(tool.startswith('tool Read [error]: {"file_path": "./a.go", "pad": "ppp') and tool.endswith("p…"), tool)
+        self.assertLess(len(tool), len("tool Read [error]: ") + 301)
+        self.assertEqual(d.split("\n")[1:5], [tool, "tool Read [ok]: {}", "tool Read [no result]: {}", "error: boom"])
         self.assertNotIn("fine output", d)
         big = [json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "turn %d %s" % (i, "y" * 1000)}]}})
                for i in range(200)]

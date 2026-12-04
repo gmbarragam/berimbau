@@ -2149,6 +2149,8 @@ tail-biased; `$HOME` → `~`, project → `.`) in a nonce block on stdin. Never 
 runner). Output split at a line `===DECISIONS===` → `text.summary`, `text.decisions`. Pays: same credential; its usage
 is one more `models` row and inside `usage`. Failure/timeout/cap/`off`: `summary` = `(no scribe: <why>)` + first 2 KiB
 of the agent's final result text; `decisions` = ""; exit code unchanged.
+Each tool call appears once in the digest, tagged `[ok]`, `[denied]` (its id is in the result's `permission_denials`),
+`[error]` or `[no result]`; the prompt has the scribe describe what the calls show, over any claim in the agent's final message.
 
 #### 15.2.7 Exit mapping (first match)
 | Observation | Exit | Outcome |
