@@ -173,6 +173,15 @@ func TestExitCodes(t *testing.T) {
 	})
 }
 
+func TestExitCarriesTheDuration(t *testing.T) {
+	t.Parallel()
+	dir, s := newRun(t, sh("sleep 0.3")...)
+	launch(t, dir, s)
+	if e := waitExit(t, dir); e.DurationMs == nil || *e.DurationMs < 300 {
+		t.Fatalf("exit = %+v, want duration_ms >= 300 (the agent slept 0.3 s)", e)
+	}
+}
+
 func TestExecFailure(t *testing.T) {
 	t.Parallel()
 	for _, argv0 := range []string{"/nonexistent/agent", "no-such-agent"} {
@@ -184,7 +193,8 @@ func TestExecFailure(t *testing.T) {
 				t.Fatalf("proc = %+v, want no agent", p)
 			}
 			e, err := contract.ReadExit(dir)
-			if err != nil || e.Code != contract.CodeExecFailed || e.Err == "" || e.Class() != contract.ClassFailed {
+			if err != nil || e.Code != contract.CodeExecFailed || e.Err == "" || e.Class() != contract.ClassFailed ||
+				e.DurationMs == nil || *e.DurationMs != 0 {
 				t.Fatalf("exit = %+v, %v; want 127 with Err", e, err)
 			}
 		})

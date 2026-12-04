@@ -132,7 +132,7 @@ type CheckRun struct {
     Index   int    `json:"index"`
     Outcome string `json:"outcome"` // pass | not_yet | needs_human | fail
     Code    int    `json:"code"`
-    Ms      int64  `json:"ms"`
+    Ms      int64  `json:"ms"`      // exit.json duration_ms (§6.2); never negative
 }
 
 type ClaimedData struct {           // stored at the CLAIM path (§3.1)
@@ -173,7 +173,7 @@ type RunEndedData struct {          // the run record (brief §9)
     Attempt     int       `json:"attempt"`
     StartedAt   time.Time `json:"started_at"`
     EndedAt     time.Time `json:"ended_at"`
-    DurationMs  int64     `json:"duration_ms"`
+    DurationMs  int64     `json:"duration_ms"` // exit.json duration_ms (§6.2); never negative
     Usage       *Usage    `json:"usage"`     // meta.json usage, stored, not interpreted
     Models      []Usage   `json:"models"`    // step 5: meta.json models, first 8 kept, each Model checked as Usage's; absent (null) on older pages
     ResumeHex      string `json:"resume_hex"`      // hex(meta.resume_token), "" when none or > 4 KiB
@@ -609,6 +609,7 @@ type Exit struct {
     Code int; Signal string; Err string             // 127 + Err when exec failed
     TimedOut, Stopped, Killed bool
     EndedAt time.Time
+    DurationMs *int64 `json:"duration_ms,omitempty"` // StartedAt to EndedAt, monotonic; nil in older files
 }
 type Meta struct { Resume, ResumeToken, Fingerprint string; Usage *event.Usage } // meta.json ≤256 KiB, brief's names
 // step 5 (E3): + Models []event.Usage `json:"models"`; Text MetaText `json:"text"`,
@@ -636,7 +637,8 @@ func Signal(dir string, p contract.Proc) error   // stop: TERM the supervisor (s
    - On the deadline or SIGTERM: `kill(-pgid, TERM)`, wait `Grace`, then `kill(-pgid, KILL)`. Set `TimedOut`, `Stopped`
      and `Killed` to match.
    - After the agent is reaped, `kill(-pgid, KILL)` once, which removes grandchildren left in the group.
-5. Write `exit.json` (temp, fsync, rename), then exit.
+5. Write `exit.json` (temp, fsync, rename), then exit. `DurationMs` is measured on the supervisor's monotonic clock,
+   so a wall-clock step during the run moves `EndedAt` but not the duration.
 
 `kill(-pgid)` never reaches the supervisor, so `exit.json` is always written: for a normal exit, a timeout, a stop or a
 cancel. The supervisor holds no store, key or board, and it is about 120 lines long.
@@ -1018,6 +1020,10 @@ Each item is in the code with a test; the code is the reference where this list 
   fresh claim of the first for its own, found no run directory, called it lost and launched again. The claim's actor
   now carries a checkout id, and "mine" compares that. A store-level guard was rejected: it leaves the identity wrong
   and would have to be rebuilt for the ai-memory store in step 4.
+- **Durations (§2.2, §6.2; as built in step 6).** The first real run printed `check tests: pass (code 0, -2s)`: WSL
+  steps its wall clock back 1–2 s under load, and `ms` and `duration_ms` were `EndedAt − StartedAt` across two wall
+  reads. The supervisor now writes its monotonic `duration_ms` to `exit.json` and the engine records that. An
+  `exit.json` without it, or a run with no `exit.json`, falls back to the wall-clock difference clamped at 0.
 
 ## 13. People (build step 3)
 

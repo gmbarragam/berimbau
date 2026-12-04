@@ -545,7 +545,7 @@ func (k checker) result(id JobID, ref board.CheckRef) (event.CheckRun, Action) {
 		ex := jf.Exit
 		res := event.CheckRun{Check: ref.Check, Index: id.Index, Code: ex.Code}
 		if jf.Proc != nil {
-			res.Ms = ex.EndedAt.Sub(jf.Proc.StartedAt).Milliseconds()
+			res.Ms = ex.Ms(jf.Proc.StartedAt)
 		}
 		switch ex.Class() {
 		case contract.ClassNotYet:

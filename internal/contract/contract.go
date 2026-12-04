@@ -68,6 +68,27 @@ type Exit struct {
 	Stopped  bool      `json:"stopped"`
 	Killed   bool      `json:"killed"` // TERM was not enough within Grace
 	EndedAt  time.Time `json:"ended_at"`
+	// DurationMs is from Proc.StartedAt to EndedAt on the supervisor's monotonic
+	// clock. It is nil in an exit.json written before the field existed.
+	DurationMs *int64 `json:"duration_ms,omitempty"`
+}
+
+// Ms is how long the run took: DurationMs, or without it the wall-clock time from
+// started to EndedAt.
+func (e Exit) Ms(started time.Time) int64 {
+	if e.DurationMs != nil {
+		return *e.DurationMs
+	}
+	return WallMs(started, e.EndedAt)
+}
+
+// WallMs is the wall-clock time from one read to another, 0 when from is unknown or
+// after to: the wall clock can step back between two reads.
+func WallMs(from, to time.Time) int64 {
+	if from.IsZero() {
+		return 0
+	}
+	return max(0, to.Sub(from).Milliseconds())
 }
 
 // Meta is the optional meta.json an agent writes. The engine stores it, never runs it.

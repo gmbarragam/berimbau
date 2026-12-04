@@ -106,7 +106,8 @@ func Main(dir string) int {
 	started := time.Now()
 	if err != nil {
 		logf("%v", err)
-		werr := contract.WriteExit(dir, contract.Exit{Code: contract.CodeExecFailed, Err: err.Error(), EndedAt: started})
+		werr := contract.WriteExit(dir, contract.Exit{Code: contract.CodeExecFailed, Err: err.Error(), EndedAt: started,
+			DurationMs: new(int64)})
 		if werr == nil {
 			werr = contract.CreateProc(dir, contract.Proc{Supervisor: self, StartedAt: started})
 		}
@@ -133,6 +134,10 @@ func Main(dir string) int {
 	}
 
 	ex := wait(cmd, s, stop)
+	// Both reads carry a monotonic reading, so Sub uses it: a wall-clock step
+	// between them changes EndedAt but not the duration.
+	ex.EndedAt = time.Now()
+	ex.DurationMs = new(ex.EndedAt.Sub(started).Milliseconds())
 	if err := contract.WriteExit(dir, ex); err != nil {
 		logf("%v", err)
 		return 1
@@ -242,7 +247,6 @@ func wait(cmd *exec.Cmd, s contract.Spec, stop <-chan os.Signal) contract.Exit {
 	syscall.Kill(-pgid, syscall.SIGKILL)
 	ex := contract.ExitOf(cmd.ProcessState.Sys().(syscall.WaitStatus))
 	ex.TimedOut, ex.Stopped, ex.Killed = timedOut, stopped, killed
-	ex.EndedAt = time.Now()
 	return ex
 }
 

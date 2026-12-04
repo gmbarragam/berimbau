@@ -244,9 +244,9 @@ func (t *ticker) runEnded(card string, r state.Run, outcome string, ex *contract
 	}
 	if ex != nil {
 		d.ExitCode, d.Signal, d.EndedAt = ex.Code, ex.Signal, ex.EndedAt
-	}
-	if !d.StartedAt.IsZero() {
-		d.DurationMs = d.EndedAt.Sub(d.StartedAt).Milliseconds()
+		d.DurationMs = ex.Ms(d.StartedAt)
+	} else {
+		d.DurationMs = contract.WallMs(d.StartedAt, d.EndedAt)
 	}
 	if u := meta.Usage; u != nil {
 		usage := safeUsage(*u)
