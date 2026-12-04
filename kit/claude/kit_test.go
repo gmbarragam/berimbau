@@ -191,7 +191,7 @@ func TestBerimbauStopEndsRunner(t *testing.T) {
 	})
 }
 
-// board is a throwaway git project whose board runs one .md agent through
+// board is a throwaway git project whose board runs .md agents and checks through
 // kit/claude/runner with the fake claude first on PATH.
 type board struct {
 	t               *testing.T
@@ -211,6 +211,15 @@ type cardEvent struct {
 }
 
 func newBoard(t *testing.T, agentMD string) *board {
+	t.Helper()
+	return newProject(t, map[string]string{
+		"board.toml":  "runner = \"claude\"\n\n[[step]]\nid = \"work\"\nagents = [{ name = \"a\" }]\n",
+		"agents/a.md": agentMD,
+	})
+}
+
+// newProject is newBoard with the given files under .berimbau/ (board.toml included).
+func newProject(t *testing.T, files map[string]string) *board {
 	t.Helper()
 	for _, tool := range []string{"python3", "git"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -238,8 +247,9 @@ func newBoard(t *testing.T, agentMD string) *board {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustWrite(t, filepath.Join(b.dir, ".berimbau", "board.toml"), "runner = \"claude\"\n\n[[step]]\nid = \"work\"\nagents = [{ name = \"a\" }]\n")
-	mustWrite(t, filepath.Join(b.dir, ".berimbau", "agents", "a.md"), agentMD)
+	for name, text := range files {
+		mustWrite(t, filepath.Join(b.dir, ".berimbau", name), text)
+	}
 	mustWrite(t, filepath.Join(b.dir, ".berimbau", ".gitignore"), "runs/\n")
 	mustWrite(t, filepath.Join(b.dir, "README.md"), "hello\n")
 	if err := os.MkdirAll(filepath.Join(b.dir, ".berimbau", "runners"), 0o755); err != nil {

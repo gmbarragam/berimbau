@@ -2043,6 +2043,31 @@ refusal) goes to stderr, which the engine keeps in the local feedback file, not 
 only the result line under `--output-format json`; a stream whose first line is `{"fake":"then","scenario":S}`
 plays once per `$HOME`, then S.
 
+**K-e as built.** `e2e_test.go` runs one board with all three roles: plan (`planner.md`, `writes_card`) → fix
+(`fixer.md`, exit check `checks/review.md` that fails once, then passes) → validate (checks-only, `checks/evidence.md`,
+gate human) → `approve`. An approve takes one more `tick` to finish the card. The test parses the second fix run's
+`prompt.md` into its nonce blocks and wants exactly `card` (the planner's task), then `feedback` (the finding).
+`report` is compared with `testdata/golden/e2e-report.md` after ids (numbered by first appearance), times,
+durations, agent hashes (they cover the runner's bytes), git heads and the project path are normalised; `go test
+./kit/claude -run TestEndToEnd -update` rewrites it. The stop/resume card lives on the same board: its body holds
+`fake-scenario: slow`, which the fake reads from the card block, and the resumed run's stdin is only the resume
+prompt, so it plays `done`. `take` is refused until a `tick` has closed the stopped run. The shared test project
+helper is `newProject` in `kit_test.go`.
+`smoke` is a stdlib Python script that runs only with `BERIMBAU_SMOKE=1`; without it, it prints its plan and exits 0.
+It refuses when `claude` on PATH is the kit's fake. Run it from the repo with Go and the real `claude` on PATH:
+`BERIMBAU_SMOKE=1 kit/claude/smoke` (add `CLAUDE_CODE_OAUTH_TOKEN` to the environment to include card B). It uses
+the person's real HOME and login, a fresh `mktemp` dir for the project, config and file store (kept, path printed),
+and a board with one `execution` step (`max_attempts = 1`, `max_resumes = 1`), an empty `mcp.json` and a board plugin
+`smokeplug`. Spend: every call is haiku; before each paid step it aborts unless recorded cost + the worst case of every
+step left (cap + $0.02 overshoot per call) ≤ $0.50. The review check's spend is not recorded anywhere (§15.3, check
+usage in `check_result`), so its worst case is counted as spent. Deviations from §15.5: (5) is judged from a Bash
+`cat SMOKE.txt` tool result, not from an env dump, so no env value reaches the stream; (11) asks the reviewer to echo
+`Verdict word: <v>` in its findings, since the VERDICT line itself is cut from the stored output; (7) prints the
+cost numbers that decide the baseline graft rather than judging them; the re-recorded fixtures (streams and scribe
+text with email, HOME and paths normalised) are written to `<work dir>/fixtures/`, not into `testdata/`. Under
+`~/.claude` it writes and removes only `projects/<slug>/` of the throwaway project, and only when that dir did not
+exist; any other new dir there is listed, not removed. It was not run in this unit (no model call).
+
 #### 15.2.4 Auth, `isolated_home`, auto-memory
 | Agent | HOME | Credential |
 |---|---|---|

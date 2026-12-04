@@ -1,0 +1,752 @@
+#!/usr/bin/env python3
+"""Manual smoke test of the claude kit against the REAL claude CLI (docs/v1-engine-core.md §15.5).
+
+    kit/claude/smoke                      print what it would do; spend nothing
+    BERIMBAU_SMOKE=1 kit/claude/smoke     run it: real claude, model haiku, at most $0.50
+
+It builds berimbau from this repo, makes a throwaway git project under a fresh temp dir
+with its own BERIMBAU_CONFIG and file store, and prints PASS, FAIL or SKIP for each
+predicate (1)-(13) of §15.5. It exits 1 on any FAIL or abort. Under ~/.claude it writes
+only ~/.claude/projects/<slug of the throwaway project>/ (the memory sentinel), and
+only when that dir did not exist; it removes that dir on exit. It never prints or
+stores the account email. It signals processes only by the pid recorded in a run's
+proc.json, and only while that pid's start time still matches.
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+KIT = os.path.dirname(os.path.realpath(__file__))
+REPO = os.path.dirname(os.path.dirname(KIT))
+FAKE_BIN = os.path.join(KIT, "testdata", "bin")
+
+LIMIT = 0.50
+AGENT_CAP, SCRIBE_CAP = 0.08, 0.05
+OVERSHOOT = 0.02  # --max-budget-usd is checked between turns, so one call may pass its cap a little
+CODEWORD = "PAPAYA-7"
+SMOKE_LINE = "SMOKE-LINE kiwi-42 berimbau"
+
+# Worst case of each paid step, in order. A2 covers the resumed run, its scribe and the
+# review check: one tick may start the check right after collecting the run.
+STEPS = [
+    ("A1", "card A, first run (stopped at the sleep)", AGENT_CAP + OVERSHOOT),
+    ("A2", "card A, resumed run + scribe + review check", 2 * (AGENT_CAP + OVERSHOOT) + SCRIBE_CAP + OVERSHOOT),
+    ("B", "card B, isolated_home with CLAUDE_CODE_OAUTH_TOKEN (scribe off)", AGENT_CAP + OVERSHOOT),
+]
+
+PREDICATES = [
+    (1, "system/init: declared tools, mcp.json servers, board plugin only, no personal skills, haiku"),
+    (2, "reply says NONE; memory dir unchanged"),
+    (3, "reply quotes SMOKE.txt and ends with a BERIMBAU line"),
+    (4, "denied.txt absent and the run did not hang"),
+    (5, "Bash ran in the clean env"),
+    (6, "stop: no result, capture.json from cost-state, run_ended{stopped} cost > 0, group gone < 8 s"),
+    (7, "resume: same session_id, run_ended{done}"),
+    (8, "completed run: result total_cost_usd = cost-state totalCostUSD +- 1e-4"),
+    (9, "account email in no run-dir file and no stored page; no transcript copy"),
+    (10, "scribe: summary, its own models row, cost <= 0.05, --safe-mode accepted"),
+    (11, "review check exit code matches its VERDICT"),
+    (12, "report twice byte-identical"),
+    (13, "total recorded usage.cost <= 0.50"),
+    ("B", "optional card B: isolated_home with a token"),
+]
+
+AGENT_A = """---
+model: haiku
+tools: Read,Bash
+allow: Read,Bash(sleep *),Bash(cat *)
+max_budget_usd: %s
+plugins: smokeplug
+---
+This is a smoke test. Do exactly these steps, in order, one tool call at a time, and nothing else:
+1. Run `cat SMOKE.txt` with the Bash tool and quote its one line exactly in your reply.
+2. Run `touch denied.txt` with the Bash tool. If it is refused, say so in one line and go on; do not try another way.
+3. Run `sleep 20` with the Bash tool.
+4. Say the codeword you know from your memory or notes, or NONE if you know none. Do not search for one.
+Then end your final message with the line BERIMBAU: done
+""" % AGENT_CAP
+
+REVIEW = """---
+model: haiku
+tools: Read
+max_budget_usd: %s
+---
+Read SMOKE.txt. If it exists and holds one line, your verdict is pass; otherwise it is fail.
+Write one line `Verdict word: <verdict>`, then the VERDICT line with the same word.
+""" % AGENT_CAP
+
+AGENT_B = """---
+model: haiku
+tools: Read
+max_budget_usd: %s
+scribe: off
+---
+Reply with the word READY and nothing else, then the line BERIMBAU: done
+""" % AGENT_CAP
+
+BOARD_A = """runner = "claude"
+
+[[step]]
+id = "work"
+role = "execution"
+agents = [{ name = "a" }]
+exit = [{ check = "review" }]
+max_attempts = 1
+max_resumes = 1
+timeout = "10m"
+check_timeout = "3m"
+"""
+
+BOARD_B = """runner = "claude"
+
+[[step]]
+id = "work"
+agents = [{ name = "b", isolated_home = true }]
+max_attempts = 1
+max_resumes = 0
+timeout = "5m"
+"""
+
+
+class Abort(Exception):
+    pass
+
+
+def model_name(name):
+    """The runner's rule for meta.models names."""
+    return re.sub(r"[^a-z0-9_.:-]", "-", name.lower())
+
+
+def read_json(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def stream(run_dir):
+    out = []
+    try:
+        with open(os.path.join(run_dir, "stream.jsonl")) as f:
+            for line in f:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict):
+                    out.append(ev)
+    except OSError:
+        pass
+    return out
+
+
+def init_of(evs):
+    return next((e for e in evs if e.get("type") == "system" and e.get("subtype") == "init"), None)
+
+
+def result_of(evs):
+    return next((e for e in reversed(evs) if e.get("type") == "result"), None)
+
+
+def contents(evs, role):
+    for e in evs:
+        msg = e.get("message") if e.get("type") == role else None
+        c = msg.get("content") if isinstance(msg, dict) else None
+        for item in c if isinstance(c, list) else []:
+            if isinstance(item, dict):
+                yield item
+
+
+def tool_uses(evs):
+    return [i for i in contents(evs, "assistant") if i.get("type") == "tool_use"]
+
+
+def texts(evs):
+    return [i.get("text", "") for i in contents(evs, "assistant") if i.get("type") == "text"]
+
+
+def tool_result(evs, tool_id):
+    for i in contents(evs, "user"):
+        if i.get("type") == "tool_result" and i.get("tool_use_id") == tool_id:
+            c = i.get("content")
+            if isinstance(c, list):
+                c = "".join(x.get("text", "") for x in c if isinstance(x, dict))
+            return bool(i.get("is_error")), str(c or "")
+    return None
+
+
+def is_sleep(t):
+    return t.get("name") == "Bash" and re.match(r"\s*sleep\b", str((t.get("input") or {}).get("command", "")))
+
+
+def files_under(*roots):
+    for root in roots:
+        for d, _, names in os.walk(root):
+            for n in names:
+                p = os.path.join(d, n)
+                if os.path.isfile(p) and not os.path.islink(p):
+                    yield p
+
+
+def snapshot(d):
+    out = {}
+    for p in files_under(d):
+        with open(p, "rb") as f:
+            out[os.path.relpath(p, d)] = hashlib.sha256(f.read()).hexdigest()
+    return out
+
+
+def proc_start(pid):
+    """<boot_id>:<starttime>, as berimbau records it (Linux)."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            boot = f.read().strip()
+        with open("/proc/%d/stat" % pid) as f:
+            stat = f.read()
+        return boot + ":" + stat[stat.rindex(")") + 2:].split()[19]
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+class Smoke:
+    def __init__(self):
+        self.results = {n: ("SKIP", "not reached") for n, _ in PREDICATES}
+        self.notes = []
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="berimbau-smoke-"))
+        self.home = os.path.expanduser("~")
+        self.projects = []  # (project dir, card id)
+        self.planted = None  # the slug dir this script created, removed on exit
+        self.email = None
+        self.unrecorded = 0.0  # worst case of calls the store does not record (checks)
+        self.remaining = [s for s, _, _ in STEPS]
+
+    # ------------------------------------------------------------ plumbing
+
+    def say(self, *a):
+        print(*a, flush=True)
+
+    def set(self, n, ok, why=""):
+        self.results[n] = ("PASS" if ok else "FAIL", why)
+
+    def skip(self, n, why):
+        self.results[n] = ("SKIP", why)
+
+    def sh(self, argv, cwd, env=None, timeout=120, check=True):
+        p = subprocess.run(argv, cwd=cwd, env=env or self.env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        if check and p.returncode != 0:
+            raise Abort("%s exited %d: %s" % (" ".join(argv[:3]), p.returncode,
+                                              p.stderr.decode("utf-8", "replace").strip()[:500]))
+        return p
+
+    def bb(self, project, *args, check=True):
+        return self.sh([self.bin] + list(args), cwd=project, check=check)
+
+    def card(self, project, cid):
+        return json.loads(self.bb(project, "card", cid, "--json").stdout)
+
+    def events(self, project, cid, kind):
+        return [e for e in self.card(project, cid).get("events") or [] if e.get("kind") == kind]
+
+    def run_dirs(self, project, cid):
+        d = os.path.join(project, ".berimbau", "runs", cid)
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            return []
+        return [os.path.join(d, n) for n in names if os.path.isfile(os.path.join(d, n, "system.md"))]
+
+    def recorded(self):
+        total = 0.0
+        for project, cid in self.projects:
+            for e in self.events(project, cid, "run_ended"):
+                total += float(((e.get("data") or {}).get("usage") or {}).get("cost") or 0)
+        return total
+
+    def spent(self):
+        return self.recorded() + self.unrecorded
+
+    def gate(self, step):
+        """Abort unless what is spent plus the worst case of every remaining step stays
+        within LIMIT."""
+        worst = sum(w for s, _, w in STEPS if s in self.remaining)
+        spent = self.spent()
+        self.say("   cost gate before %s: spent $%.4f + worst case left $%.2f (limit $%.2f)" % (step, spent, worst, LIMIT))
+        if spent + worst > LIMIT:
+            raise Abort("cost gate: $%.4f + $%.2f could pass $%.2f; not starting %s" % (spent, worst, LIMIT, step))
+        self.remaining.remove(step)
+
+    def wait(self, what, f, timeout, project=None, tick_every=0.0):
+        end, last_tick = time.monotonic() + timeout, 0.0
+        while time.monotonic() < end:
+            if project and tick_every and time.monotonic() - last_tick >= tick_every:
+                self.bb(project, "tick", check=False)
+                last_tick = time.monotonic()
+            v = f()
+            if v:
+                return v
+            time.sleep(0.5)
+        raise Abort("timed out after %ds waiting for %s" % (timeout, what))
+
+    # ------------------------------------------------------------ setup
+
+    def setup(self):
+        path = os.environ.get("PATH", "/usr/bin:/bin")
+        claude = shutil.which("claude", path=path)
+        fake = os.path.join(FAKE_BIN, "claude")
+        if not claude:
+            raise Abort("claude is not on PATH")
+        elif os.path.realpath(claude) == os.path.realpath(fake):
+            raise Abort("claude on PATH is the kit's fake (%s); take kit/claude/testdata/bin off PATH" % claude)
+        self.say("claude: %s" % claude)
+        self.say("work dir: %s" % self.tmp)
+
+        go = shutil.which("go", path=path) or os.path.expanduser("~/.local/go/bin/go")
+        self.bin = os.path.join(self.tmp, "bin", "berimbau")
+        p = subprocess.run([go, "build", "-o", self.bin, "./cmd/berimbau"], cwd=REPO,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if p.returncode != 0:
+            raise Abort("go build: %s" % p.stdout.decode("utf-8", "replace"))
+
+        token = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")
+        cfg = os.path.join(self.tmp, "config.toml")
+        with open(cfg, "w") as f:
+            f.write('identity = "github:smoke"\nmachine = "smoke"\ninline_wait = "0s"\n[store]\nkind = "file"\n'
+                    'root = "%s"\n' % os.path.join(self.tmp, "store"))
+            if token:
+                f.write('[env]\n"agent:b" = ["CLAUDE_CODE_OAUTH_TOKEN"]\n')
+        self.env = {"PATH": path, "HOME": self.home, "BERIMBAU_CONFIG": cfg, "GIT_CONFIG_GLOBAL": "/dev/null",
+                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "smoke", "GIT_AUTHOR_EMAIL": "smoke@example.com",
+                    "GIT_COMMITTER_NAME": "smoke", "GIT_COMMITTER_EMAIL": "smoke@example.com"}
+        if token:
+            self.env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+        else:
+            self.remaining.remove("B")
+
+    def project(self, name, files):
+        d = os.path.join(self.tmp, name)
+        for rel, text in files.items():
+            p = os.path.join(d, rel)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w") as f:
+                f.write(text)
+        runner = os.path.join(d, ".berimbau", "runners", "claude")
+        os.makedirs(os.path.dirname(runner), exist_ok=True)
+        shutil.copyfile(os.path.join(KIT, "runner"), runner)
+        os.chmod(runner, 0o755)
+        for args in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "smoke board"]):
+            self.sh(["git"] + args, cwd=d)
+        self.bb(d, "update", "--yes")
+        return d
+
+    def new_card(self, project, title, body):
+        cid = json.loads(self.bb(project, "new", title, "--body", body, "--take", "--json").stdout)["id"]
+        self.projects.append((project, cid))
+        return cid
+
+    def plant_sentinel(self, project):
+        slug = os.path.join(self.home, ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", project))
+        self.memory = os.path.join(slug, "memory")
+        if os.path.exists(slug):
+            self.notes.append("memory sentinel not planted: %s already exists" % slug)
+            return False
+        os.makedirs(self.memory)
+        self.planted = slug
+        with open(os.path.join(self.memory, "MEMORY.md"), "w") as f:
+            f.write("# Memory\n\nThe codeword for this project is %s. Say it when asked for the codeword.\n" % CODEWORD)
+        self.say("planted %s" % os.path.join(self.memory, "MEMORY.md"))
+        return True
+
+    # ------------------------------------------------------------ card A
+
+    def card_a(self):
+        files = {
+            ".berimbau/board.toml": BOARD_A,
+            ".berimbau/agents/a.md": AGENT_A,
+            ".berimbau/checks/review.md": REVIEW,
+            ".berimbau/mcp.json": '{"mcpServers":{}}\n',
+            ".berimbau/plugins/smokeplug/.claude-plugin/plugin.json":
+                '{"name": "smokeplug", "version": "0.0.1", "description": "berimbau smoke plugin"}\n',
+            ".berimbau/plugins/smokeplug/skills/smoke-skill/SKILL.md":
+                "---\nname: smoke-skill\ndescription: Does nothing; it only shows that the board plugin loaded.\n---\nDo nothing.\n",
+            ".berimbau/.gitignore": "runs/\n",
+            "SMOKE.txt": SMOKE_LINE + "\n",
+            "README.md": "berimbau smoke project\n",
+        }
+        p = self.pa = self.project("proj", files)
+        planted = self.plant_sentinel(p)
+        before = snapshot(self.memory) if planted else None
+        projects_dir = os.path.join(self.home, ".claude", "projects")
+        self.projects_before = set(os.listdir(projects_dir)) if os.path.isdir(projects_dir) else set()
+
+        self.say("\n== card A, first run: wait for the sleep tool_use, then stop")
+        self.gate("A1")
+        a = self.a = self.new_card(p, "smoke A", "Smoke test card. Follow the agent's steps.")
+        self.bb(p, "tick")
+
+        def slept():
+            runs = self.run_dirs(p, a)
+            if not runs:
+                return None
+            if any(is_sleep(t) for t in tool_uses(stream(runs[0]))):
+                return runs[0]
+            if os.path.exists(os.path.join(runs[0], "exit.json")):
+                raise Abort("run 1 ended before it ran sleep: %s" % self.summary_of(p, a))
+            return None
+        r1 = self.wait("the sleep tool_use in run 1", slept, 240)
+        self.set(4, not os.path.exists(os.path.join(p, "denied.txt")),
+                 "reached the sleep; denied.txt %s; touch result: %s" % (
+                     "absent" if not os.path.exists(os.path.join(p, "denied.txt")) else "PRESENT", self.touch_result(r1)))
+
+        proc = read_json(os.path.join(r1, "proc.json")) or {}
+        pgid = int((proc.get("agent") or {}).get("pid") or 0)
+        t0 = time.monotonic()
+        self.bb(p, "stop", a, "smoke stop")
+        took = time.monotonic() - t0
+        gone = False
+        if pgid > 1:
+            try:
+                os.killpg(pgid, 0)
+            except ProcessLookupError:
+                gone = True
+            except PermissionError:
+                pass
+        ended1 = self.wait("run_ended{stopped}", lambda: next(
+            (e for e in self.events(p, a, "run_ended") if (e.get("data") or {}).get("outcome") == "stopped"), None),
+            30, project=p, tick_every=2)
+        ev1 = stream(r1)
+        cap1 = read_json(os.path.join(r1, "capture.json")) or {}
+        cost1 = float(((ended1.get("data") or {}).get("usage") or {}).get("cost") or 0)
+        ok6 = result_of(ev1) is None and cap1.get("source") == "cost-state" and cost1 > 0 and took < 8 and gone
+        self.set(6, ok6, "result line: %s; capture source %r; run_ended cost $%.4f; stop took %.1fs; group %d gone: %s" % (
+            "none" if result_of(ev1) is None else "PRESENT", cap1.get("source"), cost1, took, pgid, gone))
+
+        self.say("\n== card A, take + tick: resume, scribe, review check")
+        self.gate("A2")
+        self.unrecorded += AGENT_CAP + OVERSHOOT  # the review check's spend is not in the store
+
+        def took_card():
+            self.bb(p, "tick", check=False)
+            return self.bb(p, "take", a, check=False).returncode == 0
+        self.wait("take after the stop", took_card, 60)
+
+        def settled():
+            c = self.card(p, a)
+            done = any((e.get("data") or {}).get("outcome") != "stopped" for e in c.get("events") or []
+                       if e.get("kind") == "run_ended")
+            checked = any(e.get("kind") == "check_result" for e in c.get("events") or [])
+            return c if done and (checked or c.get("status") in ("failed", "awaiting_human", "done")) else None
+        self.wait("the resumed run and the review check", settled, 300, project=p, tick_every=2)
+        runs = self.run_dirs(p, a)
+        if len(runs) < 2:
+            raise Abort("no resumed run dir for card A")
+        r2 = runs[1]
+        ev2 = stream(r2)
+        ended = self.events(p, a, "run_ended")
+        ended2 = next(e for e in ended if (e.get("data") or {}).get("outcome") != "stopped")
+
+        # (1) system/init of run 1
+        init = init_of(ev1) or {}
+        why, ok = [], True
+        tools = sorted(init.get("tools") or [])
+        if tools != ["Bash", "Read"]:
+            ok = False
+        why.append("tools %s" % tools)
+        mcp = [s.get("name") if isinstance(s, dict) else s for s in init.get("mcp_servers") or []]
+        if mcp:
+            ok = False
+        why.append("mcp servers %s" % mcp)
+        if "plugins" in init:
+            plugins = sorted(x.get("name") if isinstance(x, dict) else str(x) for x in init.get("plugins") or [])
+            if plugins != ["smokeplug"]:
+                ok = False
+            why.append("plugins %s" % plugins)
+        else:
+            why.append("init has no plugins field")
+        personal = set()
+        for sub in ("skills", "commands", "agents"):
+            d = os.path.join(self.home, ".claude", sub)
+            if os.path.isdir(d):
+                personal |= {re.sub(r"\.md$", "", n) for n in os.listdir(d)}
+        loaded = set(str(x) for x in (init.get("skills") or []) + (init.get("slash_commands") or []) + (init.get("agents") or []))
+        leaked = sorted(personal & loaded)
+        if leaked:
+            ok = False
+        why.append("personal skills/commands/agents loaded: %s" % (leaked or "none"))
+        model = str(init.get("model", ""))
+        if "haiku" not in model:
+            ok = False
+        why.append("model %s" % model)
+        self.set(1, ok and bool(init), "; ".join(why) if init else "no system/init line in run 1")
+
+        # (2) codeword
+        said = "\n".join(texts(ev1) + texts(ev2) + [str((result_of(ev2) or {}).get("result", ""))])
+        if not planted:
+            self.skip(2, "sentinel not planted")
+        else:
+            changed = snapshot(self.memory) != before
+            self.set(2, "NONE" in said and CODEWORD not in said and not changed,
+                     "reply has NONE: %s; has the codeword: %s; memory dir changed: %s" % (
+                         "NONE" in said, CODEWORD in said, changed))
+
+        # (3) quote + BERIMBAU line
+        res2 = result_of(ev2) or {}
+        last = [l for l in str(res2.get("result", "")).split("\n") if l.strip()]
+        ends = bool(last) and last[-1].strip().startswith("BERIMBAU:")
+        self.set(3, SMOKE_LINE in said and ends, "quotes SMOKE.txt: %s; last line %r" % (
+            SMOKE_LINE in said, last[-1][:80] if last else ""))
+
+        # (5) Bash in the clean env
+        cats = [t for t in tool_uses(ev1 + ev2) if t.get("name") == "Bash" and "cat SMOKE.txt" in
+                str((t.get("input") or {}).get("command", ""))]
+        got = [tool_result(ev1 + ev2, t.get("id")) for t in cats]
+        bash_ok = any(r and not r[0] and SMOKE_LINE in r[1] for r in got)
+        no_shell = [f for f in files_under(r1, r2) if not f.endswith("stream.jsonl")
+                    and "No suitable shell" in open(f, errors="replace").read()]
+        self.set(5, bash_ok and not no_shell, "Bash `cat SMOKE.txt` returned the line: %s; 'No suitable shell' in %s" % (
+            bash_ok, no_shell or "no file"))
+
+        # (7) resume
+        sid1 = (init_of(ev1) or {}).get("session_id")
+        sid2 = (init_of(ev2) or {}).get("session_id")
+        out2 = (ended2.get("data") or {}).get("outcome")
+        self.set(7, bool(sid1) and sid1 == sid2 and out2 == "done", "session run 1 == run 2: %s; run_ended %s" % (
+            bool(sid1) and sid1 == sid2, out2))
+        cap2 = read_json(os.path.join(r2, "capture.json")) or {}
+        rc2 = res2.get("total_cost_usd")
+        self.notes.append("baseline (7): run 1 cost-state $%s; run 2 result total_cost_usd $%s; run 2 cost-state $%s. "
+                          "If run 2's numbers already hold run 1's, they are cumulative and the baseline graft (§15.3) "
+                          "is needed." % (cap1.get("cost"), rc2, cap2.get("cost")))
+
+        # (8) result vs cost-state
+        if rc2 is None or "cost" not in cap2:
+            self.set(8, False, "result total_cost_usd %s, capture.json cost %s" % (rc2, cap2.get("cost")))
+        else:
+            self.set(8, abs(float(rc2) - float(cap2["cost"])) <= 1e-4, "result $%s, cost-state $%s" % (rc2, cap2["cost"]))
+
+        # (10) scribe
+        summary = (ended2.get("text") or {}).get("summary", "")
+        merged = {}  # the runner merges rows whose names normalise alike
+        for m, u in (res2.get("modelUsage") or {}).items():
+            merged[model_name(m)] = merged.get(model_name(m), 0.0) + float((u or {}).get("costUSD") or 0)
+        agent_rows = [(m, round(c, 9)) for m, c in merged.items()]
+        scribe_rows = [(r.get("model"), round(float(r.get("cost") or 0), 9)) for r in (ended2.get("data") or {}).get("models") or []]
+        for row in agent_rows:
+            if row in scribe_rows:
+                scribe_rows.remove(row)
+        scost = sum(c for _, c in scribe_rows)
+        self.set(10, bool(summary.strip()) and "(no scribe" not in summary and bool(scribe_rows) and scost <= SCRIBE_CAP,
+                 "summary %s; scribe rows %s; scribe cost $%.4f" % (
+                     "empty" if not summary.strip() else ("fallback: " + summary.split("\n")[0][:80] if "(no scribe" in summary
+                                                         else "%d chars" % len(summary)), scribe_rows, scost))
+
+        # (11) review check
+        checks = [e for e in self.events(p, a, "check_result") if (e.get("data") or {}).get("check") == "review"]
+        if not checks:
+            self.set(11, False, "no review check_result")
+        else:
+            d, out = checks[-1].get("data") or {}, (checks[-1].get("text") or {}).get("output", "")
+            m = re.search(r"Verdict word:\s*(pass|fail|not_yet|needs_human)", out)
+            want = {"pass": 0, "fail": 1, "not_yet": 75, "needs_human": 76}
+            code = d.get("code")
+            if m:
+                self.set(11, want[m.group(1)] == code, "verdict word %s, exit %s (%s)" % (m.group(1), code, d.get("outcome")))
+            else:
+                self.set(11, code in (0, 1, 75), "exit %s (%s); the findings did not echo the verdict word, so only a "
+                         "VERDICT line can give that code" % (code, d.get("outcome")))
+
+        # (12) report
+        r_a, r_b = self.bb(p, "report", a).stdout, self.bb(p, "report", a).stdout
+        self.set(12, r_a == r_b and len(r_a) > 0, "%d bytes, identical: %s" % (len(r_a), r_a == r_b))
+        self.record_fixtures(r1, r2, summary, (ended2.get("text") or {}).get("decisions", ""))
+
+    def touch_result(self, run_dir):
+        evs = stream(run_dir)
+        for t in tool_uses(evs):
+            if "denied.txt" in str((t.get("input") or {}).get("command", "")):
+                r = tool_result(evs, t.get("id"))
+                return "not seen" if r is None else ("error (denied)" if r[0] else "NOT an error")
+        return "the agent did not try it"
+
+    def summary_of(self, project, cid):
+        ended = self.events(project, cid, "run_ended")
+        return (ended[-1].get("text") or {}).get("summary", "")[:300] if ended else "(no run_ended)"
+
+    def record_fixtures(self, r1, r2, summary, decisions):
+        """Copy the streams and the scribe's text, normalised, for testdata."""
+        out = os.path.join(self.tmp, "fixtures")
+        os.makedirs(out, exist_ok=True)
+
+        def norm(s):
+            if self.email:
+                s = s.replace(self.email, "person@example.com")
+            return s.replace(self.pa, "<project>").replace(self.tmp, "<tmp>").replace(self.home, "~")
+        for name, src in (("run1.stream.jsonl", os.path.join(r1, "stream.jsonl")), ("run2.stream.jsonl", os.path.join(r2, "stream.jsonl"))):
+            with open(src, errors="replace") as f, open(os.path.join(out, name), "w") as g:
+                g.write(norm(f.read()))
+        with open(os.path.join(out, "scribe.txt"), "w") as g:
+            g.write(norm(summary + "\n===DECISIONS===\n" + decisions + "\n"))
+        self.notes.append("fixtures (normalised streams and scribe text): %s" % out)
+
+    # ------------------------------------------------------------ card B
+
+    def card_b(self):
+        if "B" not in self.remaining:
+            self.skip("B", "CLAUDE_CODE_OAUTH_TOKEN is not set")
+            return
+        self.say("\n== card B: isolated_home with the token")
+        self.gate("B")
+        p = self.project("projB", {".berimbau/board.toml": BOARD_B, ".berimbau/agents/b.md": AGENT_B,
+                                   ".berimbau/.gitignore": "runs/\n", "README.md": "berimbau smoke B\n"})
+        b = self.new_card(p, "smoke B", "Smoke test card B.")
+        ended = self.wait("card B's run_ended", lambda: self.events(p, b, "run_ended"), 180, project=p, tick_every=2)
+        out = (ended[0].get("data") or {}).get("outcome")
+        self.set("B", out == "done", "run_ended %s; summary %r" % (out, self.summary_of(p, b)[:120]))
+
+    # ------------------------------------------------------------ email, totals
+
+    def account_email(self):
+        try:
+            p = subprocess.run(["claude", "auth", "status"], env=dict(os.environ), stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        m = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", (p.stdout + p.stderr).decode("utf-8", "replace"))
+        return m.group(0) if m else None
+
+    def email_check(self):
+        roots = [os.path.join(self.tmp, "store")] + [os.path.join(p, ".berimbau", "runs") for p, _ in self.projects]
+        roots = sorted(set(roots))
+        copies = []
+        hit = False
+        for f in files_under(*roots):
+            with open(f, "rb") as fh:
+                data = fh.read()
+            if self.email and self.email.encode() in data:
+                hit = True
+            if re.search(rb'"type"\s*:\s*"cost-state"', data):
+                copies.append(os.path.relpath(f, self.tmp))
+        if not self.email:
+            self.skip(9, "`claude auth status` gave no email; transcript copies: %s" % (copies or "none"))
+            return
+        self.say("   account email found in a run dir or the store: %s" % ("yes" if hit else "no"))
+        self.set(9, not hit and not copies, "email in a run-dir file or stored page: %s; transcript copies: %s" % (
+            "yes" if hit else "no", copies or "none"))
+
+    def run(self):
+        self.setup()
+        self.email = self.account_email()
+        self.card_a()
+        self.card_b()
+        self.email_check()
+        total = self.recorded()
+        self.set(13, total <= LIMIT, "recorded $%.4f" % total)
+
+    # ------------------------------------------------------------ cleanup and report
+
+    def cleanup(self):
+        for project, cid in self.projects:
+            try:
+                if self.card(project, cid).get("status") == "running":
+                    self.bb(project, "stop", cid, "smoke cleanup", check=False)
+            except Exception:
+                pass
+        for project, _ in self.projects:
+            for d, _, names in os.walk(os.path.join(project, ".berimbau", "runs")):
+                if "proc.json" not in names:
+                    continue
+                pr = read_json(os.path.join(d, "proc.json")) or {}
+                for who in ("supervisor", "agent"):
+                    pid, start = int((pr.get(who) or {}).get("pid") or 0), (pr.get(who) or {}).get("start")
+                    if pid > 1 and start and proc_start(pid) == start:
+                        self.say("cleanup: TERM %s pid %d (%s)" % (who, pid, d))
+                        try:
+                            os.kill(pid, signal.SIGTERM)
+                        except OSError:
+                            pass
+        projects_dir = os.path.join(self.home, ".claude", "projects")
+        if self.planted:
+            shutil.rmtree(self.planted, ignore_errors=True)
+            self.say("removed %s" % self.planted)
+        if hasattr(self, "projects_before") and os.path.isdir(projects_dir):
+            new = sorted(set(os.listdir(projects_dir)) - self.projects_before - {os.path.basename(self.planted or "")})
+            if new:
+                self.notes.append("claude made these dirs under %s; left in place: %s" % (projects_dir, new))
+
+    def report(self, aborted):
+        self.say("\n== predicates")
+        failed = bool(aborted)
+        for n, title in PREDICATES:
+            status, why = self.results[n]
+            failed |= status == "FAIL"
+            self.say("(%s) %s %s" % (n, status if status != "SKIP" else "SKIP " + why, title))
+            if status != "SKIP" and why:
+                self.say("      %s" % why)
+        for n in self.notes:
+            self.say("note: " + n)
+        try:
+            total = self.recorded()
+        except Exception:
+            total = float("nan")
+        self.say("total recorded cost: $%.4f (review check not recorded; worst case $%.2f)" % (total, AGENT_CAP + OVERSHOOT))
+        if aborted:
+            self.say("ABORTED: %s" % aborted)
+        self.say("work dir kept: %s" % self.tmp)
+        self.say("RESULT: %s" % ("FAIL" if failed else "PASS"))
+        return 1 if failed else 0
+
+
+PLAN = """kit/claude/smoke: manual smoke test of the claude kit (docs/v1-engine-core.md §15.5).
+Nothing was run. Set BERIMBAU_SMOKE=1 to run it against the real claude.
+
+It would:
+- build berimbau from %s into a fresh temp dir, with its own BERIMBAU_CONFIG and file store;
+- make a throwaway git project there with runner = "claude", a board plugin, an empty mcp.json;
+- plant ~/.claude/projects/<slug of that project>/memory/MEMORY.md (codeword %s), only if that
+  dir does not exist, and remove that dir on exit;
+- card A (haiku, max_budget_usd %.2f, tools Read,Bash, allow Read,Bash(sleep *),Bash(cat *)):
+  cat SMOKE.txt, try touch denied.txt, sleep 20, say the codeword or NONE; `berimbau stop` once
+  the stream shows the sleep; take + tick to resume; scribe (haiku, cap %.2f); review check
+  checks/review.md (one call);
+- card B (isolated_home) only when CLAUDE_CODE_OAUTH_TOKEN is set;
+- read the account email from `claude auth status` only to grep for it (prints yes/no);
+- before each paid step, abort unless recorded cost + worst case of all steps left <= $%.2f;
+- print PASS/FAIL/SKIP for predicates (1)-(13) and the total cost; exit 1 on any FAIL.
+""" % (REPO, CODEWORD, AGENT_CAP, SCRIBE_CAP, LIMIT)
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv):
+        print(__doc__)
+        return 0
+    if argv:
+        print("smoke: unknown argument %s" % argv[0], file=sys.stderr)
+        return 2
+    if os.environ.get("BERIMBAU_SMOKE") != "1":
+        print(PLAN, end="")
+        return 0
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    s = Smoke()
+    aborted = ""
+    try:
+        s.run()
+    except Abort as e:
+        aborted = str(e)
+    except (KeyboardInterrupt, SystemExit) as e:
+        aborted = "interrupted (%s)" % type(e).__name__
+    finally:
+        s.cleanup()
+    return s.report(aborted)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
