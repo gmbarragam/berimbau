@@ -9,6 +9,9 @@ replays testdata/streams/<scenario>.jsonl to stdout, writes a transcript with a 
 email and a cost-state line under $HOME/.claude/projects/, and runs the SessionEnd
 hook from --settings when it ends, by itself or on TERM (not with $FAKE_CLAUDE_NO_HOOK set).
 
+Like claude, its result line and cost-state count the whole session: on --resume they add
+what earlier calls of that session spent, kept in $HOME/.fake-claude-sessions/<session>.json.
+
 With --safe-mode it plays the scribe instead (see scribe()). With --output-format json
 it prints only the stream's result line, as claude does.
 
@@ -123,12 +126,17 @@ def main():
         scribe(os.environ.get("FAKE_CLAUDE_SCRIBE", "ok"))
 
     ended = [False]
+    persist = session and "--no-session-persistence" not in opts
+    prior = load_spent(session) if persist and "--resume" in opts else {"cost": 0.0, "models": {}}
+    own = [None]  # this call's spend once its result line played
 
     def session_end(reason):
         if ended[0]:
             return
         ended[0] = True
-        transcript = "" if "--no-session-persistence" in opts else write_transcript(session)
+        transcript = "" if "--no-session-persistence" in opts else write_transcript(session, prior)
+        if persist:
+            save_spent(session, add(prior, own[0] or COST_STATE))
         if os.environ.get("FAKE_CLAUDE_NO_HOOK"):
             return
         for group in (settings.get("hooks") or {}).get("SessionEnd") or []:
@@ -168,6 +176,12 @@ def main():
         line = line.replace("{{SESSION}}", session).replace("{{MODEL}}", one(opts, "--model"))
         ev = json.loads(line)
         d = ev.get("fake")
+        if ev.get("type") == "result" and "modelUsage" in ev:
+            own[0] = {"cost": ev.get("total_cost_usd", 0), "models": ev["modelUsage"]}
+            if prior["models"]:
+                cum = add(prior, own[0])
+                ev["total_cost_usd"], ev["modelUsage"] = cum["cost"], cum["models"]
+                line = json.dumps(ev)
         if d is None:
             if json_out and ev.get("type") != "result":
                 continue
@@ -214,8 +228,43 @@ def load_stream(scenario):
         die("no stream for scenario %r" % scenario)
 
 
-def write_transcript(session):
-    """A transcript like claude's: a user line carrying an email, then a cost-state line."""
+COST_STATE = {"cost": 0.0123, "models": {"claude-fake-5": {
+    "inputTokens": 10, "outputTokens": 20, "cacheReadInputTokens": 30, "cacheCreationInputTokens": 40,
+    "webSearchRequests": 0, "costUSD": 0.0123}}}
+
+
+def spent_path(session):
+    return os.path.join(os.environ.get("HOME", "/nonexistent"), ".fake-claude-sessions", session + ".json")
+
+
+def load_spent(session):
+    try:
+        with open(spent_path(session)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"cost": 0.0, "models": {}}
+
+
+def save_spent(session, spent):
+    os.makedirs(os.path.dirname(spent_path(session)), exist_ok=True)
+    with open(spent_path(session), "w") as f:
+        json.dump(spent, f)
+
+
+def add(a, b):
+    """Two spends ({cost, models: modelUsage}) added, as claude adds a resumed session's."""
+    models = json.loads(json.dumps(a["models"]))
+    for name, u in b["models"].items():
+        m = models.setdefault(name, {})
+        for k, v in u.items():
+            m[k] = round(m.get(k, 0) + v, 10)
+    return {"cost": round(a["cost"] + b["cost"], 10), "models": models}
+
+
+def write_transcript(session, prior):
+    """A transcript like claude's: a user line carrying an email, then a cost-state line
+    with the session's spend so far."""
+    cum = add(prior, COST_STATE)
     slug = re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
     d = os.path.join(os.environ.get("HOME", "/nonexistent"), ".claude", "projects", slug)
     try:
@@ -224,11 +273,8 @@ def write_transcript(session):
         with open(path, "a") as f:
             f.write(json.dumps({"type": "user", "sessionId": session,
                                 "message": {"role": "user", "content": "account " + FAKE_EMAIL}}) + "\n")
-            f.write(json.dumps({"type": "cost-state", "sessionId": session, "totalCostUSD": 0.0123,
-                                "modelUsage": {"claude-fake-5": {"inputTokens": 10, "outputTokens": 20,
-                                                                 "cacheReadInputTokens": 30,
-                                                                 "cacheCreationInputTokens": 40,
-                                                                 "webSearchRequests": 0, "costUSD": 0.0123}}}) + "\n")
+            f.write(json.dumps({"type": "cost-state", "sessionId": session, "totalCostUSD": cum["cost"],
+                                "modelUsage": cum["models"]}) + "\n")
         return path
     except OSError:
         return ""

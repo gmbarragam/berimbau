@@ -431,6 +431,54 @@ class Kit(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(r.run_dir, "capture.json")))
         self.assertEqual(r.meta["usage"]["cost"], 0.0421)
 
+    def test_resume_counts_only_this_run(self):
+        r1, _ = self.stop()
+        sid = r1.calls[0]["session"]
+        fake5 = lambda n, cost: {"tokens_in": n, "tokens_out": 2 * n, "cache_read": 3 * n, "cache_write": 4 * n,
+                                 "cost": cost, "model": "claude-fake-5"}
+        self.assertEqual(r1.json("session.json"), {"session": sid, "models": [fake5(10, 0.0123)]})
+        decoy = os.path.join(self.board, "runs", "decoy")
+        os.makedirs(decoy)
+        with open(os.path.join(decoy, "session.json"), "w") as f:
+            json.dump({"session": "another", "models": [fake5(1000, 5.0)]}, f)
+
+        r2, _ = self.stop({"BERIMBAU_RESUME": sid})
+        self.assertEqual(r2.json("capture.json")["models"], [fake5(20, 0.0246)], "claude counts the whole session")
+        self.assertEqual(r2.json("session.json"), {"session": sid, "models": [fake5(20, 0.0246)]})
+        self.assertEqual(r2.meta["usage"], dict(fake5(10, 0.0123), model="opus"))
+        self.assertEqual(r2.meta["models"], [fake5(10, 0.0123)])
+        self.assertEqual(r2.summary, "(stopped)")
+
+        r3 = self.run_agent(extra={"BERIMBAU_RESUME": sid})
+        self.assertEqual(r3.code, 0, r3.summary)
+        self.assertEqual(r3.meta["usage"], {"tokens_in": 1057, "tokens_out": 113, "cache_read": 3000,
+                                            "cache_write": 500, "cost": 0.0441, "model": "opus"},
+                         "this run's result plus the scribe, r2's session.json subtracted")
+        self.assertEqual([x["model"] for x in r3.meta["models"]], ["claude-haiku-4-5", "claude-haiku-4.5", "opus"])
+        self.assertNotIn("earlier runs", r3.summary)
+        self.assertNotIn("session.json", json.dumps(r3.meta))
+
+    def test_resume_without_baseline_keeps_the_session_total(self):
+        r1, _ = self.stop()
+        sid = r1.calls[0]["session"]
+        shutil.rmtree(r1.run_dir)
+        r2, _ = self.stop({"BERIMBAU_RESUME": sid})
+        self.assertEqual(r2.meta["usage"], {"tokens_in": 20, "tokens_out": 40, "cache_read": 60, "cache_write": 80,
+                                            "cost": 0.0246, "model": "opus"})
+        self.assertEqual(r2.summary, "(stopped)\nusage may include earlier runs of this session")
+
+    def test_resume_ignores_linked_session_files(self):
+        r1, _ = self.stop()
+        sid = r1.calls[0]["session"]
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        shutil.move(os.path.join(r1.run_dir, "session.json"), os.path.join(elsewhere, "session.json"))
+        os.symlink(os.path.join(elsewhere, "session.json"), os.path.join(r1.run_dir, "session.json"))
+        os.symlink(elsewhere, os.path.join(self.board, "runs", "linked"))
+        r2, _ = self.stop({"BERIMBAU_RESUME": sid})
+        self.assertEqual(r2.meta["usage"]["cost"], 0.0246)
+        self.assertTrue(r2.summary.endswith("usage may include earlier runs of this session"))
+
     def test_capture_holds_numbers_and_names_only(self):
         r, _ = self.stop()
         cap = r.json("capture.json")

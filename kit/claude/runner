@@ -478,6 +478,66 @@ def read_capture(run: Run, wait: float) -> Optional[List[dict]]:
         return None
 
 
+USAGE_KEYS = ("tokens_in", "tokens_out", "cache_read", "cache_write", "cost")
+SESSION_MAX = 64 << 10
+
+
+def read_session(path: str) -> Optional[dict]:
+    """A sibling's session.json: a regular file, not a link, its rows parsed as numbers."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            return None
+        try:
+            s = json.loads(f.read(SESSION_MAX))
+            return {"session": s["session"], "models": [
+                usage_row(model_name(str(m.get("model", ""))), number(m.get("tokens_in")), number(m.get("tokens_out")),
+                          number(m.get("cache_read")), number(m.get("cache_write")), number(m.get("cost"), float))
+                for m in s["models"] if isinstance(m, dict)]}
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return None
+
+
+def baseline(run: Run, sid: str) -> Optional[List[dict]]:
+    """The cumulative rows an earlier run of session sid recorded: among the sibling run
+    dirs, the one with the highest total cost (ties: most tokens)."""
+    runs = os.path.dirname(os.path.normpath(run.run_dir))
+    own = os.path.basename(os.path.normpath(run.run_dir))
+    best, best_key = None, None
+    try:
+        entries = list(os.scandir(runs))
+    except OSError:
+        return None
+    for e in entries:
+        if e.name == own or not e.is_dir(follow_symlinks=False):
+            continue
+        s = read_session(os.path.join(e.path, "session.json"))
+        if s is None or s["session"] != sid:
+            continue
+        rows = s["models"]
+        key = (sum(r["cost"] for r in rows), sum(r[k] for r in rows for k in USAGE_KEYS[:4]))
+        if best_key is None or key > best_key:
+            best, best_key = rows, key
+    return best
+
+
+def subtract(rows: List[dict], base: List[dict]) -> List[dict]:
+    """rows minus base per model, each field clamped at 0; rows that come to nothing go."""
+    by = {b["model"]: b for b in base}
+    out = []
+    for r in rows:
+        b = by.get(r["model"])
+        if b is not None:
+            r = dict(r, **{k: max(0, r[k] - b[k]) for k in USAGE_KEYS[:4]})
+            r["cost"] = max(0.0, round(r["cost"] - b["cost"], 10))
+        if any(r[k] for k in USAGE_KEYS):
+            out.append(r)
+    return out
+
+
 def total(rows: List[dict], model: str, cost: Optional[float] = None) -> dict:
     t = usage_row(model_name(model))
     for r in rows:
@@ -801,12 +861,20 @@ def agent(md: str) -> int:
     cost = float(fold.result.get("total_cost_usd") or 0) if rows is not None else None
     if rows is None:
         rows = read_capture(run, STOP_CAPTURE_WAIT if stop.stopping else CAPTURE_WAIT)
+    notes = []
     if rows is None:
         rows, approx = fold.approx_rows(), True
+    else:  # claude counts the whole session, earlier runs of it included
+        write_json(run.path("session.json"), {"session": sid, "models": rows})
+        base = baseline(run, sid) if resuming else None
+        if base is not None:
+            rows = subtract(rows, base)
+            cost = None if cost is None else max(0.0, cost - sum(b["cost"] for b in base))
+        elif resuming:
+            notes.append("usage may include earlier runs of this session")
 
     code, reason = verdict(stop.stopping, fold.result, spec.max_budget_usd)
     card = ""
-    notes = []
     if code == EXIT_DONE and spec.writes_card:
         card, problem = read_task(run)
         if problem:

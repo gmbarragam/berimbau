@@ -2068,6 +2068,17 @@ text with email, HOME and paths normalised) are written to `<work dir>/fixtures/
 `~/.claude` it writes and removes only `projects/<slug>/` of the throwaway project, and only when that dir did not
 exist; any other new dir there is listed, not removed. It was not run in this unit (no model call).
 
+**Resume baseline as built.** The smoke run showed that on `claude --resume` the result's `total_cost_usd` and
+`modelUsage` and the transcript's cost-state count the whole session, earlier processes included. So every agent run
+whose usage comes from the result or the capture writes a runner-private `session.json` in its run dir:
+`{"session", "models"}`, the cumulative rows as observed, in the meta usage shape. A resumed run takes as its baseline
+the sibling run dir (`dirname($BERIMBAU_RUN_DIR)/*/session.json`, regular files only, no links followed, its own dir
+skipped) with the same session and the highest total cost (ties: most tokens), and subtracts it per model before the
+scribe's row is added. Each field is clamped at 0, models the baseline lacks pass through, and rows that come to 0 are
+dropped. The approximate stream sum is per process and is never subtracted; it writes no `session.json`. With no
+baseline (another machine, a wiped run dir) the cumulative numbers stay and the summary notes "usage may include
+earlier runs of this session". The fake claude adds earlier calls of a resumed session, kept under its `$HOME`.
+
 #### 15.2.4 Auth, `isolated_home`, auto-memory
 | Agent | HOME | Credential |
 |---|---|---|
@@ -2122,8 +2133,7 @@ one backtick longer than its longest run (page codec rule); missing → `(none)`
 ### 15.3 Left for later
 `record/` dir + O_NOFOLLOW reader (C1) · engine-side `Scrub` of text (C1) · `session`/`head-*`/`diffstat` as separate
 sections · `permission_mode`, `effort`, `fallback_model`, `mcp: false` agent keys · machine budget override env (C1) ·
-resume fallback to a fresh session (C1) · cost-state baseline subtraction (C1; only if smoke §5 item 7 shows cumulative)
-· `lint`/`install` subcommands (C1) · error-text exit patterns: auth 401, usage/rate limit (C1–C3) · `--json-schema`
+resume fallback to a fresh session (C1) · `lint`/`install` subcommands (C1) · error-text exit patterns: auth 401, usage/rate limit (C1–C3) · `--json-schema`
 verdicts and scribe output (C2, C3) · `--permission-prompts none` (dontAsk already denies) · per-card/run
 `CLAUDE_CONFIG_DIR` (C2, C3) · `[env_file]` + `agent:*` wildcard (C2, C3) · `BERIMBAU_REPORT` (C2, C3; non-isolated
 agents run `berimbau report`) · exit-check pass output tail (C2 E6) · `report --json` · `DISABLE_*`/`GIT_*` env for
