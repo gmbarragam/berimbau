@@ -1257,7 +1257,7 @@ its "LastRun is another checkout's → `Nothing`" test ahead of it.
 |---|---|---|
 | `taken_elsewhere` | consent not valid here, valid `elsewhere` | "taken by <by> on <machine>" |
 | `needs_take` | no valid consent here | "run `berimbau take <card>`"; scope step: "… for step <step>" |
-| `engine_too_old` | `Active.MinEngine != ""` and `Engine < MinEngine` (semver) | "board needs engine ≥ <v>: run `berimbau upgrade`" |
+| `engine_too_old` | `Active.MinEngine != ""` and `Engine < MinEngine` (semver) | "board needs engine ≥ <v>: install a newer berimbau" |
 | `no_active_flow` | `Active == nil` | "no active flow version: run `berimbau update`" |
 | `flow_unversioned` | `Local.Problem` is `not_git` or `uncommitted` | "`.berimbau/` is not committed" |
 | `flow_dirty` | `Local.Problem == dirty` | "`.berimbau/` has uncommitted changes" |
@@ -1458,7 +1458,7 @@ func PlanUpdate(f Facts) Plan
    "flow <tree12> was set by <by> first: run `berimbau update` again". The lower id wins, so when a slower writer's id
    is the lower one, it wins and the faster writer was already told it succeeded. Both published the upstream they
    fetched; if those differ, the newer checkout holds `flow_outdated` and its next `update` publishes on top.
-6. Below `min_engine`, print "board needs engine ≥ X: run `berimbau upgrade`" (exit 0; the hold enforces it). List the
+6. Below `min_engine`, print "board needs engine ≥ X: install a newer berimbau" (exit 0; the hold enforces it). List the
    open cards pinned to another flow (`UpdateReport.Pinned`, after a pull too): "`berimbau take <card>` to continue".
 
 A crash between 4 and 5 leaves local == upstream != active. Cards hold `flow_outdated`, and a rerun plans a publish

@@ -91,7 +91,7 @@ func TestTakeRefusals(t *testing.T) {
 	b.activate(b.deps)
 	b.fake.Push("min_engine = \"9.0.0\"\n" + board)
 	b.activate(b.deps)
-	b.refusedTake(b.deps, fresh.ID, "board needs engine ≥ 9.0.0: run `berimbau upgrade`")
+	b.refusedTake(b.deps, fresh.ID, "board needs engine ≥ 9.0.0: install a newer berimbau")
 	b.until(running.ID, "the stopped run closed", func(c state.Card) bool { return len(c.Open) == 0 })
 }
 
@@ -230,7 +230,7 @@ func TestEngineTooOldHoldsButALiveRunFinishes(t *testing.T) {
 	if rep := b.activate(b.deps); !rep.TooOld || rep.MinEngine != "9.0.0" {
 		t.Fatalf("update %+v, want too old for 9.0.0", rep)
 	}
-	b.refusedTake(b.deps, c.ID, "board needs engine ≥ 9.0.0: run `berimbau upgrade`")
+	b.refusedTake(b.deps, c.ID, "board needs engine ≥ 9.0.0: install a newer berimbau")
 	write(t, filepath.Join(b.out, "go"), "")
 	got := b.until(c.ID, "the run recorded", func(c state.Card) bool { return c.Phase == state.Exit && len(c.Open) == 0 })
 	res := b.tick()

@@ -180,7 +180,7 @@ func verdict(r engine.UpdateReport) string {
 	case r.MinEngine == "":
 		return "min_engine: none"
 	case r.TooOld:
-		return fmt.Sprintf("board needs engine ≥ %s: run `berimbau upgrade` (this engine is %s)", r.MinEngine, engine.Version)
+		return fmt.Sprintf("board needs engine ≥ %s: install a newer berimbau (this engine is %s)", r.MinEngine, engine.Version)
 	}
 	return fmt.Sprintf("min_engine %s: this engine (%s) meets it", r.MinEngine, engine.Version)
 }
