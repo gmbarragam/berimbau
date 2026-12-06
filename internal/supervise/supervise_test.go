@@ -73,8 +73,13 @@ func agentEnv(work string) []string {
 func newRun(t *testing.T, argv ...string) (string, contract.Spec) {
 	t.Helper()
 	work := t.TempDir()
+	mono, err := proc.Now()
+	if err != nil {
+		t.Fatal(err)
+	}
 	return t.TempDir(), contract.Spec{
-		Argv: argv, Dir: work, Env: agentEnv(work),
+		LaunchByMono: mono.Add(30 * time.Second),
+		Argv:         argv, Dir: work, Env: agentEnv(work),
 		Timeout: 30 * time.Second, Grace: 2 * time.Second, LaunchBy: time.Now().Add(30 * time.Second),
 		Stdout: "stdout.log", Stderr: "stderr.log",
 	}
@@ -371,18 +376,50 @@ func TestRunOutlivesItsLauncher(t *testing.T) {
 	}
 }
 
-func TestNoStartAfterLaunchBy(t *testing.T) {
-	t.Parallel()
-	dir, s := newRun(t, sh("touch started")...)
-	s.LaunchBy = time.Now().Add(-time.Hour) // far past: the supervisor reads the wall clock in another process, and it steps
+// refused is a launch that must start nothing.
+func refused(t *testing.T, dir string, s contract.Spec) {
+	t.Helper()
 	if _, err := supervise.Launch(self, dir, s); err == nil {
-		t.Fatal("Launch after LaunchBy succeeded")
+		t.Fatal("Launch past its deadline succeeded")
 	}
 	for _, f := range []string{filepath.Join(dir, contract.ProcFile), filepath.Join(dir, contract.ExitFile), filepath.Join(s.Dir, "started")} {
 		if _, err := os.Stat(f); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s exists after a refused launch", f)
 		}
 	}
+}
+
+// The wall clock steps backwards by seconds under load, so the supervisor judges the
+// launch by the monotonic instant and reads the wall clock only without one.
+func TestNoStartAfterLaunchByMono(t *testing.T) {
+	t.Parallel()
+	dir, s := newRun(t, sh("touch started")...)
+	s.LaunchBy = time.Now().Add(time.Hour) // the wall clock reads far before the deadline
+	s.LaunchByMono = s.LaunchByMono.Add(-time.Hour)
+	refused(t, dir, s)
+}
+
+func TestNoStartForAnInstantOfAnotherBoot(t *testing.T) {
+	t.Parallel()
+	dir, s := newRun(t, sh("touch started")...)
+	s.LaunchByMono = proc.Instant{Boot: "an-earlier-boot", Nanos: s.LaunchByMono.Nanos}
+	refused(t, dir, s)
+}
+
+func TestNoStartAfterLaunchByWithoutMono(t *testing.T) {
+	t.Parallel()
+	dir, s := newRun(t, sh("touch started")...)
+	s.LaunchByMono = proc.Instant{} // a spec.json written before launch_by_mono
+	s.LaunchBy = time.Now().Add(-time.Hour)
+	refused(t, dir, s)
+}
+
+func TestStartsWithoutMonoBeforeLaunchBy(t *testing.T) {
+	t.Parallel()
+	dir, s := newRun(t, sh("exit 0")...)
+	s.LaunchByMono = proc.Instant{}
+	launch(t, dir, s)
+	waitExit(t, dir)
 }
 
 func TestTwoSupervisorsStartOneAgent(t *testing.T) {

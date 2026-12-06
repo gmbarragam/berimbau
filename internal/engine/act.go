@@ -177,9 +177,13 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 			return contract.Spec{}, err
 		}
 	}
+	mono, err := proc.Now()
+	if err != nil {
+		return contract.Spec{}, err
+	}
 	return contract.Spec{
 		Argv: argv, Dir: t.e.d.Root, Env: contract.Env(in, os.LookupEnv),
-		Timeout: timeout, Grace: t.e.d.Config.KillGrace, LaunchBy: t.now().Add(launchWindow),
+		Timeout: timeout, Grace: t.e.d.Config.KillGrace, LaunchBy: t.now().Add(launchWindow), LaunchByMono: mono.Add(launchWindow),
 		Stdout: stdoutLog, Stderr: stderrLog,
 	}, nil
 }
@@ -380,7 +384,11 @@ func (t *ticker) waitCheck(ctx context.Context, c state.Card, a WaitCheck) error
 		if err != nil {
 			return err
 		}
-		if l := lifeOf(rf, t.now()); l != starting && l != alive {
+		mono, err := proc.Now()
+		if err != nil {
+			return err
+		}
+		if l := lifeOf(rf, Facts{Now: t.now(), Mono: mono}); l != starting && l != alive {
 			return nil
 		}
 		select {

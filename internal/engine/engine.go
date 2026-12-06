@@ -21,6 +21,7 @@ import (
 	"berimbau/internal/eventlog"
 	"berimbau/internal/flow"
 	"berimbau/internal/ids"
+	"berimbau/internal/proc"
 	"berimbau/internal/state"
 	"berimbau/internal/store"
 )
@@ -268,7 +269,11 @@ func (e *Engine) dropStaleJobs(c state.Card) error {
 	if err != nil {
 		return err
 	}
-	for _, d := range staleJobs(c, Facts{Now: e.d.Clock.Now(), Jobs: jobs}) {
+	mono, err := proc.Now()
+	if err != nil {
+		return err
+	}
+	for _, d := range staleJobs(c, Facts{Now: e.d.Clock.Now(), Mono: mono, Jobs: jobs}) {
 		if err := dropJob(jobDir(runs, c.ID, d.Job), d.Proc); err != nil {
 			return err
 		}
