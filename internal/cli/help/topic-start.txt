@@ -44,7 +44,23 @@ $BERIMBAU_CONFIG if set, else $XDG_CONFIG_HOME/berimbau/config.toml, else
 Without it every command fails and says so. Agents and checks get the path in
 BERIMBAU_CONFIG. All keys: berimbau help config.
 
-4. A MINIMAL BOARD
+4. A BOARD
+
+In a git repository, let berimbau write one:
+
+  berimbau init --runner none     no model, no cost: scripts that only echo
+  berimbau init                   the Claude kit (python3 and the claude CLI)
+
+Both write .berimbau/ with three steps, plan, build (with the check "tests")
+and review (a human gate), a comment on every key of board.toml, and the
+.gitignore lines for store/ and runs/. It refuses if .berimbau/ exists.
+Then commit it:
+
+  git add .berimbau .gitignore && git commit -m "add berimbau board"
+
+Start with --runner none to see a card move, then edit the agents.
+
+To write a board by hand, this is the smallest one:
 
   # .berimbau/board.toml
   [[step]]
@@ -57,8 +73,6 @@ BERIMBAU_CONFIG. All keys: berimbau help config.
   echo "working on: $(cat "$BERIMBAU_CARD")"
   exit 0
 
-Commit it: git init; git add .berimbau; git commit -m "board".
-
 5. A FIRST CARD
 
   berimbau update --yes
@@ -70,12 +84,13 @@ Commit it: git init; git add .berimbau; git commit -m "board".
       Creates the card in the first step and takes it: this checkout now runs
       it. Prints the card id. Later commands take the id or a unique prefix.
 
-  berimbau tick
-      Does one pass: it launches the step's agent and returns at once. The
-      agent keeps running after tick returns. Run tick again, by hand or from
-      a timer, until nothing changes:
-
-        watch -n 15 berimbau tick
+  berimbau tick --watch
+      Does a pass every 15 seconds (--interval 5s changes it): it launches the
+      step's agent and returns at once; the agent keeps running after the
+      pass. Prints only what changes, and stops by itself when nothing waits
+      on berimbau any more: the card is done, or parked for you at the gate.
+      Ctrl-C stops it; agents keep running. One pass, with no waiting, is
+      berimbau tick, by hand or from a timer.
 
   berimbau status
       One line per card: step, status, hold. Here the card ends at
@@ -86,8 +101,8 @@ Commit it: git init; git add .berimbau; git commit -m "board".
 
   berimbau approve <id>
       Passes the gate. The next tick moves the card to the step's next, or to
-      done when there is none. berimbau help cards says what to do in every
-      other state.
+      done when there is none: run berimbau tick --watch again. berimbau
+      help cards says what to do in every other state.
 
   berimbau report <id>
       The merge-decision record of the card, rebuilt from its events.

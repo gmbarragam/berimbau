@@ -2407,3 +2407,77 @@ English, ASCII, at most 80 columns:
 
 The texts state facts taken from the code. When a key, flag, status or exit code changes, change its text in the same
 commit.
+
+## 18. init and watch
+
+Added 2026-12-06. Two commands so that a newcomer starts a board and keeps it moving without writing files by hand or
+a shell loop.
+
+### 18.1 `berimbau init [--runner claude|none]`
+
+`init` runs in the working directory, which must be inside a git work tree (it asks `flow.Repo.Local`, so git stays in
+`gitrepo`). It refuses, writing nothing, when the directory or any directory above it has a `.berimbau/` (`findProject`,
+the same search every command uses, so there is never a nested board) and when the directory is not in a git repository.
+It needs no `config.toml`, but prints what to put there when the file is missing.
+
+The files are embedded from `internal/cli/initfiles/` and written under `.berimbau/`; a failed write removes the
+`.berimbau/` it started. The flow is `plan` (agent `planner`, role plan) → `build` (agent `builder`, exit check `tests`,
+role execution) → `review` (no agent, `gate = "human"`, role validation) → done. It is the smallest shape with an
+agent step, an exit check and a human gate, and it follows §16's board. `board.toml` is a template: only `runner =
+"claude"` and the `.md` suffix in the comments differ.
+
+| `--runner` | `agents/` | `checks/tests` | `runners/` |
+|---|---|---|---|
+| `claude` (default) | `planner.md` (`writes_card`, $0.60), `builder.md` ($2.00, git-only Bash allow list) | runs `scripts/test` when it exists, else says nothing was checked and passes | `claude`, a copy of `kit/claude/runner` |
+| `none` | `planner`, `builder`: shell scripts that echo | echoes and passes | none; no `runner` key |
+
+`.gitignore` in the working directory gets `.berimbau/runs/` and `.berimbau/store/` when it lacks them (created if
+missing; an existing file is appended to, never rewritten), as the real board has them. `mcp.json` is not written: the
+runner defaults to no MCP servers.
+
+Tests: `init_test.go` runs `init --runner none` in a temp git repo, commits, then `update`, `new --take`, `tick` until the
+card parks at `review`, `approve`, `tick` until done, and checks the checkout stays clean (runs/ and store/ ignored).
+The claude board is checked to load with the real loader; its runner equals `kit/claude/runner` byte for byte (the copy
+in `initfiles/` cannot be a link, `go:embed` stays inside the package), and each agent file uses only keys the kit
+reads. The claude agents are never run in tests.
+
+### 18.2 `berimbau tick --watch [--interval <duration>] [--forever]`
+
+`--watch` replaces the shell loop `watch -n 15 berimbau tick`. Each pass is the same `tickOnce` the plain command
+runs: it opens the project afresh (so a board edited meanwhile is read again), runs `Engine.Tick`, renders, runs the
+notifier pass. The loop (`watchLoop`, `internal/cli/watch.go`) then:
+
+- **prints** a pass's output only when it is not empty and not identical to the last pass's output. A pass that acted on
+  nothing prints nothing (with `--json` as well: a result with no cards and `busy` false counts as empty), so an idle
+  board is quiet. A hold repeated unchanged is printed once; when the output goes empty and the hold comes back, it
+  prints again.
+- **sleeps** `--interval` (default 15s, minimum 1s; below that, or `--interval`/`--forever` without `--watch`, is a usage
+  error, exit 1). The tick lock is taken and dropped inside `Engine.Tick` only, so it is free while the loop sleeps.
+- **stops with the pass's code** when a pass fails: 1 for a card that failed or a board that does not load (the rule of plain `tick`), 3 when the store is unavailable. It does not retry; it is a person's loop.
+- **stops with 0 on SIGINT or SIGTERM** (`signal.NotifyContext`). The tick that is running is never cut: `Engine.Tick`
+  gets `context.Background()`, and the signal is looked at after it. Agents and checks are `Setsid` children of their
+  own supervisors (§6.2), so neither Ctrl-C in the terminal nor the exit of the watch reaches them; the next tick sees
+  their result.
+- **stops with 0 by itself** when no card taken in this checkout waits on the engine, unless `--forever`.
+
+The rule, from `Engine.Mine` after each pass (cards whose consent is valid in this checkout), is
+`waitsOnEngine(view)`: no hold, and status `idle`, `running` or `interrupted`. Why these:
+
+| Card | Waits on | Watch |
+|---|---|---|
+| idle, running, interrupted, no hold | the engine: a tick launches, collects, resumes or moves it | goes on |
+| running, just approved (status `running`) | the engine: the next tick moves it | goes on |
+| awaiting_human (gate, attempts spent, needs_human...) | a person | stops |
+| stopped, failed | a person | stops |
+| done, cancelled | nobody | stops |
+| any hold (needs_take, no_active_flow, flow_*...) | a person; no tick changes it | stops |
+| taken in another checkout | not ours: `Mine` leaves it out | ignored |
+
+No cards taken here is the empty case: the watch ends at once. A card that parks at the gate while another still runs
+does not stop the watch; the watch ends when the last live card parks. After `approve` the card is `running` again, so a stopped
+watch is started again (or `--forever` keeps one running, which also picks up cards created and taken later).
+
+Tests: `watch_test.go` drives `watchLoop` with a fake pass and a fake sleeper (dedup, stop rule, `--forever`, signal
+during a pass, exit codes 1 and 3, flag checks). `watch_run_test.go` uses real supervisors: plan, gate park, approve and
+done through two watches; the empty and held cases return at once; a bad board exits 1; SIGTERM to the process ends a
+watch with 0 while the `sleep 30` agent keeps running, and a manual tick during the sleep is not "already running".
