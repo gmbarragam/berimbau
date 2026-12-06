@@ -1,9 +1,11 @@
 package engine_test
 
 import (
+	"crypto/rand"
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
@@ -21,8 +23,8 @@ func (b *bench) inbox(d engine.Deps) map[string][]string {
 	}
 	got := map[string][]string{}
 	for i, it := range items {
-		if i > 0 && it.At.After(items[i-1].At) {
-			b.t.Errorf("inbox not newest first: %+v after %+v", it, items[i-1])
+		if i > 0 && it.Since > items[i-1].Since {
+			b.t.Errorf("inbox not newest first by event id: %+v after %+v", it, items[i-1])
 		}
 		if it.Since == "" || it.At.IsZero() || it.Title == "" {
 			b.t.Errorf("item without its card or the event that put it there: %+v", it)
@@ -101,6 +103,41 @@ func TestInboxKinds(t *testing.T) {
 	}
 	if got := b.inbox(bob)[bobs.ID]; !slices.Equal(got, []string{"needs_take"}) {
 		t.Errorf("after bob's own assign, his card is %v in his inbox, want only needs_take", got)
+	}
+}
+
+// TestInboxOrdersByEventIDAcrossAClockStep: the wall clock steps back between a card's
+// creation and an assignment to ana, so the assignment's At is earlier than the
+// creation's. The inbox lists what happened last first, not what has the later At.
+func TestInboxOrdersByEventIDAcrossAClockStep(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, gated, map[string]string{"agents/work": "true", "agents/ship": "true"})
+	clk := ids.NewFakeClock(time.Now())
+	b.deps.Clock, b.deps.IDs = clk, ids.NewGen(clk, rand.Reader)
+	bob := b.as("github:bob", b.deps)
+
+	c := b.untaken()
+	clk.Advance(-10 * time.Second)
+	if _, err := engine.Open(b.deps).Assign(ctx, c.ID, "github:bob", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Open(bob).Assign(ctx, c.ID, "github:ana", false); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := engine.Open(b.deps).Inbox(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []string
+	for _, it := range items {
+		kinds = append(kinds, it.Kind)
+	}
+	if !slices.Equal(kinds, []string{"assigned", "needs_take"}) {
+		t.Fatalf("inbox kinds = %v, want [assigned needs_take]; items %+v", kinds, items)
+	}
+	if !items[0].At.Before(items[1].At) {
+		t.Fatalf("the clock did not step back: assigned at %s, needs_take at %s", items[0].At, items[1].At)
 	}
 }
 
