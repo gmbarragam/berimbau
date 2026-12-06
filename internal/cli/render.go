@@ -354,7 +354,7 @@ func updateText(r engine.UpdateReport) string {
 		fmt.Fprintf(&b, "flow %s is active (%s)\n", to, r.Event)
 	}
 	if r.TooOld && !r.Declined {
-		fmt.Fprintf(&b, "board needs engine ≥ %s: run `berimbau upgrade`\n", r.MinEngine)
+		fmt.Fprintf(&b, "board needs engine ≥ %s: install a newer berimbau\n", r.MinEngine)
 	}
 	for _, c := range r.Pinned {
 		fmt.Fprintf(&b, "card %s runs on another flow: `berimbau take %s` to continue\n", c, c)

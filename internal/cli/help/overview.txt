@@ -1,0 +1,20 @@
+berimbau sets the rhythm of a board of cards. A card moves across the steps
+of a board: agents run each step in headless sessions, checks decide when the
+work may move on, and people decide at the gates the board asks for. The
+engine keeps only the structure. Agents and checks are executables your
+project provides, and everything that happens is an event in a store.
+
+commands:
+{commands}
+
+topics (berimbau help <topic>):
+  start   from zero to a first card: install, project layout, a first run
+  flow    steps, owners, gates, checks, routing, limits, flow versions
+  cards   every card status and hold reason, and what to do next
+  agents  agent files, the agent and check contract, runners
+  config  config.toml keys and the store choices
+
+berimbau help <command>, or berimbau <command> --help, shows one command: its
+usage, what it does, its flags and an example.
+
+New here? Read: berimbau help start

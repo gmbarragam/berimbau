@@ -1,0 +1,17 @@
+usage: berimbau stop <card> [<reason>] [--json]
+
+Pauses a card where it is. If an agent or check of the card runs in this
+checkout, its process group gets TERM, then KILL after kill_grace (config).
+The card stays in its step with status stopped, and tick leaves it alone.
+
+To continue: `berimbau take <card>` (or `berimbau move`). A run that was
+stopped can resume from its token when you take the card in the checkout that
+ran it. If the stopped run is still ending, run `berimbau tick` first.
+
+stop refuses a card that is already stopped, failed or done.
+
+flags:
+  --json  print the card as JSON
+
+example:
+  berimbau stop 01m95ybxn "wrong branch, back soon"

@@ -1,0 +1,21 @@
+usage: berimbau inbox [--json]
+
+Lists what waits for you, newest first. It is computed from the events and
+this checkout's flow; it writes nothing. The kinds:
+
+  gate        a gate you decide
+  assigned    a card assigned to you that you have not acted on
+  held        your card is awaiting_human for a reason other than a gate
+  failed      your card failed
+  stopped     your card is stopped
+  needs_take  a card nobody took in this checkout that you may take
+  blocked     a card taken here that this checkout holds back (a flow hold)
+
+"Your" card means you own it or you took it. Prints "nothing waits for you"
+when the list is empty.
+
+flags:
+  --json  print the items as JSON
+
+example:
+  berimbau inbox

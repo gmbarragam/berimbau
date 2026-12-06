@@ -76,7 +76,7 @@ func HoldFor(c state.Card, env Env) *Hold {
 func checkoutHold(f FlowFacts) *Hold {
 	switch {
 	case f.Active != nil && f.Active.MinEngine != "" && board.EngineBelow(f.Engine, f.Active.MinEngine):
-		return &Hold{HoldEngineTooOld, fmt.Sprintf("board needs engine ≥ %s: run `berimbau upgrade`", f.Active.MinEngine)}
+		return &Hold{HoldEngineTooOld, fmt.Sprintf("board needs engine ≥ %s: install a newer berimbau", f.Active.MinEngine)}
 	case f.Active == nil:
 		return &Hold{HoldNoActiveFlow, "no active flow version: run `berimbau update`"}
 	case f.Local.Problem == flow.NotGit || f.Local.Problem == flow.Uncommitted:

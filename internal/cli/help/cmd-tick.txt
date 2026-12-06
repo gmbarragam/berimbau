@@ -1,0 +1,27 @@
+usage: berimbau tick [--json]
+
+Goes through the board once. For each card taken in this checkout it decides
+the next action and does it: starts an agent, runs a check, records a run that
+ended, resumes an interrupted run, moves a card to its next step, or parks it
+for a person. Then it runs your [[notifier]]s.
+
+tick does not wait for agents. It starts them detached and returns; a run that
+is still going is picked up by the next tick. Run tick again, by hand or from
+a timer, until nothing changes. Checks get inline_wait (config, default 20s)
+per tick before tick returns and leaves them running.
+
+One agent runs at a time in a checkout; the other cards stay idle. Only one
+tick runs at a time: a second prints "tick already running".
+
+Output is one line per act, warning and hold, such as "launch builder
+(attempt 1)" or "park: awaiting_human (gate)".
+
+flags:
+  --json  print the result as JSON
+
+exit codes: 0 ok; 1 a card failed (stderr names it) or the board does not
+load; 3 the store is unavailable.
+
+example:
+  berimbau tick
+  watch -n 15 berimbau tick

@@ -1,0 +1,96 @@
+berimbau help flow: steps, gates, checks, routing, limits, flow versions
+
+The flow is .berimbau/ in git: board.toml plus the agents, checks and runners
+it names. A card walks the steps in order. Every key below is read from
+board.toml; an unknown key is an error, and every problem is reported at once.
+
+TOP LEVEL
+  min_engine = "0.1.0"  oldest engine that may run this board
+                        (MAJOR.MINOR.PATCH)
+  runner = "claude"     the runner for agents/<n>.md and checks/<n>.md: the
+                        executable .berimbau/runners/<runner>
+
+LIMITS (in [defaults] and in each step; step beats [defaults] beats engine)
+  max_attempts   engine default 3   attempts a step may use (at least 1)
+  max_resumes    engine default 2   resumes of an interrupted run per attempt
+  timeout        engine default "30m"  an agent's time; a string, never a number
+  check_timeout  engine default "15m"  the same, for a check
+  on_exhausted   awaiting_human | failed   where a card goes when attempts run
+                 out (engine default awaiting_human)
+
+STEPS: [[step]] tables, in order. The first is where `new` puts a card.
+  id        lowercase letters, digits, - and _ (the name events carry)
+  agents    list of entries; none makes a checks-only step
+  enter     checks that must pass before an agent starts
+  exit      checks that must pass after the agent is done
+  gate      "none" (default) | "human"
+  owner     "github:<login>", who decides this step's gate
+  role      "plan" | "execution" | "validation": recorded on events, no effect
+  next      the step after this one; none: passing it makes the card done
+  requires  list of requirements, not enforced in v1
+  and the limits above
+
+AGENT ENTRY (an item of `agents`)
+  name          agents/<name> or agents/<name>.md
+  when          checks that must all pass for this entry to be chosen
+  params        a table; the agent reads it as TOML from BERIMBAU_PARAMS
+  isolated_home true: HOME is an empty directory inside the run
+A check reference, in enter, exit and when, is { check = "name", params = {} }.
+
+WHAT TICK DOES IN A STEP
+  1. Holds: the card must be taken here, on the board's active flow (below).
+  2. Enter checks, in order. Exit 0 passes; 75 tries again next tick; 76 or
+     any failure parks the card awaiting_human (enter_check_needs_human,
+     enter_check_fail) with the check's output as detail.
+  3. Routing: the first entry whose `when` checks all pass runs. A `when` check
+     that fails only skips the entry, so put an entry with no `when` last as
+     the fallback. If none matches the card parks (no_agent_matched).
+  4. The agent runs detached, with `timeout`. Its exit code decides:
+       0   done: go to the exit checks
+       75  not yet: runs again next tick, uses no attempt
+       76  needs a human: parks (agent_needs_human)
+       other, or timeout: failed, uses one attempt
+  5. Exit checks, in order. Pass: next check. 75: check again next tick. 76:
+     parks awaiting_human. Failure: uses one attempt, the check's output
+     becomes the agent's feedback (BERIMBAU_FEEDBACK) and the agent runs again.
+     This is the review loop: make the reviewer the exit check of the fix
+     step, and the loop is capped by max_attempts.
+  6. All passed: with gate = "human" the card parks at its gate (reason gate)
+     until a person approves; then it goes to `next`, or becomes done.
+A step with no agents runs enter and exit checks only. A failing exit check
+there parks the card at once (attempts_exhausted), since nothing could fix it.
+
+ATTEMPTS, RESUMES, TIMEOUTS
+  When attempts reach max_attempts the card parks (attempts_exhausted) as
+  on_exhausted says. An interrupted run (the supervisor or agent died) resumes
+  with the token in BERIMBAU_RESUME, on the same attempt, up to max_resumes;
+  then the card parks (resumes_exhausted). A run past `timeout` gets TERM, then
+  KILL after kill_grace (config.toml), and counts as a failed attempt.
+  `reject` and `move` give the step a fresh set of attempts.
+
+GATES AND OWNERS
+  At a gate a person runs approve, or reject <card> <reason> [--to <step>]
+  to rerun a step with the reason as feedback, or move. The gate's owner is
+  the card's owner (assign), else this visit's assignee (assign --step),
+  else the step's `owner`, else anyone; others are refused. Approvals are
+  kept per step with the fingerprint of the run they judged (an agent may
+  write one to meta.json) and are listed in BERIMBAU_APPROVALS, so a check can
+  tell that the code changed after approval. Merge and deploy stay human.
+
+FLOW VERSIONS AND UPDATE
+  The flow version is the git tree hash of .berimbau/ at HEAD. The board keeps
+  one active version, set by `berimbau update`. Before every step a checkout
+  compares its own tree with it, and a card holds until they match:
+    no_active_flow    nobody ran update yet: run berimbau update
+    flow_unversioned  .berimbau/ is not committed: commit it
+    flow_dirty        .berimbau/ has uncommitted changes: commit or revert
+    flow_outdated     your .berimbau/ is older than the active one: update,
+                      or switch to a branch that has it
+    flow_changed      the board moved to a new flow after you took the card:
+                      take the card again to continue on it
+    engine_too_old    the board's min_engine is above this binary: install a
+                      newer berimbau
+  `update` fetches the upstream, shows the .berimbau/ diff and min_engine,
+  asks y/N (or --yes), fast-forwards, and makes that tree the active version.
+  The engine never pulls on its own. Each card keeps the flow it was taken on.
+  Change a flow with a commit (a reviewed PR), then run update.

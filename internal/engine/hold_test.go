@@ -41,7 +41,7 @@ func hold(reason, detail string) engine.Hold { return engine.Hold{Reason: reason
 
 var (
 	needsTake    = hold(engine.HoldNeedsTake, "run `berimbau take "+cardID+"`")
-	tooOld       = hold(engine.HoldEngineTooOld, "board needs engine ≥ 9.0.0: run `berimbau upgrade`")
+	tooOld       = hold(engine.HoldEngineTooOld, "board needs engine ≥ 9.0.0: install a newer berimbau")
 	noActive     = hold(engine.HoldNoActiveFlow, "no active flow version: run `berimbau update`")
 	unversioned  = hold(engine.HoldFlowUnversioned, "`.berimbau/` is not committed")
 	flowDirty    = hold(engine.HoldFlowDirty, "`.berimbau/` has uncommitted changes")

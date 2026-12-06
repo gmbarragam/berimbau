@@ -1257,7 +1257,7 @@ its "LastRun is another checkout's → `Nothing`" test ahead of it.
 |---|---|---|
 | `taken_elsewhere` | consent not valid here, valid `elsewhere` | "taken by <by> on <machine>" |
 | `needs_take` | no valid consent here | "run `berimbau take <card>`"; scope step: "… for step <step>" |
-| `engine_too_old` | `Active.MinEngine != ""` and `Engine < MinEngine` (semver) | "board needs engine ≥ <v>: run `berimbau upgrade`" |
+| `engine_too_old` | `Active.MinEngine != ""` and `Engine < MinEngine` (semver) | "board needs engine ≥ <v>: install a newer berimbau" |
 | `no_active_flow` | `Active == nil` | "no active flow version: run `berimbau update`" |
 | `flow_unversioned` | `Local.Problem` is `not_git` or `uncommitted` | "`.berimbau/` is not committed" |
 | `flow_dirty` | `Local.Problem == dirty` | "`.berimbau/` has uncommitted changes" |
@@ -1458,7 +1458,7 @@ func PlanUpdate(f Facts) Plan
    "flow <tree12> was set by <by> first: run `berimbau update` again". The lower id wins, so when a slower writer's id
    is the lower one, it wins and the faster writer was already told it succeeded. Both published the upstream they
    fetched; if those differ, the newer checkout holds `flow_outdated` and its next `update` publishes on top.
-6. Below `min_engine`, print "board needs engine ≥ X: run `berimbau upgrade`" (exit 0; the hold enforces it). List the
+6. Below `min_engine`, print "board needs engine ≥ X: install a newer berimbau" (exit 0; the hold enforces it). List the
    open cards pinned to another flow (`UpdateReport.Pinned`, after a pull too): "`berimbau take <card>` to continue".
 
 A crash between 4 and 5 leaves local == upstream != active. Cards hold `flow_outdated`, and a rerun plans a publish
@@ -2360,3 +2360,31 @@ which jobs this tick launched, not by comparing two processes' clocks (§12). Si
 too: the runner leaves `usage.json` in `$BERIMBAU_JOB_DIR`, the engine puts it on the check's record with role
 `check`, and `report` shows it on the check's line and in the totals (§6.1; the C3 item in §15.3). Flow changes reach
 a card only after a person merges them and runs `berimbau update`, so webshop#2 waits for a merge.
+
+## 17. Help
+
+`berimbau help` is the manual that ships in the binary, so a newcomer can set up and drive a board without these
+documents. The texts are plain files in `internal/cli/help/`, embedded with `go:embed` (`internal/cli/help.go`), in
+English, ASCII, at most 80 columns:
+
+- `overview.txt` is what `help` prints: what berimbau is, the command list (`commandList` in `cli.go`, the same lines the
+  usage error shows) and the topic list.
+- `topic-<name>.txt` for the topics `start`, `flow`, `cards`, `agents` and `config`.
+- `cmd-<name>.txt` for each command: usage line, what it does, flags, example. `<command> --help` and `-h` (before any
+  `--`) print the same text as `help <command>`, with exit 0. An unknown topic or command exits 1 and lists the topics.
+
+`internal/cli/help_test.go` enforces that the texts follow the code:
+
+- every key of the `commands` map, plus `tick`, `report` and `help`, has a `cmd-` file whose usage line holds the
+  command's `args` and each of its `flags` (and `--json`), with each flag described and an example;
+- `<command> --help` and `-h` equal `help <command>`; every topic the overview lists resolves, and the overview lists
+  exactly the topics the code knows;
+- no help file is an orphan, and every text is ASCII with no line over 80 columns;
+- every `Status` constant of `internal/state`, every `Reason*` constant of `internal/state` and `internal/engine`, and
+  every `Hold*` constant of `internal/engine` has its own entry in the `cards` topic. The test reads those constants from
+  the Go source, so a new status, reason or hold without help fails it. The reasons made at run time
+  (`enter_check_fail`, `enter_check_needs_human`, `when_check_needs_human`, `agent_needs_human`) are listed in the test
+  by hand: add a new one there too.
+
+The texts state facts taken from the code. When a key, flag, status or exit code changes, change its text in the same
+commit.

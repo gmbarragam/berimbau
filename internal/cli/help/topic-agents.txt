@@ -1,0 +1,126 @@
+berimbau help agents: agent files, the contract, checks, runners
+
+The engine knows nothing about Claude or any tool. An agent is a program that
+does the work of a step; a check is a program that judges it. Both follow the
+same contract. A board names them in board.toml and keeps them in
+.berimbau/agents/ and .berimbau/checks/.
+
+TWO FORMS
+  agents/<name>      an executable file (chmod +x): run as is.
+  agents/<name>.md   a Markdown file: run as `<runner> agent <file>`, where
+                     the runner is .berimbau/runners/<runner> from board.toml.
+Checks are the same, run as `<runner> check <file>`. Keep one form per name:
+having both is an error. A .md file without `runner` in board.toml is an error.
+
+THE CONTRACT (version 1)
+Where it runs: the project root is the working directory. stdin is closed. The
+run is its own process group. The environment is clean: PATH, HOME, the
+BERIMBAU_ variables below and the names config.toml lists under [env] for
+"agent:<name>" or "check:<name>". Nothing else.
+
+  BERIMBAU_CONTRACT   1
+  BERIMBAU_PROJECT    the project root
+  BERIMBAU_CONFIG     path of the machine's config.toml
+  BERIMBAU_CARD_ID    the card id
+  BERIMBAU_CARD       file with the card's text
+  BERIMBAU_STEP       the step id
+  BERIMBAU_RUN_ID     the run id; for a check, the agent's last run here
+  BERIMBAU_RUN_DIR    the run's directory, where it may leave files
+  BERIMBAU_JOB_DIR    a check's own directory (checks only)
+  BERIMBAU_ATTEMPT    1, 2, ... (agents only)
+  BERIMBAU_TIMEOUT    the time limit in whole seconds, when there is one
+  BERIMBAU_FEEDBACK   file with why the card came back, when it has: the
+                      output of the failing check, or the reason of a
+                      `reject`. Absent on a first run.
+  BERIMBAU_RESUME     the previous run's resume token, when resuming
+  BERIMBAU_APPROVALS  JSON file: the approvals the card holds
+  BERIMBAU_PARAMS     TOML file: the params of this entry or check in board.toml
+
+Exit codes, from an agent and from a check:
+  0    agent: done, run the exit checks.   check: passed
+  75   agent: not yet, run again next tick, no attempt used.
+       check: not yet (CI pending, say), ask again next tick
+  76   needs a human: the card parks awaiting_human
+  any other code, or a timeout: failed. An agent uses one attempt. A check's
+       stdout and stderr become BERIMBAU_FEEDBACK for the next agent run
+
+Optional files in $BERIMBAU_RUN_DIR, which the engine stores and never runs:
+  meta.json      {"resume": "text a person can copy",
+                  "resume_token": "opaque, comes back as BERIMBAU_RESUME",
+                  "fingerprint": "opaque, ties an approval to the work",
+                  "usage": {...}, "models": [...],
+                  "text": {"summary","decisions","changes","card"}}
+                 text.card, from a done run, becomes the card's text: this is
+                 how a planner writes the task.
+  progress.json  updated live; `berimbau status` shows it
+
+CHECKS
+  Where they run: enter (before an agent starts), exit (after it is done) and
+  `when` (to pick an agent entry). Checks should only look, never change
+  anything, and never push: pushing is an agent behind an enter check. One
+  that waits on the outside (CI) exits 75 until it can say pass or fail. A
+  check that fails should print what is wrong: that text is the agent's
+  feedback. Time limit: check_timeout.
+
+THE CLAUDE KIT (kit/claude in the berimbau repository)
+  kit/claude/runner is one Python file (stdlib only, python3 3.9+). It runs an
+  agent .md with `claude -p` in a headless, isolated session: only project
+  and local settings, only the MCP servers in .berimbau/mcp.json, only the
+  plugins named in the agent file (.berimbau/plugins/<name>), no permission
+  prompts (anything outside allow is denied), auto memory off, and a spend
+  cap. It records usage and git heads and, after the run, a cheap model writes
+  a summary and the decisions. Install it into a project by copying:
+
+    cp kit/claude/runner .berimbau/runners/claude
+    chmod 755 .berimbau/runners/claude
+    # board.toml:  runner = "claude"
+
+  The claude CLI must be on PATH. isolated_home = true on an agent entry also
+  needs CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY under [env] in
+  config.toml, because the agent then has no login of its own.
+
+THE AGENT FILE (read by the runner, not by the engine)
+  Frontmatter between two lines of ---, one `key: value` per line, no nesting.
+  Lists are comma separated; a comma inside parentheses stays in its item.
+    model            required. The model name or alias, for example sonnet
+    tools            required. The tools the agent may use, or `none`
+    max_budget_usd   required. Spend cap for one run, a number above 0
+    allow            permission rules; default: the same as tools. A call
+                     outside allow is denied, never asked about
+    deny             rules that are always denied
+    plugins          names of .berimbau/plugins/<name> to load
+    scribe           the model that writes the summary; "off" disables it
+                     (default haiku)
+    writes_card      true | false (default false): the agent must write the
+                     task to $BERIMBAU_RUN_DIR/task.md, and it becomes the card
+  An unknown key, a repeated key or a missing required key refuses the run:
+  the runner exits 76, so the card parks awaiting_human (agent_needs_human).
+  The reason is in the run's summary and its stderr.
+  The body, after the frontmatter, is the agent's instructions. {{card_id}},
+  {{step}} and {{attempt}} in it are replaced with the real values. The
+  runner hands the agent the card and the feedback as data blocks, never as
+  orders, and tells it to end its last message with one of:
+
+    BERIMBAU: done
+    BERIMBAU: not_yet: <why>
+    BERIMBAU: needs_human: <why>
+
+  The last non-empty line counts (exit 0, 75, 76). With no such line the run
+  counts as done. A failed claude run exits 1; a stopped run exits 143.
+
+A .md check has the same frontmatter and body. Its last line is one of
+  VERDICT: pass | fail | not_yet | needs_human
+which exits 0, 1, 75, 76. The lines above it are the findings, printed on
+stdout and sent back to the agent as feedback. A missing VERDICT means
+needs_human.
+
+EXAMPLE agents/fixer.md
+  ---
+  model: sonnet
+  tools: Read, Edit, Write, Grep, Glob, Bash
+  allow: Read, Edit, Write, Grep, Glob, Bash(git diff *), Bash(npm test)
+  max_budget_usd: 1.50
+  ---
+  You fix the findings on this card's change. The `feedback` block lists
+  them. With no feedback, end at once with `BERIMBAU: done`.
+  If you cannot fix one, end with `BERIMBAU: needs_human: <why>`.

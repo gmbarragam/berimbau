@@ -1,0 +1,27 @@
+usage: berimbau take <card> [--json]
+
+Says that this checkout runs the card. tick only works on cards taken here, so
+a card that nobody took waits (hold needs_take). Nothing outside your machine
+starts a run on it.
+
+take also:
+  - un-stops a stopped card, putting it back where it was;
+  - re-pins a card held flow_changed to the board's active flow;
+  - moves a card taken in another checkout to this one.
+
+How long a take holds comes from `consent` in config.toml: "card" (the
+default) covers the rest of the card's steps, "step" asks again at every step.
+
+take refuses when the card is done, when it is running in another checkout
+(stop it there first), when a stopped run is still ending (run tick, then
+take), or when this checkout has a flow hold: engine_too_old, no_active_flow,
+flow_unversioned, flow_dirty, flow_outdated. Taking a card that is already
+taken here, on the active flow, changes nothing and says so.
+
+A person's command: refused inside an agent or a check.
+
+flags:
+  --json  print the card and notes as JSON
+
+example:
+  berimbau take 01m95ybxn

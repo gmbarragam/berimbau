@@ -1,0 +1,21 @@
+usage: berimbau assign <card> <github:login|none> [--step] [--json]
+
+Makes a person the owner of the card, who then decides its gates. The login
+may be written with or without the github: prefix. `none` clears the owner.
+Assigning never starts anything: the assignee sees the card in `berimbau
+inbox`.
+
+flags:
+  --step  assign only the current visit to the step (the step's assignee)
+          instead of the whole card
+  --json  print the card as JSON
+
+Who decides a gate: the card's owner, else the step's assignee, else the
+step's `owner` in board.toml, else anyone. Only that person may reassign the
+card. A closed card (done or cancelled) cannot be assigned.
+
+A person's command: refused inside an agent or a check.
+
+example:
+  berimbau assign 01m95ybxn github:ana
+  berimbau assign 01m95ybxn none --step
