@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"berimbau/internal/board"
@@ -15,11 +16,13 @@ import (
 	"berimbau/internal/state"
 )
 
-// Approve passes the gate the card waits at (design §13.4). It reads no board: the
-// consenting checkout's tick makes the move, under its holds.
+// Approve passes the gate the card waits at, or answers an agent that ended with
+// needs_human: the step goes on into its exit checks as if the run had succeeded
+// (design §13.4). It reads no board: the consenting checkout's tick makes the move,
+// under its holds.
 func (e *Engine) Approve(ctx context.Context, ref, note string) (state.Card, error) {
 	return e.change(ctx, ref, func(l *eventlog.Log, c state.Card) (event.Event, error) {
-		if !c.AtGate() {
+		if !c.AtGate() && !c.AgentNeedsHuman() {
 			return event.Event{}, fmt.Errorf("card %s is %s: there is no gate to approve", c.ID, statusText(c))
 		}
 		if err := e.mayDecide(c); err != nil {
@@ -38,7 +41,8 @@ func (e *Engine) Approve(ctx context.Context, ref, note string) (state.Card, err
 }
 
 // Reject sends the card back into a step, its own by default, with reason as the
-// agent's feedback. The feedback file is written before the event, as a failing
+// agent's feedback. A done card reopens into the last step it visited that has an
+// agent, since a done card usually sits on a checks-only last step. The feedback file is written before the event, as a failing
 // check's is (design §6.1): a crash between them leaves an unused file.
 func (e *Engine) Reject(ctx context.Context, ref, reason, to string) (state.Card, error) {
 	reason = strings.TrimSpace(reason)
@@ -46,13 +50,16 @@ func (e *Engine) Reject(ctx context.Context, ref, reason, to string) (state.Card
 		return state.Card{}, errors.New("a reason is required")
 	}
 	return e.change(ctx, ref, func(l *eventlog.Log, c state.Card) (event.Event, error) {
-		if c.Status != state.AwaitingHuman && c.Status != state.Failed {
-			return event.Event{}, errors.New("nothing to reject: use `move` or `stop`")
+		if c.Status != state.AwaitingHuman && c.Status != state.Failed && c.Status != state.Done {
+			return event.Event{}, fmt.Errorf("card %s is %s: nothing to reject (`reject` sends back a card at a gate, failed or done; use `move` or `stop` otherwise)", c.ID, statusText(c))
 		}
 		if err := e.mayDecide(c); err != nil {
 			return event.Event{}, err
 		}
-		to := cmp.Or(to, c.Step)
+		if c.Status == state.Done && to == "" {
+			to = e.lastAgentStep(c)
+		}
+		to = cmp.Or(to, c.Step)
 		st, ok := e.d.Board.Step(to)
 		switch {
 		case !ok:
@@ -72,6 +79,16 @@ func (e *Engine) Reject(ctx context.Context, ref, reason, to string) (state.Card
 		e.at("before rejected")
 		return ev, nil
 	})
+}
+
+// lastAgentStep is the latest step the card visited that has an agent, or its own step.
+func (e *Engine) lastAgentStep(c state.Card) string {
+	for _, id := range slices.Backward(c.Visited) {
+		if st, ok := e.d.Board.Step(id); ok && len(st.Agents) > 0 {
+			return id
+		}
+	}
+	return c.Step
 }
 
 // Assign makes to the card's owner or, with step, this visit's assignee; to "none"

@@ -4,18 +4,24 @@ Sends a card back and reruns a step, with the reason as the agent's feedback.
 The agent reads it from the file in BERIMBAU_FEEDBACK. Attempts and the
 approvals of that step start over.
 
-The card must be awaiting_human (at its gate, or held for any other reason) or
-failed. The reason is required. The step that runs again must have an agent.
+The card must be awaiting_human (at its gate, or held for any other reason),
+failed, or done. The reason is required. The step that runs again must have
+an agent.
+
+A done card is reopened: by default into the last step it visited that has
+an agent (a done card usually sits on a last step that only runs checks).
+Use it for a defect found after done, while the work is not merged yet; once
+it is merged, open a new card instead.
 
 flags:
-  --to <step>  the step to rerun; by default the card's own step
+  --to <step>  the step to rerun; by default the card's own step, or for a
+               done card the last visited step with an agent
   --json       print the card as JSON
 
 Only the card's decider may reject (the same rule as approve).
 
-reject does not work on a done card ("nothing to reject"), nor on a running,
-idle, stopped or interrupted card. To change what a done card shipped, open a
-new card that names the fix (see: berimbau help cards).
+reject does not work on a running, idle, stopped, interrupted or cancelled
+card ("nothing to reject"): use move or stop there.
 
 A person's command: refused inside an agent or a check.
 

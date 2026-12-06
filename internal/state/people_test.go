@@ -256,7 +256,24 @@ var peopleRows = []row{
 		func(t *testing.T, _ *hist, _, c state.Card) { is(t, c, state.Running, state.Exit) }},
 	{"approved for another visit", func() *hist { return ownedBy("").atGate() },
 		func(b *hist, c state.Card) ev { c.Epoch = otherID; return approve(ana, "ana")(b, c) }, nil},
-	{"approved away from a gate", func() *hist { return newHist().running().end("needs_human") }, approve(ana, "ana"), nil},
+	{"approved away from a gate", func() *hist { return newHist().running() }, approve(ana, "ana"), nil},
+	{"approved at another hold", func() *hist { return newHist().created().then(parked("awaiting_human", "attempts_exhausted")) },
+		approve(ana, "ana"), nil},
+	{"approved when failed", func() *hist { return newHist().created().then(parked("failed", "attempts_exhausted")) },
+		approve(ana, "ana"), nil},
+	{"approved when the agent needs a person", func() *hist { return ownedBy("github:ana").running().end("needs_human") },
+		approve(ana, "ana"),
+		func(t *testing.T, b *hist, before, c state.Card) {
+			is(t, c, state.Running, state.Exit)
+			if before.Reason != "agent_needs_human" || c.GateApproved || len(c.Approvals) != 1 || c.Approvals[0].Run == nil ||
+				*c.Approvals[0].Run != b.run || c.LastRun == nil || c.Epoch != before.Epoch {
+				t.Errorf("before %q; GateApproved %v, Approvals %+v, LastRun %+v", before.Reason, c.GateApproved, c.Approvals, c.LastRun)
+			}
+		}},
+	{"bob's approved when the agent needs ana", func() *hist { return ownedBy("github:ana").running().end("needs_human") },
+		approve(bob, "bob"), nil},
+	{"approved for another visit when the agent needs a person", func() *hist { return newHist().running().end("needs_human") },
+		func(b *hist, c state.Card) ev { c.Epoch = otherID; return approve(ana, "ana")(b, c) }, nil},
 	{"approved by the engine", func() *hist { return ownedBy("").atGate() }, approve(robot, ""), nil},
 	{"approved with a fingerprint that is not hex", func() *hist { return ownedBy("").atGate() },
 		func(b *hist, c state.Card) ev {
@@ -283,6 +300,23 @@ var peopleRows = []row{
 	{"rejected for another visit", func() *hist { return newHist().created().atGate() },
 		func(b *hist, c state.Card) ev { c.Epoch = otherID; return reject(ana, "ana", "use X")(b, c) }, nil},
 	{"bob's rejected at ana's gate", func() *hist { return ownedBy("github:ana").atGate() }, reject(bob, "bob", "use X"), nil},
+
+	{"rejected when done", func() *hist { return newHist().created().then(done) }, reject(ana, "ana", "use X"),
+		func(t *testing.T, b *hist, _, c state.Card) {
+			is(t, c, state.Idle, state.Enter)
+			if c.Step != "fix" || c.Epoch != b.head || c.Feedback == nil || c.Feedback.Text != "use X" ||
+				!slices.Equal(c.Visited, []string{"plan", "fix"}) {
+				t.Errorf("card = %+v, Feedback %+v", c, c.Feedback)
+			}
+		}},
+	{"rejected when done, then it ticks on: claimed", func() *hist {
+		b := newHist().created().then(done)
+		b.add(reject(ana, "ana", "use X")(b, b.fold()))
+		return b
+	}, func(b *hist, c state.Card) ev { return claimedAt(c.NextSlot(), b.gen.New(b.head), nil) },
+		func(t *testing.T, _ *hist, _, c state.Card) { is(t, c, state.Running, state.Claimed) }},
+	{"bob's rejected of ana's done card", func() *hist { return ownedBy("github:ana").then(done) }, reject(bob, "bob", "use X"), nil},
+	{"rejected when cancelled", func() *hist { return newHist().created().then(cancelled) }, reject(ana, "ana", "use X"), nil},
 
 	{"assigned the card", func() *hist { return newHist().created() }, assign(ana, "ana", "github:bob", "card"),
 		func(t *testing.T, _ *hist, _, c state.Card) {

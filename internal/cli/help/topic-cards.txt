@@ -50,9 +50,10 @@ STATUSES
 
   done
       The last step passed. The work is ready for a person to merge or
-      deploy. A done card is closed to feedback: see TRAPS.
-      Do: berimbau report <card> for the record, then merge. Further changes
-      go on a new card.
+      deploy.
+      Do: berimbau report <card> for the record, then merge. A defect found
+      before the merge: reject <card> <reason> reopens it with the reason as
+      feedback. After the merge, open a new card.
 
 REASONS (the reason of awaiting_human, or of failed)
 
@@ -62,10 +63,11 @@ REASONS (the reason of awaiting_human, or of failed)
       rerun a step with the reason as feedback; or move.
 
   agent_needs_human
-      The agent ended with exit 76 (BERIMBAU: needs_human). It has no gate:
-      approve fails. It needs an answer or a decision.
-      Do: reject <card> <reason> with the answer: the step reruns and the
-      agent reads it as feedback. Or move <card> <step>, or stop, or cancel.
+      The agent ended with exit 76 (BERIMBAU: needs_human). It needs an
+      answer or a decision.
+      Do: if you handled it yourself, approve <card>: the step goes on into
+      its exit checks. To answer the agent, reject <card> <answer>: the step
+      reruns and the agent reads it as feedback. Or move, stop or cancel.
 
   enter_check_fail
       An enter check failed, so the agent was not started. The check's output
@@ -151,15 +153,11 @@ HOLDS (the HOLD column; checked in this order)
 
 TRAPS
 
-(a) A card that is done cannot take feedback.
-    reject refuses it ("nothing to reject"), stop refuses it, take refuses it.
-    move accepts it, but its reason is only written in the event: the agent
-    that runs next receives no feedback, so it repeats what it did.
-    Do: open a new card that names the fix and the old card:
+(a) move carries no feedback. It is written in the event only: the agent that
+    runs next does not see it and repeats what it did. To send an agent back
+    with a reason, use reject (it also works on a done card).
+
+(b) A done card whose work is merged is history. reject would reopen it on
+    a branch that is gone; open a new card that names the fix and the old one:
       berimbau new --take --body "Follow-up to 01m95ybxn: the health endpoint
       must also return the version" "Fix the health endpoint"
-
-(b) A card awaiting_human with agent_needs_human has no gate.
-    approve fails with "there is no gate to approve". Waiting does not help.
-    Do: reject <card> <reason> (reruns the step, the reason is the agent's
-    feedback), or move <card> <step>, or stop <card>.
