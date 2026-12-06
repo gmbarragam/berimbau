@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -143,16 +144,18 @@ func deref(s *string) string {
 
 // history is GET /history/{path}: the versions, newest first, and a diff.
 type history struct {
-	Total    int `json:"total"`
-	Versions []struct {
-		ID        string    `json:"id"`
-		Title     string    `json:"title"`
-		Tier      string    `json:"tier"`
-		CreatedAt time.Time `json:"created_at"`
-		BodyChars int       `json:"body_chars"`
-		Author    *author   `json:"author"`
-	} `json:"versions"`
-	Diff diff `json:"diff"`
+	Total    int              `json:"total"`
+	Versions []historyVersion `json:"versions"`
+	Diff     diff             `json:"diff"`
+}
+
+type historyVersion struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	Tier      string    `json:"tier"`
+	CreatedAt time.Time `json:"created_at"`
+	BodyChars int       `json:"body_chars"`
+	Author    *author   `json:"author"`
 }
 
 type diff struct {
@@ -203,6 +206,11 @@ func (d diff) body(id string, chars int) (string, bool) {
 // returns an old body). A diff the server refuses (status too_large: over 1,000 lines)
 // is store.ErrUnrecoverable. /history carries no kind or pinned per version, so those
 // are the latest version's; nothing reads them from First.
+//
+// The server orders versions by created_at, which is its wall clock: when the clock
+// steps back, a later version can list as the oldest. So the oldest is the version
+// whose diff replaced nothing (from is null); First tries the candidates oldest
+// first by created_at, then id, and takes the first such diff.
 func (s *Store) First(ctx context.Context, path string) (store.Version, error) {
 	latest, err := s.Latest(ctx, path)
 	if err != nil {
@@ -211,7 +219,8 @@ func (s *Store) First(ctx context.Context, path string) (store.Version, error) {
 	var h history
 	err = s.get(ctx, s.api("history", path)+"?limit=200", &h)
 	if err == nil && h.Total > len(h.Versions) {
-		err = s.get(ctx, s.api("history", path)+"?limit=1&offset="+strconv.Itoa(h.Total-1), &h)
+		const tail = 20
+		err = s.get(ctx, s.api("history", path)+"?limit="+strconv.Itoa(tail)+"&offset="+strconv.Itoa(max(h.Total-tail, 0)), &h)
 	}
 	if err != nil {
 		return store.Version{}, err
@@ -219,20 +228,29 @@ func (s *Store) First(ctx context.Context, path string) (store.Version, error) {
 	if len(h.Versions) == 0 {
 		return store.Version{}, fmt.Errorf("%w: %s", store.ErrNotFound, path)
 	}
-	v := h.Versions[len(h.Versions)-1]
-	var d history
-	if err := s.get(ctx, s.api("history", path)+"?limit=1&to="+url.QueryEscape(v.ID), &d); err != nil {
-		return store.Version{}, err
+	vs := slices.Clone(h.Versions)
+	slices.SortStableFunc(vs, func(a, b historyVersion) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
+	for _, v := range vs {
+		var d history
+		if err := s.get(ctx, s.api("history", path)+"?limit=1&to="+url.QueryEscape(v.ID), &d); err != nil {
+			return store.Version{}, err
+		}
+		if d.Diff.From != nil {
+			continue // v replaced a version: not the oldest
+		}
+		body, ok := d.Diff.body(v.ID, v.BodyChars)
+		if !ok {
+			return store.Version{}, fmt.Errorf("%w: %s: /history cannot rebuild version %s (diff %s, truncated %v)",
+				store.ErrUnrecoverable, path, v.ID, d.Diff.Status, d.Diff.Truncated)
+		}
+		return store.Version{
+			ID: v.ID, Path: path, Title: v.Title, Kind: latest.Kind, Tier: v.Tier, Body: body, Pinned: latest.Pinned,
+			Author: v.Author.name(), CreatedAt: v.CreatedAt, UpdatedAt: v.CreatedAt,
+		}, nil
 	}
-	body, ok := d.Diff.body(v.ID, v.BodyChars)
-	if !ok {
-		return store.Version{}, fmt.Errorf("%w: %s: /history cannot rebuild version %s (diff %s, truncated %v)",
-			store.ErrUnrecoverable, path, v.ID, d.Diff.Status, d.Diff.Truncated)
-	}
-	return store.Version{
-		ID: v.ID, Path: path, Title: v.Title, Kind: latest.Kind, Tier: v.Tier, Body: body, Pinned: latest.Pinned,
-		Author: v.Author.name(), CreatedAt: v.CreatedAt, UpdatedAt: v.CreatedAt,
-	}, nil
+	return store.Version{}, fmt.Errorf("%w: %s: /history lists no version that replaced nothing", store.ErrUnrecoverable, path)
 }
 
 var epoch = time.Unix(0, 0).UTC()

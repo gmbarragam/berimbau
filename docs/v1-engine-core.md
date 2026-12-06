@@ -1858,7 +1858,12 @@ result with the version's `body_chars` and adds one final `\n` when that makes t
   One body comes back wrong instead: no final newline and exactly one `\r\n`. Every `page.Encode` body ends with a
   newline, so that body was not written by berimbau.
 
-`ID`, `Title`, `Tier`, `Author` and `CreatedAt` come from the oldest row of the version list. `UpdatedAt` is its
+Which version is the oldest: the server lists versions by `created_at`, its wall clock, and a clock that steps back
+can list a later version last (seen on WSL: a forged overwrite listed 8 s before the page it replaced). So `First`
+takes the version whose diff replaced nothing (`from` is `null`), trying the candidates oldest first by `created_at`
+and then id; none such is `ErrUnrecoverable`. Past 200 versions it looks at the last 20 rows.
+
+`ID`, `Title`, `Tier`, `Author` and `CreatedAt` come from that version's row of the version list. `UpdatedAt` is its
 `CreatedAt`: a `create_only` page is written once. `/history` carries no `kind` or `pinned` per version, so `First`
 takes them from the latest version. Nothing reads them from `First`: eventlog reads `Body`, `Author` and `CreatedAt`.
 
