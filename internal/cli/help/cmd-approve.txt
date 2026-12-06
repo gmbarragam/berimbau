@@ -5,6 +5,12 @@ reason gate; the next tick then moves it to the step's `next`, or marks it
 done when the step has none. The words after the card are an optional note
 that is kept in the event.
 
+approve also answers an agent that ended with needs_human (reason
+agent_needs_human): you handled what it asked, so the step goes on as if the
+agent had succeeded. The next tick runs the step's exit checks; a step with
+gate = "human" still stops at its gate after them. To send the agent an
+answer instead, use reject with the answer as the reason.
+
 The approval records which run it judged and that run's fingerprint, and
 agents later read it from the file in BERIMBAU_APPROVALS.
 
@@ -12,9 +18,9 @@ Only the gate's owner may approve: the card's owner, else this visit's
 assignee, else the step's owner; with none of them, anyone. Anyone else is
 refused.
 
-approve fails on every card that has no gate. That includes a card
-awaiting_human with agent_needs_human, enter_check_fail and the other holds:
-use `reject`, `move` or `stop` there (see: berimbau help cards).
+approve fails on every other card: enter_check_fail, attempts_exhausted and
+the other holds. Use `reject`, `move` or `stop` there (see: berimbau help
+cards).
 
 A person's command: refused inside an agent or a check.
 

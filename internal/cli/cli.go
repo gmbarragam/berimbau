@@ -56,10 +56,10 @@ directory that holds .berimbau/board.toml, or one below it.
 
 take says this checkout runs the card; tick runs only the cards taken here.
 approve passes the gate a card waits at, or answers an agent that ended with
-needs_human: the step goes on into its exit checks. reject sends it back, its own step by
-default, with the reason as the agent's feedback. reject also reopens a done
-card, into the last step it visited that has an agent. Only the card's owner decides
-its gates: the card owner, else the step's assignee, else the step's owner.
+needs_human (the step goes on into its exit checks). reject sends a card back,
+its own step by default, with the reason as the agent's feedback; it also
+reopens a done card. Only the card's owner decides its gates: the card owner,
+else the step's assignee, else the step's owner.
 report prints the card's merge-decision record from its events alone; it reads
 the store and nothing else, writes nothing and may run inside an agent.
 update brings .berimbau/ and the board's active flow to the upstream's.
