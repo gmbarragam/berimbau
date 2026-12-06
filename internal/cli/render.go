@@ -1,0 +1,435 @@
+package cli
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"text/tabwriter"
+	"time"
+	"unicode"
+
+	"berimbau/internal/engine"
+	"berimbau/internal/event"
+	"berimbau/internal/flow"
+	"berimbau/internal/state"
+)
+
+type cardJSON struct {
+	ID             string         `json:"id"`
+	Title          string         `json:"title"`
+	Step           string         `json:"step"`
+	Status         string         `json:"status"`
+	Phase          string         `json:"phase"`
+	Reason         string         `json:"reason"`
+	Detail         string         `json:"detail"`
+	Attempts       int            `json:"attempts"`
+	Resumes        int            `json:"resumes"`
+	Active         *runJSON       `json:"active"`
+	Consent        *consentJSON   `json:"consent"`
+	Pin            string         `json:"pin"`
+	Owner          string         `json:"owner"`
+	EffectiveOwner string         `json:"effective_owner"`
+	Approvals      []approvalJSON `json:"approvals"`
+	Warnings       []string       `json:"warnings"`
+}
+
+type approvalJSON struct {
+	Event          string    `json:"event"`
+	Step           string    `json:"step"`
+	By             string    `json:"by"`
+	Epoch          string    `json:"epoch"`
+	At             time.Time `json:"at"`
+	Run            *string   `json:"run"`
+	FingerprintHex string    `json:"fingerprint_hex"`
+}
+
+type consentJSON struct {
+	Event    string `json:"event"`
+	By       string `json:"by"`
+	Machine  string `json:"machine"`
+	Checkout string `json:"checkout"`
+	Scope    string `json:"scope"`
+	Epoch    string `json:"epoch"`
+}
+
+type holdJSON struct {
+	Reason string `json:"reason"`
+	Detail string `json:"detail"`
+}
+
+// heldJSON is a card with its hold here and its run's progress.json, as status and
+// card show it.
+type heldJSON struct {
+	cardJSON
+	Hold     *holdJSON       `json:"hold"`
+	Progress json.RawMessage `json:"progress"`
+}
+
+type tookJSON struct {
+	cardJSON
+	Notes []string `json:"notes"`
+}
+
+type updateJSON struct {
+	Action      string   `json:"action"`
+	FastForward bool     `json:"fast_forward"`
+	From        string   `json:"from"`
+	To          string   `json:"to"`
+	Reason      string   `json:"reason"`
+	Diff        string   `json:"diff"`
+	MinEngine   string   `json:"min_engine"`
+	TooOld      bool     `json:"too_old"`
+	Declined    bool     `json:"declined"`
+	Event       string   `json:"event"`
+	Pinned      []string `json:"pinned"`
+}
+
+type runJSON struct {
+	ID      string `json:"id"`
+	Agent   string `json:"agent"`
+	Machine string `json:"machine"`
+	Attempt int    `json:"attempt"`
+}
+
+type cardViewJSON struct {
+	heldJSON
+	Body    string      `json:"body"`
+	Events  []eventJSON `json:"events"`
+	Skipped []skipJSON  `json:"skipped"`
+}
+
+type eventJSON struct {
+	event.Event
+	Text     map[string]string `json:"text"`
+	Author   string            `json:"author"`
+	Tampered bool              `json:"tampered"`
+}
+
+type tickJSON struct {
+	Busy  bool           `json:"busy"`
+	Cards []cardTickJSON `json:"cards"`
+}
+
+type cardTickJSON struct {
+	Card     string    `json:"card"`
+	Acts     []string  `json:"acts"`
+	Warnings []string  `json:"warnings"`
+	Hold     *holdJSON `json:"hold"`
+	Error    string    `json:"error"`
+}
+
+type skipJSON struct {
+	Path string `json:"path"`
+	Why  string `json:"why"`
+}
+
+func toJSON(c state.Card) cardJSON {
+	j := cardJSON{
+		ID: c.ID, Title: c.Title, Step: c.Step, Status: string(c.Status), Phase: string(c.Phase),
+		Reason: c.Reason, Detail: c.Detail, Attempts: c.Attempts, Resumes: c.Resumes,
+		Owner: c.Owner, EffectiveOwner: c.EffectiveOwner(), Approvals: []approvalJSON{},
+		Warnings: append([]string{}, c.Warnings...),
+	}
+	for _, a := range c.Approvals {
+		j.Approvals = append(j.Approvals, approvalJSON{a.Event, a.Step, a.By, a.Epoch, a.At, a.Run, a.FingerprintHex})
+	}
+	if r := c.Active; r != nil {
+		j.Active = &runJSON{ID: r.ID, Agent: r.Agent, Machine: r.Machine, Attempt: r.Attempt}
+	}
+	if k := c.Consent; k != nil {
+		j.Consent = &consentJSON{Event: k.Event, By: k.By, Machine: k.Machine, Checkout: k.Checkout, Scope: k.Scope, Epoch: k.Epoch}
+	}
+	j.Pin = c.FlowPin
+	return j
+}
+
+func toHoldJSON(h *engine.Hold) *holdJSON {
+	if h == nil {
+		return nil
+	}
+	return &holdJSON{h.Reason, h.Detail}
+}
+
+func toHeldJSON(v engine.View) heldJSON {
+	return heldJSON{toJSON(v.Card), toHoldJSON(v.Hold), v.Progress}
+}
+
+// maxProgressLine is how many runes of an agent's progress line status prints.
+const maxProgressLine = 120
+
+// progressLine is the top-level string "line" of a progress.json, without control
+// characters and cut to maxProgressLine runes; "" when there is none.
+func progressLine(progress json.RawMessage) string {
+	var p struct {
+		Line any `json:"line"`
+	}
+	if json.Unmarshal(progress, &p) != nil {
+		return ""
+	}
+	line, _ := p.Line.(string)
+	line = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, line))
+	if r := []rune(line); len(r) > maxProgressLine {
+		line = string(r[:maxProgressLine-1]) + "…"
+	}
+	return line
+}
+
+func render(w io.Writer, out any, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(jsonOf(out))
+	}
+	switch v := out.(type) {
+	case state.Card:
+		return cardLine(w, v)
+	case engine.Took:
+		if err := cardLine(w, v.Card); err != nil {
+			return err
+		}
+		_, err := io.WriteString(w, lines(v.Notes))
+		return err
+	case []engine.View:
+		if len(v) == 0 {
+			_, err := fmt.Fprintln(w, "no cards")
+			return err
+		}
+		return statusTable(w, v)
+	case engine.View:
+		return cardText(w, v)
+	case engine.TickResult:
+		return tickText(w, v)
+	case engine.UpdateReport:
+		_, err := io.WriteString(w, updateText(v))
+		return err
+	case []engine.InboxItem:
+		return inboxTable(w, v)
+	}
+	return fmt.Errorf("cli: nothing renders %T", out)
+}
+
+func jsonOf(out any) any {
+	switch v := out.(type) {
+	case state.Card:
+		return toJSON(v)
+	case engine.Took:
+		return tookJSON{toJSON(v.Card), append([]string{}, v.Notes...)}
+	case []engine.View:
+		cards := make([]heldJSON, len(v))
+		for i, c := range v {
+			cards[i] = toHeldJSON(c)
+		}
+		return map[string]any{"cards": cards}
+	case []engine.InboxItem:
+		return map[string]any{"items": v}
+	case engine.UpdateReport:
+		p := v.Plan
+		return updateJSON{Action: p.Action, FastForward: p.FastForward, From: p.From, To: p.To, Reason: p.Reason, Diff: v.Diff,
+			MinEngine: v.MinEngine, TooOld: v.TooOld, Declined: v.Declined, Event: v.Event, Pinned: append([]string{}, v.Pinned...)}
+	case engine.View:
+		j := cardViewJSON{heldJSON: toHeldJSON(v), Body: v.Card.Body, Events: []eventJSON{}, Skipped: []skipJSON{}}
+		for _, r := range v.Records {
+			text := r.Text
+			if text == nil {
+				text = map[string]string{}
+			}
+			j.Events = append(j.Events, eventJSON{Event: r.Event, Text: text, Author: r.Author, Tampered: r.Tampered})
+		}
+		for _, s := range v.Skipped {
+			j.Skipped = append(j.Skipped, skipJSON{s.Path, s.Why})
+		}
+		return j
+	case engine.TickResult:
+		j := tickJSON{Busy: v.Busy, Cards: []cardTickJSON{}}
+		for _, c := range v.Cards {
+			cj := cardTickJSON{Card: c.Card, Acts: append([]string{}, c.Acts...), Warnings: append([]string{}, c.Warnings...),
+				Hold: toHoldJSON(c.Hold)}
+			if c.Err != nil {
+				cj.Error = c.Err.Error()
+			}
+			j.Cards = append(j.Cards, cj)
+		}
+		return j
+	}
+	return out
+}
+
+// tickText is one line per act, warning and hold; the CLI prints card errors to
+// stderr. A hold about the checkout is the same for every card, so it is one line.
+func tickText(w io.Writer, r engine.TickResult) error {
+	if r.Busy {
+		_, err := fmt.Fprintln(w, "tick already running")
+		return err
+	}
+	var b strings.Builder
+	shown := map[string]bool{}
+	for _, c := range r.Cards {
+		if h := c.Hold; h != nil && h.AboutCheckout() && !shown[h.Reason] {
+			shown[h.Reason] = true
+			fmt.Fprintf(&b, "hold: %s: %s\n", h.Reason, h.Detail)
+		}
+	}
+	for _, c := range r.Cards {
+		for _, a := range c.Acts {
+			fmt.Fprintf(&b, "%s  %s\n", c.Card, a)
+		}
+		for _, s := range c.Warnings {
+			fmt.Fprintf(&b, "%s  warning: %s\n", c.Card, s)
+		}
+		if h := c.Hold; h != nil && !h.AboutCheckout() {
+			fmt.Fprintf(&b, "%s  hold: %s: %s\n", c.Card, h.Reason, h.Detail)
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// cardLine is the line a command prints about the card it wrote to.
+func cardLine(w io.Writer, c state.Card) error {
+	_, err := fmt.Fprintf(w, "%s  %s  %s  %s\n", c.ID, c.Step, status(c), firstLine(c.Title))
+	return err
+}
+
+// statusTable is one line per card with its hold here, under it the progress line of
+// its run here, then the hold about the checkout, once.
+func statusTable(w io.Writer, views []engine.View) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tSTEP\tSTATUS\tHOLD\tTITLE")
+	var checkout *engine.Hold
+	for _, v := range views {
+		c, hold := v.Card, "-"
+		if h := v.Hold; h != nil {
+			hold = h.Reason
+			if h.AboutCheckout() {
+				checkout = h
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.ID, c.Step, status(c), hold, firstLine(c.Title))
+		if line := progressLine(v.Progress); line != "" {
+			fmt.Fprintf(tw, "\t\t\t\t%s\n", line)
+		}
+	}
+	if err := tw.Flush(); err != nil || checkout == nil {
+		return err
+	}
+	_, err := fmt.Fprintf(w, "\nhold: %s: %s\n", checkout.Reason, checkout.Detail)
+	return err
+}
+
+// inboxTable is one line per item, newest first.
+func inboxTable(w io.Writer, items []engine.InboxItem) error {
+	if len(items) == 0 {
+		_, err := fmt.Fprintln(w, "nothing waits for you")
+		return err
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "KIND\tCARD\tSTEP\tWHY\tTITLE")
+	for _, it := range items {
+		why := it.Reason
+		if it.Detail != "" {
+			why = strings.TrimPrefix(why+": "+firstLine(it.Detail), ": ")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", it.Kind, it.Card, it.Step, why, firstLine(it.Title))
+	}
+	return tw.Flush()
+}
+
+func updateText(r engine.UpdateReport) string {
+	var b strings.Builder
+	to := flow.Short(r.Plan.To)
+	switch {
+	case r.Plan.Action == flow.None:
+		fmt.Fprintln(&b, r.Plan.Reason)
+	case r.Declined:
+		fmt.Fprintln(&b, "declined: nothing changed")
+	case r.Plan.Action == flow.Pull:
+		fmt.Fprintf(&b, "pulled flow %s, the active one\n", to)
+	case r.Plan.Action == flow.Publish:
+		fmt.Fprintf(&b, "flow %s is active (%s)\n", to, r.Event)
+	}
+	if r.TooOld && !r.Declined {
+		fmt.Fprintf(&b, "board needs engine ≥ %s: run `berimbau upgrade`\n", r.MinEngine)
+	}
+	for _, c := range r.Pinned {
+		fmt.Fprintf(&b, "card %s runs on another flow: `berimbau take %s` to continue\n", c, c)
+	}
+	return b.String()
+}
+
+func lines(ss []string) string {
+	var b strings.Builder
+	for _, s := range ss {
+		fmt.Fprintln(&b, s)
+	}
+	return b.String()
+}
+
+func status(c state.Card) string {
+	if c.Reason != "" {
+		return fmt.Sprintf("%s (%s)", c.Status, c.Reason)
+	}
+	return string(c.Status)
+}
+
+func cardText(w io.Writer, v engine.View) error {
+	c := v.Card
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s  %s\n", c.ID, c.Title)
+	fmt.Fprintf(&b, "step %s, %s, phase %s, attempts used %d\n", c.Step, status(c), c.Phase, c.Attempts)
+	if h := v.Hold; h != nil {
+		fmt.Fprintf(&b, "hold: %s: %s\n", h.Reason, h.Detail)
+	}
+	if k := c.Consent; k != nil {
+		fmt.Fprintf(&b, "taken by %s on %s (checkout %s, scope %s), flow %s\n", k.By, k.Machine, k.Checkout, k.Scope, flow.Short(c.FlowPin))
+	}
+	if o := c.EffectiveOwner(); o != "" {
+		fmt.Fprintf(&b, "owner: %s decides the gates\n", o)
+	}
+	for _, a := range c.Approvals {
+		fmt.Fprintf(&b, "approved: step %s by %s\n", a.Step, a.By)
+	}
+	if c.Detail != "" {
+		fmt.Fprintf(&b, "detail: %s\n", c.Detail)
+	}
+	if r := c.Active; r != nil {
+		fmt.Fprintf(&b, "active run %s: agent %s on %s, attempt %d\n", r.ID, r.Agent, r.Machine, r.Attempt)
+	}
+	if c.Body != "" {
+		fmt.Fprintf(&b, "\n%s\n", strings.TrimRight(c.Body, "\n"))
+	}
+	b.WriteString("\nevents:\n")
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	for _, r := range v.Records {
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s %s@%s", r.TS.Local().Format(time.DateTime), r.Kind, r.Step, r.Actor.Kind, r.Actor.ID, r.Actor.Machine)
+		if reason := r.Text["reason"]; reason != "" {
+			fmt.Fprintf(tw, "\t%s", firstLine(reason))
+		}
+		fmt.Fprintln(tw)
+	}
+	tw.Flush()
+	if len(v.Skipped) > 0 {
+		b.WriteString("\nskipped pages:\n")
+		for _, s := range v.Skipped {
+			fmt.Fprintf(&b, "  %s (%s)\n", s.Path, s.Why)
+		}
+	}
+	if len(c.Warnings) > 0 {
+		b.WriteString("\nwarnings:\n")
+		for _, s := range c.Warnings {
+			fmt.Fprintf(&b, "  %s\n", s)
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(s, "\n")
+	return line
+}

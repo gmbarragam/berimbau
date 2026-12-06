@@ -1,0 +1,25 @@
+claude
+-p
+--output-format
+stream-json
+--verbose
+--setting-sources
+project,local
+--strict-mcp-config
+--mcp-config=<PROJECT>/.berimbau/mcp.json
+--plugin-dir=<PROJECT>/.berimbau/plugins/lint
+--settings
+<RUN>/settings.json
+--session-id
+<SID>
+--model
+claude-sonnet-5
+--tools=Read,Edit,Bash
+--allowedTools=Read,Edit,Bash(git log, -n *),Bash(sleep *)
+--disallowedTools=WebFetch,Bash(rm *)
+--permission-mode
+dontAsk
+--max-budget-usd
+1.25
+--append-system-prompt-file
+<RUN>/system.md

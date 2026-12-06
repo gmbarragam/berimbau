@@ -1,0 +1,295 @@
+package report
+
+import (
+	"cmp"
+	"fmt"
+	"strings"
+	"time"
+
+	"berimbau/internal/event"
+)
+
+const none = "(none)"
+
+// Markdown renders the report. Free text goes verbatim inside a fence one backtick
+// longer than its longest backtick run; times are RFC 3339 UTC as stored.
+func (r Report) Markdown() []byte {
+	var w writer
+	w.f("# Report · card %s\n\n", cmp.Or(r.Card, none))
+	w.f("- status: %s\n- step: %s\n- owner: %s\n\n", cmp.Or(r.Status, none), cmp.Or(r.Step, none), cmp.Or(r.Owner, none))
+
+	w.f("## 1. Request\n\n")
+	if c := r.Created; c != nil {
+		w.f("- by %s at %s\n\n", who(*c), stamp(c.TS))
+		w.text("Title", c.Text["title"])
+		w.text("Body", c.Text["body"])
+	} else {
+		w.f("%s\n\n", none)
+	}
+
+	w.f("## 2. Plan\n\n")
+	w.text("Task", r.task())
+	w.runs(r.visits(RolePlan), w.brief)
+
+	w.f("## 3. Execution\n\n")
+	w.runs(r.visits(RoleExecution), w.full)
+
+	w.f("## 4. Review rounds\n\n")
+	if len(r.Rounds) == 0 {
+		w.f("%s\n\n", none)
+	}
+	for _, rd := range r.Rounds {
+		w.f("### Round %d · step %s · check %s\n\n", rd.N, rd.Step, rd.Check.Check)
+		w.f("- %s\n\n", checkLine(rd.Check))
+		w.text("Findings", rd.Check.Output)
+		if rd.Fix != nil {
+			w.f("- fix: run %s · %s\n\n", rd.Fix.ID, outcome(rd.Fix))
+			w.text("Fix summary", rd.Fix.Text["summary"])
+			w.text("Fix changes", rd.Fix.Text["changes"])
+		} else {
+			w.f("- fix: %s\n\n", none)
+		}
+		w.f("- ended: %s\n\n", rd.End)
+		if d := rd.Human; d != nil {
+			w.f("- then: %s\n\n", d.line())
+			if d.Label != "" {
+				w.text(title(d.Label), d.Text)
+			}
+		}
+	}
+
+	w.f("## 5. Validation evidence\n\n")
+	vs := r.visits(RoleValidation)
+	if len(vs) == 0 {
+		w.f("%s\n\n", none)
+	}
+	for _, v := range vs {
+		w.f("### Visit %s · step %s\n\n", v.Epoch, v.Step)
+		if len(v.Checks) == 0 {
+			w.f("- checks: %s\n\n", none)
+		}
+		w.checks(v.Checks)
+		for _, run := range v.Runs {
+			w.brief(run)
+		}
+	}
+
+	w.f("## 6. Human decisions\n\n")
+	if len(r.Decisions) == 0 {
+		w.f("%s\n\n", none)
+	}
+	for _, d := range r.Decisions {
+		w.f("- %s\n\n", d.line())
+		if d.Label != "" {
+			w.text(title(d.Label), d.Text)
+		}
+	}
+
+	w.f("## Totals and notes\n\n")
+	w.f("| model | cost | tokens in | tokens out | cache read | cache write |\n|---|---|---|---|---|---|\n")
+	for _, t := range r.Totals {
+		w.usageRow(model(t), t)
+	}
+	w.usageRow("total", r.Total)
+	w.f("\n")
+	w.list("Skipped pages", len(r.Skipped), func(i int) string { return r.Skipped[i].Path + ": " + r.Skipped[i].Why })
+	w.list("Fold warnings", len(r.Warnings), func(i int) string { return r.Warnings[i] })
+	w.f("as of %s\n", cmp.Or(r.AsOf, none))
+	return []byte(w.String())
+}
+
+// task is the plan's task: the last non-empty card text a plan run handed in done.
+func (r Report) task() string {
+	task := ""
+	for _, v := range r.visits(RolePlan) {
+		for _, run := range v.Runs {
+			if run.Ended != nil && run.Ended.Outcome == "done" && run.Text["card"] != "" {
+				task = run.Text["card"]
+			}
+		}
+	}
+	return task
+}
+
+func (r Report) visits(role string) []*Visit {
+	var vs []*Visit
+	for _, v := range r.Visits {
+		if v.Role == role {
+			vs = append(vs, v)
+		}
+	}
+	return vs
+}
+
+func (d Decision) line() string {
+	return fmt.Sprintf("%s · %s · step %s · by %s · %s", stamp(d.At), d.Kind, cmp.Or(d.Step, none), d.Who, cmp.Or(d.What, none))
+}
+
+type writer struct{ strings.Builder }
+
+func (w *writer) f(format string, args ...any) { fmt.Fprintf(w, format, args...) }
+
+// text writes a labelled free text verbatim, or (none).
+func (w *writer) text(label, s string) {
+	if s == "" {
+		w.f("%s: %s\n\n", label, none)
+		return
+	}
+	fence := strings.Repeat("`", max(3, longestRun(s, '`')+1))
+	w.f("%s:\n\n%stext\n%s\n%s\n\n", label, fence, s, fence)
+}
+
+func (w *writer) runs(vs []*Visit, each func(*Run)) {
+	n := 0
+	for _, v := range vs {
+		for _, run := range v.Runs {
+			w.f("### Run %s · step %s · attempt %d\n\n", run.ID, v.Step, run.Attempt)
+			each(run)
+			n++
+		}
+		var alone []Check
+		for _, ck := range v.Checks {
+			if ck.ForRun == "" {
+				alone = append(alone, ck)
+			}
+		}
+		if len(alone) > 0 {
+			w.f("### Checks · step %s · visit %s\n\n", v.Step, v.Epoch)
+			w.checks(alone)
+			n++
+		}
+	}
+	if n == 0 {
+		w.f("%s\n\n", none)
+	}
+}
+
+// brief is a plan or validation run: agent, outcome, summary, decisions.
+func (w *writer) brief(run *Run) {
+	w.f("- agent: %s\n- outcome: %s\n\n", cmp.Or(run.Agent, none), outcome(run))
+	w.text("Summary", run.Text["summary"])
+	w.text("Decisions", run.Text["decisions"])
+}
+
+// full is an execution run with its usage, checks and every text.
+func (w *writer) full(run *Run) {
+	sha := none
+	if run.SHA != "" {
+		sha = run.SHA[:min(12, len(run.SHA))]
+	}
+	w.f("- agent: %s (sha %s)\n- outcome: %s\n", cmp.Or(run.Agent, none), sha, outcome(run))
+	if e := run.Ended; e != nil {
+		w.f("- started: %s · duration %s\n", stamp(e.StartedAt), duration(e.DurationMs))
+		for _, u := range rows(e) {
+			w.f("- model %s: %s\n", model(u), usage(u))
+		}
+	}
+	for _, l := range run.Lines {
+		w.f("- %s\n", l)
+	}
+	for _, ck := range run.Checks {
+		w.f("- %s\n", checkLine(ck))
+	}
+	w.f("\n")
+	w.text("Changes", run.Text["changes"])
+	w.text("Summary", run.Text["summary"])
+	w.text("Decisions", run.Text["decisions"])
+}
+
+// checks lists check results, then the output of each that did not pass.
+func (w *writer) checks(cks []Check) {
+	for _, ck := range cks {
+		w.f("- %s\n", checkLine(ck))
+	}
+	w.f("\n")
+	for _, ck := range cks {
+		if ck.Outcome != "pass" {
+			w.text("Output of "+ck.Check+" ("+ck.ID+")", ck.Output)
+		}
+	}
+}
+
+func (w *writer) usageRow(name string, u event.Usage) {
+	w.f("| %s | %.4f | %d | %d | %d | %d |\n", name, u.Cost, u.TokensIn, u.TokensOut, u.CacheRead, u.CacheWrite)
+}
+
+func (w *writer) list(label string, n int, item func(int) string) {
+	if n == 0 {
+		w.f("%s: %s\n\n", label, none)
+		return
+	}
+	w.f("%s:\n\n", label)
+	for i := range n {
+		w.f("- %s\n", item(i))
+	}
+	w.f("\n")
+}
+
+func outcome(run *Run) string {
+	e := run.Ended
+	if e == nil {
+		return none
+	}
+	s := fmt.Sprintf("%s (exit %d", e.Outcome, e.ExitCode)
+	if e.Signal != "" {
+		s += ", signal " + e.Signal
+	}
+	return s + ")"
+}
+
+// checkLine is a check's result and what each model it called cost.
+func checkLine(ck Check) string {
+	s := fmt.Sprintf("check %s: %s (code %d, %s)", ck.Check, ck.Outcome, ck.Code, duration(ck.Ms))
+	for _, u := range ck.Models {
+		s += fmt.Sprintf(" · model %s: $%.4f", cmp.Or(u.Model, none), u.Cost)
+	}
+	return s
+}
+
+// model names u's row: its model, and its role when it is not the agent's own.
+func model(u event.Usage) string {
+	if u.Role != "" {
+		return cmp.Or(u.Model, none) + " (" + u.Role + ")"
+	}
+	return cmp.Or(u.Model, none)
+}
+
+func usage(u event.Usage) string {
+	return fmt.Sprintf("$%.4f · tokens in %d · out %d · cache read %d · cache write %d",
+		u.Cost, u.TokensIn, u.TokensOut, u.CacheRead, u.CacheWrite)
+}
+
+// duration writes ms as 1h02m03s, 2m03s or 3s, rounded down to the second.
+func duration(ms int64) string {
+	s := ms / 1000
+	h, m := s/3600, s%3600/60
+	switch {
+	case h > 0:
+		return fmt.Sprintf("%dh%02dm%02ds", h, m, s%60)
+	case m > 0:
+		return fmt.Sprintf("%dm%02ds", m, s%60)
+	}
+	return fmt.Sprintf("%ds", s)
+}
+
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return none
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func title(s string) string { return strings.ToUpper(s[:1]) + s[1:] }
+
+func longestRun(s string, c rune) int {
+	longest, run := 0, 0
+	for _, r := range s {
+		if r == c {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	return longest
+}

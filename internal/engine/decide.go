@@ -1,0 +1,577 @@
+package engine
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"berimbau/internal/board"
+	"berimbau/internal/contract"
+	"berimbau/internal/event"
+	"berimbau/internal/state"
+)
+
+// Facts are what tick read from this checkout's run directories for one card, right
+// before Decide.
+type Facts struct {
+	Now  time.Time
+	Runs map[string]RunFacts // by run id: the Active run and every Open run of this checkout
+	Jobs map[JobID]RunFacts  // every check job directory of the card in this checkout
+}
+
+// RunFacts describe one run or check-job directory. A directory that does not exist
+// reads as the zero RunFacts.
+type RunFacts struct {
+	LaunchBy        time.Time      // spec.json's; zero without spec.json, so no supervisor can start
+	Proc            *contract.Proc // proc.json
+	Exit            *contract.Exit // exit.json
+	SupervisorAlive bool           // read before exit.json
+	Models          []event.Usage  // an exited check job's usage.json rows (checkUsage); nil for a run
+}
+
+// Env is the tick around the card.
+type Env struct {
+	Checkout     string         // a run is this tick's to act on when its claim came from here
+	OtherRunning bool           // another card is running: one at a time in v1
+	Launched     map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
+	InlineLeft   time.Duration  // what this tick may still spend waiting for checks
+	KillGrace    time.Duration
+	Flow         FlowFacts
+}
+
+type CheckPhase string
+
+const (
+	EnterCheck CheckPhase = "enter"
+	WhenCheck  CheckPhase = "when"
+	ExitCheck  CheckPhase = "exit"
+)
+
+// JobID names a check job: runs/<card>/jobs/<Key>/<Phase>-<Entry>-<Index>/.
+type JobID struct {
+	Key   string // the claim slot for enter and when; the judged run for exit (the slot in a checks-only step)
+	Phase CheckPhase
+	Entry int // the agent entry of a when check, else 0
+	Index int // the check's index in its list
+}
+
+// Reasons Decide parks a card with.
+const (
+	ReasonAttemptsExhausted = "attempts_exhausted"
+	ReasonResumesExhausted  = "resumes_exhausted"
+	ReasonNoAgentMatched    = "no_agent_matched"
+	ReasonGate              = state.ReasonGate
+	ReasonBoardChanged      = "board_changed"
+)
+
+// Action is what tick does next for a card. Nothing, Yield and Hold end the card's turn.
+type Action interface{ action() }
+
+type Nothing struct{}
+
+// Yield: a check job is still running past the inline budget, or a job this tick
+// started said 75.
+type Yield struct{}
+
+// CloseOrphan ends an Open run that is no longer Active: kill what is left of Proc's
+// group under the guard, then run_ended{Outcome}, with Exit when the run left one.
+type CloseOrphan struct {
+	Run     state.Run
+	Outcome string        // stopped | cancelled | superseded
+	Proc    contract.Proc // zero when the run never started
+	Exit    *contract.Exit
+}
+
+// DropJob stops a check job the card no longer waits on, through its supervisor, and
+// removes its directory. It writes no event, so the job's result is never recorded.
+type DropJob struct {
+	Job  JobID
+	Proc contract.Proc // zero when the job never started
+}
+
+// Adopt records a launch whose proc.json exists: run_started, or resumed when
+// Run.ResumeOf is set.
+type Adopt struct {
+	Run  state.Run
+	Proc contract.Proc
+}
+
+// LoseLaunch records a claimed run that never started and now never can:
+// interrupted{launch_lost}.
+type LoseLaunch struct{ Run state.Run }
+
+// Finish records run_ended{Outcome} from Exit and the run's meta.json.
+type Finish struct {
+	Run     state.Run
+	Outcome string // done | not_yet | needs_human | failed | timeout | stopped
+	Exit    contract.Exit
+}
+
+// Interrupt handles a supervisor that died without exit.json: kill what is left of
+// Proc's group under the guard, then interrupted{supervisor_dead} with meta.json's
+// resume token.
+type Interrupt struct {
+	Run  state.Run
+	Proc contract.Proc
+}
+
+// Backstop signals a supervisor that should have ended its run by now.
+type Backstop struct {
+	Run  state.Run
+	Proc contract.Proc
+}
+
+// RunCheck starts a check job from scratch: kill what is left of Stale's group under
+// the guard, remove the job directory, then launch the check.
+type RunCheck struct {
+	Job     JobID
+	Check   board.CheckRef
+	Timeout time.Duration
+	Run     *state.Run     // BERIMBAU_RUN_ID and BERIMBAU_RUN_DIR: the card's LastRun
+	Stale   *contract.Proc // the proc.json a dead job left
+}
+
+// WaitCheck waits up to Max for a running job's exit.json.
+type WaitCheck struct {
+	Job JobID
+	Max time.Duration
+}
+
+// RecordCheck writes a finished job's result as check_result. A result other than
+// pass first gets its feedback file (design §6.1).
+type RecordCheck struct {
+	Job    JobID
+	ForRun *string // exit checks of an agent run; nil otherwise
+	Result event.CheckRun
+}
+
+// Advance enters the next step: step_entered.
+type Advance struct{ To string }
+
+// Done records card_done.
+type Done struct{}
+
+// Park records parked{Status, Reason} with Detail as its text.
+type Park struct {
+	Status state.Status
+	Reason string
+	Detail string
+}
+
+// Launch claims Slot, materializes the run directory, starts the supervisor and
+// records run_started, or resumed when ResumeOf is set.
+type Launch struct {
+	Slot     string
+	Entry    int
+	Agent    board.AgentEntry
+	Attempt  int
+	ResumeOf *string
+	Resume   string // BERIMBAU_RESUME; "" leaves it unset
+	Timeout  time.Duration
+	Enter    []event.CheckRun // enter checks that passed for Slot
+	When     []event.CheckRun // every when check evaluated while routing
+}
+
+func (Nothing) action()     {}
+func (Hold) action()        {}
+func (Yield) action()       {}
+func (DropJob) action()     {}
+func (CloseOrphan) action() {}
+func (Adopt) action()       {}
+func (LoseLaunch) action()  {}
+func (Finish) action()      {}
+func (Interrupt) action()   {}
+func (Backstop) action()    {}
+func (RunCheck) action()    {}
+func (WaitCheck) action()   {}
+func (RecordCheck) action() {}
+func (Advance) action()     {}
+func (Done) action()        {}
+func (Park) action()        {}
+func (Launch) action()      {}
+
+// launchSlack covers a supervisor that passed its LaunchBy check just in time and is
+// still writing proc.json.
+const launchSlack = 5 * time.Second
+
+// backstopAfter is how far past Deadline plus the kill grace a live supervisor may
+// run before tick signals it.
+const backstopAfter = 60 * time.Second
+
+// Decide is the first row of design §7.2 that matches. It is pure. It panics on a
+// status or running phase it has no rule for.
+func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
+	if stale := staleJobs(c, f); len(stale) > 0 {
+		return stale[0]
+	}
+	if a := orphan(c, f, env); a != nil {
+		return a
+	}
+	switch c.Status {
+	case state.Cancelled, state.Done, state.Failed, state.Stopped, state.AwaitingHuman:
+		return Nothing{}
+	case state.Running:
+		return running(c, st, lim, f, env)
+	case state.Interrupted:
+		return interrupted(c, st, lim, env)
+	case state.Idle:
+		return idle(c, st, lim, f, env)
+	}
+	panic(fmt.Sprintf("engine: Decide has no rule for status %q", c.Status))
+}
+
+// life is what became of the process behind a run or job directory.
+type life int
+
+const (
+	starting life = iota // no proc.json yet, and a supervisor may still start
+	alive
+	exited
+	died // the supervisor is gone without exit.json
+	lost // nothing started, and nothing can start now
+)
+
+func lifeOf(rf RunFacts, now time.Time) life {
+	switch {
+	case rf.Exit != nil:
+		return exited
+	case rf.SupervisorAlive:
+		return alive
+	case rf.Proc != nil:
+		return died
+	case now.After(rf.LaunchBy.Add(launchSlack)):
+		return lost
+	}
+	return starting
+}
+
+// staleJobs is row 0: every job of f whose key is not checkKey(c), in JobID order. A
+// job still starting is left until it is alive or lost, so no check starts after its
+// directory is gone.
+func staleJobs(c state.Card, f Facts) []DropJob {
+	key := checkKey(c)
+	var out []DropJob
+	for id, jf := range f.Jobs {
+		if id.Key == key || lifeOf(jf, f.Now) == starting {
+			continue
+		}
+		var p contract.Proc
+		if jf.Proc != nil {
+			p = *jf.Proc
+		}
+		out = append(out, DropJob{Job: id, Proc: p})
+	}
+	slices.SortFunc(out, func(a, b DropJob) int {
+		return cmp.Or(strings.Compare(a.Job.Key, b.Job.Key), strings.Compare(string(a.Job.Phase), string(b.Job.Phase)),
+			cmp.Compare(a.Job.Entry, b.Job.Entry), cmp.Compare(a.Job.Index, b.Job.Index))
+	})
+	return out
+}
+
+// checkKey is the key of the jobs c still waits on, "" when it waits on none: the
+// next slot while idle, the judged run while running its exit checks.
+func checkKey(c state.Card) string {
+	switch {
+	case c.Status == state.Idle:
+		return c.NextSlot()
+	case c.Status == state.Running && c.Phase == state.Exit && c.LastRun != nil:
+		return c.LastRun.ID
+	case c.Status == state.Running && c.Phase == state.Exit:
+		return c.NextSlot()
+	}
+	return ""
+}
+
+// orphan is row 1, for the first Open run of this checkout that is not Active.
+func orphan(c state.Card, f Facts, env Env) Action {
+	for _, r := range c.Open {
+		if r.Checkout != env.Checkout || c.Active != nil && c.Active.ID == r.ID {
+			continue
+		}
+		rf := f.Runs[r.ID]
+		switch lifeOf(rf, f.Now) {
+		case exited, died, lost:
+			return CloseOrphan{Run: r, Outcome: orphanOutcome(c.Status), Proc: procOf(r, rf), Exit: rf.Exit}
+		case alive:
+			return Backstop{Run: r, Proc: procOf(r, rf)}
+		}
+	}
+	return nil
+}
+
+func orphanOutcome(s state.Status) string {
+	switch s {
+	case state.Stopped:
+		return "stopped"
+	case state.Cancelled:
+		return "cancelled"
+	}
+	return "superseded"
+}
+
+// procOf is the run's proc.json or, when the file is gone, what run_started recorded
+// of it. That record has no agent start token, so the group-kill guard refuses it and
+// only the supervisor can be signalled.
+func procOf(r state.Run, rf RunFacts) contract.Proc {
+	if rf.Proc != nil {
+		return *rf.Proc
+	}
+	if s := r.Started; s != nil {
+		return contract.Proc{Supervisor: s.Supervisor, Agent: event.ProcID{PID: s.PGID}, StartedAt: s.StartedAt, Deadline: s.Deadline}
+	}
+	return contract.Proc{}
+}
+
+func running(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
+	switch c.Phase {
+	case state.Claimed, state.Agent:
+		r := c.Active
+		if r == nil || r.Checkout != env.Checkout {
+			return Nothing{}
+		}
+		if c.Phase == state.Claimed {
+			return claimedRun(*r, f.Runs[r.ID], f.Now)
+		}
+		return agentRun(*r, f.Runs[r.ID], f.Now, env)
+	case state.Exit:
+		r := c.LastRun
+		if r != nil && r.Checkout != env.Checkout {
+			return Nothing{}
+		}
+		if h := held(c, env); h != nil {
+			return h
+		}
+		if st.ID != c.Step {
+			return stepGone(c)
+		}
+		return exitChecks(c, st, lim, f, env, r)
+	case state.Enter, state.Held, state.Closed:
+		return Nothing{}
+	}
+	panic(fmt.Sprintf("engine: Decide has no rule for running phase %q", c.Phase))
+}
+
+// claimedRun is rows 3 and 4.
+func claimedRun(r state.Run, rf RunFacts, now time.Time) Action {
+	switch {
+	case rf.Proc != nil:
+		return Adopt{Run: r, Proc: *rf.Proc}
+	case lifeOf(rf, now) == lost:
+		return LoseLaunch{Run: r}
+	}
+	return Nothing{}
+}
+
+// agentRun is rows 5 to 8.
+func agentRun(r state.Run, rf RunFacts, now time.Time, env Env) Action {
+	switch lifeOf(rf, now) {
+	case exited:
+		return Finish{Run: r, Outcome: finishOutcome(r, *rf.Exit), Exit: *rf.Exit}
+	case died, lost:
+		return Interrupt{Run: r, Proc: procOf(r, rf)}
+	case alive:
+		if s := r.Started; s != nil && !s.Deadline.IsZero() && now.After(s.Deadline.Add(env.KillGrace+backstopAfter)) {
+			return Backstop{Run: r, Proc: procOf(r, rf)}
+		}
+	}
+	return Nothing{}
+}
+
+// finishOutcome counts a stop that came after the run's deadline (the backstop's
+// signal) as the timeout it is.
+func finishOutcome(r state.Run, ex contract.Exit) string {
+	if ex.Stopped && r.Started != nil && !r.Started.Deadline.IsZero() && ex.EndedAt.After(r.Started.Deadline) {
+		return string(contract.ClassTimeout)
+	}
+	return string(ex.Class())
+}
+
+// held is row H: it guards every row that reads the board.
+func held(c state.Card, env Env) Action {
+	switch h := HoldFor(c, env); {
+	case h == nil:
+		return nil
+	case h.Reason == HoldTakenElsewhere:
+		return Nothing{}
+	default:
+		return *h
+	}
+}
+
+// interrupted is rows 11 and 12.
+func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Action {
+	if h := held(c, env); h != nil {
+		return h
+	}
+	if st.ID != c.Step {
+		return stepGone(c)
+	}
+	if c.Resumes >= lim.MaxResumes {
+		return Park{Status: state.AwaitingHuman, Reason: ReasonResumesExhausted}
+	}
+	r := c.LastRun
+	if r == nil || r.Checkout != env.Checkout {
+		return Nothing{}
+	}
+	if r.Entry >= len(st.Agents) || st.Agents[r.Entry].Name != r.Agent {
+		return Park{Status: state.AwaitingHuman, Reason: ReasonBoardChanged,
+			Detail: fmt.Sprintf("step %s has no agent %s at entry %d to resume run %s", c.Step, r.Agent, r.Entry, r.ID)}
+	}
+	id := r.ID
+	return Launch{Slot: c.NextSlot(), Entry: r.Entry, Agent: st.Agents[r.Entry], Attempt: c.Attempts + 1,
+		ResumeOf: &id, Resume: r.ResumeToken, Timeout: lim.Timeout}
+}
+
+// idle is rows 13 to 18.
+func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
+	if h := held(c, env); h != nil {
+		return h
+	}
+	if st.ID != c.Step {
+		return stepGone(c)
+	}
+	checksOnly := len(st.Agents) == 0
+	if c.Attempts >= lim.MaxAttempts || checksOnly && c.Feedback != nil {
+		return Park{Status: state.Status(lim.OnExhausted), Reason: ReasonAttemptsExhausted, Detail: lastFailure(c)}
+	}
+	if env.OtherRunning {
+		return Nothing{}
+	}
+	slot := c.NextSlot()
+	k := checker{f: f, env: env, timeout: lim.CheckTimeout, run: c.LastRun}
+	var enter []event.CheckRun
+	for i, ref := range st.Enter {
+		id := JobID{Key: slot, Phase: EnterCheck, Index: i}
+		res, a := k.result(id, ref)
+		switch {
+		case a != nil:
+			return a
+		case res.Outcome != outcomePass:
+			return RecordCheck{Job: id, Result: res}
+		}
+		enter = append(enter, res)
+	}
+	if checksOnly {
+		return exitChecks(c, st, lim, f, env, nil)
+	}
+	var when []event.CheckRun
+	var misses []string
+	for e, agent := range st.Agents {
+		matched := true
+		for i, ref := range agent.When {
+			id := JobID{Key: slot, Phase: WhenCheck, Entry: e, Index: i}
+			res, a := k.result(id, ref)
+			switch {
+			case a != nil:
+				return a
+			case res.Outcome == outcomeNeedsHuman:
+				return RecordCheck{Job: id, Result: res}
+			}
+			when = append(when, res)
+			if res.Outcome != outcomePass {
+				matched = false
+				misses = append(misses, fmt.Sprintf("%s: %s exited %d", agent.Name, ref.Check, res.Code))
+				break
+			}
+		}
+		if matched {
+			return Launch{Slot: slot, Entry: e, Agent: agent, Attempt: c.Attempts + 1, Timeout: lim.Timeout,
+				Enter: enter, When: when}
+		}
+	}
+	return Park{Status: state.AwaitingHuman, Reason: ReasonNoAgentMatched, Detail: strings.Join(misses, "\n")}
+}
+
+// exitChecks is rows 9 and 10, for the judged run or, with run nil, a checks-only step.
+func exitChecks(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env, run *state.Run) Action {
+	key := checkKey(c)
+	var forRun *string
+	if run != nil {
+		id := run.ID
+		forRun = &id
+	}
+	k := checker{f: f, env: env, timeout: lim.CheckTimeout, run: c.LastRun}
+	for i, ref := range st.Exit {
+		if slices.Contains(c.ExitPassed, i) {
+			continue
+		}
+		id := JobID{Key: key, Phase: ExitCheck, Index: i}
+		res, a := k.result(id, ref)
+		if a != nil {
+			return a
+		}
+		return RecordCheck{Job: id, ForRun: forRun, Result: res}
+	}
+	switch {
+	case st.Gate == "human" && !c.GateApproved:
+		return Park{Status: state.AwaitingHuman, Reason: ReasonGate}
+	case st.Next != "":
+		return Advance{To: st.Next}
+	}
+	return Done{}
+}
+
+func stepGone(c state.Card) Action {
+	return Park{Status: state.AwaitingHuman, Reason: ReasonBoardChanged, Detail: fmt.Sprintf("step %s is not on the board", c.Step)}
+}
+
+// lastFailure is what used up the last attempt: the agent's outcome, which the fold
+// keeps as Detail until the card moves, else the failing check's output.
+func lastFailure(c state.Card) string {
+	if c.Detail != "" || c.Feedback == nil {
+		return c.Detail
+	}
+	return c.Feedback.Text
+}
+
+const (
+	outcomePass       = "pass"
+	outcomeFail       = "fail"
+	outcomeNeedsHuman = "needs_human"
+)
+
+type checker struct {
+	f       Facts
+	env     Env
+	timeout time.Duration
+	run     *state.Run
+}
+
+// result is a finished job's result, or the action its job needs first.
+func (k checker) result(id JobID, ref board.CheckRef) (event.CheckRun, Action) {
+	jf := k.f.Jobs[id]
+	switch lifeOf(jf, k.f.Now) {
+	case exited:
+		ex := jf.Exit
+		res := event.CheckRun{Check: ref.Check, Index: id.Index, Code: ex.Code, Models: jf.Models}
+		if jf.Proc != nil {
+			res.Ms = ex.Ms(jf.Proc.StartedAt)
+		}
+		switch ex.Class() {
+		case contract.ClassNotYet:
+			if k.env.Launched[id] {
+				return res, Yield{}
+			}
+			return res, k.start(id, ref, nil)
+		case contract.ClassDone:
+			res.Outcome = outcomePass
+		case contract.ClassNeedsHuman:
+			res.Outcome = outcomeNeedsHuman
+		default:
+			res.Outcome = outcomeFail
+		}
+		return res, nil
+	case starting, alive:
+		if k.env.InlineLeft > 0 {
+			return event.CheckRun{}, WaitCheck{Job: id, Max: k.env.InlineLeft}
+		}
+		return event.CheckRun{}, Yield{}
+	}
+	return event.CheckRun{}, k.start(id, ref, jf.Proc)
+}
+
+func (k checker) start(id JobID, ref board.CheckRef, stale *contract.Proc) Action {
+	return RunCheck{Job: id, Check: ref, Timeout: k.timeout, Run: k.run, Stale: stale}
+}

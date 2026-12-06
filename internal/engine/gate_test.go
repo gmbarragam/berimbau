@@ -1,0 +1,310 @@
+package engine_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"berimbau/internal/contract"
+	"berimbau/internal/engine"
+	"berimbau/internal/event"
+	"berimbau/internal/eventlog"
+	"berimbau/internal/ids"
+	"berimbau/internal/state"
+	"berimbau/internal/store/filestore"
+)
+
+// as is d run by another person: their identity, and a store over the same pages
+// that stamps them as the author.
+func (b *bench) as(login string, d engine.Deps) engine.Deps {
+	cfg := *d.Config
+	cfg.Identity = login
+	d.Config = &cfg
+	d.Pages = &filestore.Store{Root: b.files.Root, Author: login, Scrub: b.files.Scrub}
+	d.Actor.ID = login
+	return d
+}
+
+// refuses fails unless cmd errs with exactly want and writes no page.
+func (b *bench) refuses(want string, cmd func() error) {
+	b.t.Helper()
+	before := b.pages()
+	if err := cmd(); err == nil || err.Error() != want {
+		b.t.Fatalf("error = %v, want %q", err, want)
+	}
+	if n := b.pages() - before; n != 0 {
+		b.t.Fatalf("a refused command wrote %d pages", n)
+	}
+}
+
+func atGate(c state.Card) bool { return c.AtGate() && len(c.Open) == 0 }
+
+func approve(d engine.Deps, card string) func() error {
+	return func() error { _, err := engine.Open(d).Approve(ctx, card, ""); return err }
+}
+
+const gated = `
+[[step]]
+id = "review"
+agents = [{ name = "work" }]
+gate = "human"
+owner = "github:ana"
+next = "ship"
+
+[[step]]
+id = "ship"
+agents = [{ name = "ship" }]
+`
+
+func TestApproveRefusals(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, gated, map[string]string{"agents/work": "true", "agents/ship": "true"})
+	bob := b.as("github:bob", b.deps)
+	idle := b.untaken()
+	b.refuses("card "+idle.ID+" is idle: there is no gate to approve", approve(b.deps, idle.ID))
+
+	c := b.until(b.newCard("").ID, "the gate", atGate)
+	b.refuses("the gate of step review belongs to github:ana; you are github:bob", approve(bob, c.ID))
+
+	if _, err := b.engine().Approve(ctx, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.refuses("card "+c.ID+" is running: there is no gate to approve", approve(b.deps, c.ID))
+}
+
+const toFix = `
+[[step]]
+id = "fix"
+agents = [{ name = "fix" }]
+next = "validate"
+
+[[step]]
+id = "validate"
+exit = [{ check = "ok" }]
+gate = "human"
+owner = "github:ana"
+`
+
+func TestRejectRefusals(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, toFix, map[string]string{"agents/fix": "true", "checks/ok": "true"})
+	bob := b.as("github:bob", b.deps)
+	reject := func(d engine.Deps, card, reason, to string) func() error {
+		return func() error { _, err := engine.Open(d).Reject(ctx, card, reason, to); return err }
+	}
+	idle := b.untaken()
+	b.refuses("a reason is required", reject(b.deps, idle.ID, "  ", ""))
+	b.refuses("nothing to reject: use `move` or `stop`", reject(b.deps, idle.ID, "use X", ""))
+
+	c := b.until(b.newCard("").ID, "the validate gate", atGate)
+	b.refuses("the gate of step validate belongs to github:ana; you are github:bob", reject(bob, c.ID, "use X", "fix"))
+	b.refuses("step nope is not on the board", reject(b.deps, c.ID, "use X", "nope"))
+	b.refuses("step validate has no agent to redo the work: use --to <step>", reject(b.deps, c.ID, "use X", ""))
+	if files, _ := os.ReadDir(filepath.Join(b.root, ".berimbau", "runs", c.ID, "feedback")); len(files) != 0 {
+		t.Fatalf("refused rejects left feedback files %v", files)
+	}
+}
+
+func TestAssignRefusals(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, gated, map[string]string{"agents/work": "true", "agents/ship": "true"})
+	bob := b.as("github:bob", b.deps)
+	c := b.untaken()
+	assign := func(d engine.Deps, card, to string) func() error {
+		return func() error { _, err := engine.Open(d).Assign(ctx, card, to, false); return err }
+	}
+	for _, to := range []string{"gitlab:bob", "Bob", "github:", "github:" + strings.Repeat("a", 40), ""} {
+		b.refuses(to+" is not github:<login>", assign(b.deps, c.ID, to))
+	}
+	b.refuses("card "+c.ID+" belongs to github:ana: only they can reassign it", assign(bob, c.ID, "bob"))
+
+	done := b.until(b.newCard("").ID, "the gate", atGate)
+	if err := approve(b.deps, done.ID)(); err != nil {
+		t.Fatal(err)
+	}
+	b.until(done.ID, "done", is(state.Done))
+	b.refuses("card "+done.ID+" is done", assign(b.deps, done.ID, "bob"))
+}
+
+// TestAssignTransfer: the card owner outranks the step's owner, so once ana gives the
+// card to bob, her approve is refused and his passes.
+func TestAssignTransfer(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, gated, map[string]string{"agents/work": "true", "agents/ship": "true"})
+	bob := b.as("github:bob", b.deps)
+	c := b.until(b.newCard("").ID, "the gate", atGate)
+	got, err := b.engine().Assign(ctx, c.ID, "bob", false)
+	if err != nil || got.Owner != "github:bob" || got.EffectiveOwner() != "github:bob" {
+		t.Fatalf("assign: %+v, %v", got, err)
+	}
+	b.refuses("the gate of step review belongs to github:bob; you are github:ana", approve(b.deps, c.ID))
+	if err := approve(bob, c.ID)(); err != nil {
+		t.Fatal(err)
+	}
+	b.until(c.ID, "done", is(state.Done))
+}
+
+// TestGateApprovalReachesTheNextStep: bob cannot pass ana's gate; ana can, and the next
+// step's agent reads her approval, with the judged run's fingerprint raw.
+func TestGateApprovalReachesTheNextStep(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, gated, map[string]string{
+		"agents/work": `printf '{"fingerprint":"sha256:ab cd\\u00e9"}' > "$BERIMBAU_RUN_DIR/meta.json"`,
+		"agents/ship": `cp "$BERIMBAU_APPROVALS" "$OUT/approvals"`,
+	})
+	bob := b.as("github:bob", b.deps)
+	c := b.until(b.newCard("").ID, "the gate", atGate)
+	for range 2 {
+		if res := b.tick(); len(res.Cards) != 0 {
+			t.Fatalf("a tick at the gate acted: %+v", res.Cards)
+		}
+	}
+	b.refuses("the gate of step review belongs to github:ana; you are github:bob", approve(bob, c.ID))
+	approved, err := b.engine().Approve(ctx, c.ID, "lgtm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.until(c.ID, "done", is(state.Done))
+
+	var got []contract.Approval
+	if err := json.Unmarshal([]byte(b.read("approvals")), &got); err != nil {
+		t.Fatalf("approvals.json %q: %v", b.read("approvals"), err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("approvals.json %+v, want one approval", got)
+	}
+	a := got[0]
+	if a.Event != approved.Head || a.Step != "review" || a.By != "github:ana" || a.At.IsZero() || a.Run == nil ||
+		*a.Run != c.LastRun.ID || a.Fingerprint != "sha256:ab cdé" {
+		t.Fatalf("approval %+v: want ana's on review, judging run %s, fingerprint raw", a, c.LastRun.ID)
+	}
+}
+
+// TestRejectRerunsTheAgentWithTheReason: the step's agent runs again on a fresh
+// epoch, attempt 1, with the reason as its feedback.
+func TestRejectRerunsTheAgentWithTheReason(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, gated, map[string]string{
+		"agents/work": `printf '%s|%s\n' "$BERIMBAU_ATTEMPT" "$(cat "$BERIMBAU_FEEDBACK" 2>/dev/null)" >> "$OUT/seen"`,
+		"agents/ship": "true",
+	})
+	c := b.until(b.newCard("").ID, "the gate", atGate)
+	if _, err := b.engine().Reject(ctx, c.ID, "use X", ""); err != nil {
+		t.Fatal(err)
+	}
+	again := b.until(c.ID, "the gate again", atGate)
+	if got := b.read("seen"); got != "1|\n1|use X\n" || again.Epoch == c.Epoch || again.Attempts != 0 {
+		t.Fatalf("attempt|feedback per run %q; epoch %s → %s, attempts %d", got, c.Epoch, again.Epoch, again.Attempts)
+	}
+}
+
+// TestRejectToAnEarlierStep: a validate gate has no agent, so its reject goes back to
+// fix, whose agent reads the reason.
+func TestRejectToAnEarlierStep(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, toFix, map[string]string{
+		"agents/fix": `printf '%s|%s\n' "$BERIMBAU_ATTEMPT" "$(cat "$BERIMBAU_FEEDBACK" 2>/dev/null)" >> "$OUT/seen"`,
+		"checks/ok":  "true",
+	})
+	c := b.until(b.newCard("").ID, "the validate gate", atGate)
+	back, err := b.engine().Reject(ctx, c.ID, "use Y", "fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Step != "fix" || back.Status != state.Idle || back.Feedback == nil || back.Feedback.Text != "use Y" {
+		t.Fatalf("after reject --to fix: %+v", back)
+	}
+	b.until(c.ID, "the validate gate again", atGate)
+	if got := b.read("seen"); got != "1|\n1|use Y\n" {
+		t.Fatalf("attempt|feedback per run %q", got)
+	}
+}
+
+// TestMoveOutOfAnOwnedGate: bob's move is refused, and one he appends by hand is
+// ignored; ana moves her own card.
+func TestMoveOutOfAnOwnedGate(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, gated, map[string]string{"agents/work": "true", "agents/ship": "true"})
+	bob := b.as("github:bob", b.deps)
+	c := b.until(b.newCard("").ID, "the gate", atGate)
+	b.refuses("the gate of step review belongs to github:ana; you are github:bob", func() error {
+		_, err := engine.Open(bob).Move(ctx, c.ID, "ship", "")
+		return err
+	})
+
+	l := &eventlog.Log{Pages: bob.Pages, IDs: ids.New(), Clock: ids.System(), Engine: engine.Version, Flow: "f0",
+		Actor: engine.ActorOf(engine.Open(bob))}
+	if err := l.Append(ctx, l.NewEvent(c.ID, c.Head, event.Moved, "ship", nil, event.MovedData{From: "review", To: "ship"}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	after := b.view(c.ID).Card
+	if !after.AtGate() || after.Step != "review" || !strings.Contains(after.Warnings[len(after.Warnings)-1], "ignored moved") {
+		t.Fatalf("after bob's hand-written move: %+v", after)
+	}
+	moved, err := b.engine().Move(ctx, c.ID, "ship", "")
+	if err != nil || moved.Step != "ship" {
+		t.Fatalf("ana's move: %+v, %v", moved, err)
+	}
+}
+
+// TestApproveFromAnotherCheckout: the approval is a fact any checkout records; only the
+// checkout the card is taken in makes the move.
+func TestApproveFromAnotherCheckout(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, gated, map[string]string{"agents/work": "true", "agents/ship": `echo x >> "$OUT/shipped"`})
+	desk := b.checkout()
+	c := b.until(b.newCard("").ID, "the gate", atGate)
+	if _, err := engine.Open(desk).Approve(ctx, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	before := kinds(b.view(c.ID))
+	for range 2 {
+		if res, err := engine.Open(desk).Tick(ctx); err != nil || len(res.Cards) != 0 {
+			t.Fatalf("the other checkout's tick: %+v, %v", res.Cards, err)
+		}
+	}
+	if got := kinds(b.view(c.ID)); !slices.Equal(got, before) || before[len(before)-1] != event.Approved {
+		t.Fatalf("events %v after the other checkout ticked, want %v", got, before)
+	}
+	b.until(c.ID, "done", is(state.Done))
+	if b.read("shipped") != "x\n" {
+		t.Fatalf("shipped %q", b.read("shipped"))
+	}
+}
+
+// TestRejectCrashBeforeTheEvent: the feedback file comes first, so a crash before the
+// event leaves an unused file, no event and the card where it was.
+func TestRejectCrashBeforeTheEvent(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, gated, map[string]string{"agents/work": "true", "agents/ship": "true"})
+	c := b.until(b.newCard("").ID, "the gate", atGate)
+	var hit atomic.Bool
+	b.hook = func(p string) {
+		if p == "before rejected" && hit.CompareAndSwap(false, true) {
+			panic(crash(p))
+		}
+	}
+	if !survive(func() { b.engine().Reject(ctx, c.ID, "use X", "") }) {
+		t.Fatal("reject never reached the point before its event")
+	}
+	files, err := os.ReadDir(filepath.Join(b.root, ".berimbau", "runs", c.ID, "feedback"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("feedback files %v, %v", files, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(b.root, ".berimbau", "runs", c.ID, "feedback", files[0].Name())); string(data) != "use X" {
+		t.Fatalf("feedback file %q", data)
+	}
+	after := b.view(c.ID)
+	if slices.Contains(kinds(after), event.Rejected) || !atGate(after.Card) {
+		t.Fatalf("after the crash: events %v, card %+v", kinds(after), after.Card)
+	}
+	b.until(c.ID, "still at the gate", atGate)
+	if _, err := b.engine().Reject(ctx, c.ID, "use X", ""); err != nil {
+		t.Fatal(err)
+	}
+	b.until(c.ID, "the gate again", func(again state.Card) bool { return atGate(again) && again.Epoch != c.Epoch })
+}

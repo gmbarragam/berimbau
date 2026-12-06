@@ -1,0 +1,15 @@
+claude
+-p
+--safe-mode
+--model
+haiku
+--tools=
+--strict-mcp-config
+--mcp-config={"mcpServers":{}}
+--no-session-persistence
+--max-budget-usd
+0.05
+--output-format
+json
+--append-system-prompt-file
+<RUN>/scribe.md

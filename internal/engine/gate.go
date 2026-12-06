@@ -1,0 +1,119 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"berimbau/internal/board"
+	"berimbau/internal/event"
+	"berimbau/internal/eventlog"
+	"berimbau/internal/state"
+)
+
+// Approve passes the gate the card waits at (design §13.4). It reads no board: the
+// consenting checkout's tick makes the move, under its holds.
+func (e *Engine) Approve(ctx context.Context, ref, note string) (state.Card, error) {
+	return e.change(ctx, ref, func(l *eventlog.Log, c state.Card) (event.Event, error) {
+		if !c.AtGate() {
+			return event.Event{}, fmt.Errorf("card %s is %s: there is no gate to approve", c.ID, statusText(c))
+		}
+		if err := e.mayDecide(c); err != nil {
+			return event.Event{}, err
+		}
+		d := event.ApprovedData{Epoch: c.Epoch}
+		if r := c.LastRun; r != nil {
+			id := r.ID
+			d.Run = &id
+			if r.Ended != nil {
+				d.FingerprintHex = r.Ended.FingerprintHex
+			}
+		}
+		return l.NewEvent(c.ID, c.Head, event.Approved, c.Step, d.Run, d, textOf("note", strings.TrimSpace(note))), nil
+	})
+}
+
+// Reject sends the card back into a step, its own by default, with reason as the
+// agent's feedback. The feedback file is written before the event, as a failing
+// check's is (design §6.1): a crash between them leaves an unused file.
+func (e *Engine) Reject(ctx context.Context, ref, reason, to string) (state.Card, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return state.Card{}, errors.New("a reason is required")
+	}
+	return e.change(ctx, ref, func(l *eventlog.Log, c state.Card) (event.Event, error) {
+		if c.Status != state.AwaitingHuman && c.Status != state.Failed {
+			return event.Event{}, errors.New("nothing to reject: use `move` or `stop`")
+		}
+		if err := e.mayDecide(c); err != nil {
+			return event.Event{}, err
+		}
+		to := cmp.Or(to, c.Step)
+		st, ok := e.d.Board.Step(to)
+		switch {
+		case !ok:
+			return event.Event{}, fmt.Errorf("step %s is not on the board", to)
+		case len(st.Agents) == 0:
+			return event.Event{}, fmt.Errorf("step %s has no agent to redo the work: use --to <step>", to)
+		}
+		d := event.RejectedData{Epoch: c.Epoch, From: c.Step, To: to, StepOwner: st.Owner, Role: st.Role}
+		ev := l.NewEvent(c.ID, c.Head, event.Rejected, to, nil, d, map[string]string{"reason": reason})
+		path := feedbackFile(runsDir(e.d.Root), c.ID, ev.ID)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return event.Event{}, err
+		}
+		if err := os.WriteFile(path, []byte(reason), 0o600); err != nil {
+			return event.Event{}, err
+		}
+		e.at("before rejected")
+		return ev, nil
+	})
+}
+
+// Assign makes to the card's owner or, with step, this visit's assignee; to "none"
+// clears it. Assigning never starts anything.
+func (e *Engine) Assign(ctx context.Context, ref, to string, step bool) (state.Card, error) {
+	login := ""
+	if to != "none" {
+		login = to
+		if !strings.HasPrefix(login, "github:") {
+			login = "github:" + login
+		}
+		if !board.ValidOwner(login) {
+			return state.Card{}, fmt.Errorf("%s is not github:<login>", to)
+		}
+	}
+	scope := "card"
+	if step {
+		scope = "step"
+	}
+	return e.change(ctx, ref, func(l *eventlog.Log, c state.Card) (event.Event, error) {
+		switch {
+		case c.Phase == state.Closed:
+			return event.Event{}, fmt.Errorf("card %s is %s", c.ID, c.Status)
+		case !c.MayDecide(e.d.Actor.ID):
+			return event.Event{}, fmt.Errorf("card %s belongs to %s: only they can reassign it", c.ID, c.EffectiveOwner())
+		}
+		d := event.AssignedData{To: login, Scope: scope, Epoch: c.Epoch}
+		return l.NewEvent(c.ID, c.Head, event.Assigned, c.Step, nil, d, nil), nil
+	})
+}
+
+// mayDecide refuses a person who is not the card's effective owner, as the fold would.
+func (e *Engine) mayDecide(c state.Card) error {
+	if c.MayDecide(e.d.Actor.ID) {
+		return nil
+	}
+	return fmt.Errorf("the gate of step %s belongs to %s; you are %s", c.Step, c.EffectiveOwner(), e.d.Actor.ID)
+}
+
+func statusText(c state.Card) string {
+	if c.Reason == "" {
+		return string(c.Status)
+	}
+	return fmt.Sprintf("%s (%s)", c.Status, c.Reason)
+}

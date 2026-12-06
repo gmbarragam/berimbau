@@ -1,0 +1,2 @@
+{"type": "system", "subtype": "init", "session_id": "{{SESSION}}", "model": "{{MODEL}}", "tools": ["Read", "Bash"], "mcp_servers": [], "cwd": "/x"}
+{"fake": "exit", "code": 1}

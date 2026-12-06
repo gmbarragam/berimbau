@@ -1,0 +1,483 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"github.com/BurntSushi/toml"
+
+	"berimbau/internal/contract"
+	"berimbau/internal/event"
+	"berimbau/internal/page"
+	"berimbau/internal/proc"
+	"berimbau/internal/state"
+	"berimbau/internal/supervise"
+)
+
+// launchWindow is how long a supervisor may take to start before it refuses to.
+const launchWindow = 30 * time.Second
+
+// maxOutput is the tail of a check's stdout a check_result stores.
+const maxOutput = 32 << 10
+
+const pollEvery = 20 * time.Millisecond
+
+const (
+	stdoutLog = "stdout.log"
+	stderrLog = "stderr.log"
+)
+
+func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) error {
+	switch a := a.(type) {
+	case DropJob:
+		return dropJob(t.jobDir(c.ID, a.Job), a.Proc)
+	case CloseOrphan:
+		if err := killGroup(a.Proc); err != nil {
+			return err
+		}
+		d, text := t.runEnded(c.ID, a.Run, a.Outcome, a.Exit, ct)
+		return t.append(ctx, t.event(c, event.RunEnded, &a.Run.ID, d, text))
+	case Adopt:
+		return t.adopt(ctx, c, a, ct)
+	case LoseLaunch:
+		token, hint := resumedFrom(c, a.Run)
+		d := event.InterruptedData{Reason: "launch_lost", Agent: a.Run.Agent, ResumeHex: opaque(a.Run.ID, "resume_token", token, ct)}
+		return t.append(ctx, t.event(c, event.Interrupted, &a.Run.ID, d, textOf("resume", hint)))
+	case Finish:
+		d, text := t.runEnded(c.ID, a.Run, a.Outcome, &a.Exit, ct)
+		return t.append(ctx, t.event(c, event.RunEnded, &a.Run.ID, d, text))
+	case Interrupt:
+		return t.interrupt(ctx, c, a, ct)
+	case Backstop:
+		return supervise.Signal(t.runDir(c.ID, a.Run.ID), a.Proc)
+	case RunCheck:
+		return t.runCheck(c, a)
+	case WaitCheck:
+		return t.waitCheck(ctx, c, a)
+	case RecordCheck:
+		return t.recordCheck(ctx, c, a)
+	case Advance:
+		st, _ := t.e.d.Board.Step(a.To)
+		d := event.StepEnteredData{From: c.Step, Cause: c.Head, StepOwner: st.Owner, Role: st.Role}
+		return t.append(ctx, t.log.NewEvent(c.ID, c.Head, event.StepEntered, a.To, nil, d, nil))
+	case Done:
+		return t.append(ctx, t.event(c, event.CardDone, nil, event.CardDoneData{}, nil))
+	case Park:
+		d := event.ParkedData{Status: string(a.Status), Reason: a.Reason}
+		return t.append(ctx, t.event(c, event.Parked, nil, d, textOf("detail", a.Detail)))
+	case Launch:
+		return t.launch(ctx, c, a)
+	}
+	panic(fmt.Sprintf("engine: no act for %T", a))
+}
+
+func (t *ticker) event(c state.Card, k event.Kind, run *string, data any, text map[string]string) event.Event {
+	return t.log.NewEvent(c.ID, c.Head, k, c.Step, run, data, text)
+}
+
+func (t *ticker) append(ctx context.Context, ev event.Event) error {
+	t.at("before " + string(ev.Kind))
+	return t.log.Append(ctx, ev)
+}
+
+// launch is design §7.3 Launch up to the supervisor. The next turn of the card's loop
+// sees proc.json and adopts the run, the same way a tick that crashed here would.
+func (t *ticker) launch(ctx context.Context, c state.Card, a Launch) error {
+	argv, _, err := t.e.d.Board.Agent(a.Agent.Name)
+	if err != nil {
+		return err
+	}
+	run := t.log.IDs.New(c.Head)
+	claim := t.event(c, event.Claimed, &run, event.ClaimedData{Slot: a.Slot, Agent: a.Agent.Name, Entry: a.Entry,
+		Attempt: a.Attempt, ResumeOf: a.ResumeOf, Enter: a.Enter, When: a.When}, nil)
+	t.at("before claimed")
+	if _, err := t.log.Claim(ctx, claim); err != nil {
+		return err
+	}
+	t.at("after claimed")
+	after, err := t.fold(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	if after.Active == nil || after.Active.ID != run {
+		return errStaleClaim
+	}
+	if err := os.RemoveAll(t.jobsDir(c.ID, a.Slot)); err != nil {
+		return err
+	}
+
+	dir := t.runDir(c.ID, run)
+	in := contract.EnvInput{RunID: run, RunDir: dir, Attempt: a.Attempt, Resume: a.Resume,
+		IsolatedHome: a.Agent.IsolatedHome, Allow: t.e.d.Config.Env["agent:"+a.Agent.Name]}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if c.Feedback != nil {
+		in.Feedback = filepath.Join(dir, "feedback.txt")
+		if err := os.WriteFile(in.Feedback, t.feedback(c), 0o600); err != nil {
+			return err
+		}
+	}
+	if a.Agent.IsolatedHome {
+		if err := os.MkdirAll(filepath.Join(dir, contract.HomeDir), 0o700); err != nil {
+			return err
+		}
+	}
+	spec, err := t.prepare(c, dir, a.Agent.Params, in, argv, a.Timeout)
+	if err != nil {
+		return err
+	}
+	t.at("materialized")
+	if _, err := supervise.Launch(t.e.d.Supervisor, dir, spec); err != nil {
+		return err
+	}
+	t.at("launched")
+	return nil
+}
+
+// feedback is the full local output of the check behind c.Feedback, or the stdout the
+// event stored when this checkout has no file for it (design §6.1).
+func (t *ticker) feedback(c state.Card) []byte {
+	if b, err := os.ReadFile(feedbackFile(t.runs, c.ID, c.Feedback.From)); err == nil {
+		return b
+	}
+	return []byte(c.Feedback.Text)
+}
+
+// prepare writes what every agent and check run reads, card.md, params.toml and
+// approvals.json, and returns the spec that runs argv in dir.
+func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in contract.EnvInput, argv []string, timeout time.Duration) (contract.Spec, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return contract.Spec{}, err
+	}
+	var p bytes.Buffer
+	if err := toml.NewEncoder(&p).Encode(params); err != nil {
+		return contract.Spec{}, err
+	}
+	in.Project, in.CardID, in.Step, in.Timeout, in.Config = t.e.d.Root, c.ID, c.Step, timeout, t.e.d.Config.Path
+	in.Card = filepath.Join(t.cardDir(c.ID), "card.md")
+	in.Params, in.Approvals = filepath.Join(dir, "params.toml"), filepath.Join(dir, "approvals.json")
+	approvals, err := approvalsJSON(c.Approvals)
+	if err != nil {
+		return contract.Spec{}, err
+	}
+	for path, data := range map[string][]byte{in.Card: []byte(c.Body), in.Params: p.Bytes(), in.Approvals: approvals} {
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			return contract.Spec{}, err
+		}
+	}
+	return contract.Spec{
+		Argv: argv, Dir: t.e.d.Root, Env: contract.Env(in, os.LookupEnv),
+		Timeout: timeout, Grace: t.e.d.Config.KillGrace, LaunchBy: t.now().Add(launchWindow),
+		Stdout: stdoutLog, Stderr: stderrLog,
+	}, nil
+}
+
+// approvalsJSON is approvals.json: the card's approvals, already pruned by its epoch
+// resets, each with its fingerprint decoded so a check compares it byte for byte.
+func approvalsJSON(as []state.Approval) ([]byte, error) {
+	out := make([]contract.Approval, len(as))
+	for i, a := range as {
+		fp, err := event.FromHex(a.FingerprintHex)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = contract.Approval{Event: a.Event, Step: a.Step, By: a.By, At: a.At, Run: a.Run, Fingerprint: fp}
+	}
+	b, err := json.Marshal(out)
+	return append(b, '\n'), err
+}
+
+func (t *ticker) adopt(ctx context.Context, c state.Card, a Adopt, ct *CardTick) error {
+	kind := event.RunStarted
+	if a.Run.ResumeOf != nil {
+		kind = event.Resumed
+	}
+	_, sha, err := t.e.d.Board.Agent(a.Run.Agent)
+	if err != nil {
+		ct.warn("run %s: no agent_sha256: %v", a.Run.ID, err)
+	}
+	d := event.RunStartedData{Agent: a.Run.Agent, AgentSHA256: sha, Attempt: a.Run.Attempt, ResumeOf: a.Run.ResumeOf,
+		Supervisor: a.Proc.Supervisor, PGID: a.Proc.PGID(), StartedAt: a.Proc.StartedAt, Deadline: a.Proc.Deadline}
+	return t.append(ctx, t.event(c, kind, &a.Run.ID, d, nil))
+}
+
+func (t *ticker) interrupt(ctx context.Context, c state.Card, a Interrupt, ct *CardTick) error {
+	if err := killGroup(a.Proc); err != nil {
+		return err
+	}
+	meta := t.meta(c.ID, a.Run, ct)
+	token, hint := meta.ResumeToken, meta.Resume
+	if token == "" {
+		token, hint = resumedFrom(c, a.Run)
+	}
+	d := event.InterruptedData{Reason: "supervisor_dead", Agent: a.Run.Agent, ResumeHex: opaque(a.Run.ID, "resume_token", token, ct)}
+	return t.append(ctx, t.event(c, event.Interrupted, &a.Run.ID, d, textOf("resume", hint)))
+}
+
+// resumedFrom is the resume token and hint of the run r resumed. A run that leaves
+// none of its own passes them on, so a lost resume does not lose the session.
+func resumedFrom(c state.Card, r state.Run) (token, hint string) {
+	if l := c.LastRun; r.ResumeOf != nil && l != nil && l.ID == *r.ResumeOf {
+		return l.ResumeToken, l.ResumeHint
+	}
+	return "", ""
+}
+
+// runEnded is the run record of r, from its exit (nil when it left none) and meta.json.
+func (t *ticker) runEnded(card string, r state.Run, outcome string, ex *contract.Exit, ct *CardTick) (event.RunEndedData, map[string]string) {
+	meta := t.meta(card, r, ct)
+	d := event.RunEndedData{Outcome: outcome, Agent: r.Agent, Attempt: r.Attempt, EndedAt: t.now()}
+	if s := r.Started; s != nil {
+		d.AgentSHA256, d.StartedAt = s.AgentSHA256, s.StartedAt
+	}
+	if ex != nil {
+		d.ExitCode, d.Signal, d.EndedAt = ex.Code, ex.Signal, ex.EndedAt
+		d.DurationMs = ex.Ms(d.StartedAt)
+	} else {
+		d.DurationMs = contract.WallMs(d.StartedAt, d.EndedAt)
+	}
+	if u := meta.Usage; u != nil {
+		usage := safeUsage(*u)
+		d.Usage = &usage
+	}
+	if len(meta.Models) > event.MaxModels {
+		ct.warn("run %s: meta.json has %d models; the first %d were stored", r.ID, len(meta.Models), event.MaxModels)
+	}
+	for _, u := range meta.Models[:min(len(meta.Models), event.MaxModels)] {
+		d.Models = append(d.Models, safeUsage(u))
+	}
+	d.ResumeHex = opaque(r.ID, "resume_token", meta.ResumeToken, ct)
+	d.FingerprintHex = opaque(r.ID, "fingerprint", meta.Fingerprint, ct)
+	text := map[string]string{
+		"resume":    meta.Resume,
+		"summary":   capText(meta.Text.Summary, maxRunText),
+		"decisions": capText(meta.Text.Decisions, maxRunText),
+		"changes":   capText(meta.Text.Changes, maxRunText),
+		"card":      capText(meta.Text.Card, maxCardText),
+	}
+	maps.DeleteFunc(text, func(_, v string) bool { return v == "" })
+	return d, text
+}
+
+// Caps on the free text a run leaves in meta.json, in bytes.
+const (
+	maxRunText  = 8 << 10
+	maxCardText = 64 << 10
+)
+
+// capText makes s valid UTF-8 and keeps its head up to max bytes, cut at a rune
+// boundary, marking the cut.
+func capText(s string, max int) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "\n[truncated]"
+}
+
+// safeUsage keeps u's numbers and drops a model name that could not travel in the
+// envelope and a role that is not one of Usage's.
+func safeUsage(u event.Usage) event.Usage {
+	if page.SafeName(u.Model) != nil {
+		u.Model = ""
+	}
+	if u.Role != event.RoleScribe {
+		u.Role = ""
+	}
+	return u
+}
+
+// meta is the run's meta.json. One that cannot be read is reported and left out of
+// the record, since the agent's run itself is over.
+func (t *ticker) meta(card string, r state.Run, ct *CardTick) contract.Meta {
+	m, err := contract.ReadMeta(t.runDir(card, r.ID))
+	if err != nil {
+		ct.warn("run %s: %v; recorded without it", r.ID, err)
+		return contract.Meta{}
+	}
+	return m
+}
+
+func opaque(run, name, raw string, ct *CardTick) string {
+	h, dropped := event.OpaqueHex(raw)
+	if dropped {
+		ct.warn("run %s: meta.json %s is over %d bytes, so it was not stored", run, name, event.MaxOpaque)
+	}
+	return h
+}
+
+func textOf(name, s string) map[string]string {
+	if s == "" {
+		return nil
+	}
+	return map[string]string{name: s}
+}
+
+// killGroup kills what is left of p's agent group, under the guard against a reused
+// pid. A zero Proc kills nothing.
+func killGroup(p contract.Proc) error {
+	_, err := proc.KillGroup(proc.OS{}, p.Agent, syscall.SIGKILL)
+	return err
+}
+
+func (t *ticker) runCheck(c state.Card, a RunCheck) error {
+	if a.Stale != nil {
+		if err := killGroup(*a.Stale); err != nil {
+			return err
+		}
+	}
+	dir := t.jobDir(c.ID, a.Job)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	argv, err := t.e.d.Board.Check(a.Check.Check)
+	if err != nil {
+		return err
+	}
+	in := contract.EnvInput{JobDir: dir, Allow: t.e.d.Config.Env["check:"+a.Check.Check]}
+	if r := a.Run; r != nil {
+		in.RunID, in.RunDir = r.ID, t.runDir(c.ID, r.ID)
+	}
+	spec, err := t.prepare(c, dir, a.Check.Params, in, argv, a.Timeout)
+	if err != nil {
+		return err
+	}
+	if _, err := supervise.Launch(t.e.d.Supervisor, dir, spec); err != nil {
+		return err
+	}
+	if t.launched[c.ID] == nil {
+		t.launched[c.ID] = map[JobID]bool{}
+	}
+	t.launched[c.ID][a.Job] = true
+	t.at("check launched")
+	return nil
+}
+
+// waitCheck waits for the job to end, up to a.Max, and counts the time against the
+// tick's inline budget.
+func (t *ticker) waitCheck(ctx context.Context, c state.Card, a WaitCheck) error {
+	dir := t.jobDir(c.ID, a.Job)
+	began := time.Now()
+	defer func() { t.waited += time.Since(began) }()
+	for end := began.Add(a.Max); time.Now().Before(end); {
+		rf, err := readRun(dir, event.ProcID{})
+		if err != nil {
+			return err
+		}
+		if l := lifeOf(rf, t.now()); l != starting && l != alive {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pollEvery):
+		}
+	}
+	return nil
+}
+
+// recordCheck writes the job's result as check_result, then drops the job. A result
+// other than pass keeps the job's stdout then stderr in a local feedback file named
+// after the event, written first, and stores only the stdout's tail (design §6.1).
+func (t *ticker) recordCheck(ctx context.Context, c state.Card, a RecordCheck) error {
+	dir := t.jobDir(c.ID, a.Job)
+	failed := a.Result.Outcome != outcomePass
+	var text map[string]string
+	var output []byte
+	if failed {
+		stdout, err := readLog(filepath.Join(dir, stdoutLog))
+		if err != nil {
+			return err
+		}
+		stderr, err := readLog(filepath.Join(dir, stderrLog))
+		if err != nil {
+			return err
+		}
+		output = append(stdout, stderr...)
+		text = textOf("output", tail(string(stdout), maxOutput))
+	}
+	d := event.CheckResultData{Phase: string(a.Job.Phase), Entry: a.Job.Entry, ForRun: a.ForRun, CheckRun: a.Result}
+	ev := t.event(c, event.CheckResult, a.ForRun, d, text)
+	if failed {
+		path := feedbackFile(t.runs, c.ID, ev.ID)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, output, 0o600); err != nil {
+			return err
+		}
+	}
+	if err := t.append(ctx, ev); err != nil {
+		return err
+	}
+	t.at("after check_result")
+	return removeJob(dir)
+}
+
+// dropJob stops what is left of a job, through its supervisor so it writes exit.json,
+// then removes the job's directory.
+func dropJob(dir string, p contract.Proc) error {
+	if err := supervise.Signal(dir, p); err != nil {
+		return err
+	}
+	return removeJob(dir)
+}
+
+func removeJob(dir string) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	os.Remove(filepath.Dir(dir)) // the key's directory, once its last job is gone
+	return nil
+}
+
+func readLog(path string) ([]byte, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return []byte{}, nil
+	}
+	return b, err
+}
+
+// tail is the last n bytes of s, starting at a whole rune.
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:]
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return s
+}
+
+// supervisors is the Signaler that stops a run through its supervisor.
+type supervisors struct{ runs string }
+
+func (s supervisors) Signal(card string, r state.Run) error {
+	dir := filepath.Join(s.runs, card, r.ID)
+	p, err := contract.ReadProc(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		p = procOf(r, RunFacts{})
+	case err != nil:
+		return err
+	}
+	return supervise.Signal(dir, p)
+}
