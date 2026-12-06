@@ -63,6 +63,7 @@ type Feedback struct{ From, Source, Text string }
 type Card struct {
 	ID, Title, Body string
 	Step            string
+	Visited         []string // every step this card entered, oldest first; a step entered again repeats
 	Status          Status
 	Phase           Phase
 	Reason, Detail  string
@@ -274,6 +275,7 @@ func (c *Card) enterStep(r eventlog.Record, step, owner string, dropLeft bool) {
 		return a.Step == step || (dropLeft && a.Step == left)
 	})
 	c.Step, c.StepOwner = step, owner
+	c.Visited = append(c.Visited, step)
 	c.set(Idle, Enter)
 	c.Epoch = r.ID
 	c.Launches, c.Attempts, c.Resumes = 0, 0, 0
@@ -520,7 +522,7 @@ func rejected(c *Card, r eventlog.Record, d any) string {
 		return why
 	}
 	switch {
-	case c.Status != AwaitingHuman && c.Status != Failed:
+	case c.Status != AwaitingHuman && c.Status != Failed && c.Status != Done:
 		return "the card is " + string(c.Status) + ": nothing to reject"
 	case strings.TrimSpace(reason) == "":
 		return "no reason"

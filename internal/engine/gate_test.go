@@ -98,7 +98,8 @@ func TestRejectRefusals(t *testing.T) {
 	}
 	idle := b.untaken()
 	b.refuses("a reason is required", reject(b.deps, idle.ID, "  ", ""))
-	b.refuses("nothing to reject: use `move` or `stop`", reject(b.deps, idle.ID, "use X", ""))
+	b.refuses("card "+idle.ID+" is idle: nothing to reject (`reject` sends back a card at a gate, failed or done; use `move` or `stop` otherwise)",
+		reject(b.deps, idle.ID, "use X", ""))
 
 	c := b.until(b.newCard("").ID, "the validate gate", atGate)
 	b.refuses("the gate of step validate belongs to github:ana; you are github:bob", reject(bob, c.ID, "use X", "fix"))
@@ -307,4 +308,83 @@ func TestRejectCrashBeforeTheEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.until(c.ID, "the gate again", func(again state.Card) bool { return atGate(again) && again.Epoch != c.Epoch })
+}
+
+// afterDone: two steps with agents, then a checks-only last step that ana owns.
+const afterDone = `
+[[step]]
+id = "plan"
+agents = [{ name = "plan" }]
+next = "fix"
+
+[[step]]
+id = "fix"
+agents = [{ name = "fix" }]
+next = "verify"
+
+[[step]]
+id = "verify"
+exit = [{ check = "ok" }]
+owner = "github:ana"
+`
+
+var afterDoneFiles = map[string]string{
+	"agents/plan": `printf 'plan|%s\n' "$(cat "$BERIMBAU_FEEDBACK" 2>/dev/null)" >> "$OUT/seen"`,
+	"agents/fix":  `printf 'fix|%s\n' "$(cat "$BERIMBAU_FEEDBACK" 2>/dev/null)" >> "$OUT/seen"`,
+	"checks/ok":   "true",
+}
+
+// TestRejectReopensADoneCard: a defect found after done sends the card back to the last
+// step it visited that has an agent (verify has none), with the reason as feedback; the
+// reopened card ticks like any other and finishes again.
+func TestRejectReopensADoneCard(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, afterDone, afterDoneFiles)
+	c := b.until(b.newCard("").ID, "done", is(state.Done))
+	back, err := b.engine().Reject(ctx, c.ID, "missed a case", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Step != "fix" || back.Status != state.Idle || back.Phase != state.Enter || back.Epoch == c.Epoch ||
+		back.Feedback == nil || back.Feedback.Text != "missed a case" {
+		t.Fatalf("after rejecting a done card: %+v", back)
+	}
+	b.until(c.ID, "done again", func(c state.Card) bool { return c.Status == state.Done && len(c.Visited) > 3 })
+	if got := b.read("seen"); !strings.HasSuffix(got, "fix|missed a case\n") {
+		t.Fatalf("agent runs %q: the reopened step's agent must read the reason", got)
+	}
+}
+
+func TestRejectDoneCardToAnotherStep(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, afterDone, afterDoneFiles)
+	c := b.until(b.newCard("").ID, "done", is(state.Done))
+	back, err := b.engine().Reject(ctx, c.ID, "the plan was wrong", "plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Step != "plan" || back.Status != state.Idle {
+		t.Fatalf("after reject --to plan: %+v", back)
+	}
+	b.until(c.ID, "done again", func(c state.Card) bool { return c.Status == state.Done && len(c.Visited) > 3 })
+	if got := b.read("seen"); !strings.Contains(got, "plan|the plan was wrong\n") {
+		t.Fatalf("agent runs %q", got)
+	}
+}
+
+func TestRejectDoneCardRefusals(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, afterDone, afterDoneFiles)
+	bob := b.as("github:bob", b.deps)
+	reject := func(d engine.Deps, card string) func() error {
+		return func() error { _, err := engine.Open(d).Reject(ctx, card, "use X", ""); return err }
+	}
+	c := b.until(b.newCard("").ID, "done", is(state.Done))
+	b.refuses("the gate of step verify belongs to github:ana; you are github:bob", reject(bob, c.ID))
+
+	gone := b.until(b.newCard("").ID, "done", is(state.Done))
+	if _, err := b.engine().Cancel(ctx, gone.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.refuses("card "+gone.ID+" is cancelled", reject(b.deps, gone.ID))
 }

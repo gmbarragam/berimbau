@@ -1198,7 +1198,7 @@ that did not pass. It sets `StepOwner`. It clears `StepAssignee`, `GateApproved`
 | `stopped{run}` | as §4.2 | as §4.2, plus `StoppedRun = run` and `StoppedFrom` = status, phase, reason and detail before the change. A card already `stopped` keeps both, so a second stop never makes `take` restore `stopped` |
 | `run_ended`, run not `Active` | as §4.2 | as §4.2; when `stopped` and `run == StoppedRun`: `LastRun` = that run, with `ResumeToken` and `ResumeHint` |
 | `approved{epoch, run, fp}` | people kind; `awaiting_human/gate`; `epoch == Epoch`; `MayDecide(who)`; `fingerprint_hex` is hex | append `{…, Step: c.Step}` to `Approvals`, `GateApproved = true`, `running/exit` (`ExitPassed` kept) |
-| `rejected{epoch, from, to, step_owner}` | people kind; status `awaiting_human` or `failed`; `epoch == Epoch`; `MayDecide(who)`; reason not empty | `enterStep(to, step_owner, from)`, then `Feedback = {From: e.ID, Source: "reject", Text: reason}` |
+| `rejected{epoch, from, to, step_owner}` | people kind; status `awaiting_human`, `failed` or `done`; `epoch == Epoch`; `MayDecide(who)`; reason not empty | `enterStep(to, step_owner, from)`, then `Feedback = {From: e.ID, Source: "reject", Text: reason}` |
 | `assigned{to, scope, epoch}` | people kind; not closed; `MayDecide(who)` before the change | scope `card`: `Owner = to`. Scope `step`: `StepAssignee = to` when `epoch == Epoch`, else a warning |
 
 `approved` sets `running/exit` in a checks-only step too. Every exit check has passed, so row 10 comes next.
@@ -1339,7 +1339,7 @@ move through row 10, under the hold, so an approval from a stale machine never p
 | Check | Refusal |
 |---|---|
 | empty reason | "a reason is required" |
-| status not `awaiting_human` or `failed` | "nothing to reject: use `move` or `stop`" |
+| status not `awaiting_human`, `failed` or `done` | "card X is <status>: nothing to reject (`reject` sends back a card at a gate, failed or done; use `move` or `stop` otherwise)" |
 | `!MayDecide(me)` | as `approve` |
 | `to` not on the board | "step <to> is not on the board" |
 | `to` is a checks-only step | "step <to> has no agent to redo the work: use --to <step>" |
@@ -1349,6 +1349,12 @@ reason unredacted, then append `rejected{epoch, from: c.Step, to, step_owner}` w
 `to`, as `moved` has. The epoch resets
 (attempts 0), the approvals of `from` and `to` are dropped, and the reason becomes `BERIMBAU_FEEDBACK`. `--to` sends a
 validate-gate rejection back to `fix` with its feedback, which `move` cannot do.
+
+A `done` card reopens the same way, so a defect found after done reaches the agent with its reason (`move` carries no
+feedback). With no `--to`, the step is the latest one the card visited that has an agent (`Card.Visited`, every step
+entered, oldest first), because a done card usually sits on a checks-only last step; `--to` overrides. The owner rule is
+the usual one (`MayDecide`, the effective owner of the last step). The fold's `rejected` accepts `done` and reopens the
+card at `idle/enter`, as for any other reject; `cancelled` still refuses.
 
 **`assign <card> <github:login|none> [--step] [--json]`**
 
@@ -1780,6 +1786,11 @@ Each item is in the code with a test, and §13.6–§13.7 above already say it.
   `needs_take` or `blocked`. `needs_take` is `HoldFor`'s own reason, and `HoldFor` checks consent first, so a checkout
   hold on a card means its consent is valid here.
 - **`inbox --json`** is `{"items": […]}`, as `status --json` is `{"cards": […]}`. `status --mine` is `Engine.Mine`.
+
+### 13.15 Where the gate fixes refined this design
+
+- **`reject` on a `done` card** reopens it into a step with the reason as feedback (§13.4). The fold gains
+  `Card.Visited` for the default step; the engine picks the step, the event carries it, so the fold stays board-free.
 
 ## 14. ai-memory store (build step 4)
 
