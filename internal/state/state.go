@@ -122,6 +122,14 @@ type Place struct {
 // AtGate reports whether the card waits for a person to pass its step's human gate.
 func (c Card) AtGate() bool { return c.Status == AwaitingHuman && c.Reason == ReasonGate }
 
+// ReasonAgentNeedsHuman is the reason of a card whose agent ended with needs_human.
+const ReasonAgentNeedsHuman = "agent_needs_human"
+
+// AgentNeedsHuman reports whether the card waits for a person the agent asked for.
+func (c Card) AgentNeedsHuman() bool {
+	return c.Status == AwaitingHuman && c.Reason == ReasonAgentNeedsHuman
+}
+
 func (c Card) NextSlot() string { return fmt.Sprintf("%s-%d", c.Epoch, c.Launches+1) }
 
 // EffectiveOwner is who decides the card's gates: the card owner, else this visit's
@@ -362,7 +370,7 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 		}
 	case "needs_human":
 		c.set(AwaitingHuman, Held)
-		c.Reason = "agent_needs_human"
+		c.Reason = ReasonAgentNeedsHuman
 	case "failed", "timeout":
 		c.useAttempt()
 		c.set(Idle, Enter)
@@ -503,14 +511,17 @@ func approved(c *Card, r eventlog.Record, d any) string {
 		return why
 	}
 	switch {
-	case !c.AtGate():
-		return "the card is not at a gate"
+	case !c.AtGate() && !c.AgentNeedsHuman():
+		return "the card is not at a gate or waiting on a person the agent asked for"
 	case !event.IsHex(data.FingerprintHex):
 		return "fingerprint_hex is not lowercase hex"
 	}
+	// An agent's needs_human is answered, not a gate passed: the step's own gate, if it
+	// has one, still waits after the exit checks.
+	gate := c.AtGate()
 	c.Approvals = append(c.Approvals, Approval{Event: r.ID, Step: c.Step, By: r.Actor.ID, Epoch: data.Epoch, At: r.TS,
 		Run: data.Run, FingerprintHex: data.FingerprintHex})
-	c.GateApproved = true
+	c.GateApproved = c.GateApproved || gate
 	c.set(Running, Exit)
 	return ""
 }

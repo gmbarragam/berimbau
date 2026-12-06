@@ -256,7 +256,24 @@ var peopleRows = []row{
 		func(t *testing.T, _ *hist, _, c state.Card) { is(t, c, state.Running, state.Exit) }},
 	{"approved for another visit", func() *hist { return ownedBy("").atGate() },
 		func(b *hist, c state.Card) ev { c.Epoch = otherID; return approve(ana, "ana")(b, c) }, nil},
-	{"approved away from a gate", func() *hist { return newHist().running().end("needs_human") }, approve(ana, "ana"), nil},
+	{"approved away from a gate", func() *hist { return newHist().running() }, approve(ana, "ana"), nil},
+	{"approved at another hold", func() *hist { return newHist().created().then(parked("awaiting_human", "attempts_exhausted")) },
+		approve(ana, "ana"), nil},
+	{"approved when failed", func() *hist { return newHist().created().then(parked("failed", "attempts_exhausted")) },
+		approve(ana, "ana"), nil},
+	{"approved when the agent needs a person", func() *hist { return ownedBy("github:ana").running().end("needs_human") },
+		approve(ana, "ana"),
+		func(t *testing.T, b *hist, before, c state.Card) {
+			is(t, c, state.Running, state.Exit)
+			if before.Reason != "agent_needs_human" || c.GateApproved || len(c.Approvals) != 1 || c.Approvals[0].Run == nil ||
+				*c.Approvals[0].Run != b.run || c.LastRun == nil || c.Epoch != before.Epoch {
+				t.Errorf("before %q; GateApproved %v, Approvals %+v, LastRun %+v", before.Reason, c.GateApproved, c.Approvals, c.LastRun)
+			}
+		}},
+	{"bob's approved when the agent needs ana", func() *hist { return ownedBy("github:ana").running().end("needs_human") },
+		approve(bob, "bob"), nil},
+	{"approved for another visit when the agent needs a person", func() *hist { return newHist().running().end("needs_human") },
+		func(b *hist, c state.Card) ev { c.Epoch = otherID; return approve(ana, "ana")(b, c) }, nil},
 	{"approved by the engine", func() *hist { return ownedBy("").atGate() }, approve(robot, ""), nil},
 	{"approved with a fingerprint that is not hex", func() *hist { return ownedBy("").atGate() },
 		func(b *hist, c state.Card) ev {

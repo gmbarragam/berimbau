@@ -388,3 +388,66 @@ func TestRejectDoneCardRefusals(t *testing.T) {
 	}
 	b.refuses("card "+gone.ID+" is cancelled", reject(b.deps, gone.ID))
 }
+
+const asks = `
+[[step]]
+id = "ask"
+agents = [{ name = "ask" }]
+exit = [{ check = "ok" }]
+owner = "github:ana"
+next = "ship"
+
+[[step]]
+id = "ship"
+agents = [{ name = "ship" }]
+`
+
+var asksFiles = map[string]string{
+	"agents/ask":  `echo ask >> "$OUT/ask"; exit 76`,
+	"agents/ship": `echo ship >> "$OUT/ship"`,
+	"checks/ok":   `echo ran >> "$OUT/ran"`,
+}
+
+func needsAPerson(c state.Card) bool { return c.AgentNeedsHuman() && len(c.Open) == 0 }
+
+// TestApproveAnswersAnAgentThatNeedsAPerson: the step goes on as if the run had
+// succeeded, into its exit checks, which still guard it; the agent is not run again.
+func TestApproveAnswersAnAgentThatNeedsAPerson(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, asks, asksFiles)
+	c := b.until(b.newCard("").ID, "needs a person", needsAPerson)
+	if res := b.tick(); len(res.Cards) != 0 {
+		t.Fatalf("a tick on a card waiting for a person acted: %+v", res.Cards)
+	}
+	after, err := b.engine().Approve(ctx, c.ID, "done by hand")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Status != state.Running || after.Phase != state.Exit || after.Epoch != c.Epoch || after.GateApproved ||
+		len(after.Approvals) != 1 || after.Approvals[0].Run == nil || *after.Approvals[0].Run != c.LastRun.ID {
+		t.Fatalf("after approve: %+v", after)
+	}
+	if got := b.read("ran"); got != "" {
+		t.Fatalf("exit checks ran before the next tick: %q", got)
+	}
+	b.until(c.ID, "done", is(state.Done))
+	if b.read("ran") != "ran\n" || b.read("ask") != "ask\n" || b.read("ship") != "ship\n" {
+		t.Fatalf("checks %q, ask %q, ship %q: want each once", b.read("ran"), b.read("ask"), b.read("ship"))
+	}
+}
+
+func TestApproveRefusalsWhenAnAgentNeedsAPerson(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, asks, asksFiles)
+	bob := b.as("github:bob", b.deps)
+	c := b.until(b.newCard("").ID, "needs a person", needsAPerson)
+	b.refuses("the gate of step ask belongs to github:ana; you are github:bob", approve(bob, c.ID))
+
+	slow := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"hang\" }]\ntimeout = \"300ms\"\nmax_attempts = 1\n",
+		map[string]string{"agents/hang": "sleep 30"})
+	h := slow.until(slow.newCard("").ID, "attempts exhausted", is(state.AwaitingHuman))
+	if h.Reason != engine.ReasonAttemptsExhausted {
+		t.Fatalf("setup: %+v", h)
+	}
+	slow.refuses("card "+h.ID+" is awaiting_human (attempts_exhausted): there is no gate to approve", approve(slow.deps, h.ID))
+}

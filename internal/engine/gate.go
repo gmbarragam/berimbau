@@ -16,11 +16,13 @@ import (
 	"berimbau/internal/state"
 )
 
-// Approve passes the gate the card waits at (design §13.4). It reads no board: the
-// consenting checkout's tick makes the move, under its holds.
+// Approve passes the gate the card waits at, or answers an agent that ended with
+// needs_human: the step goes on into its exit checks as if the run had succeeded
+// (design §13.4). It reads no board: the consenting checkout's tick makes the move,
+// under its holds.
 func (e *Engine) Approve(ctx context.Context, ref, note string) (state.Card, error) {
 	return e.change(ctx, ref, func(l *eventlog.Log, c state.Card) (event.Event, error) {
-		if !c.AtGate() {
+		if !c.AtGate() && !c.AgentNeedsHuman() {
 			return event.Event{}, fmt.Errorf("card %s is %s: there is no gate to approve", c.ID, statusText(c))
 		}
 		if err := e.mayDecide(c); err != nil {

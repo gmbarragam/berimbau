@@ -1197,7 +1197,7 @@ that did not pass. It sets `StepOwner`. It clears `StepAssignee`, `GateApproved`
 | ↳ transfer | status `interrupted`, or `running/exit` with a `LastRun`, and `LastRun.Checkout != actor.Checkout` | `idle/enter`, `ExitPassed = nil`, `Resumes = 0`, same epoch and attempts: the run's directory, token and exit-check jobs live in the other checkout, so the agent runs again here |
 | `stopped{run}` | as §4.2 | as §4.2, plus `StoppedRun = run` and `StoppedFrom` = status, phase, reason and detail before the change. A card already `stopped` keeps both, so a second stop never makes `take` restore `stopped` |
 | `run_ended`, run not `Active` | as §4.2 | as §4.2; when `stopped` and `run == StoppedRun`: `LastRun` = that run, with `ResumeToken` and `ResumeHint` |
-| `approved{epoch, run, fp}` | people kind; `awaiting_human/gate`; `epoch == Epoch`; `MayDecide(who)`; `fingerprint_hex` is hex | append `{…, Step: c.Step}` to `Approvals`, `GateApproved = true`, `running/exit` (`ExitPassed` kept) |
+| `approved{epoch, run, fp}` | people kind; `awaiting_human/gate` or `awaiting_human/agent_needs_human`; `epoch == Epoch`; `MayDecide(who)`; `fingerprint_hex` is hex | append `{…, Step: c.Step}` to `Approvals`, `running/exit` (`ExitPassed` kept); `GateApproved = true` only when the card was at the gate |
 | `rejected{epoch, from, to, step_owner}` | people kind; status `awaiting_human`, `failed` or `done`; `epoch == Epoch`; `MayDecide(who)`; reason not empty | `enterStep(to, step_owner, from)`, then `Feedback = {From: e.ID, Source: "reject", Text: reason}` |
 | `assigned{to, scope, epoch}` | people kind; not closed; `MayDecide(who)` before the change | scope `card`: `Owner = to`. Scope `step`: `StepAssignee = to` when `epoch == Epoch`, else a warning |
 
@@ -1327,12 +1327,18 @@ Event: `taken{scope: config.consent, flow: Active.Tree, epoch: c.Epoch}`.
 
 | Check | Refusal |
 |---|---|
-| not `awaiting_human/gate` | "card X is <status> (<reason>): there is no gate to approve" |
+| not `awaiting_human/gate` or `awaiting_human/agent_needs_human` | "card X is <status> (<reason>): there is no gate to approve" |
 | `!MayDecide(me)` | "the gate of step S belongs to <owner>; you are <me>" |
 
 Event: `approved{epoch: c.Epoch, run: LastRun.ID or null, fingerprint_hex: LastRun.Ended.FingerprintHex}`, text
 `note`. No board read and no flow check: approving is a fact. The consenting checkout's tick makes the board-dependent
 move through row 10, under the hold, so an approval from a stale machine never picks `next` from a stale board.
+
+On `agent_needs_human` (the agent ended with `BERIMBAU: needs_human: <why>`), `approve` means the person has handled
+what the agent asked: the step continues as if the run had succeeded, into `running/exit`, so the step's exit checks
+still guard it. The event is the same `approved`, with the last run and its fingerprint; the fold accepts it for this
+hold and this visit only. It does not pass the step's own human gate: `GateApproved` stays false, so a gated step parks
+at its gate after its exit checks. Every other `awaiting_human` reason refuses as before.
 
 **`reject <card> <reason> [--to <step>] [--json]`**
 
@@ -1791,6 +1797,8 @@ Each item is in the code with a test, and §13.6–§13.7 above already say it.
 
 - **`reject` on a `done` card** reopens it into a step with the reason as feedback (§13.4). The fold gains
   `Card.Visited` for the default step; the engine picks the step, the event carries it, so the fold stays board-free.
+- **`approve` on `agent_needs_human`** answers the agent and enters the exit checks, without passing the step's gate
+  (§13.4). The same `approved` event is used; only its fold guard widens.
 
 ## 14. ai-memory store (build step 4)
 

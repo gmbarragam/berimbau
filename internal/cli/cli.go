@@ -55,7 +55,8 @@ usage:
 directory that holds .berimbau/board.toml, or one below it.
 
 take says this checkout runs the card; tick runs only the cards taken here.
-approve passes the gate a card waits at; reject sends it back, its own step by
+approve passes the gate a card waits at, or answers an agent that ended with
+needs_human: the step goes on into its exit checks. reject sends it back, its own step by
 default, with the reason as the agent's feedback. reject also reopens a done
 card, into the last step it visited that has an agent. Only the card's owner decides
 its gates: the card owner, else the step's assignee, else the step's owner.
