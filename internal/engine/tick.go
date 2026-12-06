@@ -177,10 +177,14 @@ func feedbackFile(runs, card, eventID string) string {
 	return filepath.Join(runs, card, "feedback", eventID+".txt")
 }
 
-// observe reads this checkout's run and job directories of c. Now is taken first, so
-// a file missing when read was missing at Now too.
+// observe reads this checkout's run and job directories of c. Now and Mono are taken
+// first, so a file missing when read was missing at Now too.
 func (t *ticker) observe(c state.Card) (Facts, error) {
-	f := Facts{Now: t.now(), Runs: map[string]RunFacts{}, Jobs: map[JobID]RunFacts{}}
+	mono, err := proc.Now()
+	if err != nil {
+		return Facts{}, err
+	}
+	f := Facts{Now: t.now(), Mono: mono, Runs: map[string]RunFacts{}, Jobs: map[JobID]RunFacts{}}
 	for _, r := range c.Open {
 		if r.Checkout != t.e.d.Actor.Checkout {
 			continue
@@ -248,7 +252,7 @@ func readRun(dir string, sup event.ProcID) (RunFacts, error) {
 	s, err := contract.ReadSpec(dir)
 	switch {
 	case err == nil:
-		rf.LaunchBy = s.LaunchBy
+		rf.LaunchBy, rf.LaunchByMono = s.LaunchBy, s.LaunchByMono
 	case !errors.Is(err, fs.ErrNotExist):
 		return RunFacts{}, err
 	}

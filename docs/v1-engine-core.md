@@ -616,7 +616,8 @@ package contract
 type Spec struct {
     Argv []string; Dir string; Env []string        // Env is complete and already clean
     Timeout, Grace time.Duration
-    LaunchBy time.Time                              // refuse to start after this (wall clock)
+    LaunchBy time.Time                              // for humans; the fallback when LaunchByMono is zero (wall clock)
+    LaunchByMono proc.Instant `json:"launch_by_mono,omitzero"` // refuse to start once this has passed (§12)
     Stdout, Stderr string                           // stdout.log, stderr.log for agents and checks
 }
 type Proc struct { Supervisor, Agent ProcID; StartedAt, Deadline time.Time } // PGID() = Agent.PID (§12)
@@ -643,7 +644,9 @@ func Signal(dir string, p contract.Proc) error   // stop: TERM the supervisor (s
 3. Read until EOF on fd 3, up to 5 s, then read `proc.json`. Reap the child in a goroutine.
 
 **`Main`**:
-1. If now is after `LaunchBy`, exit without starting anything.
+1. If `LaunchByMono` has been reached on the monotonic clock of this boot (`proc.Now`), exit without starting
+   anything. An instant of another boot has always been reached. Only a `spec.json` without `launch_by_mono` (written by
+   an older binary) is judged by `LaunchBy` and the wall clock.
 2. Start the agent with `Setpgid: true`, so pgid is the agent's own pid and *not* the supervisor's group. stdin is
    `/dev/null`.
 3. Create `proc.json` with `O_EXCL`. A second supervisor for the same directory exits without starting anything.
@@ -768,7 +771,7 @@ boards. Step 3 adds the hold row H between rows 8 and 9 and changes row 10 (§13
 The key a card waits on: `NextSlot()` while `idle` (enter, `when`, and exit in a checks-only step); `LastRun.ID` while
 `running/exit`; none in every other status and phase. So a `stopped`, `cancelled`, `awaiting_human`, `failed`, `done`
 or `interrupted` card keeps no job, a `running/claimed` or `running/agent` card drops its slot's passes, and a `moved`
-card's new epoch makes every older key stale. A job still starting (no `proc.json` before `LaunchBy + 5s`) is left
+card's new epoch makes every older key stale. A job still starting (no `proc.json` before `LaunchByMono + 5s`) is left
 until it is alive or lost, so no check starts after its directory is gone.
 
 `RunCheck` starts the job if its directory is missing, then waits on it within the inline budget. A job that is still
@@ -791,15 +794,15 @@ A job whose supervisor died is deleted and run again, since checks are idempoten
    is stale (§9 C1). No side effect has happened yet. A stale claim the fold accepted and a later event then closed sits
    in `Open` with no run directory, and row 1 closes it.
 2. `{S}` Materialize the run directory: `card.md`, `feedback.txt`, `params.toml`, `approvals.json`, `home/`, `spec.json`
-   (with `LaunchBy = now + 30s`).
+   (with `LaunchBy = now + 30s` and `LaunchByMono` the same 30 s ahead on the monotonic clock).
 3. `{S}` `supervise.Launch`, which returns `Proc`.
 4. `[E run_started]`, or `[E resumed]` when `ResumeOf` is set (`BERIMBAU_RESUME` = `LastRun.ResumeToken`, unset when empty).
 
 | Crash after | Next tick sees | Recovery |
 |---|---|---|
-| 1 or 2 | `running/claimed`, no `proc.json` | after `LaunchBy`: `LoseLaunch` → `[E interrupted{launch_lost}]` → resume path, no attempt used |
+| 1 or 2 | `running/claimed`, no `proc.json` | after `LaunchByMono + 5s`: `LoseLaunch` → `[E interrupted{launch_lost}]` → resume path, no attempt used |
 | 3 | `running/claimed`, `proc.json` | `Adopt` → `[E run_started]` from `proc.json` |
-| 3, the supervisor is slow | no `proc.json` before `LaunchBy` | the supervisor refuses to start after `LaunchBy`, so a lost launch never coexists with a late agent |
+| 3, the supervisor is slow | no `proc.json` before `LaunchByMono` | the supervisor refuses to start after `LaunchByMono`, so a lost launch never coexists with a late agent |
 
 The claim *is* the `claimed` event, so there is no window in which a claim page exists without its event.
 
@@ -852,7 +855,7 @@ The harness:
 - `Deps.Flow` is a constant, so tests need no git. Step 3 replaces it with `Deps.Repo`, a `flow.Fake` in tests (§13.9).
 - Tests run with `PATH=/usr/bin:/bin`. If a test needs git, `gh`, Claude or a server, the boundary leaked.
 - `testkit.Clock` is real time plus a forward-only offset, so `LaunchBy` and deadlines stay coherent with the real
-  supervisor.
+  supervisor. `LaunchByMono` is read from the real monotonic clock, which a test's clock does not move.
 
 1. **page**: round-trip every kind; golden bodies; the `Lint` reflection test over every data struct; `Scrub` over every
    encoded body leaves the envelope byte-identical; hostile text (`X_TOKEN=` as the last line, nested fences, ANSI) still
@@ -1046,6 +1049,17 @@ Each item is in the code with a test; the code is the reference where this list 
   `exit.json`'s `ended_at`, read on the supervisor's wall clock, with the tick's start on its own. With the engine's
   clock ahead, a check reran up to the 16-act cap in one tick. With it behind, a 75 sat out ticks until the clocks
   agreed. A tick that crashes forgets its jobs, so the next tick runs every 75 it finds again.
+- **Launch fence on the monotonic clock (§6.2, §7.2 row 4, §7.3).** The fence "a lost launch never coexists with a late
+  agent" compared two wall-clock readings in two processes: the supervisor refused to start when `now >= LaunchBy`, and
+  a later tick declared the launch lost when `now > LaunchBy + 5s`. WSL steps its wall clock back by 8–20 s under load,
+  so a step of more than the 5 s slack between the tick's judgment and a stalled supervisor's check let both happen:
+  the card was relaunched while the first agent started late, two agents on one card. `time.Time`'s monotonic reading
+  does not survive JSON or cross processes, so the deadline is now a `proc.Instant{Boot, Nanos}`: `CLOCK_BOOTTIME` on
+  Linux, `CLOCK_MONOTONIC` on macOS, named by `boot_id` / `kern.bootsessionuuid`. `Spec.LaunchByMono` carries it, and
+  the supervisor and `lifeOf` both compare against it; `Facts.Mono` is read once per tick next to `Facts.Now`, so
+  `Decide` stays pure. An instant of another boot counts as past, since nothing from an earlier boot can still start.
+  `LaunchBy` stays for humans, and is the fallback, in one branch each in `Main` and `lifeOf`, for a `spec.json` that
+  has no `launch_by_mono`.
 
 ## 13. People (build step 3)
 

@@ -86,8 +86,13 @@ func Main(dir string) int {
 		logf("%v", err)
 		return 1
 	}
-	if !time.Now().Before(s.LaunchBy) {
-		logf("launch_by %s has passed; starting nothing", s.LaunchBy.Format(time.RFC3339Nano))
+	if s.LaunchByMono.IsZero() { // a spec.json from a binary before launch_by_mono: the wall clock decides
+		if !time.Now().Before(s.LaunchBy) {
+			logf("launch_by %s has passed; starting nothing", s.LaunchBy.Format(time.RFC3339Nano))
+			return 1
+		}
+	} else if now, err := proc.Now(); err != nil || s.LaunchByMono.Reached(now) {
+		logf("launch_by_mono %+v has passed (now %+v, %v); starting nothing", s.LaunchByMono, now, err)
 		return 1
 	}
 	lock, err := os.OpenFile(filepath.Join(dir, contract.SupervisorLock), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)

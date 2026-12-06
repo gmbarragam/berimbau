@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"berimbau/internal/event"
+	"berimbau/internal/proc"
 )
 
 // Files of a run or job directory.
@@ -46,9 +47,12 @@ type Spec struct {
 	Env      []string      `json:"env"` // complete and already clean
 	Timeout  time.Duration `json:"timeout_ns"`
 	Grace    time.Duration `json:"grace_ns"`
-	LaunchBy time.Time     `json:"launch_by"` // the supervisor refuses to start after this
-	Stdout   string        `json:"stdout"`    // relative to the run directory unless absolute
-	Stderr   string        `json:"stderr"`
+	LaunchBy time.Time     `json:"launch_by"` // for humans, and the fallback when LaunchByMono is absent
+	// LaunchByMono is what the supervisor and the tick compare: the wall clock can step
+	// backwards, this cannot. Zero in a spec.json written before it existed.
+	LaunchByMono proc.Instant `json:"launch_by_mono,omitzero"`
+	Stdout       string       `json:"stdout"` // relative to the run directory unless absolute
+	Stderr       string       `json:"stderr"`
 }
 
 // Proc is what the supervisor started. Agent is the zero ProcID when nothing could

@@ -10,6 +10,7 @@ import (
 	"berimbau/internal/board"
 	"berimbau/internal/contract"
 	"berimbau/internal/event"
+	"berimbau/internal/proc"
 	"berimbau/internal/state"
 )
 
@@ -17,6 +18,7 @@ import (
 // before Decide.
 type Facts struct {
 	Now  time.Time
+	Mono proc.Instant        // the monotonic clock at Now: launch deadlines are judged by it, not by Now
 	Runs map[string]RunFacts // by run id: the Active run and every Open run of this checkout
 	Jobs map[JobID]RunFacts  // every check job directory of the card in this checkout
 }
@@ -25,6 +27,7 @@ type Facts struct {
 // reads as the zero RunFacts.
 type RunFacts struct {
 	LaunchBy        time.Time      // spec.json's; zero without spec.json, so no supervisor can start
+	LaunchByMono    proc.Instant   // spec.json's; zero in a spec.json that predates it, then LaunchBy and Facts.Now decide
 	Proc            *contract.Proc // proc.json
 	Exit            *contract.Exit // exit.json
 	SupervisorAlive bool           // read before exit.json
@@ -233,7 +236,10 @@ const (
 	lost // nothing started, and nothing can start now
 )
 
-func lifeOf(rf RunFacts, now time.Time) life {
+// lifeOf judges a launch by the monotonic clock: the wall clock can step backwards,
+// which would let a supervisor start after its launch was declared lost. Only a
+// spec.json that predates LaunchByMono is judged by the wall clock.
+func lifeOf(rf RunFacts, f Facts) life {
 	switch {
 	case rf.Exit != nil:
 		return exited
@@ -241,7 +247,11 @@ func lifeOf(rf RunFacts, now time.Time) life {
 		return alive
 	case rf.Proc != nil:
 		return died
-	case now.After(rf.LaunchBy.Add(launchSlack)):
+	case rf.LaunchByMono.IsZero():
+		if f.Now.After(rf.LaunchBy.Add(launchSlack)) {
+			return lost
+		}
+	case rf.LaunchByMono.Add(launchSlack).Reached(f.Mono):
 		return lost
 	}
 	return starting
@@ -254,7 +264,7 @@ func staleJobs(c state.Card, f Facts) []DropJob {
 	key := checkKey(c)
 	var out []DropJob
 	for id, jf := range f.Jobs {
-		if id.Key == key || lifeOf(jf, f.Now) == starting {
+		if id.Key == key || lifeOf(jf, f) == starting {
 			continue
 		}
 		var p contract.Proc
@@ -291,7 +301,7 @@ func orphan(c state.Card, f Facts, env Env) Action {
 			continue
 		}
 		rf := f.Runs[r.ID]
-		switch lifeOf(rf, f.Now) {
+		switch lifeOf(rf, f) {
 		case exited, died, lost:
 			return CloseOrphan{Run: r, Outcome: orphanOutcome(c.Status), Proc: procOf(r, rf), Exit: rf.Exit}
 		case alive:
@@ -332,9 +342,9 @@ func running(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) 
 			return Nothing{}
 		}
 		if c.Phase == state.Claimed {
-			return claimedRun(*r, f.Runs[r.ID], f.Now)
+			return claimedRun(*r, f.Runs[r.ID], f)
 		}
-		return agentRun(*r, f.Runs[r.ID], f.Now, env)
+		return agentRun(*r, f.Runs[r.ID], f, env)
 	case state.Exit:
 		r := c.LastRun
 		if r != nil && r.Checkout != env.Checkout {
@@ -354,25 +364,25 @@ func running(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) 
 }
 
 // claimedRun is rows 3 and 4.
-func claimedRun(r state.Run, rf RunFacts, now time.Time) Action {
+func claimedRun(r state.Run, rf RunFacts, f Facts) Action {
 	switch {
 	case rf.Proc != nil:
 		return Adopt{Run: r, Proc: *rf.Proc}
-	case lifeOf(rf, now) == lost:
+	case lifeOf(rf, f) == lost:
 		return LoseLaunch{Run: r}
 	}
 	return Nothing{}
 }
 
 // agentRun is rows 5 to 8.
-func agentRun(r state.Run, rf RunFacts, now time.Time, env Env) Action {
-	switch lifeOf(rf, now) {
+func agentRun(r state.Run, rf RunFacts, f Facts, env Env) Action {
+	switch lifeOf(rf, f) {
 	case exited:
 		return Finish{Run: r, Outcome: finishOutcome(r, *rf.Exit), Exit: *rf.Exit}
 	case died, lost:
 		return Interrupt{Run: r, Proc: procOf(r, rf)}
 	case alive:
-		if s := r.Started; s != nil && !s.Deadline.IsZero() && now.After(s.Deadline.Add(env.KillGrace+backstopAfter)) {
+		if s := r.Started; s != nil && !s.Deadline.IsZero() && f.Now.After(s.Deadline.Add(env.KillGrace+backstopAfter)) {
 			return Backstop{Run: r, Proc: procOf(r, rf)}
 		}
 	}
@@ -542,7 +552,7 @@ type checker struct {
 // result is a finished job's result, or the action its job needs first.
 func (k checker) result(id JobID, ref board.CheckRef) (event.CheckRun, Action) {
 	jf := k.f.Jobs[id]
-	switch lifeOf(jf, k.f.Now) {
+	switch lifeOf(jf, k.f) {
 	case exited:
 		ex := jf.Exit
 		res := event.CheckRun{Check: ref.Check, Index: id.Index, Code: ex.Code, Models: jf.Models}
