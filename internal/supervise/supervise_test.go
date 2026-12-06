@@ -374,7 +374,7 @@ func TestRunOutlivesItsLauncher(t *testing.T) {
 func TestNoStartAfterLaunchBy(t *testing.T) {
 	t.Parallel()
 	dir, s := newRun(t, sh("touch started")...)
-	s.LaunchBy = time.Now().Add(-time.Second)
+	s.LaunchBy = time.Now().Add(-time.Hour) // far past: the supervisor reads the wall clock in another process, and it steps
 	if _, err := supervise.Launch(self, dir, s); err == nil {
 		t.Fatal("Launch after LaunchBy succeeded")
 	}
