@@ -26,7 +26,7 @@ func run(args ...string) (code int, stdout, stderr string) {
 // and help, which Main handles itself.
 func commandNames() []string {
 	names := slices.Collect(maps.Keys(commands))
-	names = append(names, "tick", "report", "help")
+	names = append(names, "init", "tick", "report", "help")
 	slices.Sort(names)
 	return names
 }

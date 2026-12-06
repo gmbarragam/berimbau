@@ -2407,3 +2407,36 @@ English, ASCII, at most 80 columns:
 
 The texts state facts taken from the code. When a key, flag, status or exit code changes, change its text in the same
 commit.
+
+## 18. init and watch
+
+Added 2026-12-06. Two commands so that a newcomer starts a board and keeps it moving without writing files by hand or
+a shell loop.
+
+### 18.1 `berimbau init [--runner claude|none]`
+
+`init` runs in the working directory, which must be inside a git work tree (it asks `flow.Repo.Local`, so git stays in
+`gitrepo`). It refuses, writing nothing, when the directory or any directory above it has a `.berimbau/` (`findProject`,
+the same search every command uses, so there is never a nested board) and when the directory is not in a git repository.
+It needs no `config.toml`, but prints what to put there when the file is missing.
+
+The files are embedded from `internal/cli/initfiles/` and written under `.berimbau/`; a failed write removes the
+`.berimbau/` it started. The flow is `plan` (agent `planner`, role plan) → `build` (agent `builder`, exit check `tests`,
+role execution) → `review` (no agent, `gate = "human"`, role validation) → done. It is the smallest shape with an
+agent step, an exit check and a human gate, and it follows §16's board. `board.toml` is a template: only `runner =
+"claude"` and the `.md` suffix in the comments differ.
+
+| `--runner` | `agents/` | `checks/tests` | `runners/` |
+|---|---|---|---|
+| `claude` (default) | `planner.md` (`writes_card`, $0.60), `builder.md` ($2.00, git-only Bash allow list) | runs `scripts/test` when it exists, else says nothing was checked and passes | `claude`, a copy of `kit/claude/runner` |
+| `none` | `planner`, `builder`: shell scripts that echo | echoes and passes | none; no `runner` key |
+
+`.gitignore` in the working directory gets `.berimbau/runs/` and `.berimbau/store/` when it lacks them (created if
+missing; an existing file is appended to, never rewritten), as the real board has them. `mcp.json` is not written: the
+runner defaults to no MCP servers.
+
+Tests: `init_test.go` runs `init --runner none` in a temp git repo, commits, then `update`, `new --take`, `tick` until the
+card parks at `review`, `approve`, `tick` until done, and checks the checkout stays clean (runs/ and store/ ignored).
+The claude board is checked to load with the real loader; its runner equals `kit/claude/runner` byte for byte (the copy
+in `initfiles/` cannot be a link, `go:embed` stays inside the package), and each agent file uses only keys the kit
+reads. The claude agents are never run in tests.

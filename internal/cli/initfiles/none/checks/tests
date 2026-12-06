@@ -1,0 +1,5 @@
+#!/bin/sh
+# An exit check: exit 0 passes the step, any other code fails it, and what this script
+# prints goes back to the agent as feedback. It only looks, it never changes anything.
+echo "tests: nothing to test in this example, so it passes"
+exit 0

@@ -44,7 +44,23 @@ $BERIMBAU_CONFIG if set, else $XDG_CONFIG_HOME/berimbau/config.toml, else
 Without it every command fails and says so. Agents and checks get the path in
 BERIMBAU_CONFIG. All keys: berimbau help config.
 
-4. A MINIMAL BOARD
+4. A BOARD
+
+In a git repository, let berimbau write one:
+
+  berimbau init --runner none     no model, no cost: scripts that only echo
+  berimbau init                   the Claude kit (python3 and the claude CLI)
+
+Both write .berimbau/ with three steps, plan, build (with the check "tests")
+and review (a human gate), a comment on every key of board.toml, and the
+.gitignore lines for store/ and runs/. It refuses if .berimbau/ exists.
+Then commit it:
+
+  git add .berimbau .gitignore && git commit -m "add berimbau board"
+
+Start with --runner none to see a card move, then edit the agents.
+
+To write a board by hand, this is the smallest one:
 
   # .berimbau/board.toml
   [[step]]
@@ -56,8 +72,6 @@ BERIMBAU_CONFIG. All keys: berimbau help config.
   #!/bin/sh
   echo "working on: $(cat "$BERIMBAU_CARD")"
   exit 0
-
-Commit it: git init; git add .berimbau; git commit -m "board".
 
 5. A FIRST CARD
 

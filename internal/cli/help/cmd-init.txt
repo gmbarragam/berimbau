@@ -1,0 +1,34 @@
+usage: berimbau init [--runner claude|none]
+
+Starts a board in the current directory, which must be inside a git
+repository. It writes a small .berimbau/ that loads and runs, and adds
+.berimbau/runs/ and .berimbau/store/ to .gitignore. It then prints the commands
+to run next. It never overwrites: it refuses when this directory or one above
+it already has a .berimbau/, and outside a git repository.
+
+The board has three steps: plan (an agent), build (an agent and the exit check
+tests) and review (a human gate). board.toml has a comment on each key.
+
+  .berimbau/board.toml
+  .berimbau/agents/planner, builder   (planner.md, builder.md with claude)
+  .berimbau/checks/tests
+  .berimbau/runners/claude            (only with claude)
+
+flags:
+  --runner claude|none
+          claude (default): the agents are Markdown files run by the Claude
+          kit, which needs python3 and the claude CLI, and spends money.
+          none: the agents and the check are shell scripts that only echo, so
+          you can watch a card go through with no model and no cost.
+  --json  not supported: init prints plain text
+
+init does not need config.toml, but every other command does: if it is
+missing, init says what to put in it (berimbau help config).
+
+example:
+  git init
+  berimbau init --runner none
+  git add .berimbau .gitignore && git commit -m "add berimbau board"
+  berimbau update --yes
+  berimbau new "hello" --take
+  berimbau tick --watch

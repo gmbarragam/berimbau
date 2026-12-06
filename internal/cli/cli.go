@@ -30,7 +30,8 @@ import (
 )
 
 // commandList is the usage lines, shared by the usage error and the help overview.
-const commandList = `  berimbau new <title> [--body <text>] [--take] [--json]
+const commandList = `  berimbau init [--runner claude|none]
+  berimbau new <title> [--body <text>] [--take] [--json]
   berimbau take <card> [--json]
   berimbau approve <card> [<note>] [--json]
   berimbau reject <card> <reason> [--to <step>] [--json]
@@ -103,7 +104,7 @@ type command struct {
 // call is one command's parsed arguments and its terminal.
 type call struct {
 	pos                   []string
-	body, to              string
+	body, to, runner      string
 	take, yes, step, mine bool
 	json                  bool
 	in                    io.Reader
@@ -219,6 +220,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 			return exitInvalid
 		}
 		return supervise.Main(args[1])
+	case "init":
+		return initCmd(args[1:], stdout, stderr, newRepo)
 	case "tick":
 		return tick(args[1:], stdout, stderr, newRepo)
 	case "report":
@@ -372,6 +375,8 @@ func parse(name string, cmd command, args []string) (a call, err error) {
 			fs.BoolVar(&a.step, "step", false, "")
 		case "mine":
 			fs.BoolVar(&a.mine, "mine", false, "")
+		case "runner":
+			fs.StringVar(&a.runner, "runner", "claude", "")
 		}
 	}
 	for {
