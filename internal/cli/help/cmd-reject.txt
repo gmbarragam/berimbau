@@ -1,0 +1,24 @@
+usage: berimbau reject <card> <reason> [--to <step>] [--json]
+
+Sends a card back and reruns a step, with the reason as the agent's feedback.
+The agent reads it from the file in BERIMBAU_FEEDBACK. Attempts and the
+approvals of that step start over.
+
+The card must be awaiting_human (at its gate, or held for any other reason) or
+failed. The reason is required. The step that runs again must have an agent.
+
+flags:
+  --to <step>  the step to rerun; by default the card's own step
+  --json       print the card as JSON
+
+Only the card's decider may reject (the same rule as approve).
+
+reject does not work on a done card ("nothing to reject"), nor on a running,
+idle, stopped or interrupted card. To change what a done card shipped, open a
+new card that names the fix (see: berimbau help cards).
+
+A person's command: refused inside an agent or a check.
+
+example:
+  berimbau reject 01m95ybxn "the endpoint must also return the version"
+  berimbau reject 01m95ybxn "plan misses the migration" --to plan

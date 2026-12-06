@@ -1,0 +1,24 @@
+usage: berimbau update [--yes] [--json]
+
+Brings this checkout's .berimbau/ and the board's active flow version to the
+upstream's (see: berimbau help flow). It fetches, plans, shows the diff of
+.berimbau/ and the board's min_engine, and asks "<action> flow <id>? [y/N]".
+Then it fast-forwards the branch if needed and records the new version for the
+whole board. It never pulls by itself. A branch with no upstream counts HEAD as
+its upstream, so a new project runs update once to publish its first flow.
+
+flags:
+  --yes   do not ask; required when there is no terminal to ask on
+  --json  print the result as JSON; the diff and the question go to stderr
+
+update refuses when .berimbau/ is not committed or has uncommitted changes,
+when the branch diverged from its upstream, and when the upstream is behind the
+board's active flow. When there is nothing to do it says the flow is up to
+date. Open cards still taken on an older flow are listed: `take` them again to
+continue on the new one.
+
+A person's command: refused inside an agent or a check.
+
+example:
+  git add .berimbau && git commit -m "board: add review step"
+  berimbau update --yes

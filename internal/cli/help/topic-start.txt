@@ -1,0 +1,101 @@
+berimbau help start: from zero to a first card
+
+1. INSTALL
+
+berimbau is one static Go binary for Linux, macOS and WSL. From a checkout of
+its repository:
+
+  go build -o berimbau ./cmd/berimbau
+
+Put the binary on your PATH. The engine needs nothing else. Agents and checks
+are programs your project provides; the Claude runner kit needs python3 (3.9
+or newer) and the claude CLI (see: berimbau help agents).
+
+2. WHAT A PROJECT IS
+
+A project is a directory that holds .berimbau/board.toml, normally the root of
+a git repository. berimbau finds it from the current directory or any
+directory below it. The board itself is code: it changes only through a git
+commit, and every machine runs the version the board has made active.
+
+  .berimbau/
+    board.toml    the steps, their agents, checks, gates and limits
+                  (see: berimbau help flow)
+    agents/       <name>, an executable, or <name>.md, run by the runner
+    checks/       <name> or <name>.md, the same
+    runners/      <name>, the executable that runs .md agents and checks
+    mcp.json      optional, used by the Claude runner kit (MCP servers)
+    plugins/      optional, used by the Claude runner kit (board skills)
+    store/        the events, with the default file store
+    runs/         what machines run: run directories, lock, cache, logs
+
+board.toml, agents/, checks/, runners/ (and mcp.json, plugins/) are the flow:
+commit them. store/ and runs/ are local data, so berimbau ignores them when it
+checks that .berimbau/ is committed; add them to .gitignore.
+
+3. THE CONFIG FILE
+
+Who you are and where the events live are per machine, in config.toml:
+$BERIMBAU_CONFIG if set, else $XDG_CONFIG_HOME/berimbau/config.toml, else
+~/.config/berimbau/config.toml. It needs at least:
+
+  identity = "github:your-login"
+
+Without it every command fails and says so. Agents and checks get the path in
+BERIMBAU_CONFIG. All keys: berimbau help config.
+
+4. A MINIMAL BOARD
+
+  # .berimbau/board.toml
+  [[step]]
+  id = "build"
+  agents = [{ name = "hello" }]
+  gate = "human"
+
+  # .berimbau/agents/hello  (chmod +x)
+  #!/bin/sh
+  echo "working on: $(cat "$BERIMBAU_CARD")"
+  exit 0
+
+Commit it: git init; git add .berimbau; git commit -m "board".
+
+5. A FIRST CARD
+
+  berimbau update --yes
+      Makes the committed .berimbau/ the board's active flow version. Run it
+      once per project, and again after every flow change you commit. Without
+      it, cards wait with the hold no_active_flow.
+
+  berimbau new --take "Add a health endpoint"
+      Creates the card in the first step and takes it: this checkout now runs
+      it. Prints the card id. Later commands take the id or a unique prefix.
+
+  berimbau tick
+      Does one pass: it launches the step's agent and returns at once. The
+      agent keeps running after tick returns. Run tick again, by hand or from
+      a timer, until nothing changes:
+
+        watch -n 15 berimbau tick
+
+  berimbau status
+      One line per card: step, status, hold. Here the card ends at
+      "awaiting_human (gate)": the agent is done and a person decides.
+
+  berimbau card <id>
+      The card in full, with every event. Use it to learn why a card waits.
+
+  berimbau approve <id>
+      Passes the gate. The next tick moves the card to the step's next, or to
+      done when there is none. berimbau help cards says what to do in every
+      other state.
+
+  berimbau report <id>
+      The merge-decision record of the card, rebuilt from its events.
+
+Other useful commands: inbox (what waits for you), reject (send a card back
+with a reason), stop, cancel, move, assign, take. berimbau help <command>.
+
+Exit codes: 0 ok, 1 usage or validation error (for tick: a card failed), 3
+store unavailable.
+
+Next: berimbau help flow, then berimbau help agents.

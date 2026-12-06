@@ -1,0 +1,21 @@
+usage: berimbau new <title> [--body <text>] [--take] [--json]
+
+Creates a card in the board's first step. The words of the title are joined
+with spaces, so quoting is optional. The new card does nothing until a
+checkout takes it and tick runs it.
+
+flags:
+  --body <text>  the card's text; an agent in the first step (a planner) may
+                 replace it with the task it writes
+  --take         also take the card in this checkout, as `berimbau take` does;
+                 if the take fails the card still exists, and the error says
+                 so
+  --json         print the card as JSON
+
+With --take it is a person's command: refused inside an agent or a check. A
+board that does not load makes it fail. The first take of a project needs an
+active flow version: run `berimbau update` once (see: berimbau help flow).
+
+example:
+  berimbau new --take --body "GET /health returns 200 and the version" \
+      "Add a health endpoint"

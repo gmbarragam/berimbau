@@ -1,0 +1,12 @@
+usage: berimbau cancel <card> [<reason>] [--json]
+
+Closes a card for good: its status becomes cancelled and nothing more happens
+to it. A running agent or check of the card is stopped as stop does. A
+cancelled card cannot be taken, moved, approved or reopened. Open a new card
+instead.
+
+flags:
+  --json  print the card as JSON
+
+example:
+  berimbau cancel 01m95ybxn "duplicate of another card"

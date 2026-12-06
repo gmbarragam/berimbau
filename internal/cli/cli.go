@@ -29,10 +29,8 @@ import (
 	"berimbau/internal/supervise"
 )
 
-const usage = `berimbau sets the rhythm of a board of cards.
-
-usage:
-  berimbau new <title> [--body <text>] [--take] [--json]
+// commandList is the usage lines, shared by the usage error and the help overview.
+const commandList = `  berimbau new <title> [--body <text>] [--take] [--json]
   berimbau take <card> [--json]
   berimbau approve <card> [<note>] [--json]
   berimbau reject <card> <reason> [--to <step>] [--json]
@@ -46,7 +44,13 @@ usage:
   berimbau report <card>
   berimbau tick [--json]
   berimbau update [--yes] [--json]
+  berimbau help [<topic>|<command>]
+`
 
+const usage = `berimbau sets the rhythm of a board of cards.
+
+usage:
+` + commandList + `
 <card> is a card id or a unique prefix of one. Run berimbau inside a project: a
 directory that holds .berimbau/board.toml, or one below it.
 
@@ -69,6 +73,9 @@ by hand or from a timer, to see them through.
 
 exit codes: 0 ok, 1 usage or validation error (for tick: a card failed), 3 store
 unavailable
+
+berimbau help explains the topics (start, flow, cards, agents, config) and every
+command; berimbau <command> --help shows one command.
 `
 
 const (
@@ -195,10 +202,15 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 		return exitInvalid
 	}
 	name := args[0]
-	switch name {
-	case "help", "-h", "--help":
-		fmt.Fprint(stdout, usage)
+	if isHelpFlag(args[1:]) && helpText("cmd-"+name) != "" {
+		fmt.Fprint(stdout, helpText("cmd-"+name))
 		return exitOK
+	}
+	switch name {
+	case "help":
+		return help(args[1:], stdout, stderr)
+	case "-h", "--help":
+		return help(nil, stdout, stderr)
 	case "__run":
 		if len(args) != 2 {
 			fmt.Fprintln(stderr, "usage: berimbau __run <run dir>")

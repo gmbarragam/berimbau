@@ -1,0 +1,22 @@
+usage: berimbau move <card> <step> [<reason>] [--json]
+
+Sends a card to a step and starts it there from the first phase. Moving to
+the card's own step restarts that step. It bypasses gates and checks, except
+that only the owner of an owned gate may move a card out of it. Attempts and
+the approvals of the steps involved start over. A stopped card is resumed
+this way too (take also does it).
+
+The optional reason is written in the event for people. It is NOT feedback:
+the agent that runs next does not receive it. To hand an agent a reason, use
+`reject`.
+
+A step id that is not on the board is refused, and the error lists the steps.
+A cancelled card cannot be moved.
+
+A person's command: refused inside an agent or a check.
+
+flags:
+  --json  print the card as JSON
+
+example:
+  berimbau move 01m95ybxn build "enter check fixed, start again"

@@ -1,0 +1,78 @@
+berimbau help config: config.toml and the store
+
+config.toml is per machine and per person; it is not in the project. Its path:
+$BERIMBAU_CONFIG if set, else $XDG_CONFIG_HOME/berimbau/config.toml, else
+~/.config/berimbau/config.toml. A missing file reads as an empty one, which
+fails because identity is not set. An unknown key or a bad value is an error,
+and every problem is reported at once. Durations are strings such as "10s".
+
+TOP-LEVEL KEYS
+  identity     required. "github:<login>": who you are. It is the actor of
+               every command you run and the name gates are matched against.
+  machine      the machine's name in events. Default: the hostname, lowercased,
+               with characters outside a-z 0-9 _ . : - turned into "-".
+  consent      "card" (default) | "step". How long `take` holds: for the rest
+               of the card's steps, or for one step.
+  kill_grace   default "10s". After TERM to a stopped or timed-out run's
+               process group, how long before KILL.
+  inline_wait  default "20s". How long one tick waits, in total, for running
+               checks before it returns and leaves them for the next tick.
+
+[store]  where the events live. kind = "file" (default) or "ai-memory".
+  kind = "file"
+    root       directory of the event pages. Default .berimbau/store; a
+               relative path is relative to the project.
+  kind = "ai-memory"
+    url        required. The server: http://host:port or https://host, with
+               an optional base path.
+    key_file   required. File that holds your personal aim_ key (a relative
+               path is relative to config.toml's directory).
+    workspace  default "berimbau".
+    project    default: the project's directory name, lowercased.
+  Keys of the other kind are errors.
+
+[env]  variables an agent or a check may see besides the contract's. Keys are
+"agent:<name>" or "check:<name>", values lists of variable names, copied from
+your environment when set. PATH, HOME and BERIMBAU_* cannot be listed.
+
+  [env]
+  "agent:builder" = ["GH_TOKEN"]
+  "check:pr-synced" = ["GH_TOKEN"]
+
+[[notifier]]  a program that gets the events about you, one JSON object on its
+stdin per event, in a pass after tick and after every command that writes.
+Each event is delivered once. A failing notifier is a warning; it never fails
+a command.
+  name      required, unique. Names its log: runs/notify/<name>.log
+  argv      required. The command and its arguments; the program is an
+            absolute path or a name found in PATH.
+  kinds     event kinds it wants; empty means all. One or more of:
+            card_created step_entered moved claimed run_started resumed
+            run_ended check_result interrupted parked card_done stopped
+            cancelled taken approved rejected assigned flow_version_set
+  about     "me" (default): events about you; "all": every event
+  self      true: also deliver the events you wrote yourself (default false)
+  timeout   default "5s". Per delivery.
+  env       variable names it may see, besides PATH, HOME and
+            BERIMBAU_NOTIFIER (its name)
+
+  [[notifier]]
+  name = "desktop"
+  argv = ["notify-send", "berimbau"]
+  kinds = ["parked", "run_ended"]
+
+THE STORE CHOICES
+  file        The default. Events are files under .berimbau/store, on this
+              machine, so it fits one person on one machine and tests. It is
+              local data: do not commit it. Nothing else is needed.
+  ai-memory   Events are pages on an ai-memory server (run with --enable-api),
+              written with your personal key, so the server records who wrote
+              each one. This is the choice for a board that several people or
+              machines share. If the server cannot be reached the board stops
+              advancing and commands exit 3; a run in progress finishes.
+
+  [store]
+  kind = "ai-memory"
+  url = "http://127.0.0.1:49374"
+  key_file = "ai-memory.key"
+  project = "my-app"

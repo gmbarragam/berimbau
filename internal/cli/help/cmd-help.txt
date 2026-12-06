@@ -1,0 +1,14 @@
+usage: berimbau help [<topic>|<command>]
+
+Prints the built-in guide. With no argument it prints the overview: what
+berimbau is, the commands and the topics. With a topic it prints that guide.
+With a command name it prints that command's usage, flags and an example.
+
+topics: start, flow, cards, agents, config
+
+An unknown name exits 1 and lists the topics. berimbau <command> --help (or
+-h) prints the same text as berimbau help <command>.
+
+example:
+  berimbau help start
+  berimbau help reject

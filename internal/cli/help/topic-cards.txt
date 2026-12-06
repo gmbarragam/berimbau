@@ -1,0 +1,166 @@
+berimbau help cards: every status and hold, and what to do next
+
+Read a card with `berimbau status` (STATUS and HOLD columns), `berimbau card
+<id>` (detail and every event) or `berimbau inbox` (what waits for you).
+STATUS reads "status (reason)", for example "awaiting_human (gate)". A HOLD is
+a fact about this checkout, not about the card; tick does nothing for the card
+until it is fixed, and it clears itself once fixed.
+
+Entries below are in the form "name, then what to do". Commands that decide
+a card are a person's: `approve`, `reject`, `move`, `assign`, `take`.
+
+STATUSES
+
+  idle
+      Waiting for the next tick: to start an agent, run checks, or retry. If
+      the HOLD column shows a name, read HOLDS below. Only one agent runs at a
+      time in a checkout, so other cards wait idle.
+      Do: berimbau tick
+
+  running
+      An agent or an exit check is working. Phase claimed, agent or exit.
+      Do: wait and run tick again; berimbau status shows the progress line.
+      To pause: stop. To close: cancel.
+
+  awaiting_human
+      The engine will not move the card until a person acts. The reason in
+      parentheses says why: see REASONS below. `approve` only works when the
+      reason is gate.
+
+  interrupted
+      The run died (the machine slept, the supervisor was lost) and left a
+      resume token.
+      Do: berimbau tick. It resumes the run on the same attempt, up to
+      max_resumes; then the card parks (resumes_exhausted).
+
+  stopped
+      A person ran stop. The card stays in its step and tick leaves it alone.
+      Do: berimbau take <card> to continue. If the run is still ending, run
+      tick first. Or move it to a step, or cancel it.
+
+  failed
+      Attempts ran out and the step says on_exhausted = "failed"; the detail
+      holds the last failure.
+      Do: reject <card> <reason> to rerun with the reason as feedback, move
+      <card> <step> to start over, or cancel. stop refuses a failed card.
+
+  cancelled
+      Closed for good. Nothing more happens, and every command refuses it.
+      Do: nothing. Open a new card if the work is still wanted.
+
+  done
+      The last step passed. The work is ready for a person to merge or
+      deploy. A done card is closed to feedback: see TRAPS.
+      Do: berimbau report <card> for the record, then merge. Further changes
+      go on a new card.
+
+REASONS (the reason of awaiting_human, or of failed)
+
+  gate
+      The step passed its checks and has gate = "human".
+      Do: approve <card> to go on; reject <card> <reason> [--to <step>] to
+      rerun a step with the reason as feedback; or move.
+
+  agent_needs_human
+      The agent ended with exit 76 (BERIMBAU: needs_human). It has no gate:
+      approve fails. It needs an answer or a decision.
+      Do: reject <card> <reason> with the answer: the step reruns and the
+      agent reads it as feedback. Or move <card> <step>, or stop, or cancel.
+
+  enter_check_fail
+      An enter check failed, so the agent was not started. The check's output
+      is the detail.
+      Do: fix the cause, then move <card> <its step> to run the step again.
+      (reject also reruns it; the enter check runs again first.)
+
+  enter_check_needs_human
+      An enter check exited 76: it needs a person's decision. Same as above.
+      Do: decide, then move <card> <its step>.
+
+  when_check_needs_human
+      A `when` check of an agent entry exited 76. Same as above.
+      Do: decide, then move <card> <its step>.
+
+  (no reason)
+      awaiting_human with an empty reason: an exit check exited 76, and its
+      output is the feedback (berimbau card shows it).
+      Do: reject <card> <reason> to rerun the agent, or move, or stop.
+
+  attempts_exhausted
+      The step used max_attempts. With on_exhausted = "failed" the status is
+      failed, else awaiting_human. The detail is the last failure.
+      Do: reject <card> <reason> to try again with guidance (attempts start
+      over), move <card> <step> to restart, or cancel.
+
+  resumes_exhausted
+      The run was interrupted more than max_resumes times.
+      Do: move <card> <its step> for a fresh run, or reject with guidance.
+
+  no_agent_matched
+      No agent entry of the step had its `when` checks pass. The detail lists
+      which check failed for each entry.
+      Do: fix the checks or the board (commit, then update), then move <card>
+      <its step>.
+
+  board_changed
+      The card's step, or the agent it was running, is no longer on the
+      board.
+      Do: move <card> <a step that exists>.
+
+  log_tampered
+      A page of the card's history in the store has more than one version and
+      its first version cannot be read. The detail names the page; berimbau
+      card lists it under skipped pages. The engine will not guess.
+      Do: look at that page in the store; cancel the card if it is lost.
+
+HOLDS (the HOLD column; checked in this order)
+
+  taken_elsewhere
+      Another checkout or machine took the card. Nothing to do here; tick
+      there runs it. To run it here instead: berimbau take <card>. take
+      refuses while a run is active over there: stop it there first.
+
+  needs_take
+      No checkout holds a valid take. Nothing runs.
+      Do: berimbau take <card>
+
+  engine_too_old
+      The board's min_engine is above this binary.
+      Do: install a newer berimbau. (The message says `berimbau upgrade`;
+      this build has no such command.)
+
+  no_active_flow
+      The board has no active flow version yet.
+      Do: berimbau update (see: berimbau help flow).
+
+  flow_unversioned
+      .berimbau/ is not committed in git.
+      Do: git add .berimbau && git commit, then berimbau update --yes.
+
+  flow_dirty
+      .berimbau/ has uncommitted changes (untracked files count).
+      Do: commit or revert them. runs/ and store/ do not count.
+
+  flow_outdated
+      This checkout's .berimbau/ differs from the board's active flow.
+      Do: berimbau update if your upstream has it, or switch to or merge a
+      branch that does.
+
+  flow_changed
+      The board moved to a newer flow after you took the card.
+      Do: berimbau take <card> to continue on the new flow.
+
+TRAPS
+
+(a) A card that is done cannot take feedback.
+    reject refuses it ("nothing to reject"), stop refuses it, take refuses it.
+    move accepts it, but its reason is only written in the event: the agent
+    that runs next receives no feedback, so it repeats what it did.
+    Do: open a new card that names the fix and the old card:
+      berimbau new --take --body "Follow-up to 01m95ybxn: the health endpoint
+      must also return the version" "Fix the health endpoint"
+
+(b) A card awaiting_human with agent_needs_human has no gate.
+    approve fails with "there is no gate to approve". Waiting does not help.
+    Do: reject <card> <reason> (reruns the step, the reason is the agent's
+    feedback), or move <card> <step>, or stop <card>.
