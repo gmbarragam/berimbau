@@ -1,4 +1,4 @@
-usage: berimbau tick [--json]
+usage: berimbau tick [--watch [--interval <duration>] [--forever]] [--json]
 
 Goes through the board once. For each card taken in this checkout it decides
 the next action and does it: starts an agent, runs a check, records a run that
@@ -17,11 +17,37 @@ Output is one line per act, warning and hold, such as "launch builder
 (attempt 1)" or "park: awaiting_human (gate)".
 
 flags:
-  --json  print the result as JSON
+  --watch     keep ticking until nothing is left to do (below)
+  --interval  with --watch, the pause between ticks: a Go duration such as 5s
+              or 1m, at least 1s; default 15s
+  --forever   with --watch, never stop by itself: wait for new cards, gates and
+              approvals; only a signal ends it
+  --json      print the result as JSON; with --watch, one JSON object per line
+
+WATCH
+tick --watch runs a tick, sleeps for the interval and runs it again. It prints
+a tick's output only when it has acts, warnings or holds, and not again when it
+is identical to the last thing it printed, so an idle board is quiet. It does
+not hold the tick lock while it sleeps, so other commands and a second tick run
+freely in between.
+
+It stops by itself, with exit 0, when no card taken in this checkout waits on
+the engine. A card does while it is idle, running or interrupted and has no
+hold. A card done, cancelled, failed, stopped, parked awaiting_human (a gate,
+exhausted attempts, needs_human) or held (needs_take, no_active_flow...) waits
+on a person, so the watch ends and says so. After berimbau approve the card is
+running again, so run tick --watch again; if you approve while a watch is
+running (--forever), it moves the card on its next tick. Cards created or
+taken after the watch ended need a new watch; with --forever it picks them up.
+
+SIGINT (Ctrl-C) and SIGTERM end it, with exit 0, after the tick that is running
+finishes. Agents and checks are detached from the watch: they keep running and
+the next tick picks them up. Exit 1 if a tick failed (a card failed, or the
+board does not load: the watch stops at once), 3 if the store is unavailable.
 
 exit codes: 0 ok; 1 a card failed (stderr names it) or the board does not
 load; 3 the store is unavailable.
 
 example:
   berimbau tick
-  watch -n 15 berimbau tick
+  berimbau tick --watch --interval 5s

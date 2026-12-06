@@ -11,7 +11,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -106,6 +108,9 @@ type call struct {
 	pos                   []string
 	body, to, runner      string
 	take, yes, step, mine bool
+	watch, forever        bool
+	interval              time.Duration // --watch's pause between ticks; 0 until --interval sets it
+	intervalSet           bool
 	json                  bool
 	in                    io.Reader
 	out                   io.Writer // where update shows its diff and asks; stderr with --json
@@ -276,36 +281,63 @@ func notifyPass(stderr io.Writer, name string, e *engine.Engine) {
 	}
 }
 
-// tick runs one tick and reports each card it failed on.
+// tick runs one tick, or with --watch keeps running ticks (see watch.go).
 func tick(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
-	a, err := parse("tick", command{max: 0}, args)
+	a, err := parse("tick", command{max: 0, flags: "watch interval forever"}, args)
+	if err == nil {
+		err = a.watchFlags()
+	}
 	if err != nil {
-		fmt.Fprintf(stderr, "berimbau tick: %v\nusage: berimbau tick [--json]\n", err)
+		fmt.Fprintf(stderr, "berimbau tick: %v\nusage: berimbau tick [--watch [--interval <duration>] [--forever]] [--json]\n", err)
 		return exitInvalid
 	}
+	if a.watch {
+		return watch(a, stdout, stderr, newRepo)
+	}
+	return tickOnce(a.json, false, stdout, stderr, newRepo).code
+}
+
+// tickPass is what one tick did, for the caller that goes on.
+type tickPass struct {
+	code  int  // the exit code of this tick
+	quiet bool // it acted on nothing, warned of nothing and held nothing back
+	live  bool // a card taken here still waits on the engine, not on a person (only with wantLive)
+}
+
+// tickOnce runs one tick against the project as it is now and reports each card it
+// failed on. With wantLive it also says whether the cards taken here are all waiting
+// on a person.
+func tickOnce(asJSON, wantLive bool, stdout, stderr io.Writer, newRepo NewRepo) tickPass {
 	e, boardErr, err := open(newRepo)
 	if err == nil {
 		err = boardErr
 	}
 	if err != nil {
-		return exitCode(stderr, "tick", err)
+		return tickPass{code: exitCode(stderr, "tick", err)}
 	}
 	res, err := e.Tick(context.Background())
 	if err == nil {
-		err = render(stdout, res, a.json)
+		err = render(stdout, res, asJSON)
 	}
 	notifyPass(stderr, "tick", e)
 	if err != nil {
-		return exitCode(stderr, "tick", err)
+		return tickPass{code: exitCode(stderr, "tick", err)}
 	}
-	code := exitOK
+	p := tickPass{quiet: !res.Busy && len(res.Cards) == 0}
 	for _, c := range res.Cards {
 		if c.Err != nil {
 			fmt.Fprintf(stderr, "berimbau tick: card %s: %v\n", c.Card, c.Err)
-			code = exitInvalid
+			p.code = exitInvalid
 		}
 	}
-	return code
+	if wantLive && p.code == exitOK {
+		views, err := e.Mine(context.Background())
+		if err != nil {
+			return tickPass{code: exitCode(stderr, "tick", err)}
+		}
+		p.live = slices.ContainsFunc(views, waitsOnEngine)
+	}
+	return p
 }
 
 // printReport writes a card's report. It takes no lock, writes nothing, and reads
@@ -375,6 +407,16 @@ func parse(name string, cmd command, args []string) (a call, err error) {
 			fs.BoolVar(&a.step, "step", false, "")
 		case "mine":
 			fs.BoolVar(&a.mine, "mine", false, "")
+		case "watch":
+			fs.BoolVar(&a.watch, "watch", false, "")
+		case "forever":
+			fs.BoolVar(&a.forever, "forever", false, "")
+		case "interval":
+			fs.Func("interval", "", func(v string) (err error) {
+				a.interval, err = time.ParseDuration(v)
+				a.intervalSet = true
+				return err
+			})
 		case "runner":
 			fs.StringVar(&a.runner, "runner", "claude", "")
 		}

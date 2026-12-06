@@ -2440,3 +2440,44 @@ card parks at `review`, `approve`, `tick` until done, and checks the checkout st
 The claude board is checked to load with the real loader; its runner equals `kit/claude/runner` byte for byte (the copy
 in `initfiles/` cannot be a link, `go:embed` stays inside the package), and each agent file uses only keys the kit
 reads. The claude agents are never run in tests.
+
+### 18.2 `berimbau tick --watch [--interval <duration>] [--forever]`
+
+`--watch` replaces the shell loop `watch -n 15 berimbau tick`. Each pass is the same `tickOnce` the plain command
+runs: it opens the project afresh (so a board edited meanwhile is read again), runs `Engine.Tick`, renders, runs the
+notifier pass. The loop (`watchLoop`, `internal/cli/watch.go`) then:
+
+- **prints** a pass's output only when it is not empty and not identical to the last pass's output. A pass that acted on
+  nothing prints nothing (with `--json` as well: a result with no cards and `busy` false counts as empty), so an idle
+  board is quiet. A hold repeated unchanged is printed once; when the output goes empty and the hold comes back, it
+  prints again.
+- **sleeps** `--interval` (default 15s, minimum 1s; below that, or `--interval`/`--forever` without `--watch`, is a usage
+  error, exit 1). The tick lock is taken and dropped inside `Engine.Tick` only, so it is free while the loop sleeps.
+- **stops with the pass's code** when a pass fails: 1 for a card that failed or a board that does not load (the rule of plain `tick`), 3 when the store is unavailable. It does not retry; it is a person's loop.
+- **stops with 0 on SIGINT or SIGTERM** (`signal.NotifyContext`). The tick that is running is never cut: `Engine.Tick`
+  gets `context.Background()`, and the signal is looked at after it. Agents and checks are `Setsid` children of their
+  own supervisors (§6.2), so neither Ctrl-C in the terminal nor the exit of the watch reaches them; the next tick sees
+  their result.
+- **stops with 0 by itself** when no card taken in this checkout waits on the engine, unless `--forever`.
+
+The rule, from `Engine.Mine` after each pass (cards whose consent is valid in this checkout), is
+`waitsOnEngine(view)`: no hold, and status `idle`, `running` or `interrupted`. Why these:
+
+| Card | Waits on | Watch |
+|---|---|---|
+| idle, running, interrupted, no hold | the engine: a tick launches, collects, resumes or moves it | goes on |
+| running, just approved (status `running`) | the engine: the next tick moves it | goes on |
+| awaiting_human (gate, attempts spent, needs_human...) | a person | stops |
+| stopped, failed | a person | stops |
+| done, cancelled | nobody | stops |
+| any hold (needs_take, no_active_flow, flow_*...) | a person; no tick changes it | stops |
+| taken in another checkout | not ours: `Mine` leaves it out | ignored |
+
+No cards taken here is the empty case: the watch ends at once. A card that parks at the gate while another still runs
+does not stop the watch; the watch ends when the last live card parks. After `approve` the card is `running` again, so a stopped
+watch is started again (or `--forever` keeps one running, which also picks up cards created and taken later).
+
+Tests: `watch_test.go` drives `watchLoop` with a fake pass and a fake sleeper (dedup, stop rule, `--forever`, signal
+during a pass, exit codes 1 and 3, flag checks). `watch_run_test.go` uses real supervisors: plan, gate park, approve and
+done through two watches; the empty and held cases return at once; a bad board exits 1; SIGTERM to the process ends a
+watch with 0 while the `sleep 30` agent keeps running, and a manual tick during the sleep is not "already running".

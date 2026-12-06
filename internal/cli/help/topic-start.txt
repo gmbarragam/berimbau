@@ -84,12 +84,13 @@ To write a board by hand, this is the smallest one:
       Creates the card in the first step and takes it: this checkout now runs
       it. Prints the card id. Later commands take the id or a unique prefix.
 
-  berimbau tick
-      Does one pass: it launches the step's agent and returns at once. The
-      agent keeps running after tick returns. Run tick again, by hand or from
-      a timer, until nothing changes:
-
-        watch -n 15 berimbau tick
+  berimbau tick --watch
+      Does a pass every 15 seconds (--interval 5s changes it): it launches the
+      step's agent and returns at once; the agent keeps running after the
+      pass. Prints only what changes, and stops by itself when nothing waits
+      on berimbau any more: the card is done, or parked for you at the gate.
+      Ctrl-C stops it; agents keep running. One pass, with no waiting, is
+      berimbau tick, by hand or from a timer.
 
   berimbau status
       One line per card: step, status, hold. Here the card ends at
@@ -100,8 +101,8 @@ To write a board by hand, this is the smallest one:
 
   berimbau approve <id>
       Passes the gate. The next tick moves the card to the step's next, or to
-      done when there is none. berimbau help cards says what to do in every
-      other state.
+      done when there is none: run berimbau tick --watch again. berimbau
+      help cards says what to do in every other state.
 
   berimbau report <id>
       The merge-decision record of the card, rebuilt from its events.
