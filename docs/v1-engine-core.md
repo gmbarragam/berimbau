@@ -1493,8 +1493,10 @@ type InboxItem struct {
 }
 ```
 
-`Inbox` is a pure function of the card folds, the board fold and `Repo.Local`, sorted by `At`, newest first. `me` is
-`config.identity`. "My card" means `EffectiveOwner() == me` or `Consent.By == me`.
+`Inbox` is a pure function of the card folds, the board fold and `Repo.Local`, sorted by `Since` (the event id), newest
+first, then by card, then by kind. `At` is data, not the key: it is the wall clock (§12), which can step back, while an
+event id is causal per card (`ids.Gen` bumps a new id past the card's head). Sorted by `At`, an assignment written after a
+card's creation could list below it. `me` is `config.identity`. "My card" means `EffectiveOwner() == me` or `Consent.By == me`.
 
 | Kind | Rule |
 |---|---|

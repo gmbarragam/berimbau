@@ -207,11 +207,13 @@ func TestTimeoutKillsTheWholeGroup(t *testing.T) {
 	s.Timeout = 300 * time.Millisecond
 	p := launch(t, dir, s)
 	e := waitExit(t, dir)
-	if !e.TimedOut || e.Killed || e.Stopped || e.Signal != "term" || e.Class() != contract.ClassTimeout {
+	if e.DurationMs == nil || !e.TimedOut || e.Killed || e.Stopped || e.Signal != "term" || e.Class() != contract.ClassTimeout {
 		t.Fatalf("exit = %+v, want a timeout ended by TERM", e)
 	}
-	if got := e.EndedAt.Sub(p.StartedAt); got < s.Timeout || p.Deadline != p.StartedAt.Add(s.Timeout) {
-		t.Fatalf("ended %s after start, deadline %s", got, p.Deadline)
+	// The run's length is the monotonic DurationMs: EndedAt and StartedAt are wall
+	// clock, which can step back on the host between them.
+	if got := time.Duration(*e.DurationMs) * time.Millisecond; got < s.Timeout || p.Deadline != p.StartedAt.Add(s.Timeout) {
+		t.Fatalf("ran %s, deadline %s", got, p.Deadline)
 	}
 	child, err := strconv.Atoi(strings.TrimSpace(readFile(t, filepath.Join(s.Dir, "child.pid"))))
 	if err != nil {

@@ -24,8 +24,10 @@ type InboxItem struct {
 	At     time.Time `json:"at"`
 }
 
-// Inbox is what waits for me, config.identity, newest first. It is computed from the
-// log and this checkout's flow, with no lock and no write.
+// Inbox is what waits for me, config.identity, newest first by the id of the event that
+// put each item there. An event id is causal per card and a wall clock can step back, so
+// At orders nothing. It is computed from the log and this checkout's flow, with no lock
+// and no write.
 func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error) {
 	l := e.log()
 	hs, err := l.LoadAll(ctx)
@@ -41,7 +43,7 @@ func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error) {
 		items = append(items, inboxOf(state.Fold(h), h.Records, env, e.d.Config.Identity)...)
 	}
 	slices.SortStableFunc(items, func(a, b InboxItem) int {
-		return cmp.Or(b.At.Compare(a.At), strings.Compare(a.Card, b.Card), strings.Compare(a.Kind, b.Kind))
+		return cmp.Or(strings.Compare(b.Since, a.Since), strings.Compare(a.Card, b.Card), strings.Compare(a.Kind, b.Kind))
 	})
 	return items, nil
 }
