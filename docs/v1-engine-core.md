@@ -2620,10 +2620,14 @@ notifier pass. The loop (`watchLoop`, `internal/cli/watch.go`) then:
   gets `context.Background()`, and the signal is looked at after it. Agents and checks are `Setsid` children of their
   own supervisors (§6.2), so neither Ctrl-C in the terminal nor the exit of the watch reaches them; the next tick sees
   their result.
-- **stops with 0 by itself** when no card taken in this checkout waits on the engine, unless `--forever`.
+- **stops with 0 by itself** when no card taken in this checkout waits on the engine, unless `--forever`; its message
+  names `--forever`. With `--forever` it goes idle instead (below).
 
-The rule, from `Engine.Mine` after each pass (cards whose consent is valid in this checkout), is
-`waitsOnEngine(view)`: no hold, and status `idle`, `running` or `interrupted`. Why these:
+The rule, from one `Engine.Status` after each pass (`look`, `internal/cli/cli.go`), is `live`: some view with
+`View.Mine` (consent valid in this checkout) and `waitsOnEngine(view)`: no hold, and status `idle`, `running` or
+`interrupted`. With `--forever` only, a view with `View.RunsHere` (status `running`, the active run in this checkout)
+is live too, hold or not: collect, timeout and kill act under a hold, so a staying watch keeps ticking that card. Why
+these statuses:
 
 | Card | Waits on | Watch |
 |---|---|---|
@@ -2632,17 +2636,39 @@ The rule, from `Engine.Mine` after each pass (cards whose consent is valid in th
 | awaiting_human (gate, attempts spent, needs_human...) | a person | stops |
 | stopped, failed | a person | stops |
 | done, cancelled | nobody | stops |
-| any hold (needs_take, no_active_flow, flow_*...) | a person; no tick changes it | stops |
-| taken in another checkout | not ours: `Mine` leaves it out | ignored |
+| any hold (needs_take, no_active_flow, flow_*...) | a person; no tick changes it | stops (`--forever`: a run still going keeps it ticking) |
+| taken in another checkout | not ours: `View.Mine` is false | ignored |
 
 No cards taken here is the empty case: the watch ends at once. A card that parks at the gate while another still runs
-does not stop the watch; the watch ends when the last live card parks. After `approve` the card is `running` again, so a stopped
-watch is started again (or `--forever` keeps one running, which also picks up cards created and taken later).
+does not stop the watch; the watch ends when the last live card parks. After `approve` the card is `running` again, so a
+watch that stopped is started again; one started with `--forever` is still there, idle, and picks the card up, as it
+does cards created and taken later.
 
-Tests: `watch_test.go` drives `watchLoop` with a fake pass and a fake sleeper (dedup, stop rule, `--forever`, signal
-during a pass, exit codes 1 and 3, flag checks). `watch_run_test.go` uses real supervisors: plan, gate park, approve and
-done through two watches; the empty and held cases return at once; a bad board exits 1; SIGTERM to the process ends a
-watch with 0 while the `sleep 30` agent keeps running, and a manual tick during the sleep is not "already running".
+**Idle (`--forever` only).** After a pass that is not `live` the loop says once, on stderr,
+`berimbau tick: idle: nothing taken here waits on the engine; polling every <interval> (Ctrl-C stops)`, and each
+wake-up then calls only `pollOnce`: it opens the project and does one `look`. No `Engine.Tick`, no notifier pass, no
+tick lock, no event written. `look` also returns `seen`, a fingerprint of every card's id and `Card.Head` in id order,
+never empty; a pass whose tick was `Busy` has an empty `seen`, so it matches no poll.
+
+- A poll that fails ends the watch with its code (1 for a board that does not load, 3 for an unavailable store).
+- A poll that is `live` prints `berimbau tick: resuming: a card taken here waits on the engine again`, leaves idle,
+  forgets the last output (so a `launch` line that reads like the last one printed, after a `reject`, is printed) and
+  runs a pass at once.
+- A poll that is not `live` but whose `seen` differs from the last pass's runs one pass and stays idle, with neither
+  line: a card cancelled while parked has its workspace released, and events written elsewhere are notified. That
+  pass's `seen` is the new baseline.
+- Otherwise it sleeps. A signal during the sleep or the poll ends the watch with 0; runs are not touched.
+
+While idle no notifier pass runs unless a card changed, so deliveries left over by the pass budget wait for the next
+change or command.
+
+Tests: `watch_test.go` drives `watchLoop` with a fake pass, poll and sleeper (dedup, stop rule, signal during a pass,
+exit codes 1 and 3, flag checks; and for `--forever`: idle on polls only, resume, one pass for a change that leaves
+nothing to do, retry after a busy tick, a failed poll, a signal during a poll). `watch_run_test.go` uses real
+supervisors: plan, gate park, approve and done through two watches; the empty and held cases return at once; a bad board
+exits 1; SIGTERM to the process ends a watch with 0 while the `sleep 30` agent keeps running, and a manual tick during
+the sleep is not "already running". With a fake clock (`SetPause`) it also runs one `--forever` watch through a reject
+while idle, a card created and taken while idle, a signal while idle, and a held run that never goes idle.
 
 ## 19. The flow map
 

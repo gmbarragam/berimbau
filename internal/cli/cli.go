@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -300,20 +299,53 @@ func tick(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	if a.watch {
 		return watch(a, stdout, stderr, newRepo)
 	}
-	return tickOnce(a.json, false, stdout, stderr, newRepo).code
+	return tickOnce(a.json, false, false, stdout, stderr, newRepo).code
 }
 
-// tickPass is what one tick did, for the caller that goes on.
+// tickPass is what one tick, or one idle poll, saw, for the caller that goes on.
 type tickPass struct {
-	code  int  // the exit code of this tick
-	quiet bool // it acted on nothing, warned of nothing and held nothing back
-	live  bool // a card taken here still waits on the engine, not on a person (only with wantLive)
+	code  int    // the exit code of this tick
+	quiet bool   // it acted on nothing, warned of nothing and held nothing back
+	live  bool   // a card taken here still waits on the engine, not on a person (only with wantLive)
+	seen  string // the board's fingerprint (only with wantLive); empty after a busy tick, which matches no board
+}
+
+// look reads the board once. live says a card taken here waits on the engine; with
+// forever a run still going here counts too, so that a held card is still collected,
+// timed out or killed. seen fingerprints every card's id and last record, and is not
+// empty even for a board with no cards.
+func look(e *engine.Engine, forever bool) (live bool, seen string, err error) {
+	views, err := e.Status(context.Background())
+	if err != nil {
+		return false, "", err
+	}
+	var b strings.Builder
+	b.WriteString("board\n")
+	for _, v := range views {
+		fmt.Fprintf(&b, "%s %s\n", v.Card.ID, v.Card.Head)
+		live = live || v.Mine && waitsOnEngine(v) || forever && v.RunsHere
+	}
+	return live, b.String(), nil
+}
+
+// pollOnce is the idle watch's look at the project: no tick, no notifier pass, no
+// lock and no event written.
+func pollOnce(newRepo NewRepo, stderr io.Writer) tickPass {
+	e, boardErr, err := open(newRepo)
+	if err == nil {
+		err = boardErr
+	}
+	var p tickPass
+	if err == nil {
+		p.live, p.seen, err = look(e, true)
+	}
+	p.code = exitCode(stderr, "tick", err)
+	return p
 }
 
 // tickOnce runs one tick against the project as it is now and reports each card it
-// failed on. With wantLive it also says whether the cards taken here are all waiting
-// on a person.
-func tickOnce(asJSON, wantLive bool, stdout, stderr io.Writer, newRepo NewRepo) tickPass {
+// failed on. With wantLive it also looks at the board afterwards (see look).
+func tickOnce(asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo NewRepo) tickPass {
 	e, boardErr, err := open(newRepo)
 	if err == nil {
 		err = boardErr
@@ -337,11 +369,13 @@ func tickOnce(asJSON, wantLive bool, stdout, stderr io.Writer, newRepo NewRepo) 
 		}
 	}
 	if wantLive && p.code == exitOK {
-		views, err := e.Mine(context.Background())
+		p.live, p.seen, err = look(e, forever)
 		if err != nil {
 			return tickPass{code: exitCode(stderr, "tick", err)}
 		}
-		p.live = slices.ContainsFunc(views, waitsOnEngine)
+		if res.Busy {
+			p.seen = ""
+		}
 	}
 	return p
 }

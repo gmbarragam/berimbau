@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,7 +47,132 @@ func TestTickWatchRunsToTheGateAndToDone(t *testing.T) {
 	}
 }
 
-// TestTickWatchStopsWithNothingToWatch: with no card taken here, or one that waits on
+// watchForever runs `tick --watch --forever` with a fake clock: each pause is short,
+// for the real supervisors, then step looks at what the watch printed so far; once it
+// returns true the process gets a SIGTERM. A watch that never gets there fails.
+func (p *project) watchForever(step func(n int, out, errOut string) (stop bool)) (stdout, stderr string, code int) {
+	p.t.Helper()
+	var out, errb bytes.Buffer
+	n := 0
+	restore := cli.SetPause(func(ctx context.Context, _ time.Duration) {
+		time.Sleep(20 * time.Millisecond)
+		n++
+		stop := step(n, out.String(), errb.String())
+		if n == 1000 && !stop {
+			p.t.Errorf("the watch never got there:\n%s\n%s", out.String(), errb.String())
+			stop = true
+		}
+		if !stop {
+			return
+		}
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			p.t.Fatal(err)
+		}
+		<-ctx.Done()
+	})
+	defer restore()
+	code = cli.Main([]string{"tick", "--watch", "--forever"}, p.in, &out, &errb, func(string) flow.Repo { return p.fake })
+	return out.String(), errb.String(), code
+}
+
+const (
+	idleSays   = "berimbau tick: idle:"
+	resumeSays = "berimbau tick: resuming:"
+)
+
+// TestTickWatchForeverTicksARejectWhileIdle: the watch that went idle at the gate sees
+// a reject and runs the card to the gate again.
+func TestTickWatchForeverTicksARejectWhileIdle(t *testing.T) {
+	p := newProject(t, gated, map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	var c card
+	p.ok(&c, "new", "hello", "--take")
+
+	rejected := false
+	out, errOut, code := p.watchForever(func(_ int, _, errOut string) bool {
+		idle := strings.Count(errOut, idleSays)
+		if idle == 1 && !rejected {
+			rejected = true
+			if _, e, code := p.run("reject", c.ID, "redo", "--to", "plan"); code != 0 {
+				t.Fatalf("reject: exit %d\n%s", code, e)
+			}
+		}
+		return idle == 2
+	})
+	if code != 0 || strings.Count(out, "launch ok") != 2 || strings.Count(out, "park: awaiting_human (gate)") != 2 {
+		t.Errorf("exit %d, stdout:\n%s\nstderr:\n%s", code, out, errOut)
+	}
+	if strings.Count(errOut, resumeSays) != 1 || strings.Count(errOut, idleSays) != 2 {
+		t.Errorf("want one resume line and two idle lines:\n%s", errOut)
+	}
+	var view card
+	p.ok(&view, "card", c.ID)
+	if view.Status != "awaiting_human" || view.Step != "review" {
+		t.Errorf("card = %+v", view)
+	}
+}
+
+func TestTickWatchForeverSignalWhileIdleExitsZero(t *testing.T) {
+	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	p.run("new", "not taken")
+	_, errOut, code := p.watchForever(func(int, string, string) bool { return true })
+	if code != 0 || !strings.Contains(errOut, idleSays) || !strings.Contains(errOut, "stopped") || strings.Contains(errOut, resumeSays) {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+}
+
+func TestTickWatchForeverPicksUpANewlyTakenCard(t *testing.T) {
+	p := newProject(t, gated, map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	out, errOut, code := p.watchForever(func(n int, out, _ string) bool {
+		if n == 1 {
+			if _, e, code := p.run("new", "later", "--take"); code != 0 {
+				t.Fatalf("new: exit %d\n%s", code, e)
+			}
+		}
+		return strings.Contains(out, "park: awaiting_human (gate)")
+	})
+	if code != 0 || !strings.Contains(out, "launch ok") || strings.Count(errOut, resumeSays) != 1 {
+		t.Errorf("exit %d, stdout:\n%s\nstderr:\n%s", code, out, errOut)
+	}
+}
+
+// TestTickWatchForeverKeepsTickingAHeldRun: a hold on a card whose run is still going
+// does not make the watch idle, since collect, timeout and kill act under a hold.
+func TestTickWatchForeverKeepsTickingAHeldRun(t *testing.T) {
+	p := newProject(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"sleeper\" }]\n", map[string]string{"agents/sleeper": "exec sleep 30"})
+	p.run("update", "--yes")
+	var c card
+	p.ok(&c, "new", "long", "--take")
+
+	var held card
+	out, errOut, code := p.watchForever(func(n int, _, _ string) bool {
+		p.fake.SetDirty(true)
+		if n < 5 {
+			return false
+		}
+		p.ok(&held, "card", c.ID)
+		return true
+	})
+	if held.Status != "running" || held.Hold == nil || held.Hold.Reason != "flow_dirty" {
+		t.Fatalf("the card was not a held run: %+v", held)
+	}
+	if code != 0 || strings.Contains(errOut, idleSays) {
+		t.Errorf("exit %d, stdout:\n%s\nstderr:\n%s", code, out, errOut)
+	}
+	p.fake.SetDirty(false)
+	var view card
+	p.ok(&view, "card", c.ID)
+	if view.Status != "running" {
+		t.Errorf("after the signal the card is %s, want running: the agent must keep going", view.Status)
+	}
+	if _, errOut, code := p.run("stop", c.ID); code != 0 {
+		t.Fatalf("stop: exit %d\n%s", code, errOut)
+	}
+}
+
+// TestTickWatchStopsWithNothingToWatch:with no card taken here, or one that waits on
 // a person, it returns at once and says so.
 func TestTickWatchStopsWithNothingToWatch(t *testing.T) {
 	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
@@ -57,7 +183,7 @@ func TestTickWatchStopsWithNothingToWatch(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("%v: exit %d\n%s%s", args, code, out, errOut)
 		}
-		if args[0] == "tick" && !strings.Contains(errOut, "nothing taken here waits on the engine") {
+		if args[0] == "tick" && (!strings.Contains(errOut, "nothing taken here waits on the engine") || !strings.Contains(errOut, "--forever")) {
 			t.Errorf("run %d: stderr %q", i, errOut)
 		}
 	}
