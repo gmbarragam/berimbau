@@ -5,7 +5,7 @@
 #
 # Replace the lines below with the command that tests your project. The builder's
 # allow list in agents/builder.md must let it run the same command.
-cd "$BERIMBAU_PROJECT" || exit 1
+cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1   # the card's workspace when the board has a workspace hook
 if [ -x scripts/test ]; then
 	exec scripts/test 2>&1
 fi

@@ -242,3 +242,31 @@ func TestInitGitignore(t *testing.T) {
 		t.Errorf(".gitignore = %q", got)
 	}
 }
+
+// The tests check init writes runs the card's workspace, not the shared checkout, when the board has a hook.
+func TestInitTestsCheckRunsInTheWorkspace(t *testing.T) {
+	r := newRepo(t)
+	r.ok("init")
+	ws := t.TempDir()
+	for dir, mark := range map[string]string{r.root: "project", ws: "workspace"} {
+		if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(dir, "scripts", "test"), "#!/bin/sh\necho ran in "+mark+"\n", 0o755)
+	}
+	check := filepath.Join(r.root, ".berimbau", "checks", "tests")
+	for _, c := range []struct {
+		env  []string
+		want string
+	}{
+		{[]string{"BERIMBAU_PROJECT=" + r.root, "BERIMBAU_WORKSPACE=" + ws}, "ran in workspace"},
+		{[]string{"BERIMBAU_PROJECT=" + r.root}, "ran in project"},
+	} {
+		cmd := exec.Command("sh", check)
+		cmd.Env = append(c.env, "PATH="+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), c.want) {
+			t.Errorf("env %v: %q, %v; want %q", c.env, out, err, c.want)
+		}
+	}
+}
