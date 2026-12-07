@@ -2454,13 +2454,17 @@ English, ASCII, at most 80 columns:
 - `topic-<name>.txt` for the topics `start`, `flow`, `cards`, `agents` and `config`.
 - `cmd-<name>.txt` for each command: usage line, what it does, flags, example. `<command> --help` and `-h` (before any
   `--`) print the same text as `help <command>`, with exit 0. An unknown topic or command exits 1 and lists the topics.
+  The exception is a name that is both a topic and a command (`flow`): `help <name>` prints the topic and
+  `<name> --help` prints the command's help.
 
 `internal/cli/help_test.go` enforces that the texts follow the code:
 
-- every key of the `commands` map, plus `tick`, `report` and `help`, has a `cmd-` file whose usage line holds the
-  command's `args` and each of its `flags` (and `--json`), with each flag described and an example;
-- `<command> --help` and `-h` equal `help <command>`; every topic the overview lists resolves, and the overview lists
-  exactly the topics the code knows;
+- every key of the `commands` map, plus `init`, `tick`, `report`, `flow` and `help`, has a `cmd-` file with a usage line
+  and an example; for a key of the `commands` map, the usage line holds the command's `args` and each of its `flags`
+  (and `--json`), with each flag described;
+- `<command> --help` and `-h` equal `help <command>` (for `flow`, `help flow` equals the topic, which names
+  `berimbau flow --json`); every topic the overview lists resolves, and the overview lists exactly the topics the code
+  knows;
 - no help file is an orphan, and every text is ASCII with no line over 80 columns;
 - every `Status` constant of `internal/state`, every `Reason*` constant of `internal/state` and `internal/engine`, and
   every `Hold*` constant of `internal/engine` has its own entry in the `cards` topic. The test reads those constants from
