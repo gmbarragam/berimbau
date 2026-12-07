@@ -34,11 +34,11 @@ next = "review"
 id = "review"
 role = "execution"
 agents = [{ name = "fixer" }]
-exit = [{ check = "tests" }, { check = "review" }, { check = "pr-synced" }]
+exit = [{ check = "merged-tests" }, { check = "review" }, { check = "pr-synced" }]
 max_attempts = 3
 next = "validate"
 
 [[step]]                       # checks-only: a green PR is where the card ends; the owner merges
 id = "validate"
 role = "validation"
-exit = [{ check = "tests" }, { check = "pr-synced" }]
+exit = [{ check = "merged-tests" }, { check = "pr-synced" }]
