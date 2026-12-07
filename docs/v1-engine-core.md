@@ -1573,6 +1573,7 @@ two more reads, `Me()` and `Workspace(card)`. `inbox` without it still writes no
   a key never passes a gate the person did not see.
 - **Terminal.** It refuses, before it opens the project, when stdin or stdout is no terminal, with `--json`, and when
   `BERIMBAU_CONTRACT` is set. The terminal's state is restored on every return and on SIGTERM and SIGHUP.
+  A SIGHUP the process was started ignoring (`nohup`) stays ignored, and the session goes on in raw mode.
 - **After an action** it shows what the command would print, runs one notifier pass (§13.7) and reloads.
 - The PR link is asked of `gh` in the card's workspace, whose branch names it; no event stores it. Control characters
   are removed from everything it draws.

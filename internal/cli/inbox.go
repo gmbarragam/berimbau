@@ -606,6 +606,8 @@ func (s *inbox) detailLines(below []string, keys bool) []string {
 
 // rawMode makes f deliver each key as it is typed, with no echo and no signals, and
 // returns what puts it back. SIGTERM and SIGHUP put it back before they end the process.
+// A signal the process was started ignoring (SIGHUP under nohup) stays ignored: taking
+// it would restore the terminal under a session that goes on.
 func rawMode(f *os.File) (restore func(), err error) {
 	fd := int(f.Fd())
 	saved, err := unix.IoctlGetTermios(fd, ioctlReadTermios)
@@ -619,7 +621,11 @@ func rawMode(f *os.File) (restore func(), err error) {
 	reset := func() { unix.IoctlSetTermios(fd, ioctlWriteTermios, saved) }
 
 	signals, done := make(chan os.Signal, 1), make(chan struct{})
-	signal.Notify(signals, syscall.SIGTERM, syscall.SIGHUP)
+	for _, sig := range []os.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			signal.Notify(signals, sig)
+		}
+	}
 	go func() {
 		select {
 		case sig := <-signals:

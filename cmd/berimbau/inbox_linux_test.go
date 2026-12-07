@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -195,6 +196,42 @@ func TestInboxInteractivePTY(t *testing.T) {
 	transcript := strings.ReplaceAll(strings.ReplaceAll(seen.all.String(), "\x1b[H\x1b[2J", "\n--- screen ---\n"), "\r", "")
 	seen.mu.Unlock()
 	t.Logf("$ berimbau inbox -i%s", transcript)
+
+	// A child inherits what this process ignores, and these tests may run under nohup.
+	// A signal caught here is at its default in the child.
+	caught := make(chan os.Signal, 1)
+	signal.Notify(caught, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(caught)
+
+	// Under nohup the session ignores SIGHUP: it stays raw and goes on taking keys.
+	signal.Ignore(syscall.SIGHUP)
+	nohup, ended := start()
+	signal.Notify(caught, syscall.SIGHUP)
+	seen.wait(t, "q quit")
+	if err := nohup.Signal(syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond) // nothing to wait for: the signal must do nothing
+	during, err := unix.IoctlGetTermios(int(slave.Fd()), unix.TCGETS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if during.Lflag&unix.ICANON != 0 {
+		t.Error("an ignored SIGHUP took the terminal out of raw mode")
+	}
+	press("j", "q quit")
+	if _, err := master.WriteString("q"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatalf("inbox -i after an ignored SIGHUP: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("inbox -i did not exit on q after an ignored SIGHUP")
+	}
+	restored("after an ignored SIGHUP")
 
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
 		p, exited := start()
