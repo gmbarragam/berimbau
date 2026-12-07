@@ -202,7 +202,7 @@ type InterruptedData struct {
 
 type ParkedData struct {
     Status string `json:"status"` // awaiting_human | failed
-    Reason string `json:"reason"` // attempts_exhausted | resumes_exhausted | no_agent_matched | gate
+    Reason string `json:"reason"` // attempts_exhausted | resumes_exhausted | no_agent_matched | gate | too_heavy (§7.2 row 13b)
                                   // step 3 adds none: consent and flow problems are holds (§13.3)
 }   // text: detail
 type CardDoneData struct{}
@@ -522,6 +522,7 @@ max_resumes   = 2
 timeout       = "30m"
 check_timeout = "15m"                # the reviewer is an exit check (brief §5)
 on_exhausted  = "awaiting_human"     # | "failed"
+weight        = 1                    # units of config `wip` a card of the step takes (§7.2 rows 13b, 14); default 1
 
 [[step]]
 id     = "fix"
@@ -535,6 +536,7 @@ gate   = "none"                      # none | human (steps 1–2: human ⇒ park
 owner  = "github:login"              # step 3: recorded as step_owner on entry (§13.1)
 next   = "validate"                  # absent ⇒ passing this step makes the card done
 requires = ["claude>=2"]             # recorded only
+weight = 3                           # heavier than the default: runs the build and the tests
 ```
 
 ```go
@@ -545,7 +547,8 @@ type Step struct {
     Gate, Owner, Next string; Requires []string
     Limits                                     // inline overrides
 }
-type Limits struct { MaxAttempts, MaxResumes *int; Timeout, CheckTimeout *Duration; OnExhausted *string }
+type Limits struct { MaxAttempts, MaxResumes *int; Timeout, CheckTimeout *Duration; OnExhausted *string; Weight *int }
+// Resolved.Weight 0 is unset; Resolved.Units() reads it as 1
 type AgentEntry struct { Name string; When []CheckRef; Params map[string]any; IsolatedHome bool }
 type CheckRef   struct { Check string; Params map[string]any }
 func Load(root string) (*Board, error)                      // strict: unknown keys are errors
@@ -556,7 +559,7 @@ func (b *Board) Check(name string) (argv []string, err error)                // 
 
 Validation: step ids are unique and match `^[a-z0-9][a-z0-9_-]{0,63}$`. Every `next` exists, and no cycle runs only
 through agentless steps. Every agent and check resolves to an executable, or to a `.md` run by `runner` (§15.2.2 E1).
-`gate` and `on_exhausted` take only their listed values. A step with no agents is a checks-only step: enter checks, then exit checks, then gate, `next` or done.
+`gate` and `on_exhausted` take only their listed values, and `weight`, in `[defaults]` or a step, is at least 1. A step with no agents is a checks-only step: enter checks, then exit checks, then gate, `next` or done.
 
 ```toml
 # ~/.config/berimbau/config.toml
@@ -564,7 +567,8 @@ identity    = "github:login"
 machine     = "laptop"              # default: hostname, lowercased, other chars → "-", ≤64; must pass §2.2
 kill_grace  = "10s"                 # TERM → KILL
 inline_wait = "20s"                 # per tick, total time spent waiting for checks before yielding
-wip         = 1                     # cards running at once in this checkout (§7.2 row 14); > 1 needs board.toml workspace
+wip         = 1                     # this checkout's capacity in weight units (§7.2 row 14); > 1 needs board.toml workspace
+reserve_after = "10m"               # wait for room before a card holds newer ones back (§7.2 Reservation); "0" at once, "off" never
 
 [store]
 kind = "file"                       # or "ai-memory" with url, workspace, project, key_file (§14.5)
@@ -721,13 +725,22 @@ tick:
      loop ≤ 16:
         c := Fold(Log.Load(card))                    # refold from the store after every act
         a := Decide(c, step, observe(c), env)
-        if a is Nothing or Yield: break
+        if a is Nothing, NoRoom or Yield: break
         act(a)                                        # a per-card error is reported; other cards continue
 ```
 
-`env` holds this checkout's id (§2.1), the time, how many cards are running a run of this checkout (`RunningHere`) and how
-many may (`WIP`, config `wip`, default 1; §7.2 row 14), whether the board has a workspace hook (row W), and the
+`env` holds this checkout's id (§2.1), the time, how many of this checkout's WIP weight units other cards take ahead of
+this one (`SlotsTaken`) and how many there are (`WIP`, config `wip`, default 1; §7.2 rows 13b and 14), whether the board
+has a workspace hook (row W), whether an older card reserves the room (`Reserved`, §7.2 Reservation), and the
 inline-wait budget left.
+
+A card takes the weight of its current step (`[defaults]` or the step's `weight`, default 1) of this checkout, or
+nothing. It is **running** when its status is `running` and its run (`Active`, else `LastRun`; none counts) belongs to
+this checkout. It is **checking** when it is `idle`, has no hold (§13.3), has at least one check job for `NextSlot()` here
+(enter, `when`, or a checks-only step's exit), and none of those jobs exited 75. A job that is starting, alive, passed,
+failed and not yet recorded, dead or lost all count. `SlotsTaken` adds the weights of every other running card and every
+other checking card, except that for a card that is itself checking only the checking cards with a lower id count. A
+card's own weight is never in it. `status` shows the same sum over all cards as used.
 
 ```go
 type Facts struct {
@@ -741,6 +754,7 @@ func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) A
 
 type Action interface{ action() }
 type ( Nothing struct{}; Yield struct{}
+       NoRoom struct{ Short bool }                       // row 14: short of room, or held by a reservation
        CloseOrphan struct{ Run, Outcome string }        // stopped | cancelled | superseded
        Adopt struct{ Run string }                        // run_started/resumed from proc.json
        LoseLaunch struct{ Run string }                   // interrupted{launch_lost}
@@ -776,11 +790,39 @@ A change to a row here that moves a card differently changes `engine.Transitions
 | 11 | `interrupted`, `Resumes < max_resumes` | `Launch{LastRun.Entry, ResumeOf: LastRun.ID}` (another checkout's run: `Nothing`, the shared-board slot) |
 | 12 | `interrupted`, otherwise | `Park{awaiting_human, resumes_exhausted}` |
 | 13 | `idle/enter`, `Attempts >= max_attempts`, or a checks-only step with `Feedback` in this epoch | `Park{on_exhausted, attempts_exhausted, last failure}` (rerunning an unchanged check is pointless) |
-| 14 | `idle/enter`, `RunningHere >= WIP`: the cards `running` whose run (`Active`, else `LastRun`; none counts) belongs to this checkout | `Nothing` |
+| 13b | `idle/enter`, the step's weight > `WIP`: the card could never run here | `Park{awaiting_human, too_heavy, both numbers}` |
+| 14 | `idle/enter`, `SlotsTaken + weight > WIP` or `Reserved`, and rows 15–18 would give `RunCheck` or `Launch` (row 14 and Reservation below) | `NoRoom{Short}`, `Short` when the weight does not fit; a lighter card later in id order may still fit (backfill) until an older card reserves. Rows 11 and 12 ignore capacity and reservation |
 | 15 | `idle/enter`, next enter check not passed for `NextSlot()` | `RunCheck{enter}` |
 | 16 | `idle/enter`, step has agents, routing not decided | `RunCheck{when, entry, index}`; no entry left → `Park{awaiting_human, no_agent_matched}` |
 | 17 | `idle/enter`, step has agents, routing decided | `Launch{entry}` |
 | 18 | `idle/enter`, checks-only step | phase moves to exit: rows 9–10 with run = null |
+
+**Row 14 (WIP).** The gate holds back only what starts a process: a check or an agent. Rows 15–18 are decided first, and
+a finished result is recorded (and the card parked, advanced or done) whatever the WIP; waiting for a running check
+passes too. A checking card keeps its slot until its agent launches or a check fails, so a check longer than
+`inline_wait` still ends in a launch. A 75 gives the slot up: the check says "not now" (CI pending, say), and holding
+the slot would stall the board, or deadlock it when the check waits on another card. A stop or a hold gives it up too.
+Free slots go to the oldest card first (tick walks cards by id). The log may hold more checking cards than `wip` (a
+lowered `wip`, or cards stuck before this rule), so a checking card counts only the older ones, and they launch one by
+one. The exception to oldest first is a 75 from a job an earlier tick started: before an idle card runs that check
+again, tick gives every other card its turn, and the gate then applies to the rerun. Several such cards go in the order
+their 75s ended, so none of them keeps the others from asking.
+
+**Reservation (row 14).** Backfill alone lets a stream of light cards keep a heavy one out for ever. A card that ends
+its turn `NoRoom{Short}` writes `runs/<card>/waiting-since`, one RFC3339Nano UTC time, unless a valid one is there; an
+unreadable one, or one after now, is replaced. A card held by a reservation alone (`NoRoom{}`), one waiting to ask a 75
+again, and one whose fold or observe failed keep the file as it is. Every other action removes it, so a card that
+started, parked, stopped or lost consent is no longer waiting. No event records any of this: capacity is a checkout's,
+so the wait is too. A card **reserves** once it has waited config `reserve_after` (default 10m). One card reserves at a
+time, the lowest id among those past the deadline that ended this tick's turn short of room or waiting to ask a 75
+again, and only cards with a higher id are `Reserved`: they start no check and no agent until it fits. The 75 case
+matters because such a card asks only after the others' turns: unless it reserves first, they take the room each time
+it comes free and the check is never asked again. If the rerun says 75 once more, the card is no longer waiting for
+room, and its next wait starts anew. Older cards, checking cards, running work,
+resumes, exit checks and the recording of results are not held. A step heavier than `wip` parks at row 13b, so it never
+reserves. `reserve_after = "0"` reserves in the same tick (strict FIFO) and `"off"` never does (pure backfill). `status`
+writes nothing: it marks the first card in id order that is `idle`, has no hold and has waited long enough, with the
+time the reservation began (`waiting-since + reserve_after`).
 
 **Row W (workspace hook).** With `workspace` in `board.toml`, a `RunCheck` or `Launch` from any row above, for a card
 with no workspace recorded in this checkout, becomes `PrepareWorkspace`: run `<hook> prepare <card>` in the project root,
@@ -999,7 +1041,7 @@ The harness:
 | inbox, notifiers | **designed in §13.** A computed inbox (§13.6); notifiers read a feed after tick and commands, and `Log.Hook` is removed (§13.7). `Pages.Changed` is built in step 4; the swap from the `List` scan is left (§14.7) |
 | ai-memory store | **built in §14.** `store/aimemory` implementing `Pages` (MCP `memory_write_page`; REST `/pages`, `/pages/{p}`, `/history/{p}`, `/recent`), `store.Cached` in front, `storetest` unchanged |
 | runner kit, report | **designed in §15.** `.md` agents and checks run through `runners/<board.runner>`; `run_ended` text `summary, decisions, changes, card` and `models`; step `role`; pure `internal/report` |
-| several cards, shared board | **built (§12, workspace hook and WIP).** Row 14 counts only this checkout's running cards against config `wip`; `wip > 1` needs the `workspace` hook, so each card has its own tree. Left: `Record.StoredAt` vs ULID time for backdated events; `IDGen.New(after)` keeps order causal under clock skew |
+| several cards, shared board | **built (§12, workspace hook and WIP).** Row 14 adds the weights of only this checkout's running and checking cards against config `wip`, and row 13b parks a step that can never fit (`too_heavy`); `wip > 1` needs the `workspace` hook, so each card has its own tree. Left: `Record.StoredAt` vs ULID time for backdated events; `IDGen.New(after)` keeps order causal under clock skew |
 
 ## 11. Synthesis note (how this design was made)
 
@@ -1083,12 +1125,31 @@ Each item is in the code with a test; the code is the reference where this list 
   agreed. A tick that crashes forgets its jobs, so the next tick runs every 75 it finds again.
 - **WIP per checkout (§7.2 row 14, §10).** Row 14 read "another card is running", from every card in the log, so a card
   running in another checkout or on another machine kept this one idle. It now counts the cards whose run belongs to
-  this checkout (`Env.RunningHere`, replacing `OtherRunning`) against config `wip` (`Env.WIP`, default 1). A running
+  this checkout (`Env.RunningHere`, replacing `OtherRunning`; the next note replaces it with `Env.SlotsTaken`, which
+  also counts checking cards) against config `wip` (`Env.WIP`, default 1). A running
   card with no run (a checks-only step's exit) counts, as before. `wip > 1` without a `workspace` hook is refused
   where config and board meet (the CLI's `open`), like a board that does not load: `tick`, `new`, `move` and `reject` fail,
   read commands warn. Two cards in one working tree is the bug it prevents. `wip` is in config.toml, which is per
   machine, so a `wip > 1` refuses every project on the machine that has no hook; set it per project with
   `BERIMBAU_CONFIG`.
+- **Weight and capacity (§7.2 rows 13b, 14, §10).** `wip` counted cards, so a review and a build that runs every test
+  weighed the same. A step now has a `weight` (default 1) and `wip` is the checkout's capacity in those units; with no
+  weights nothing changes. One number, not CPU and memory: "light or heavy" is what a board author knows
+  (`docs/proposals/capacity-and-auto-take.md`, decision 1). A step heavier than `wip` parks `too_heavy` instead of
+  waiting forever. Cards that do not fit are skipped and lighter ones run. A checking card takes its step's weight, as
+  it takes a slot (below).
+- **Reservation by age (§7.2 row 14).** Backfill could starve a heavy card: lighter ones kept arriving and the room it
+  needed was never free at once. After `reserve_after` the card now holds newer ones back (decision 2 of the same
+  proposal), so it waits at most that long plus the time the work under way takes. Age, not Slurm's backfill, which
+  needs to know how long each card runs. A checking card is exempt: it is work under way, and held before its next
+  check or its agent it would keep its units for ever, so the reserver would never fit: a deadlock.
+- **A checking card keeps its slot (§7.2 row 14).** Row 14 returned `Nothing` before it read any check job, and only
+  `running` cards counted. A card whose enter check outlived `inline_wait` held no slot, so the next card by id launched,
+  and then the gate kept the first card from reading its own passed check: seen on this board with `wip = 1`, a code 0
+  `exit.json` still unrecorded 40 minutes later. `Env.RunningHere` is now `Env.SlotsTaken`, a card with checks in flight
+  takes a slot, and the gate stops only `RunCheck` and `Launch`. Resumes of interrupted runs (row 11) are still ungated.
+  Walking by id alone let an old card whose 75 a later tick read rerun its check at once, so it never gave the slot up;
+  such reruns now come after the other cards' turns.
 - **Workspace hook (§7.2 row W, §10).** Several cards at once need a working tree each, and the engine knows nothing
   about git, so the tree comes from an executable: `board.toml` `workspace`, called `prepare <card>` before the card's
   first job here and `release <card>` once when it ends. The prepared directory is a fact about this checkout, so it is
@@ -1345,8 +1406,8 @@ half the checks done). A hold leaves the phase where it is, and `take` re-pins w
 run.
 
 **Agents cannot use people commands by accident.** `take`, `new --take`, `approve`, `reject`, `assign`, `move` and
-`update` refuse when `BERIMBAU_CONTRACT` is set: "people commands cannot run inside an agent or a check". The CLI checks
-it, before it opens the project. This guards against accidents only (§13.11 C6).
+`update` refuse when `BERIMBAU_CONTRACT` is set: "people commands cannot run inside an agent or a check", and so does
+`inbox -i` (§13.6). The CLI checks it, before it opens the project. This guards against accidents only (§13.11 C6).
 
 Each refusal comes before any write and exits 1, as today.
 
@@ -1571,6 +1632,27 @@ card's creation could list below it. `me` is `config.identity`. "My card" means 
 | `blocked` | consent valid here and `HoldFor` is a checkout hold (`engine_too_old` to `flow_changed`) |
 
 `status --mine` lists the cards whose consent is valid in this checkout.
+
+**`inbox -i` (`--interactive`)** is a front end in `internal/cli` over `Approve`, `Reject`, `Take` and `Stop`: it lists the
+items, opens one as `card` does, and runs an action with one key. It adds no event and no rule; the engine gives it only
+two more reads, `Me()` and `Workspace(card)`. `inbox` without it still writes nothing. Which actions an item offers:
+
+| Key | Action | Offered when |
+|---|---|---|
+| `a` | `Approve`, no note | kind `gate` and `MayDecide(me)` |
+| `r` | `Reject` with the typed reason, no `--to` | kind `gate` or `held`, `MayDecide(me)` and the board loaded |
+| `t` | `Take` | kind `needs_take`, `assigned` or `stopped`, and the card is not done |
+| `s` | `Stop`, no reason | any kind, unless the status is `stopped`, `failed` or `done` |
+| `o` | `gh pr view --web` | the card has a workspace directory here and `gh` has not said there is no PR |
+
+- **Stale rows.** Before any write the card is read again. A `Head` other than the row's writes nothing and reloads, so
+  a key never passes a gate the person did not see.
+- **Terminal.** It refuses, before it opens the project, when stdin or stdout is no terminal, with `--json`, and when
+  `BERIMBAU_CONTRACT` is set. The terminal's state is restored on every return and on SIGTERM and SIGHUP.
+  A SIGHUP the process was started ignoring (`nohup`) stays ignored, and the session goes on in raw mode.
+- **After an action** it shows what the command would print, runs one notifier pass (§13.7) and reloads.
+- The PR link is asked of `gh` in the card's workspace, whose branch names it; no event stores it. Control characters
+  are removed from everything it draws.
 
 ### 13.7 Notifiers
 
@@ -1833,7 +1915,8 @@ Each item is in the code with a test, and §13.6–§13.7 above already say it.
 
 - **The CLI runs the pass.** `Engine.Notify` is one pass. `cli.Main` calls it after `tick` (busy or not) and after
   every command that writes, once the engine has returned, so the project lock is released. Its warnings go to stderr
-  as `berimbau <command>: warning: …` and never change the exit code. `status`, `card` and `inbox` run no pass.
+  as `berimbau <command>: warning: …` and never change the exit code. `status`, `card` and `inbox` run no pass;
+  `inbox -i` runs one after each action (§13.6), with its warnings on the same screen.
 - **"I wrote" means a person's event.** `self = false` and the inbox's "a later record is mine" both match a record
   whose actor is human and whose author (else actor id) is my login. The file store stamps the configured identity as
   the author of every page, the engine events of my own tick included, so a rule on the author alone would drop my
@@ -1856,7 +1939,9 @@ Each item is in the code with a test, and §13.6–§13.7 above already say it.
 - **Items per card.** A card gives at most one of `gate`, `held`, `failed` and `stopped`, then `assigned`, then
   `needs_take` or `blocked`. `needs_take` is `HoldFor`'s own reason, and `HoldFor` checks consent first, so a checkout
   hold on a card means its consent is valid here.
-- **`inbox --json`** is `{"items": […]}`, as `status --json` is `{"cards": […]}`. `status --mine` is `Engine.Mine`.
+- **`inbox --json`** is `{"items": […]}`; `status --json` is `{"cards": […], "used": n, "wip": n}`. `status [--mine]` is
+  `Engine.Overview`. The one card that reserves (§7.2 Reservation) also has `reserved_since` (RFC3339); the others omit
+  it.
 
 ### 13.15 Where the gate fixes refined this design
 
@@ -2617,6 +2702,7 @@ checks-only step has no agents.
 | s → s | `timeout` | s has agents (run failed, timed out or was interrupted: runs again) |
 | s → X | `exhausted` | s has agents (attempts used up), or is checks-only with exit checks (a failing check parks at once) |
 | s → `@human` | `exhausted` | s has agents (resumes used up; always a person, whatever `on_exhausted` says) |
+| s → `@human` | `too_heavy` | s resolves a weight above 1 (row 13b; `wip` is per machine and not on the board, so any such step may not fit) |
 | s → `@human` | `stopped` | always (`stop`; `take` brings it back) |
 | `@human` → each step with agents | `reject` | always |
 | `@failed` → each step with agents | `reject` | some step resolves `on_exhausted = "failed"` |

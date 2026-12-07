@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,7 +60,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	if err != nil {
 		return TickResult{}, err
 	}
-	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, running: map[string]bool{},
+	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, slots: map[string]slot{},
 		launched: map[string]map[JobID]bool{}}
 	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine, Checkout: e.d.Actor.Checkout}
 	hs, err := t.log.LoadAll(ctx)
@@ -67,19 +68,41 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		return TickResult{}, err
 	}
 	for _, h := range hs {
-		t.running[h.Card] = runsHere(state.Fold(h), t.e.d.Actor.Checkout)
+		t.slots[h.Card] = t.slotOnDisk(state.Fold(h))
 	}
-	var res TickResult
-	for _, h := range hs {
-		ct := t.card(ctx, h.Card)
-		if errors.Is(ct.Err, store.ErrUnavailable) {
-			return res, ct.Err
+	// Cards go by id. One about to ask again after an earlier tick's 75 gave its slot
+	// up, so it waits until the others had their turn; the longest waiting asks first.
+	turns := make([]CardTick, len(hs))
+	var again []int
+	said := map[int]time.Time{} // when the 75 of each of those ended
+	for i, h := range hs {
+		turns[i].Card = h.Card
+		if at := t.card(ctx, &turns[i], true); !at.IsZero() {
+			again, said[i] = append(again, i), at
 		}
+		if err := turns[i].Err; errors.Is(err, store.ErrUnavailable) {
+			return tickResult(turns), err
+		}
+	}
+	slices.SortStableFunc(again, func(i, j int) int { return said[i].Compare(said[j]) })
+	for _, i := range again {
+		t.card(ctx, &turns[i], false)
+		if err := turns[i].Err; errors.Is(err, store.ErrUnavailable) {
+			return tickResult(turns), err
+		}
+	}
+	return tickResult(turns), nil
+}
+
+// tickResult keeps the turns that have something to say.
+func tickResult(turns []CardTick) TickResult {
+	var res TickResult
+	for _, ct := range turns {
 		if len(ct.Acts) > 0 || len(ct.Warnings) > 0 || ct.Hold != nil || ct.Err != nil {
 			res.Cards = append(res.Cards, ct)
 		}
 	}
-	return res, nil
+	return res
 }
 
 // ticker is one tick in progress.
@@ -89,52 +112,138 @@ type ticker struct {
 	runs     string
 	flow     FlowFacts                 // read once, at the start
 	waited   time.Duration             // spent in WaitCheck so far
-	running  map[string]bool           // by card, as last folded: runsHere
+	slots    map[string]slot           // by card, as last folded and observed
 	launched map[string]map[JobID]bool // check jobs this tick started, by card
+	// reserver is the lowest card id that this tick found waiting for reserve_after or
+	// longer, short of room or about to ask a 75 again, "" when none: newer cards start
+	// nothing. It is not read from disk first, since tick walks by id and an older card
+	// has had its turn.
+	reserver string
+}
+
+// slot is what a card takes of this checkout's WIP: its step's weight, and how.
+type slot struct {
+	kind  slotKind
+	units int // 0 for noSlot
+}
+
+type slotKind int
+
+const (
+	noSlot       slotKind = iota
+	runningSlot           // runsHere
+	checkingSlot          // isChecking
+)
+
+func (t *ticker) slotOf(c state.Card, jobs map[JobID]RunFacts) slot {
+	switch {
+	case runsHere(c, t.e.d.Actor.Checkout):
+		return slot{runningSlot, t.e.weight(c.Step)}
+	case isChecking(c, jobs, Env{Checkout: t.e.d.Actor.Checkout, Flow: t.flow}):
+		return slot{checkingSlot, t.e.weight(c.Step)}
+	}
+	return slot{}
+}
+
+// slotOnDisk is slotOf for a card whose job directories are not read yet. A read error
+// leaves an idle card without room here; its turn in tick reports it.
+func (t *ticker) slotOnDisk(c state.Card) slot {
+	var jobs map[JobID]RunFacts
+	if c.Status == state.Idle {
+		jobs, _ = readJobs(cardJobs(t.runs, c.ID))
+	}
+	return t.slotOf(c, jobs)
 }
 
 var errStaleClaim = errors.New("stale claim")
 
 // card is one card's turn: refold, observe, decide and act until Decide has nothing
-// to do now.
-func (t *ticker) card(ctx context.Context, id string) CardTick {
-	ct := CardTick{Card: id}
+// to do now. With yield75, it also stops before an idle card would run again a check
+// that said 75, and returns when that 75 ended.
+func (t *ticker) card(ctx context.Context, ct *CardTick, yield75 bool) (said75 time.Time) {
+	id := ct.Card
 	for range maxActs {
 		c, err := t.fold(ctx, id)
 		if err != nil {
 			ct.Err = err
-			return ct
+			return
 		}
-		t.running[id] = runsHere(c, t.e.d.Actor.Checkout)
+		// Before observe, so a card just launched keeps its slot if observe fails.
+		if runsHere(c, t.e.d.Actor.Checkout) {
+			t.slots[id] = slot{runningSlot, t.e.weight(c.Step)}
+		}
 		f, err := t.observe(c)
 		if err != nil {
 			ct.Err = err
-			return ct
+			return
 		}
+		t.slots[id] = t.slotOf(c, f.Jobs)
 		st, _ := t.e.d.Board.Step(c.Step)
 		a := Decide(c, st, t.e.d.Board.Limits(c.Step), f, t.env(id))
 		switch a := a.(type) {
+		case NoRoom:
+			// Held by a reservation alone, the card keeps the age it has.
+			if a.Short {
+				ct.Err = t.wait(id)
+			}
+			return
+		case RunCheck:
+			// Decide reruns only a 75 this tick did not start.
+			if ex := f.Jobs[a.Job].Exit; yield75 && c.Status == state.Idle && ex != nil && ex.Class() == contract.ClassNotYet {
+				// A card that has come to reserve does so before the others' turns, or
+				// they take the room before it asks.
+				if since, ok := waitingSince(t.runs, id); ok {
+					t.reserve(id, since)
+				}
+				return ex.EndedAt
+			}
+		}
+		// Anything else means the card is not waiting for room: it starts, parks, is
+		// stopped or has lost consent.
+		if err := clearWaiting(t.runs, id); err != nil {
+			ct.Err = err
+			return
+		}
+		switch a := a.(type) {
 		case Nothing, Yield:
-			return ct
+			return
 		case Hold:
 			ct.Hold = &a
-			return ct
+			return
 		}
 		if s := describe(a); s != "" {
 			ct.Acts = append(ct.Acts, s)
 		}
-		err = t.act(ctx, c, a, &ct)
+		err = t.act(ctx, c, a, ct)
 		if errors.Is(err, errStaleClaim) {
 			ct.Acts = append(ct.Acts, "the claim was stale, so nothing was launched")
-			return ct
+			return
 		}
 		if err != nil {
 			ct.Err = err
-			return ct
+			return
 		}
 	}
 	ct.warn("stopped after %d acts; the next tick goes on", maxActs)
-	return ct
+	return
+}
+
+// wait records that card is short of room, and lets it reserve.
+func (t *ticker) wait(card string) error {
+	since, err := recordWaiting(t.runs, card, t.now())
+	if err != nil {
+		return err
+	}
+	t.reserve(card, since)
+	return nil
+}
+
+// reserve makes card, waiting since then, the reserver when it has waited long enough
+// and no older card reserves.
+func (t *ticker) reserve(card string, since time.Time) {
+	if reserves(since, t.now(), t.e.d.Config.ReserveAfter) && (t.reserver == "" || card < t.reserver) {
+		t.reserver = card
+	}
 }
 
 func (t *ticker) fold(ctx context.Context, card string) (state.Card, error) {
@@ -149,15 +258,21 @@ func (t *ticker) now() time.Time { return t.e.d.Clock.Now() }
 
 func (t *ticker) at(point string) { t.e.at(point) }
 
+// env is the tick around card. SlotsTaken leaves the card's own units out, so its own
+// check job never keeps it from collecting that job. A checking card is never
+// Reserved: it is work under way, and held back it would keep its units for ever, so
+// the reserver would never fit.
 func (t *ticker) env(card string) Env {
-	here := 0
-	for _, running := range t.running {
-		if running {
-			here++
+	taken := 0
+	for id, s := range t.slots {
+		// Card ids sort by creation, so among checking cards the oldest goes first.
+		if id != card && (s.kind == runningSlot || s.kind == checkingSlot && (t.slots[card].kind != checkingSlot || id < card)) {
+			taken += s.units
 		}
 	}
-	cfg := t.e.d.Config // a Config built in code has WIP 0, which reads as config.Load's default 1
-	return Env{Checkout: t.e.d.Actor.Checkout, RunningHere: here, WIP: max(cfg.WIP, 1), Launched: t.launched[card],
+	cfg := t.e.d.Config
+	reserved := t.reserver != "" && card > t.reserver && t.slots[card].kind != checkingSlot
+	return Env{Checkout: t.e.d.Actor.Checkout, SlotsTaken: taken, WIP: t.e.wip(), Reserved: reserved, Launched: t.launched[card],
 		Workspaces: t.e.d.Board.Workspace != "", InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
 }
 

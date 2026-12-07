@@ -266,7 +266,7 @@ When a card is done, an agent writes one **knowledge page** to ai-memory: reques
 
 ## 13. CLI (v1)
 
-`tick`, `status [--json] [--mine]`, `inbox [--json]`, `card <id> [--json]`, `report <id>`, `new`, `take`, `approve`, `reject <id> "<reason>"`, `move <id> <step>`, `assign <id> <login>`, `stop`, `cancel`, `attach`, `update`, `upgrade`, `vendor`, `doctor`.
+`tick`, `status [--json] [--mine]`, `inbox [-i] [--json]`, `card <id> [--json]`, `report <id>`, `new`, `take`, `approve`, `reject <id> "<reason>"`, `move <id> <step>`, `assign <id> <login>`, `stop`, `cancel`, `attach`, `update`, `upgrade`, `vendor`, `doctor`.
 
 ## 14. Proven by probes (2026-12-02/03)
 

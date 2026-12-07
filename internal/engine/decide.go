@@ -39,14 +39,20 @@ type RunFacts struct {
 
 // Env is the tick around the card.
 type Env struct {
-	Checkout    string         // a run is this tick's to act on when its claim came from here
-	RunningHere int            // cards running a run of this checkout
-	WIP         int            // how many may: config.toml wip
-	Launched    map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
-	Workspaces  bool           // the board has a workspace hook: each card's jobs run in a directory of its own
-	InlineLeft  time.Duration  // what this tick may still spend waiting for checks
-	KillGrace   time.Duration
-	Flow        FlowFacts
+	Checkout string // a run is this tick's to act on when its claim came from here
+	// SlotsTaken is how many of this checkout's WIP weight units other cards take
+	// ahead of this one: the weight of every other running card (runsHere), and of
+	// every other checking card (isChecking), except that a checking card counts only
+	// the checking cards older than itself, so that more of them than fit still go one
+	// by one.
+	SlotsTaken int
+	WIP        int            // how many units there are: config.toml wip
+	Reserved   bool           // an older card reserves the room, so this one may not start anything
+	Launched   map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
+	Workspaces bool           // the board has a workspace hook: each card's jobs run in a directory of its own
+	InlineLeft time.Duration  // what this tick may still spend waiting for checks
+	KillGrace  time.Duration
+	Flow       FlowFacts
 }
 
 type CheckPhase string
@@ -73,12 +79,19 @@ const (
 	ReasonGate              = state.ReasonGate
 	ReasonBoardChanged      = "board_changed"
 	ReasonWorkspaceFailed   = "workspace_failed"
+	ReasonTooHeavy          = "too_heavy"
 )
 
-// Action is what tick does next for a card. Nothing, Yield and Hold end the card's turn.
+// Action is what tick does next for a card. Nothing, NoRoom, Yield and Hold end the
+// card's turn.
 type Action interface{ action() }
 
 type Nothing struct{}
+
+// NoRoom: the card would start a check or an agent, and row 14 holds it back. Short
+// says that its step's weight does not fit; otherwise it fits and an older card's
+// reservation holds it.
+type NoRoom struct{ Short bool }
 
 // Yield: a check job is still running past the inline budget, or a job this tick
 // started said 75.
@@ -198,6 +211,7 @@ type Launch struct {
 }
 
 func (Nothing) action()          {}
+func (NoRoom) action()           {}
 func (Hold) action()             {}
 func (Yield) action()            {}
 func (DropJob) action()          {}
@@ -344,9 +358,9 @@ func checkKey(c state.Card) string {
 	return ""
 }
 
-// runsHere reports whether c counts against this checkout's WIP: it is running, and
-// its run (the active one, else the one its exit checks judge) was claimed here. A
-// running card with no run, as in a checks-only step's exit, runs here.
+// runsHere reports whether c is running in this checkout, and so occupies its step's
+// weight of the WIP: its run (the active one, else the one its exit checks judge) was
+// claimed here. A running card with no run, as in a checks-only step's exit, runs here.
 func runsHere(c state.Card, checkout string) bool {
 	if c.Status != state.Running {
 		return false
@@ -356,6 +370,27 @@ func runsHere(c state.Card, checkout string) bool {
 		r = c.LastRun
 	}
 	return r == nil || r.Checkout == checkout
+}
+
+// isChecking reports whether c takes its step's weight of this checkout's WIP before its
+// agent runs: it is idle, nothing holds it, it has a check job for its next slot, and
+// none of those jobs said 75. A 75 is "not now", so it gives the room up: the check may
+// be waiting on another card.
+func isChecking(c state.Card, jobs map[JobID]RunFacts, env Env) bool {
+	if c.Status != state.Idle || HoldFor(c, env) != nil {
+		return false
+	}
+	key, found := c.NextSlot(), false
+	for id, j := range jobs {
+		if id.Key != key {
+			continue
+		}
+		if j.Exit != nil && j.Exit.Class() == contract.ClassNotYet {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // orphan is row 1, for the first Open run of this checkout that is not Active.
@@ -498,7 +533,9 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 		ResumeOf: &id, Resume: r.ResumeToken, Timeout: lim.Timeout}
 }
 
-// idle is rows 13 to 18.
+// idle is rows 13 to 18, with 13b between 13 and 14. Row 14, the WIP gate, holds back
+// only what would start a process: what the card's finished jobs say is recorded
+// whatever the WIP and whoever reserves.
 func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
 	if h := held(c, env); h != nil {
 		return h
@@ -510,9 +547,26 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 	if c.Attempts >= lim.MaxAttempts || checksOnly && c.Feedback != nil {
 		return Park{Status: state.Status(lim.OnExhausted), Reason: ReasonAttemptsExhausted, Detail: lastFailure(c)}
 	}
-	if env.RunningHere >= env.WIP {
-		return Nothing{}
+	if w := lim.Units(); w > env.WIP {
+		return Park{Status: state.AwaitingHuman, Reason: ReasonTooHeavy,
+			Detail: fmt.Sprintf("step %s weighs %d, this machine holds %d (wip in config.toml)", c.Step, w, env.WIP)}
 	}
+	a := enterAndRoute(c, st, lim, f, env)
+	switch a.(type) {
+	case RunCheck, Launch:
+		if env.SlotsTaken+lim.Units() > env.WIP {
+			return NoRoom{Short: true}
+		}
+		if env.Reserved {
+			return NoRoom{}
+		}
+	}
+	return a
+}
+
+// enterAndRoute is rows 15 to 18.
+func enterAndRoute(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
+	checksOnly := len(st.Agents) == 0
 	slot := c.NextSlot()
 	k := checker{f: f, env: env, timeout: lim.CheckTimeout, run: c.LastRun}
 	var enter []event.CheckRun

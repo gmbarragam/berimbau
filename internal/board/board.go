@@ -50,6 +50,7 @@ type Limits struct {
 	Timeout      *Duration `toml:"timeout"`
 	CheckTimeout *Duration `toml:"check_timeout"`
 	OnExhausted  *string   `toml:"on_exhausted"` // awaiting_human | failed
+	Weight       *int      `toml:"weight"`       // units of a checkout's wip a card of the step occupies
 }
 
 type AgentEntry struct {
@@ -81,7 +82,11 @@ type Resolved struct {
 	MaxAttempts, MaxResumes int
 	Timeout, CheckTimeout   time.Duration
 	OnExhausted             string
+	Weight                  int // 0 means unset and reads as 1: use Units
 }
+
+// Units is how much of a checkout's wip a card of the step occupies.
+func (r Resolved) Units() int { return max(r.Weight, 1) }
 
 var engineDefaults = Resolved{
 	MaxAttempts: 3, MaxResumes: 2, Timeout: 30 * time.Minute, CheckTimeout: 15 * time.Minute,
@@ -206,6 +211,9 @@ func (l Limits) validate() error {
 	if l.OnExhausted != nil && *l.OnExhausted != "awaiting_human" && *l.OnExhausted != "failed" {
 		errs = append(errs, fmt.Errorf("on_exhausted %q must be awaiting_human or failed", *l.OnExhausted))
 	}
+	if l.Weight != nil && *l.Weight < 1 {
+		errs = append(errs, fmt.Errorf("weight must be at least 1"))
+	}
 	return errors.Join(errs...)
 }
 
@@ -268,6 +276,9 @@ func (b *Board) Limits(step string) Resolved {
 		}
 		if l.OnExhausted != nil {
 			r.OnExhausted = *l.OnExhausted
+		}
+		if l.Weight != nil {
+			r.Weight = *l.Weight
 		}
 	}
 	return r

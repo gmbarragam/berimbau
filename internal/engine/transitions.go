@@ -29,6 +29,7 @@ const (
 	OnTimeout     = "timeout"      // the run failed, timed out or was interrupted
 	OnStopped     = "stopped"      // `stop`
 	OnDone        = "done"         // the last step passed
+	OnTooHeavy    = "too_heavy"    // the step weighs more than the machine's wip
 )
 
 // Edge is one way a card moves, from a step or a pseudo-node to another.
@@ -160,6 +161,10 @@ func Transitions(b *board.Board) []Edge {
 			out.add(s.ID, NodeHuman, OnExhausted, "resumes used up")
 		case checks:
 			out.add(s.ID, exhausted, OnExhausted, "a failing check parks at once")
+		}
+		// wip is at least 1 and not part of the board: any heavier step may not fit.
+		if lim.Units() > 1 {
+			out.add(s.ID, NodeHuman, OnTooHeavy, "on a machine whose wip is below the step's weight")
 		}
 		out.add(s.ID, NodeHuman, OnStopped, "`take` brings it back")
 	}

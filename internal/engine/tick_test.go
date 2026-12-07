@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -73,6 +75,36 @@ type bench struct {
 	hook  func(point string)
 }
 
+// inOrder mints each id that has no bound, as a new card's, above the one before.
+// Tests rely on cards sorting by creation, and the wall clock can step back between
+// two of them (WSL2 resyncs it).
+type inOrder struct {
+	gen  ids.IDGen
+	mu   sync.Mutex
+	last string
+}
+
+func (g *inOrder) New(after string) string {
+	if after != "" {
+		return g.gen.New(after)
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.last = g.gen.New(g.last)
+	return g.last
+}
+
+func TestBenchCardsSortByCreationWhenTheClockStepsBack(t *testing.T) {
+	t.Parallel()
+	clock := ids.NewFakeClock(time.Now())
+	g := &inOrder{gen: ids.NewGen(clock, rand.Reader)}
+	first := g.New("")
+	clock.Advance(-2 * time.Second)
+	if second := g.New(""); second <= first {
+		t.Fatalf("the second card %s sorts before the first %s", second, first)
+	}
+}
+
 func newBench(t *testing.T, boardTOML string, scripts map[string]string) *bench {
 	t.Helper()
 	root := t.TempDir()
@@ -92,7 +124,7 @@ func newBench(t *testing.T, boardTOML string, scripts map[string]string) *bench 
 	b.files = &filestore.Store{Root: filepath.Join(root, ".berimbau", "store"), Author: "github:ana"}
 	b.fake = flow.NewFake(boardTOML)
 	b.deps = engine.Deps{
-		Pages: b.files, IDs: ids.New(), Clock: ids.System(), Repo: b.fake,
+		Pages: b.files, IDs: &inOrder{gen: ids.New()}, Clock: ids.System(), Repo: b.fake,
 		Config: &config.Config{Identity: "github:ana", Machine: "laptop", Consent: "card", KillGrace: 2 * time.Second,
 			InlineWait: 10 * time.Second, Env: map[string][]string{}},
 		Root: root, Board: brd, Actor: ana, Supervisor: []string{self},

@@ -13,8 +13,9 @@ STATUSES
 
   idle
       Waiting for the next tick: to start an agent, run checks, or retry. If
-      the HOLD column shows a name, read HOLDS below. Up to wip cards run at
-      a time in a checkout (berimbau help config), so the others wait idle.
+      the HOLD column shows a name, read HOLDS below. A checkout runs cards'
+      checks and agents while their steps' weights fit in its wip (berimbau
+      help config), so the others wait idle. status shows (wip used/wip).
       Do: berimbau tick
 
   running
@@ -109,6 +110,14 @@ REASONS (the reason of awaiting_human, or of failed)
       The card's step, or the agent it was running, is no longer on the
       board.
       Do: move <card> <a step that exists>.
+
+  too_heavy
+      The step weighs more than this checkout's wip, so the card could never
+      run here. The detail names both numbers.
+      Do: raise wip (config.toml; above 1 the board needs a workspace hook)
+      or lower the step's weight (commit, then update), then move <card> <its
+      step>; if it then holds flow_changed, take it. Or on a bigger machine,
+      take the card and move it to its step.
 
   workspace_failed
       The workspace hook (board.toml `workspace`) failed to prepare the

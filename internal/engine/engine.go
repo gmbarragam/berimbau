@@ -65,6 +65,15 @@ func Open(d Deps) *Engine {
 	return &Engine{d: d}
 }
 
+// Me is config.identity, whose inbox this is.
+func (e *Engine) Me() string { return e.d.Config.Identity }
+
+// Workspace is the directory the workspace hook prepared for card in this checkout, ""
+// when there is none.
+func (e *Engine) Workspace(card string) (string, error) {
+	return readWorkspace(runsDir(e.d.Root), card)
+}
+
 // checkoutID names the checkout at root on this machine. It is derived, not stored, so
 // it survives a wiped runs directory; two checkouts that share a store under one
 // machine name still get different ids.
@@ -89,6 +98,9 @@ type View struct {
 	Progress json.RawMessage // a JSON object, or nil
 	Records  []eventlog.Record
 	Skipped  []eventlog.Skip
+	// ReservedSince is when the card began to hold newer cards back in this checkout.
+	// Only Overview sets it, on at most one card.
+	ReservedSince *time.Time
 }
 
 // view is c as Status and Card show it. It reads the run directory and writes nothing.
@@ -166,27 +178,93 @@ func (e *Engine) Cancel(ctx context.Context, ref, reason string) (state.Card, er
 
 // Status folds every card, in id order, with its hold here. The views carry no records.
 func (e *Engine) Status(ctx context.Context) ([]View, error) {
+	views, _, err := e.status(ctx)
+	return views, err
+}
+
+// status is Status with the Env the holds were read from.
+func (e *Engine) status(ctx context.Context) ([]View, Env, error) {
 	l := e.log()
 	hs, err := l.LoadAll(ctx)
 	if err != nil {
-		return nil, err
+		return nil, Env{}, err
 	}
 	env, err := e.holdEnv(ctx, l)
 	if err != nil {
-		return nil, err
+		return nil, Env{}, err
 	}
 	views := make([]View, len(hs))
 	for i, h := range hs {
 		views[i] = e.view(state.Fold(h), env)
 	}
-	return views, nil
+	return views, env, nil
 }
 
 // Mine is Status for the cards taken in this checkout: their consent is valid here.
 func (e *Engine) Mine(ctx context.Context) ([]View, error) {
 	views, err := e.Status(ctx)
-	return slices.DeleteFunc(views, func(v View) bool { return !v.Mine }), err
+	return takenHere(views), err
 }
+
+func takenHere(views []View) []View {
+	return slices.DeleteFunc(views, func(v View) bool { return !v.Mine })
+}
+
+// Overview is what `status` shows: the cards, and how many of this checkout's WIP
+// weight units are used.
+type Overview struct {
+	Cards     []View
+	Used, WIP int
+}
+
+// Overview is Status, or Mine when mine, with the capacity and the reservation. Used
+// counts every card of the board either way, and so does the choice of the reserver.
+// It writes nothing.
+func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
+	views, env, err := e.status(ctx)
+	if err != nil {
+		return Overview{}, err
+	}
+	o := Overview{WIP: e.wip()}
+	t := &ticker{e: e, runs: runsDir(e.d.Root), flow: env.Flow}
+	for _, v := range views {
+		o.Used += t.slotOnDisk(v.Card).units
+	}
+	e.markReserver(views)
+	if mine {
+		views = takenHere(views)
+	}
+	o.Cards = views
+	return o, nil
+}
+
+// markReserver sets ReservedSince on the oldest card of views, which are in id order,
+// that waits for room here and has waited reserve_after.
+func (e *Engine) markReserver(views []View) {
+	after, now := e.d.Config.ReserveAfter, e.d.Clock.Now()
+	for i, v := range views {
+		if v.Card.Status != state.Idle || v.Hold != nil {
+			continue
+		}
+		if since, ok := waitingSince(runsDir(e.d.Root), v.Card.ID); ok && reserves(since, now, after) {
+			began := since.Add(*after)
+			views[i].ReservedSince = &began
+			return
+		}
+	}
+}
+
+// weight is the units a card of step takes. Without a board every step weighs 1.
+func (e *Engine) weight(step string) int {
+	if e.d.Board == nil {
+		return 1
+	}
+	return e.d.Board.Limits(step).Units()
+}
+
+// wip is the units this checkout holds. A Config built in code has WIP 0, which reads
+// as config.Load's default 1.
+func (e *Engine) wip() int { return max(e.d.Config.WIP, 1) }
 
 // Card folds one card; ref is its id or a unique prefix of it.
 func (e *Engine) Card(ctx context.Context, ref string) (View, error) {
