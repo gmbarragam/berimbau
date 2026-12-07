@@ -24,8 +24,13 @@ func TestDurationsSurviveAWallClockStepBack(t *testing.T) {
 	}{{"supervisor's duration", true}, {"no duration in exit.json", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			// Each script waits for the test before its 0.3 s, so a slow tick cannot see
+			// it end, record it and drop its job directory before stepBack reads it.
+			held := func(name string) string {
+				return "while [ ! -e \"$OUT/" + name + "\" ]; do sleep 0.01; done\nsleep 0.3"
+			}
 			b := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"nap\" }]\nexit = [{ check = \"slow\" }]\n",
-				map[string]string{"agents/nap": "sleep 0.3", "checks/slow": "sleep 0.3"})
+				map[string]string{"agents/nap": held("nap"), "checks/slow": held("slow")})
 			clk := ids.NewFakeClock(time.Now())
 			b.deps.Clock = clk
 			b.deps.Config.InlineWait = 0 // a check is recorded on a later tick, after the step back
@@ -33,9 +38,11 @@ func TestDurationsSurviveAWallClockStepBack(t *testing.T) {
 			seen := map[string]bool{}
 
 			b.tick() // launches the agent
+			write(t, filepath.Join(b.out, "nap"), "")
 			runMs := b.stepBack(c.ID, seen, tc.keep)
 			clk.Advance(-2 * time.Second)
 			b.tick() // records the run, launches the check
+			write(t, filepath.Join(b.out, "slow"), "")
 			checkMs := b.stepBack(c.ID, seen, tc.keep)
 			clk.Advance(-2 * time.Second)
 			b.until(c.ID, "done", is(state.Done))
