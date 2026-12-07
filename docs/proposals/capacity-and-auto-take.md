@@ -19,8 +19,10 @@ global já existe (o board no store) e o puxar também (o `tick` de cada máquin
 
 ## Como funciona hoje (o que a proposta muda)
 
-- `idle` (linha 14 de `decide.go`) só lança um card se `RunningHere < WIP`. `RunningHere` conta os
-  cards rodando nesta checkout.
+- `idle` (linha 14 de `decide.go`) só inicia um check ou lança um agente se `SlotsTaken < WIP`.
+  `SlotsTaken` conta os cards que ocupam uma vaga desta checkout à frente deste: os que estão rodando
+  e os que estão em check antes do agente (entre esses, o mais antigo passa primeiro). Um check que
+  respondeu 75 solta a vaga. Resultados prontos são gravados com qualquer WIP.
 - O `tick` percorre os cards em ordem de id, que é a ordem de criação (`LoadAll` ordena por id).
   Isso já é uma fila FIFO.
 - Como todo card pesa 1, ninguém fica preso atrás de ninguém: se não há espaço para um, não há
@@ -70,7 +72,9 @@ wip = 4               # agora em unidades de peso; 4 = um build e um review junt
   ter o seu.
 - Um card ocupa o peso **da etapa em que está** enquanto tem algo rodando nesta checkout (agente ou
   check).
-- A linha 14 vira `RunningWeight + weight(etapa) > WIP → Nothing`.
+- A linha 14 vira `WeightTaken + weight(etapa) > WIP → Nothing`, onde `WeightTaken` soma o peso dos
+  cards que `SlotsTaken` conta hoje (o card em check também ocupa o seu peso) e o portão continua
+  valendo só para iniciar um check ou lançar um agente.
 - **Card que nunca cabe:** etapa com `weight` maior que o `wip` desta máquina para com
   `awaiting_human`, motivo `too_heavy`, e detalhe "peso 6, esta máquina comporta 4". Sem isso o
   card esperaria para sempre e, com a regra da decisão 2, travaria a máquina inteira.

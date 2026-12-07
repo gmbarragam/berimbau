@@ -13,8 +13,9 @@ STATUSES
 
   idle
       Waiting for the next tick: to start an agent, run checks, or retry. If
-      the HOLD column shows a name, read HOLDS below. Up to wip cards run at
-      a time in a checkout (berimbau help config), so the others wait idle.
+      the HOLD column shows a name, read HOLDS below. Up to wip cards run
+      their checks or agent at a time in a checkout (berimbau help config), so
+      the others wait idle.
       Do: berimbau tick
 
   running

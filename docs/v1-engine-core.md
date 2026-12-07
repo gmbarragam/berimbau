@@ -564,7 +564,7 @@ identity    = "github:login"
 machine     = "laptop"              # default: hostname, lowercased, other chars → "-", ≤64; must pass §2.2
 kill_grace  = "10s"                 # TERM → KILL
 inline_wait = "20s"                 # per tick, total time spent waiting for checks before yielding
-wip         = 1                     # cards running at once in this checkout (§7.2 row 14); > 1 needs board.toml workspace
+wip         = 1                     # cards running or checking at once in this checkout (§7.2 row 14); > 1 needs board.toml workspace
 
 [store]
 kind = "file"                       # or "ai-memory" with url, workspace, project, key_file (§14.5)
@@ -725,9 +725,16 @@ tick:
         act(a)                                        # a per-card error is reported; other cards continue
 ```
 
-`env` holds this checkout's id (§2.1), the time, how many cards are running a run of this checkout (`RunningHere`) and how
-many may (`WIP`, config `wip`, default 1; §7.2 row 14), whether the board has a workspace hook (row W), and the
-inline-wait budget left.
+`env` holds this checkout's id (§2.1), the time, how many of this checkout's WIP slots other cards take ahead of this
+one (`SlotsTaken`) and how many there are (`WIP`, config `wip`, default 1; §7.2 row 14), whether the board has a
+workspace hook (row W), and the inline-wait budget left.
+
+A card takes at most one slot of this checkout. It is **running** when its status is `running` and its run (`Active`,
+else `LastRun`; none counts) belongs to this checkout. It is **checking** when it is `idle`, has no hold (§13.3), has at
+least one check job for `NextSlot()` here (enter, `when`, or a checks-only step's exit), and none of those jobs exited 75. A
+job that is starting, alive, passed, failed and not yet recorded, dead or lost all count. `SlotsTaken` counts every
+other running card, and every other checking card, except that for a card that is itself checking only the checking
+cards with a lower id count.
 
 ```go
 type Facts struct {
@@ -775,11 +782,22 @@ boards. Step 3 adds the hold row H between rows 8 and 9 and changes row 10 (§13
 | 11 | `interrupted`, `Resumes < max_resumes` | `Launch{LastRun.Entry, ResumeOf: LastRun.ID}` (another checkout's run: `Nothing`, the shared-board slot) |
 | 12 | `interrupted`, otherwise | `Park{awaiting_human, resumes_exhausted}` |
 | 13 | `idle/enter`, `Attempts >= max_attempts`, or a checks-only step with `Feedback` in this epoch | `Park{on_exhausted, attempts_exhausted, last failure}` (rerunning an unchanged check is pointless) |
-| 14 | `idle/enter`, `RunningHere >= WIP`: the cards `running` whose run (`Active`, else `LastRun`; none counts) belongs to this checkout | `Nothing` |
+| 14 | `idle/enter`, `SlotsTaken >= WIP`, and rows 15–18 would give `RunCheck` or `Launch` (row 14 below) | `Nothing` |
 | 15 | `idle/enter`, next enter check not passed for `NextSlot()` | `RunCheck{enter}` |
 | 16 | `idle/enter`, step has agents, routing not decided | `RunCheck{when, entry, index}`; no entry left → `Park{awaiting_human, no_agent_matched}` |
 | 17 | `idle/enter`, step has agents, routing decided | `Launch{entry}` |
 | 18 | `idle/enter`, checks-only step | phase moves to exit: rows 9–10 with run = null |
+
+**Row 14 (WIP).** The gate holds back only what starts a process: a check or an agent. Rows 15–18 are decided first, and
+a finished result is recorded (and the card parked, advanced or done) whatever the WIP; waiting for a running check
+passes too. A checking card keeps its slot until its agent launches or a check fails, so a check longer than
+`inline_wait` still ends in a launch. A 75 gives the slot up: the check says "not now" (CI pending, say), and holding
+the slot would stall the board, or deadlock it when the check waits on another card. A stop or a hold gives it up too.
+Free slots go to the oldest card first (tick walks cards by id). The log may hold more checking cards than `wip` (a
+lowered `wip`, or cards stuck before this rule), so a checking card counts only the older ones, and they launch one by
+one. One consequence of oldest first: a tick that reads a 75 from a job an earlier tick started runs the check again at
+once if the slot is free. So a newer card gets the slot of a 75 only when the 75 arrives within the tick that started
+the check (`inline_wait`); a check that takes longer to say 75 keeps its card's place.
 
 **Row W (workspace hook).** With `workspace` in `board.toml`, a `RunCheck` or `Launch` from any row above, for a card
 with no workspace recorded in this checkout, becomes `PrepareWorkspace`: run `<hook> prepare <card>` in the project root,
@@ -998,7 +1016,7 @@ The harness:
 | inbox, notifiers | **designed in §13.** A computed inbox (§13.6); notifiers read a feed after tick and commands, and `Log.Hook` is removed (§13.7). `Pages.Changed` is built in step 4; the swap from the `List` scan is left (§14.7) |
 | ai-memory store | **built in §14.** `store/aimemory` implementing `Pages` (MCP `memory_write_page`; REST `/pages`, `/pages/{p}`, `/history/{p}`, `/recent`), `store.Cached` in front, `storetest` unchanged |
 | runner kit, report | **designed in §15.** `.md` agents and checks run through `runners/<board.runner>`; `run_ended` text `summary, decisions, changes, card` and `models`; step `role`; pure `internal/report` |
-| several cards, shared board | **built (§12, workspace hook and WIP).** Row 14 counts only this checkout's running cards against config `wip`; `wip > 1` needs the `workspace` hook, so each card has its own tree. Left: `Record.StoredAt` vs ULID time for backdated events; `IDGen.New(after)` keeps order causal under clock skew |
+| several cards, shared board | **built (§12, workspace hook and WIP).** Row 14 counts only this checkout's running and checking cards against config `wip`; `wip > 1` needs the `workspace` hook, so each card has its own tree. Left: `Record.StoredAt` vs ULID time for backdated events; `IDGen.New(after)` keeps order causal under clock skew |
 
 ## 11. Synthesis note (how this design was made)
 
@@ -1088,6 +1106,11 @@ Each item is in the code with a test; the code is the reference where this list 
   read commands warn. Two cards in one working tree is the bug it prevents. `wip` is in config.toml, which is per
   machine, so a `wip > 1` refuses every project on the machine that has no hook; set it per project with
   `BERIMBAU_CONFIG`.
+- **A checking card keeps its slot (§7.2 row 14).** Row 14 returned `Nothing` before it read any check job, and only
+  `running` cards counted. A card whose enter check outlived `inline_wait` held no slot, so the next card by id launched,
+  and then the gate kept the first card from reading its own passed check: seen on this board with `wip = 1`, a code 0
+  `exit.json` still unrecorded 40 minutes later. `Env.RunningHere` is now `Env.SlotsTaken`, a card with checks in flight
+  takes a slot, and the gate stops only `RunCheck` and `Launch`. Resumes of interrupted runs (row 11) are still ungated.
 - **Workspace hook (§7.2 row W, §10).** Several cards at once need a working tree each, and the engine knows nothing
   about git, so the tree comes from an executable: `board.toml` `workspace`, called `prepare <card>` before the card's
   first job here and `release <card>` once when it ends. The prepared directory is a fact about this checkout, so it is

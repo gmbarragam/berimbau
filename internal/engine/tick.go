@@ -59,7 +59,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	if err != nil {
 		return TickResult{}, err
 	}
-	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, running: map[string]bool{},
+	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, slots: map[string]slotKind{},
 		launched: map[string]map[JobID]bool{}}
 	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine, Checkout: e.d.Actor.Checkout}
 	hs, err := t.log.LoadAll(ctx)
@@ -67,7 +67,13 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		return TickResult{}, err
 	}
 	for _, h := range hs {
-		t.running[h.Card] = runsHere(state.Fold(h), t.e.d.Actor.Checkout)
+		c := state.Fold(h)
+		var jobs map[JobID]RunFacts
+		if c.Status == state.Idle {
+			// A read error leaves the card without a slot here; its own turn reports it.
+			jobs, _ = readJobs(cardJobs(t.runs, c.ID))
+		}
+		t.slots[h.Card] = t.slotOf(c, jobs)
 	}
 	var res TickResult
 	for _, h := range hs {
@@ -89,8 +95,27 @@ type ticker struct {
 	runs     string
 	flow     FlowFacts                 // read once, at the start
 	waited   time.Duration             // spent in WaitCheck so far
-	running  map[string]bool           // by card, as last folded: runsHere
+	slots    map[string]slotKind       // by card, as last folded and observed
 	launched map[string]map[JobID]bool // check jobs this tick started, by card
+}
+
+// slotKind is how a card takes one of this checkout's WIP slots.
+type slotKind int
+
+const (
+	noSlot       slotKind = iota
+	runningSlot           // runsHere
+	checkingSlot          // isChecking
+)
+
+func (t *ticker) slotOf(c state.Card, jobs map[JobID]RunFacts) slotKind {
+	switch {
+	case runsHere(c, t.e.d.Actor.Checkout):
+		return runningSlot
+	case isChecking(c, jobs, Env{Checkout: t.e.d.Actor.Checkout, Flow: t.flow}):
+		return checkingSlot
+	}
+	return noSlot
 }
 
 var errStaleClaim = errors.New("stale claim")
@@ -105,12 +130,12 @@ func (t *ticker) card(ctx context.Context, id string) CardTick {
 			ct.Err = err
 			return ct
 		}
-		t.running[id] = runsHere(c, t.e.d.Actor.Checkout)
 		f, err := t.observe(c)
 		if err != nil {
 			ct.Err = err
 			return ct
 		}
+		t.slots[id] = t.slotOf(c, f.Jobs)
 		st, _ := t.e.d.Board.Step(c.Step)
 		a := Decide(c, st, t.e.d.Board.Limits(c.Step), f, t.env(id))
 		switch a := a.(type) {
@@ -150,14 +175,15 @@ func (t *ticker) now() time.Time { return t.e.d.Clock.Now() }
 func (t *ticker) at(point string) { t.e.at(point) }
 
 func (t *ticker) env(card string) Env {
-	here := 0
-	for _, running := range t.running {
-		if running {
-			here++
+	taken := 0
+	for id, s := range t.slots {
+		// Card ids sort by creation, so among checking cards the oldest goes first.
+		if id != card && (s == runningSlot || s == checkingSlot && (t.slots[card] != checkingSlot || id < card)) {
+			taken++
 		}
 	}
 	cfg := t.e.d.Config // a Config built in code has WIP 0, which reads as config.Load's default 1
-	return Env{Checkout: t.e.d.Actor.Checkout, RunningHere: here, WIP: max(cfg.WIP, 1), Launched: t.launched[card],
+	return Env{Checkout: t.e.d.Actor.Checkout, SlotsTaken: taken, WIP: max(cfg.WIP, 1), Launched: t.launched[card],
 		Workspaces: t.e.d.Board.Workspace != "", InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
 }
 
