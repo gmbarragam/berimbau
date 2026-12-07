@@ -44,7 +44,8 @@ func (ct *CardTick) warn(format string, args ...any) {
 const maxActs = 16
 
 // Tick advances every card as far as it goes without waiting for an agent (design
-// §7.1). It does not wait for the project lock: when another tick or a command holds
+// §7.1), in three passes: every card settles what ended and uses the slot it holds,
+// then free room goes to the waiting cards, then 75s are asked again. It does not wait for the project lock: when another tick or a command holds
 // it, Tick returns Busy. A store that is unavailable stops the tick with
 // store.ErrUnavailable; any other failure stops only its card.
 func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
@@ -70,14 +71,25 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	for _, h := range hs {
 		t.slots[h.Card] = t.slotOnDisk(state.Fold(h))
 	}
-	// Cards go by id. One about to ask again after an earlier tick's 75 gave its slot
-	// up, so it waits until the others had their turn; the longest waiting asks first.
+	// Room may free at any card's turn, so no card without a slot takes any until every
+	// card has settled. Both of the first two passes go by id. A card about to ask again
+	// after an earlier tick's 75 gave its slot up, so it waits until the others had their
+	// turn; the longest waiting asks first.
 	turns := make([]CardTick, len(hs))
-	var again []int
-	said := map[int]time.Time{} // when the 75 of each of those ended
+	var waiting, again []int
+	said := map[int]time.Time{} // when the 75 of each of those in again ended
 	for i, h := range hs {
 		turns[i].Card = h.Card
-		if at := t.card(ctx, &turns[i], true); !at.IsZero() {
+		_, waits := t.card(ctx, &turns[i], settle)
+		if waits {
+			waiting = append(waiting, i)
+		}
+		if err := turns[i].Err; errors.Is(err, store.ErrUnavailable) {
+			return tickResult(turns), err
+		}
+	}
+	for _, i := range waiting {
+		if at, _ := t.card(ctx, &turns[i], giveRoom); !at.IsZero() {
 			again, said[i] = append(again, i), at
 		}
 		if err := turns[i].Err; errors.Is(err, store.ErrUnavailable) {
@@ -86,13 +98,22 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	}
 	slices.SortStableFunc(again, func(i, j int) int { return said[i].Compare(said[j]) })
 	for _, i := range again {
-		t.card(ctx, &turns[i], false)
+		t.card(ctx, &turns[i], rerun75)
 		if err := turns[i].Err; errors.Is(err, store.ErrUnavailable) {
 			return tickResult(turns), err
 		}
 	}
 	return tickResult(turns), nil
 }
+
+// pass is which of Tick's three passes a card's turn belongs to.
+type pass int
+
+const (
+	settle   pass = iota // an idle card holding no slot starts nothing
+	giveRoom             // the waiting cards ask for room
+	rerun75              // the cards that stepped aside ask a 75 again
+)
 
 // tickResult keeps the turns that have something to say.
 func tickResult(turns []CardTick) TickResult {
@@ -116,8 +137,8 @@ type ticker struct {
 	launched map[string]map[JobID]bool // check jobs this tick started, by card
 	// reserver is the lowest card id that this tick found waiting for reserve_after or
 	// longer, short of room or about to ask a 75 again, "" when none: newer cards start
-	// nothing. It is not read from disk first, since tick walks by id and an older card
-	// has had its turn.
+	// nothing. It is not read from disk first, since the passes that give room walk by id
+	// and an older card has had its turn.
 	reserver string
 }
 
@@ -157,10 +178,12 @@ func (t *ticker) slotOnDisk(c state.Card) slot {
 
 var errStaleClaim = errors.New("stale claim")
 
-// card is one card's turn: refold, observe, decide and act until Decide has nothing
-// to do now. With yield75, it also stops before an idle card would run again a check
-// that said 75, and returns when that 75 ended.
-func (t *ticker) card(ctx context.Context, ct *CardTick, yield75 bool) (said75 time.Time) {
+// card is one card's turn in pass p: refold, observe, decide and act until Decide has
+// nothing to do now. In settle, it also stops before an idle card holding no slot would
+// start anything, and reports that the card waits for room. In giveRoom, it stops
+// before an idle card would run again a check that said 75, and returns when that 75
+// ended.
+func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (said75 time.Time, waits bool) {
 	id := ct.Card
 	for range maxActs {
 		c, err := t.fold(ctx, id)
@@ -180,6 +203,14 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, yield75 bool) (said75 t
 		t.slots[id] = t.slotOf(c, f.Jobs)
 		st, _ := t.e.d.Board.Step(c.Step)
 		a := Decide(c, st, t.e.d.Board.Limits(c.Step), f, t.env(id))
+		// Before any waiting-since is touched: until every card has settled, a card short
+		// of room may be about to get it, and must not reserve.
+		if p == settle && c.Status == state.Idle && t.slots[id].kind == noSlot {
+			switch a.(type) {
+			case NoRoom, RunCheck, Launch, PrepareWorkspace:
+				return said75, true
+			}
+		}
 		switch a := a.(type) {
 		case NoRoom:
 			// Held by a reservation alone, the card keeps the age it has.
@@ -189,13 +220,13 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, yield75 bool) (said75 t
 			return
 		case RunCheck:
 			// Decide reruns only a 75 this tick did not start.
-			if ex := f.Jobs[a.Job].Exit; yield75 && c.Status == state.Idle && ex != nil && ex.Class() == contract.ClassNotYet {
+			if ex := f.Jobs[a.Job].Exit; p == giveRoom && c.Status == state.Idle && ex != nil && ex.Class() == contract.ClassNotYet {
 				// A card that has come to reserve does so before the others' turns, or
 				// they take the room before it asks.
 				if since, ok := waitingSince(t.runs, id); ok {
 					t.reserve(id, since)
 				}
-				return ex.EndedAt
+				return ex.EndedAt, false
 			}
 		}
 		// Anything else means the card is not waiting for room: it starts, parks, is

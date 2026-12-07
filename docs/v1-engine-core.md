@@ -721,12 +721,19 @@ tick:
   flock .berimbau/runs/.lock, non-blocking            → held: exit 0 "tick already running"
   board.Load; flow := Deps.Flow()                     → invalid board: error, nothing touched
   hs := Log.LoadAll                                   → ErrUnavailable: exit 3, nothing touched
-  for each card, by id:
-     loop ≤ 16:
-        c := Fold(Log.Load(card))                    # refold from the store after every act
-        a := Decide(c, step, observe(c), env)
-        if a is Nothing, NoRoom or Yield: break
-        act(a)                                        # a per-card error is reported; other cards continue
+  for each card, by id:      turn(card, settle)      # settle: results, parks, advances, resumes, held slots
+  for each waiting card, by id: turn(card, giveRoom)  # free room goes to the oldest that fits
+  for each card stepped aside, by when its 75 ended: turn(card, rerun75)
+
+turn(card, pass):
+  loop ≤ 16:                                          # the bound is per turn, so per card and pass
+     c := Fold(Log.Load(card))                        # refold from the store after every act
+     a := Decide(c, step, observe(c), env)
+     if pass = settle, c is idle with no slot, and a is NoRoom, RunCheck, Launch or PrepareWorkspace:
+        break                                         # the card waits for room; nothing is written
+     if pass = giveRoom and a reruns a 75 of an idle card: break   # the card steps aside
+     if a is Nothing, NoRoom, Yield or Hold: break
+     act(a)                                           # a per-card error is reported; other cards continue
 ```
 
 `env` holds this checkout's id (§2.1), the time, how many of this checkout's WIP weight units other cards take ahead of
@@ -802,11 +809,15 @@ a finished result is recorded (and the card parked, advanced or done) whatever t
 passes too. A checking card keeps its slot until its agent launches or a check fails, so a check longer than
 `inline_wait` still ends in a launch. A 75 gives the slot up: the check says "not now" (CI pending, say), and holding
 the slot would stall the board, or deadlock it when the check waits on another card. A stop or a hold gives it up too.
-Free slots go to the oldest card first (tick walks cards by id). The log may hold more checking cards than `wip` (a
+Tick first lets every card collect what ended and use the slot it already holds, then gives free room to the waiting
+cards by id (a waiting card is `idle`, holds no slot, and is short of room or has a check, agent or workspace to
+start). So room freed anywhere in the tick goes to the oldest card that fits, also over the next step or retry of the
+newer card that freed it: a card whose step or run just ended holds no slot, and competes by id like the others. Rows
+11 and 12 still ignore capacity and happen in the first pass. The log may hold more checking cards than `wip` (a
 lowered `wip`, or cards stuck before this rule), so a checking card counts only the older ones, and they launch one by
 one. The exception to oldest first is a 75 from a job an earlier tick started: before an idle card runs that check
 again, tick gives every other card its turn, and the gate then applies to the rerun. Several such cards go in the order
-their 75s ended, so none of them keeps the others from asking.
+their 75s ended, so none of them keeps the others from asking, and these reruns still come last.
 
 **Reservation (row 14).** Backfill alone lets a stream of light cards keep a heavy one out for ever. A card that ends
 its turn `NoRoom{Short}` writes `runs/<card>/waiting-since`, one RFC3339Nano UTC time, unless a valid one is there; an
@@ -1150,6 +1161,12 @@ Each item is in the code with a test; the code is the reference where this list 
   takes a slot, and the gate stops only `RunCheck` and `Launch`. Resumes of interrupted runs (row 11) are still ungated.
   Walking by id alone let an old card whose 75 a later tick read rerun its check at once, so it never gave the slot up;
   such reruns now come after the other cards' turns.
+- **A slot freed in a tick goes to the oldest waiting card (§7.1, §7.2 row 14).** Tick walked the cards once, by id,
+  and each turn both observed and started. An older card was refused before a later card's turn freed the slot and was
+  not asked again, so the newer cards after that one got the room: with `wip = 1` a newer card could go through all its
+  steps while an older one waited. Tick now settles every card first and only then gives room, by id. The first pass
+  writes no `waiting-since` for a card it leaves waiting, or a card about to get room in the same tick would reserve
+  and hold newer ones back.
 - **Workspace hook (§7.2 row W, §10).** Several cards at once need a working tree each, and the engine knows nothing
   about git, so the tree comes from an executable: `board.toml` `workspace`, called `prepare <card>` before the card's
   first job here and `release <card>` once when it ends. The prepared directory is a fact about this checkout, so it is

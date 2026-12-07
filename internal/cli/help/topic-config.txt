@@ -21,8 +21,9 @@ TOP-LEVEL KEYS
                run at once while their steps' weights (default 1, so wip
                counts cards) fit in it. A card whose checks before the agent
                are running counts, one whose check said 75 does not and asks
-               again after the others, and otherwise free room goes to the
-               oldest card that fits in it, until an older card reserves
+               again after the others, and otherwise free room goes, once a
+               tick has collected everything that ended, to the oldest
+               waiting card that fits in it, until an older card reserves
                (reserve_after). Cards running in other checkouts do not
                count. Above 1, board.toml must name a workspace hook, so
                each card works in a directory of its own (berimbau help
