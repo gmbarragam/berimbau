@@ -477,7 +477,7 @@ closes its run.
 | `run_ended` | run is not `Active` | close it in `Open`, nothing else |
 | `run_ended{done}` | Active | `running/exit`, `LastRun`, `ExitPassed=nil`; text `card` ≠ "" → `Body` = it (step 5, E5) |
 | `run_ended{not_yet}` | Active | `idle/enter`; attempts unchanged |
-| `run_ended{needs_human}` | Active | `awaiting_human/held`, Reason `agent_needs_human` |
+| `run_ended{needs_human}` | Active | `awaiting_human/held`, Reason `agent_needs_human`, Detail = first line of the `summary` text, trimmed (the agent's question) |
 | `run_ended{failed\|timeout}` | Active | `Attempts++`, `Resumes=0`, `idle/enter`, Detail = outcome |
 | `check_result{enter\|when, fail\|needs_human}` | phase `enter` | `awaiting_human/held`, Reason `<phase>_check_<outcome>`, Feedback = output |
 | `check_result{exit, pass}` | phase `exit` | append index to `ExitPassed` |
@@ -827,6 +827,10 @@ The claim *is* the `claimed` event, so there is no window in which a claim page 
 `Stopped → stopped`, `TimedOut → timeout`, `0 → done`, `75 → not_yet`, `76 → needs_human`, any other code
 `→ failed`. After a crash, `exit.json` is still there and the act repeats. The fold accepts the first `run_ended` per
 run, and row 5 no longer matches after it.
+
+A `needs_human` agent's question travels with this event: the first line of the runner's `meta.json` `text.summary` →
+the `run_ended` text `summary` (capped at 8 KiB, as all run text but `card`) → `Card.Detail` → `card` and `inbox`. With
+no summary there is no question. The fold reads it from the stored record, so cards already held show it too.
 
 **Interrupt**: `{S}` `SignalGroup(pgid, KILL)` under the guard, in case the supervisor died alone. `{S}` read
 `meta.json`. `[E interrupted{supervisor_dead}]` with `resume_hex` and text `resume`. A crash before the event gives the
@@ -2235,7 +2239,7 @@ Each tool call appears once in the digest, tagged `[ok]`, `[denied]` (its id is 
 | `stopping` set | 143 | stopped / timeout (supervisor flags decide) |
 | preflight refusal | 76 | needs_human, no claude call |
 | `result.subtype == error_max_budget_usd` | 76 | needs_human ("spend cap $n reached"); retrying spends again |
-| `result` success, last non-empty line `BERIMBAU: needs_human: …` / `not_yet: …` | 76 / 75 | reason → summary first line |
+| `result` success, last non-empty line `BERIMBAU: needs_human: …` / `not_yet: …` | 76 / 75 | reason → summary first line (on 76, the card's detail) |
 | `result` success otherwise (marker `done` or none) | 0 | done → exit checks |
 | any other `is_error` / error subtype, or no `result` line | 1 | failed, one attempt |
 No error-text matching in v1 (auth, rate/usage limit): they fail fast at ~$0 and park after `max_attempts`.
