@@ -53,6 +53,8 @@ func checkEdge(t *testing.T, x in, a engine.Action) {
 			want(s, to, engine.OnExhausted)
 		case engine.ReasonNoAgentMatched:
 			want(s, to, engine.OnEnterFail)
+		case engine.ReasonTooHeavy:
+			want(s, to, engine.OnTooHeavy)
 		case engine.ReasonBoardChanged, engine.ReasonWorkspaceFailed:
 			// no edge: the board or the checkout failed, not the flow
 		default:
@@ -107,6 +109,7 @@ func checkEdge(t *testing.T, x in, a engine.Action) {
 	}
 
 	st.MaxAttempts, st.OnExhausted = &x.lim.MaxAttempts, &x.lim.OnExhausted
+	st.Weight = &x.lim.Weight
 	b := &board.Board{Steps: []board.Step{st}}
 	if st.Next != "" && st.Next != s {
 		b.Steps = append(b.Steps, board.Step{ID: st.Next, Agents: []board.AgentEntry{{Name: "stub"}}})

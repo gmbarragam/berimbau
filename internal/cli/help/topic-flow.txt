@@ -19,6 +19,18 @@ LIMITS (in [defaults] and in each step; step beats [defaults] beats engine)
   check_timeout  engine default "15m"  the same, for a check
   on_exhausted   awaiting_human | failed   where a card goes when attempts run
                  out (engine default awaiting_human)
+  weight         engine default 1   units of a checkout's wip a card of the
+                 step takes while it runs (at least 1)
+
+WEIGHT AND CAPACITY
+  A checkout starts a card only while the weights of the cards it runs plus
+  the card's own fit in its wip (config.toml, default 1). A smaller card may
+  start while a bigger one waits for room; nothing yet stops a steady stream
+  of small ones from keeping the big one waiting. A step with weight above
+  the wip parks the card (too_heavy). So a step with weight above 1 needs wip
+  above 1, which needs the `workspace` hook. A card takes its step's weight
+  also while only its checks run (enter, when, or a checks-only step's),
+  until one says 75. Resuming an interrupted run ignores capacity.
 
 STEPS: [[step]] tables, in order. The first is where `new` puts a card.
   id        lowercase letters, digits, - and _ (the name events carry)

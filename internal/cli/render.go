@@ -201,9 +201,9 @@ func render(w io.Writer, out any, asJSON bool) error {
 		}
 		_, err := io.WriteString(w, lines(v.Notes))
 		return err
-	case []engine.View:
-		if len(v) == 0 {
-			_, err := fmt.Fprintln(w, "no cards")
+	case engine.Overview:
+		if len(v.Cards) == 0 {
+			_, err := fmt.Fprintf(w, "no cards (wip %d/%d)\n", v.Used, v.WIP)
 			return err
 		}
 		return statusTable(w, v)
@@ -226,12 +226,12 @@ func jsonOf(out any) any {
 		return toJSON(v)
 	case engine.Took:
 		return tookJSON{toJSON(v.Card), append([]string{}, v.Notes...)}
-	case []engine.View:
-		cards := make([]heldJSON, len(v))
-		for i, c := range v {
+	case engine.Overview:
+		cards := make([]heldJSON, len(v.Cards))
+		for i, c := range v.Cards {
 			cards[i] = toHeldJSON(c)
 		}
-		return map[string]any{"cards": cards}
+		return map[string]any{"cards": cards, "used": v.Used, "wip": v.WIP}
 	case []engine.InboxItem:
 		return map[string]any{"items": v}
 	case engine.UpdateReport:
@@ -303,12 +303,13 @@ func cardLine(w io.Writer, c state.Card) error {
 }
 
 // statusTable is one line per card with its hold here, under it the progress line of
-// its run here, then the hold about the checkout, once.
-func statusTable(w io.Writer, views []engine.View) error {
+// its run here, then the hold about the checkout, once. The header ends with the
+// capacity of this checkout.
+func statusTable(w io.Writer, o engine.Overview) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tSTEP\tSTATUS\tHOLD\tTITLE")
+	fmt.Fprintf(tw, "ID\tSTEP\tSTATUS\tHOLD\tTITLE (wip %d/%d)\n", o.Used, o.WIP)
 	var checkout *engine.Hold
-	for _, v := range views {
+	for _, v := range o.Cards {
 		c, hold := v.Card, "-"
 		if h := v.Hold; h != nil {
 			hold = h.Reason

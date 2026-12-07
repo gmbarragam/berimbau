@@ -27,7 +27,7 @@ type Config struct {
 	Consent    string        // card | step: how long a take holds (design §13.4)
 	KillGrace  time.Duration // TERM → KILL
 	InlineWait time.Duration // per tick, total wait for checks before yielding
-	WIP        int           // cards that may run at once in a checkout; more than 1 needs a workspace hook
+	WIP        int           // capacity of a checkout in step weight units; more than 1 needs a workspace hook
 	Store      Store
 	Env        map[string][]string // "agent:<name>" | "check:<name>" → variables passed through
 	Notifiers  []Notifier

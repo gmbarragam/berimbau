@@ -153,10 +153,7 @@ var commands = map[string]command{
 		return e.Cancel(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
 	}},
 	"status": {"[--mine]", 0, 0, "mine", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
-		if a.mine {
-			return e.Mine(ctx)
-		}
-		return e.Status(ctx)
+		return e.Overview(ctx, a.mine)
 	}},
 	"inbox": {"[-i]", 0, 0, "interactive", false, false, false, func(ctx context.Context, e *engine.Engine, _ call) (any, error) {
 		return e.Inbox(ctx)
@@ -499,7 +496,7 @@ func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 	b, boardErr := board.Load(root)
 	if b != nil && cfg.WIP > 1 && b.Workspace == "" {
 		b, boardErr = nil, fmt.Errorf("config: %s: wip = %d needs a workspace hook: board.toml has no `workspace`, "+
-			"so %d cards would share one working tree; set wip = 1 or add the hook (berimbau help flow)", cfg.Path, cfg.WIP, cfg.WIP)
+			"so up to %d cards would share one working tree; set wip = 1 or add the hook (berimbau help flow)", cfg.Path, cfg.WIP, cfg.WIP)
 	}
 	exe, err := os.Executable()
 	if err != nil {

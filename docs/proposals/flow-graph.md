@@ -41,7 +41,7 @@ Só lê, como `status --json`. Devolve as etapas do board carregado e as transi�
 mapa vem da árvore de trabalho e o `flow` é o do HEAD.
 
 Tipos de transição (`on`): `new`, `exit_pass`, `exit_fail`, `enter_fail`, `exhausted`,
-`gate_approve`, `gate_reject`, `reject`, `timeout`, `stopped`, `done`. Pseudo-nós: `@new`, `@human`,
+`gate_approve`, `gate_reject`, `reject`, `timeout`, `stopped`, `done`, `too_heavy`. Pseudo-nós: `@new`, `@human`,
 `@done`, `@failed`.
 
 **O ponto que impede o mapa de mentir:** as transições não são escritas à parte. O motor ganha uma

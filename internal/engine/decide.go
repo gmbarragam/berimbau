@@ -40,12 +40,13 @@ type RunFacts struct {
 // Env is the tick around the card.
 type Env struct {
 	Checkout string // a run is this tick's to act on when its claim came from here
-	// SlotsTaken is how many of this checkout's WIP slots other cards take ahead of
-	// this one: every other running card (runsHere), and every other checking card
-	// (isChecking), except that a checking card counts only the checking cards older
-	// than itself, so that more of them than WIP still go one by one.
+	// SlotsTaken is how many of this checkout's WIP weight units other cards take
+	// ahead of this one: the weight of every other running card (runsHere), and of
+	// every other checking card (isChecking), except that a checking card counts only
+	// the checking cards older than itself, so that more of them than fit still go one
+	// by one.
 	SlotsTaken int
-	WIP        int            // how many slots there are: config.toml wip
+	WIP        int            // how many units there are: config.toml wip
 	Launched   map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
 	Workspaces bool           // the board has a workspace hook: each card's jobs run in a directory of its own
 	InlineLeft time.Duration  // what this tick may still spend waiting for checks
@@ -77,6 +78,7 @@ const (
 	ReasonGate              = state.ReasonGate
 	ReasonBoardChanged      = "board_changed"
 	ReasonWorkspaceFailed   = "workspace_failed"
+	ReasonTooHeavy          = "too_heavy"
 )
 
 // Action is what tick does next for a card. Nothing, Yield and Hold end the card's turn.
@@ -348,9 +350,9 @@ func checkKey(c state.Card) string {
 	return ""
 }
 
-// runsHere reports whether c counts against this checkout's WIP: it is running, and
-// its run (the active one, else the one its exit checks judge) was claimed here. A
-// running card with no run, as in a checks-only step's exit, runs here.
+// runsHere reports whether c is running in this checkout, and so occupies its step's
+// weight of the WIP: its run (the active one, else the one its exit checks judge) was
+// claimed here. A running card with no run, as in a checks-only step's exit, runs here.
 func runsHere(c state.Card, checkout string) bool {
 	if c.Status != state.Running {
 		return false
@@ -362,10 +364,10 @@ func runsHere(c state.Card, checkout string) bool {
 	return r == nil || r.Checkout == checkout
 }
 
-// isChecking reports whether c takes a WIP slot of this checkout before its agent runs:
-// it is idle, nothing holds it, it has a check job for its next slot, and none of those
-// jobs said 75. A 75 is "not now", so it gives the slot up: the check may be waiting on
-// another card.
+// isChecking reports whether c takes its step's weight of this checkout's WIP before its
+// agent runs: it is idle, nothing holds it, it has a check job for its next slot, and
+// none of those jobs said 75. A 75 is "not now", so it gives the room up: the check may
+// be waiting on another card.
 func isChecking(c state.Card, jobs map[JobID]RunFacts, env Env) bool {
 	if c.Status != state.Idle || HoldFor(c, env) != nil {
 		return false
@@ -523,8 +525,9 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 		ResumeOf: &id, Resume: r.ResumeToken, Timeout: lim.Timeout}
 }
 
-// idle is rows 13 to 18. Row 14, the WIP gate, holds back only what would start a
-// process: what the card's finished jobs say is recorded whatever the WIP.
+// idle is rows 13 to 18, with 13b between 13 and 14. Row 14, the WIP gate, holds back
+// only what would start a process: what the card's finished jobs say is recorded
+// whatever the WIP.
 func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
 	if h := held(c, env); h != nil {
 		return h
@@ -536,10 +539,14 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 	if c.Attempts >= lim.MaxAttempts || checksOnly && c.Feedback != nil {
 		return Park{Status: state.Status(lim.OnExhausted), Reason: ReasonAttemptsExhausted, Detail: lastFailure(c)}
 	}
+	if w := lim.Units(); w > env.WIP {
+		return Park{Status: state.AwaitingHuman, Reason: ReasonTooHeavy,
+			Detail: fmt.Sprintf("step %s weighs %d, this machine holds %d (wip in config.toml)", c.Step, w, env.WIP)}
+	}
 	a := enterAndRoute(c, st, lim, f, env)
 	switch a.(type) {
 	case RunCheck, Launch:
-		if env.SlotsTaken >= env.WIP {
+		if env.SlotsTaken+lim.Units() > env.WIP {
 			return Nothing{}
 		}
 	}

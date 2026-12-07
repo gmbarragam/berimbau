@@ -60,7 +60,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	if err != nil {
 		return TickResult{}, err
 	}
-	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, slots: map[string]slotKind{},
+	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, slots: map[string]slot{},
 		launched: map[string]map[JobID]bool{}}
 	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine, Checkout: e.d.Actor.Checkout}
 	hs, err := t.log.LoadAll(ctx)
@@ -68,13 +68,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		return TickResult{}, err
 	}
 	for _, h := range hs {
-		c := state.Fold(h)
-		var jobs map[JobID]RunFacts
-		if c.Status == state.Idle {
-			// A read error leaves the card without a slot here; its own turn reports it.
-			jobs, _ = readJobs(cardJobs(t.runs, c.ID))
-		}
-		t.slots[h.Card] = t.slotOf(c, jobs)
+		t.slots[h.Card] = t.slotOnDisk(state.Fold(h))
 	}
 	// Cards go by id. One about to ask again after an earlier tick's 75 gave its slot
 	// up, so it waits until the others had their turn; the longest waiting asks first.
@@ -118,11 +112,16 @@ type ticker struct {
 	runs     string
 	flow     FlowFacts                 // read once, at the start
 	waited   time.Duration             // spent in WaitCheck so far
-	slots    map[string]slotKind       // by card, as last folded and observed
+	slots    map[string]slot           // by card, as last folded and observed
 	launched map[string]map[JobID]bool // check jobs this tick started, by card
 }
 
-// slotKind is how a card takes one of this checkout's WIP slots.
+// slot is what a card takes of this checkout's WIP: its step's weight, and how.
+type slot struct {
+	kind  slotKind
+	units int // 0 for noSlot
+}
+
 type slotKind int
 
 const (
@@ -131,14 +130,24 @@ const (
 	checkingSlot          // isChecking
 )
 
-func (t *ticker) slotOf(c state.Card, jobs map[JobID]RunFacts) slotKind {
+func (t *ticker) slotOf(c state.Card, jobs map[JobID]RunFacts) slot {
 	switch {
 	case runsHere(c, t.e.d.Actor.Checkout):
-		return runningSlot
+		return slot{runningSlot, t.e.weight(c.Step)}
 	case isChecking(c, jobs, Env{Checkout: t.e.d.Actor.Checkout, Flow: t.flow}):
-		return checkingSlot
+		return slot{checkingSlot, t.e.weight(c.Step)}
 	}
-	return noSlot
+	return slot{}
+}
+
+// slotOnDisk is slotOf for a card whose job directories are not read yet. A read error
+// leaves an idle card without room here; its turn in tick reports it.
+func (t *ticker) slotOnDisk(c state.Card) slot {
+	var jobs map[JobID]RunFacts
+	if c.Status == state.Idle {
+		jobs, _ = readJobs(cardJobs(t.runs, c.ID))
+	}
+	return t.slotOf(c, jobs)
 }
 
 var errStaleClaim = errors.New("stale claim")
@@ -156,7 +165,7 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, yield75 bool) (said75 t
 		}
 		// Before observe, so a card just launched keeps its slot if observe fails.
 		if runsHere(c, t.e.d.Actor.Checkout) {
-			t.slots[id] = runningSlot
+			t.slots[id] = slot{runningSlot, t.e.weight(c.Step)}
 		}
 		f, err := t.observe(c)
 		if err != nil {
@@ -207,16 +216,18 @@ func (t *ticker) now() time.Time { return t.e.d.Clock.Now() }
 
 func (t *ticker) at(point string) { t.e.at(point) }
 
+// env is the tick around card. SlotsTaken leaves the card's own units out, so its own
+// check job never keeps it from collecting that job.
 func (t *ticker) env(card string) Env {
 	taken := 0
 	for id, s := range t.slots {
 		// Card ids sort by creation, so among checking cards the oldest goes first.
-		if id != card && (s == runningSlot || s == checkingSlot && (t.slots[card] != checkingSlot || id < card)) {
-			taken++
+		if id != card && (s.kind == runningSlot || s.kind == checkingSlot && (t.slots[card].kind != checkingSlot || id < card)) {
+			taken += s.units
 		}
 	}
-	cfg := t.e.d.Config // a Config built in code has WIP 0, which reads as config.Load's default 1
-	return Env{Checkout: t.e.d.Actor.Checkout, SlotsTaken: taken, WIP: max(cfg.WIP, 1), Launched: t.launched[card],
+	cfg := t.e.d.Config
+	return Env{Checkout: t.e.d.Actor.Checkout, SlotsTaken: taken, WIP: t.e.wip(), Launched: t.launched[card],
 		Workspaces: t.e.d.Board.Workspace != "", InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
 }
 

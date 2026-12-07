@@ -5,9 +5,13 @@ parentheses), the hold in this checkout, and the title. Under a running card
 it shows the live progress line its agent writes. A hold that is the same for
 every card here (for example flow_outdated) is also printed once at the end.
 
+The header line ends with this checkout's capacity, (wip used/wip): the weight
+units its running and checking cards take, out of config wip. With no cards
+the line is "no cards (wip 0/1)". used counts every card, also with --mine.
+
 flags:
   --mine  only the cards taken in this checkout
-  --json  print the cards as JSON
+  --json  print {"cards": [...], "used": n, "wip": n}
 
 Statuses, reasons and holds are explained by: berimbau help cards
 

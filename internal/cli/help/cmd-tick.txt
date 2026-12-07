@@ -10,12 +10,14 @@ is still going is picked up by the next tick. Run tick again, by hand or from
 a timer, until nothing changes. Checks get inline_wait (config, default 20s)
 per tick before tick returns and leaves them running.
 
-Up to wip cards (config, default 1) run at a time in a checkout; the others
-stay idle. A card keeps its slot while the checks before its agent run, and
-until the agent starts. A check that says 75 (not now) gives the slot up, and
-the card asks again after the other cards have had their turn. Otherwise a free
-slot goes to the oldest card. Cards running in other checkouts do not count.
-Only one tick runs at a time: a second prints "tick already running".
+Cards run at once while their steps' weights (default 1) fit in wip (config,
+default 1), this checkout's capacity; the others stay idle, and a step heavier
+than wip parks its card (too_heavy). A card keeps its room while the checks
+before its agent run, and until the agent starts. A check that says 75 (not
+now) gives the room up, and the card asks again after the other cards have had
+their turn. Otherwise free room goes to the oldest card that fits in it. Cards
+running in other checkouts do not count. Only one tick runs at a time: a second
+prints "tick already running".
 
 Output is one line per act, warning and hold, such as "launch builder
 (attempt 1)" or "park: awaiting_human (gate)".
