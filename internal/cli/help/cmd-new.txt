@@ -2,7 +2,9 @@ usage: berimbau new <title> [--body <text>] [--take] [--json]
 
 Creates a card in the board's first step. The words of the title are joined
 with spaces, so quoting is optional. The new card does nothing until a
-checkout takes it and tick runs it.
+checkout takes it and tick runs it. With auto_take = true in config.toml the
+next tick takes it by itself, and new says so when the card is yours or nobody's
+and its step fits in wip.
 
 flags:
   --body <text>  the card's text; an agent in the first step (a planner) may

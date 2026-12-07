@@ -51,6 +51,7 @@ type consentJSON struct {
 	Checkout string `json:"checkout"`
 	Scope    string `json:"scope"`
 	Epoch    string `json:"epoch"`
+	Auto     bool   `json:"auto,omitempty"`
 }
 
 type holdJSON struct {
@@ -118,6 +119,8 @@ type cardTickJSON struct {
 	Warnings []string  `json:"warnings"`
 	Hold     *holdJSON `json:"hold"`
 	Error    string    `json:"error"`
+	// AutoTaken is set on the turn that took the card under auto_take.
+	AutoTaken bool `json:"auto_taken,omitempty"`
 }
 
 type skipJSON struct {
@@ -139,7 +142,7 @@ func toJSON(c state.Card) cardJSON {
 		j.Active = &runJSON{ID: r.ID, Agent: r.Agent, Machine: r.Machine, Attempt: r.Attempt}
 	}
 	if k := c.Consent; k != nil {
-		j.Consent = &consentJSON{Event: k.Event, By: k.By, Machine: k.Machine, Checkout: k.Checkout, Scope: k.Scope, Epoch: k.Epoch}
+		j.Consent = &consentJSON{Event: k.Event, By: k.By, Machine: k.Machine, Checkout: k.Checkout, Scope: k.Scope, Epoch: k.Epoch, Auto: k.Auto}
 	}
 	j.Pin = c.FlowPin
 	return j
@@ -248,7 +251,7 @@ func jsonOf(out any) any {
 		j := tickJSON{Busy: v.Busy, Cards: []cardTickJSON{}}
 		for _, c := range v.Cards {
 			cj := cardTickJSON{Card: c.Card, Acts: append([]string{}, c.Acts...), Warnings: append([]string{}, c.Warnings...),
-				Hold: toHoldJSON(c.Hold)}
+				Hold: toHoldJSON(c.Hold), AutoTaken: c.AutoTook != nil}
 			if c.Err != nil {
 				cj.Error = c.Err.Error()
 			}
@@ -275,6 +278,12 @@ func tickText(w io.Writer, r engine.TickResult) error {
 		}
 	}
 	for _, c := range r.Cards {
+		if a := c.AutoTook; a != nil {
+			fmt.Fprintf(&b, "auto-take: took card %s \"%s\" (auto_take = true in config.toml)\n", c.Card, a.Title)
+			if a.First {
+				fmt.Fprintf(&b, "auto-take: every card taken runs an agent and spends tokens; set auto_take = false in %s to stop (shown once)\n", r.Config)
+			}
+		}
 		for _, a := range c.Acts {
 			fmt.Fprintf(&b, "%s  %s\n", c.Card, a)
 		}
@@ -394,7 +403,11 @@ func cardText(w io.Writer, v engine.View) error {
 		fmt.Fprintf(&b, "hold: %s: %s\n", h.Reason, h.Detail)
 	}
 	if k := c.Consent; k != nil {
-		fmt.Fprintf(&b, "taken by %s on %s (checkout %s, scope %s), flow %s\n", k.By, k.Machine, k.Checkout, k.Scope, flow.Short(c.FlowPin))
+		who := "taken by " + k.By + " on " + k.Machine
+		if k.Auto {
+			who = "taken automatically by " + k.Machine
+		}
+		fmt.Fprintf(&b, "%s (checkout %s, scope %s), flow %s\n", who, k.Checkout, k.Scope, flow.Short(c.FlowPin))
 	}
 	if o := c.EffectiveOwner(); o != "" {
 		fmt.Fprintf(&b, "owner: %s decides the gates\n", o)

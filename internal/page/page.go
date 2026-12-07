@@ -181,6 +181,9 @@ func abstract(e event.Event, data any) string {
 		parts = append(parts, d.Status, d.Reason)
 	case *event.TakenData:
 		parts = append(parts, "by", e.Actor.Machine, "consent", d.Scope)
+		if d.Auto {
+			parts = append(parts, "automatic")
+		}
 	case *event.ApprovedData:
 		parts = append(parts, "by", e.Actor.ID)
 	case *event.RejectedData:

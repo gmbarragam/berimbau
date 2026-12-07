@@ -22,8 +22,11 @@ flags:
           you can watch a card go through with no model and no cost.
   --json  not supported: init prints plain text
 
-init does not need config.toml, but every other command does: if it is
-missing, init says what to put in it (berimbau help config).
+init does not need config.toml, but every other command does. If it is missing,
+init writes it with auto_take = true, so each tick takes free cards that fit,
+and each one spends tokens; auto_take = false turns that off. You still add
+identity, and init says how. An existing config.toml is never changed: init
+says whether auto-take is on there (berimbau help config).
 
 example:
   git init

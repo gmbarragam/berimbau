@@ -210,7 +210,9 @@ type CardDoneData struct{}
 ```
 
 Step 3 adds `step_owner` to `card_created`, `step_entered` and `moved`, and the data of `taken`, `approved`,
-`rejected`, `assigned` and `flow_version_set` (§13.1).
+`rejected`, `assigned` and `flow_version_set` (§13.1). `taken` also has `auto` (`omitempty`): true when a tick took
+the card under config `auto_take` (§13.4). Event data is decoded with unknown fields refused, so an older binary skips
+a `taken` that carries `auto`: every machine on a shared board should be upgraded before one turns it on.
 
 `check_result` is written for every exit check that ends in pass, fail or 76. For an enter or `when` check, it is
 written only on a result that sends the card to a human. Passing enter and `when` checks are recorded once in
@@ -570,6 +572,7 @@ kill_grace  = "10s"                 # TERM → KILL
 inline_wait = "20s"                 # per tick, total time spent waiting for checks before yielding
 wip         = 1                     # this checkout's capacity in weight units (§7.2 row 14); > 1 needs board.toml workspace
 reserve_after = "10m"               # wait for room before a card holds newer ones back (§7.2 Reservation); "0" at once, "off" never
+auto_take   = true                  # tick takes the free cards that fit (§13.4); absent = false
 
 [store]
 kind = "file"                       # or "ai-memory" with url, workspace, project, key_file (§14.5)
@@ -733,6 +736,9 @@ turn(card, pass):
      if pass = settle, c is idle with no slot, and a is NoRoom, RunCheck, Launch or PrepareWorkspace:
         break                                         # the card waits for room; nothing is written
      if pass = giveRoom and a reruns a 75 of an idle card: break   # the card steps aside
+     if a is Hold{needs_take} and auto_take may take c (§13.4):
+        if pass = settle: break                       # the free card waits for room, as above
+        if pass = giveRoom and it fits and no card reserves: write taken{auto}; continue   # once a turn
      if a is Nothing, NoRoom, Yield or Hold: break
      act(a)                                           # a per-card error is reported; other cards continue
 ```
@@ -1188,6 +1194,12 @@ Each item is in the code with a test; the code is the reference where this list 
   `Decide` stays pure. An instant of another boot counts as past, since nothing from an earlier boot can still start.
   `LaunchBy` stays for humans, and is the fallback, in one branch each in `Main` and `lifeOf`, for a `spec.json` that
   has no `launch_by_mono`.
+- **Auto-take is guarded in the fold, and its consent follows the claim (§13.2, §13.4).** The project lock covers one
+  checkout, so a check in the engine alone cannot stop another machine's `take` or `stop` from landing between its fold
+  and its append: the fold ignores an auto `taken` that finds the card no longer free. Two auto takes also race, and
+  event ids are ordered by each machine's clock, not by who appended first. The claim winner could be the checkout whose
+  `taken` lost in fold order: it would run the agent, then hold `taken_elsewhere` at its exit checks with the card
+  stuck. So an accepted claim moves an auto consent to the claimer. A person's take never moves.
 
 ## 13. People (build step 3)
 
@@ -1227,6 +1239,7 @@ type TakenData struct {           // actor: human; Actor.Checkout = the consenti
     Scope string `json:"scope"`   // card | step: config.toml consent at take time (the fold never reads config)
     Flow  string `json:"flow"`    // the active tree the card is pinned to (= the local tree, checked by the command)
     Epoch string `json:"epoch"`   // c.Epoch at take; scope step is valid only while c.Epoch == Epoch
+    Auto  bool   `json:"auto,omitempty"` // a tick took it under config auto_take (§13.4); absent for `take`
 }
 
 type ApprovedData struct {         // actor: human
@@ -1335,6 +1348,8 @@ that did not pass. It sets `StepOwner`. It clears `StepAssignee`, `GateApproved`
 | `step_entered{…, step_owner}` | as §4.2 | as §4.2, with the reset above |
 | `moved{…, step_owner}` | as §4.2; at `awaiting_human/gate` with `EffectiveOwner() != ""`: `MayDecide(who)` | as §4.2, with the reset above |
 | `taken{scope, flow, epoch}` | people kind; not closed; `Active == nil` or `Active.Checkout == actor.Checkout` | `Consent = {…}`, `FlowPin = flow`; then un-stop, then transfer |
+| ↳ auto | `auto`: status `idle`, no consent valid in another checkout, `epoch == Epoch`, on top of the row above | as the row above. So an auto take never overrides a `take`, never un-stops and never touches a parked card |
+| `claimed`, accepted (§4.2) | `Consent.Auto` and `actor.Checkout != Consent.Checkout` | the consent's `By`, `Machine` and `Checkout` move to the claimer, `Auto` kept. A manual consent never moves |
 | ↳ un-stop | status `stopped` | `StoppedFrom` `running/claimed` or `running/agent`: `interrupted/enter` when `LastRun.ID == StoppedRun`, the run left a `ResumeToken` and `LastRun.Checkout == actor.Checkout`; otherwise `idle/enter`. Any other `StoppedFrom`: restore its status, phase, reason and detail. `Resumes = 0`; attempts unchanged; `StoppedRun` and `StoppedFrom` cleared |
 | ↳ transfer | status `interrupted`, or `running/exit` with a `LastRun`, and `LastRun.Checkout != actor.Checkout` | `idle/enter`, `ExitPassed = nil`, `Resumes = 0`, same epoch and attempts: the run's directory, token and exit-check jobs live in the other checkout, so the agent runs again here |
 | `stopped{run}` | as §4.2 | as §4.2, plus `StoppedRun = run` and `StoppedFrom` = status, phase, reason and detail before the change. A card already `stopped` keeps both, so a second stop never makes `take` restore `stopped` |
@@ -1464,6 +1479,26 @@ Event: `taken{scope: config.consent, flow: Active.Tree, epoch: c.Epoch}`.
   card and in `--json` as `notes`.
 - `new <title> --take` writes `card_created`, then `taken`: two events, each valid alone (R1). When the take is refused,
   the card stays created and the command exits 1 naming it.
+
+**Auto-take (`auto_take = true`).** A tick writes the same `taken`, with `auto: true` and the person as actor, so
+nobody runs `take` card by card. It is decision 3 of `docs/proposals/capacity-and-auto-take.md`.
+
+- **Eligible:** the card is `idle` with no active run; its hold is exactly `needs_take`; the checkout has no hold of its
+  own (`engine_too_old` to `flow_outdated`, asked separately because `needs_take` is reported first); and its
+  `EffectiveOwner()` is nobody or this identity (logins compare ignoring case). So nothing is taken that is taken
+  elsewhere, parked, stopped, closed or someone else's, and nothing is approved or rejected.
+- **Fit:** in the `giveRoom` pass, waiting and free cards share one walk by id. A free card is taken only when
+  `SlotsTaken + weight(step) <= wip` and no card reserves (§7.2 Reservation). Otherwise it keeps its hold and nothing
+  is written: no event, no `waiting-since`, no `too_heavy` park. The taken card goes on in the same turn, so it holds
+  its room before the next card is asked. The `settle` and `rerun75` passes never take.
+- **Race:** another checkout may write between the tick's fold and its append. The fold's auto rows (§13.2) decide, and
+  the tick refolds and reports a take only when the consent is valid here.
+- **Announced:** `tick` prints `auto-take: took card <id> "<title>" (auto_take = true in config.toml)` (`--json`:
+  `auto_taken`). The first take of a checkout also prints that every card taken spends tokens and how to turn it off;
+  `runs/auto-take-noticed`, created exclusively, remembers it. `new` without `--take` notes "auto-take is on here: the
+  next tick takes it" when the card is eligible and its step weighs at most `wip`. `card` says "taken automatically by
+  <machine>", and the history and `report` say the consent was automatic.
+- **Agents and checks:** under `BERIMBAU_CONTRACT` the CLI turns `auto_take` off, so a `tick` run by one takes nothing.
 
 **`approve <card> [<note>] [--json]`**
 
@@ -1728,6 +1763,7 @@ loses the event on a crash between the write and the hook, and never sees other 
 ```toml
 # ~/.config/berimbau/config.toml
 consent = "card"     # card | step
+auto_take = false    # bool, §13.4; absent is false, so an existing config behaves as before
 [[notifier]]         # zero or more, §13.7
 ```
 
@@ -2598,7 +2634,11 @@ a shell loop.
 `init` runs in the working directory, which must be inside a git work tree (it asks `flow.Repo.Local`, so git stays in
 `gitrepo`). It refuses, writing nothing, when the directory or any directory above it has a `.berimbau/` (`findProject`,
 the same search every command uses, so there is never a nested board) and when the directory is not in a git repository.
-It needs no `config.toml`, but prints what to put there when the file is missing.
+It needs no `config.toml`. When the file at `config.DefaultPath()` is missing, `init` writes it (parents created,
+exclusively) with `auto_take = true`, a comment saying that each tick takes the free cards that fit and that each one
+spends tokens, and a commented `identity` line; it prints the path and how to turn it off. An existing file is never
+edited: `init` says whether auto-take is on there and how to change it. Either way, while the file has no identity,
+`init` prints the line to add.
 
 The files are embedded from `internal/cli/initfiles/` and written under `.berimbau/`; a failed write removes the
 `.berimbau/` it started. The flow is `plan` (agent `planner`, role plan) → `build` (agent `builder`, exit check `tests`,
@@ -2643,7 +2683,8 @@ notifier pass. The loop (`watchLoop`, `internal/cli/watch.go`) then:
 
 The rule, from one `Engine.Status` after each pass (`look`, `internal/cli/cli.go`), is `live`: some view with
 `View.Mine` (consent valid in this checkout) and `waitsOnEngine(view)`: no hold, and status `idle`, `running` or
-`interrupted`. With `--forever` only, a view with `View.RunsHere` (status `running`, the active run in this checkout)
+`interrupted`. A view with `View.AutoTakeable` (a free card auto-take would take, whose step weighs at most `wip`,
+§13.4) is live too, so the watch neither stops nor stays idle past it. With `--forever` only, a view with `View.RunsHere` (status `running`, the active run in this checkout)
 is live too, hold or not: collect, timeout and kill act under a hold, so a staying watch keeps ticking that card. Why
 these statuses:
 

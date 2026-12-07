@@ -18,6 +18,9 @@ take), or when this checkout has a flow hold: engine_too_old, no_active_flow,
 flow_unversioned, flow_dirty, flow_outdated. Taking a card that is already
 taken here, on the active flow, changes nothing and says so.
 
+With auto_take = true in config.toml, tick takes free cards by itself (berimbau
+help config). It never moves, un-stops or re-pins a card: that still needs take.
+
 A person's command: refused inside an agent or a check.
 
 flags:

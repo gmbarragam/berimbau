@@ -212,6 +212,7 @@ func TestInitRefusesOutsideGitAndBadRunner(t *testing.T) {
 		t.Skip("no git on PATH")
 	}
 	dir := t.TempDir()
+	t.Setenv("BERIMBAU_CONFIG", filepath.Join(t.TempDir(), "config.toml"))
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
 	t.Chdir(dir)
 	var out, errb bytes.Buffer

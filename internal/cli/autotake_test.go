@@ -1,0 +1,236 @@
+package cli_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"berimbau/internal/config"
+)
+
+const autoSteps = "[[step]]\nid = \"work\"\nagents = [{ name = \"ok\" }]\n"
+
+// autoProject is a project with an active flow whose config has auto_take on.
+func autoProject(t *testing.T, board string) *project {
+	t.Helper()
+	p := newProject(t, board, map[string]string{"agents/ok": "true"})
+	p.autoTake(true)
+	var v any
+	p.ok(&v, "update", "--yes")
+	return p
+}
+
+func (p *project) autoTake(on bool) {
+	p.t.Helper()
+	line := "auto_take = false\n"
+	if on {
+		line = "auto_take = true\n"
+	}
+	write(p.t, filepath.Join(p.root, "config.toml"), "identity = \"github:ana\"\nmachine = \"laptop\"\n"+line, 0o644)
+}
+
+// text runs a command without --json and requires success.
+func (p *project) text(args ...string) string {
+	p.t.Helper()
+	out, errOut, code := p.run(args...)
+	if code != 0 {
+		p.t.Fatalf("berimbau %v: exit %d\n%s%s", args, code, out, errOut)
+	}
+	return out
+}
+
+func (p *project) newID(args ...string) string {
+	p.t.Helper()
+	var c card
+	p.ok(&c, append([]string{"new"}, args...)...)
+	return c.ID
+}
+
+func TestTickPrintsAutoTake(t *testing.T) {
+	p := autoProject(t, autoSteps)
+	first := p.newID("first card\nsecond line")
+	out := p.text("tick")
+	line := "auto-take: took card " + first + " \"first card\" (auto_take = true in config.toml)\n"
+	notice := "auto-take: every card taken runs an agent and spends tokens; set auto_take = false in " +
+		filepath.Join(p.root, "config.toml") + " to stop (shown once)\n"
+	if !strings.HasPrefix(out, line+notice+first+"  ") {
+		t.Errorf("tick printed:\n%s\nwant first:\n%s%s", out, line, notice)
+	}
+
+	second := p.newID("second card")
+	var res struct {
+		Cards []struct {
+			Card      string
+			AutoTaken bool `json:"auto_taken"`
+		}
+	}
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		out := p.text("tick", "--json")
+		if strings.Contains(out, "auto_taken") {
+			if err := json.Unmarshal([]byte(out), &res); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("card %s was never taken", second)
+		}
+	}
+	taken := 0
+	for _, c := range res.Cards {
+		if c.AutoTaken {
+			taken++
+			if c.Card != second {
+				t.Errorf("auto_taken is on %s, want %s", c.Card, second)
+			}
+		}
+	}
+	if taken != 1 {
+		t.Errorf("%d cards say auto_taken: %+v", taken, res)
+	}
+
+	third := p.newID("third card")
+	var said string
+	for end := time.Now().Add(30 * time.Second); !strings.Contains(said, "auto-take: took card "+third); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("card %s was never taken", third)
+		}
+		said = p.text("tick")
+	}
+	if strings.Contains(said, "shown once") {
+		t.Errorf("the cost was said again:\n%s", said)
+	}
+	for _, id := range []string{first, second, third} {
+		p.tickUntilDone(id)
+	}
+}
+
+func (p *project) tickUntilDone(id string) {
+	p.t.Helper()
+	var c card
+	for end := time.Now().Add(30 * time.Second); c.Status != "done"; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			p.t.Fatalf("card %s: %+v", id, c)
+		}
+		p.text("tick")
+		p.ok(&c, "card", id)
+	}
+}
+
+func TestNewSaysAutoTake(t *testing.T) {
+	const note = "auto-take is on here: the next tick takes it"
+	p := autoProject(t, autoSteps)
+	if out := p.text("new", "free"); !strings.Contains(out, note) {
+		t.Errorf("new:\n%s", out)
+	}
+	if out := p.text("new", "mine", "--take"); strings.Contains(out, note) {
+		t.Errorf("new --take:\n%s", out)
+	}
+	p.autoTake(false)
+	if out := p.text("new", "off"); strings.Contains(out, note) {
+		t.Errorf("new with auto_take off:\n%s", out)
+	}
+
+	heavy := autoProject(t, "[[step]]\nid = \"work\"\nweight = 3\nagents = [{ name = \"ok\" }]\n")
+	if out := heavy.text("new", "heavy"); strings.Contains(out, note) {
+		t.Errorf("new of a card too heavy for wip:\n%s", out)
+	}
+}
+
+func TestCardShowsAutoTake(t *testing.T) {
+	p := autoProject(t, plainSteps+"gate = \"human\"\n")
+	id := p.newID("a card")
+	p.text("tick")
+	if out := p.text("card", id); !strings.Contains(out, "\ntaken automatically by laptop (checkout ") {
+		t.Errorf("card:\n%s", out)
+	}
+	var c struct{ Consent struct{ Auto bool } }
+	p.ok(&c, "card", id)
+	if !c.Consent.Auto {
+		t.Error("card --json lacks consent.auto")
+	}
+}
+
+func TestNoAutoTakeInsideContract(t *testing.T) {
+	p := autoProject(t, autoSteps)
+	id := p.newID("a card")
+	t.Setenv("BERIMBAU_CONTRACT", "1")
+	out := p.text("tick")
+	var c card
+	p.ok(&c, "card", id)
+	if c.Consent != nil || len(c.Events) != 1 || strings.Contains(out, "auto-take") {
+		t.Errorf("tick under BERIMBAU_CONTRACT took the card: %v\n%s", c.kinds(), out)
+	}
+}
+
+// With wip 1 the second free card waits for the first one's slot: the watch must not
+// stop between them. The idle --forever watch takes a card created while it idles.
+func TestWatchStaysForFreeCard(t *testing.T) {
+	p := autoProject(t, autoSteps)
+	first, second := p.newID("one"), p.newID("two")
+	out, errOut, code := p.run("tick", "--watch", "--interval", "1s")
+	for _, id := range []string{first, second} {
+		var c card
+		p.ok(&c, "card", id)
+		if code != 0 || c.Status != "done" {
+			t.Fatalf("watch: exit %d, card %s is %s\n%s%s", code, id, c.Status, out, errOut)
+		}
+	}
+
+	var later string
+	out, errOut, code = p.watchForever(func(_ int, out, errOut string) bool {
+		if later == "" && strings.Contains(errOut, idleSays) {
+			later = p.newID("made while idle")
+		}
+		return later != "" && strings.Contains(out, "auto-take: took card "+later) && strings.Count(errOut, idleSays) == 2
+	})
+	var c card
+	p.ok(&c, "card", later)
+	if code != 0 || c.Status != "done" || strings.Count(errOut, resumeSays) != 1 {
+		t.Errorf("exit %d, card %s\n%s%s", code, c.Status, out, errOut)
+	}
+}
+
+func TestInitWritesAutoTakeConfig(t *testing.T) {
+	r := newRepo(t)
+	path := filepath.Join(t.TempDir(), "sub", "config.toml")
+	t.Setenv("BERIMBAU_CONFIG", path)
+	out := r.ok("init", "--runner", "none")
+	for _, want := range []string{"wrote " + path, "auto_take = true", "auto_take = false", "say who you are"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("init output lacks %q:\n%s", want, out)
+		}
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"# Each tick takes the free cards", "spends tokens", "\nauto_take = true\n", "# identity = "} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("config.toml lacks %q:\n%s", want, got)
+		}
+	}
+	write(t, path, string(got)+"identity = \"github:ana\"\n", 0o644)
+	if c, err := config.Load(path, r.root); err != nil || !c.AutoTake {
+		t.Errorf("the written config: %+v, %v", c, err)
+	}
+}
+
+func TestInitKeepsExistingConfig(t *testing.T) {
+	for line, want := range map[string]string{"": "auto-take is off", "auto_take = true\n": "auto-take is on"} {
+		r := newRepo(t)
+		path := os.Getenv("BERIMBAU_CONFIG")
+		before := "# mine\nidentity = \"github:ana\"\n" + line
+		write(t, path, before, 0o644)
+		out := r.ok("init", "--runner", "none")
+		if !strings.Contains(out, want) || !strings.Contains(out, "was not changed") || strings.Contains(out, "say who you are") {
+			t.Errorf("%q: init output:\n%s", line, out)
+		}
+		if got, _ := os.ReadFile(path); string(got) != before {
+			t.Errorf("init changed the config:\n%s", got)
+		}
+	}
+}

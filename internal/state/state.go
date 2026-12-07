@@ -101,8 +101,12 @@ type Stamp struct {
 
 func stampOf(r eventlog.Record) Stamp { return Stamp{Event: r.ID, Author: r.Author, At: r.TS} }
 
-// Consent is the latest accepted taken: the checkout that runs the card.
-type Consent struct{ Event, By, Machine, Checkout, Scope, Epoch string }
+// Consent is the latest accepted taken: the checkout that runs the card. An Auto one
+// follows the claim to the checkout that launched.
+type Consent struct {
+	Event, By, Machine, Checkout, Scope, Epoch string
+	Auto                                       bool
+}
 
 // Approval is one accepted approved.
 type Approval struct {
@@ -319,7 +323,26 @@ func claimed(c *Card, r eventlog.Record, d any) string {
 	c.Launches++
 	c.Active = &run
 	c.Open = append(c.Open, run)
+	c.followClaim(r)
 	return ""
+}
+
+// followClaim moves an auto consent to the checkout that won the claim. Event ids are
+// ordered by each machine's clock, not by who appended first, so two auto takes can
+// fold in the other order than they happened: without this the winner would run the
+// agent and then hold taken_elsewhere at its exit checks. A person's take never moves.
+func (c *Card) followClaim(r eventlog.Record) {
+	if c.Consent == nil || !c.Consent.Auto || c.Consent.Checkout == r.Actor.Checkout {
+		return
+	}
+	k := *c.Consent
+	k.Machine, k.Checkout = r.Actor.Machine, r.Actor.Checkout
+	// The engine writes the claim, so the person is the store's author; the same person
+	// keeps the spelling of their take.
+	if r.Author != "" && !SameLogin(r.Author, k.By) {
+		k.By = r.Author
+	}
+	c.Consent = &k
 }
 
 func started(c *Card, r eventlog.Record, d any) string {
@@ -482,8 +505,20 @@ func taken(c *Card, r eventlog.Record, d any) string {
 	case c.Active != nil && c.Active.Checkout != r.Actor.Checkout:
 		return fmt.Sprintf("run %s is active in checkout %s", c.Active.ID, c.Active.Checkout)
 	}
+	if data.Auto {
+		// The project lock covers one checkout, so another machine may have written since
+		// the tick that took the card read it. An auto take only fills a free card.
+		switch _, elsewhere := c.ConsentFor(r.Actor.Checkout); {
+		case c.Status != Idle:
+			return "auto take: the card is " + string(c.Status)
+		case elsewhere:
+			return "auto take: the card is taken in checkout " + c.Consent.Checkout
+		case data.Epoch != c.Epoch:
+			return "auto take: the card left that visit"
+		}
+	}
 	c.Consent = &Consent{Event: r.ID, By: r.Actor.ID, Machine: r.Actor.Machine, Checkout: r.Actor.Checkout,
-		Scope: data.Scope, Epoch: data.Epoch}
+		Scope: data.Scope, Epoch: data.Epoch, Auto: data.Auto}
 	c.FlowPin = data.Flow
 	if c.Status == Stopped {
 		c.unstop(r.Actor.Checkout)
