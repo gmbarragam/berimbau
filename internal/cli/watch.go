@@ -49,19 +49,24 @@ func waitsOnEngine(v engine.View) bool {
 	return false
 }
 
-// watch runs ticks until nothing taken here waits on the engine, or a signal.
+// pause is the watch's sleep; a test replaces it with a fake clock.
+var pause = sleep
+
+// watch runs ticks until nothing taken here waits on the engine, or a signal; with
+// --forever only a signal or a failure ends it.
 func watch(a call, stdout, stderr io.Writer, newRepo NewRepo) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	pass := func() (string, tickPass) {
 		var out bytes.Buffer
-		p := tickOnce(a.json, true, &out, stderr, newRepo)
+		p := tickOnce(a.json, true, a.forever, &out, stderr, newRepo)
 		if p.quiet {
 			out.Reset()
 		}
 		return out.String(), p
 	}
-	return watchLoop(ctx, a.interval, a.forever, pass, sleep, stdout, stderr)
+	poll := func() tickPass { return pollOnce(newRepo, stderr) }
+	return watchLoop(ctx, a.interval, a.forever, pass, poll, pause, stdout, stderr)
 }
 
 func sleep(ctx context.Context, d time.Duration) {
@@ -77,24 +82,49 @@ func sleep(ctx context.Context, d time.Duration) {
 // pass printed, sleep. It holds no lock while it sleeps: each pass takes and drops
 // the tick lock itself. A signal ends it after the pass that is running, and agents
 // are not touched: they are detached.
+//
+// With forever, a pass that leaves nothing live makes the watch idle: it only polls,
+// until the poll is live or sees a board the last pass did not.
 func watchLoop(ctx context.Context, interval time.Duration, forever bool,
-	pass func() (string, tickPass), sleep func(context.Context, time.Duration), stdout, stderr io.Writer) int {
-	last := ""
+	pass func() (string, tickPass), poll func() tickPass, sleep func(context.Context, time.Duration),
+	stdout, stderr io.Writer) int {
+	last, seen, idle := "", "", false
 	for {
-		out, p := pass()
-		if out != "" && out != last {
-			io.WriteString(stdout, out)
+		tick := true
+		if idle {
+			p := poll()
+			switch {
+			case p.code != exitOK:
+				return p.code
+			case ctx.Err() != nil:
+				return stoppedBySignal(stderr)
+			case p.live:
+				fmt.Fprintln(stderr, "berimbau tick: resuming: a card taken here waits on the engine again")
+				// What the resumed card does may read as the last thing printed did.
+				idle, last = false, ""
+			default:
+				tick = p.seen != seen
+			}
 		}
-		last = out
-		switch {
-		case p.code != exitOK:
-			return p.code
-		case ctx.Err() != nil:
-			return stoppedBySignal(stderr)
-		case !p.live && !forever:
-			fmt.Fprintln(stderr, "berimbau tick: nothing taken here waits on the engine any more: every card is done, "+
-				"waiting for a person or held (berimbau status shows which)")
-			return exitOK
+		if tick {
+			out, p := pass()
+			if out != "" && out != last {
+				io.WriteString(stdout, out)
+			}
+			last, seen = out, p.seen
+			switch {
+			case p.code != exitOK:
+				return p.code
+			case ctx.Err() != nil:
+				return stoppedBySignal(stderr)
+			case !p.live && !forever:
+				fmt.Fprintln(stderr, "berimbau tick: nothing taken here waits on the engine any more: every card is done, "+
+					"waiting for a person or held (berimbau status shows which; tick --watch --forever stays and picks up your answer)")
+				return exitOK
+			case !p.live && !idle:
+				idle = true
+				fmt.Fprintf(stderr, "berimbau tick: idle: nothing taken here waits on the engine; polling every %s (Ctrl-C stops)\n", interval)
+			}
 		}
 		sleep(ctx, interval)
 		if ctx.Err() != nil {

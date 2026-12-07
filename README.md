@@ -37,6 +37,9 @@ berimbau tick --watch                  # done
 berimbau report <card>                 # what happened, from the events
 ```
 
+`berimbau tick --watch --forever` stays running instead: it idles at the gate
+and picks up your `approve` or `reject` without a restart.
+
 For real agents, run `berimbau init` (Claude runner) instead and edit the
 agent files in `.berimbau/agents/`.
 

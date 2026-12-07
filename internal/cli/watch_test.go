@@ -9,12 +9,15 @@ import (
 	"time"
 )
 
-// script is a pass that returns the given passes one by one, then fails the test.
+// script is a pass and a poll that return the given results one by one, then fail the
+// test. calls records the order of the passes, polls and sleeps.
 type script struct {
 	t      *testing.T
 	passes []tickPass
 	outs   []string
-	n      int
+	polls  []tickPass
+	n, m   int
+	calls  []string
 }
 
 func (s *script) pass() (string, tickPass) {
@@ -23,7 +26,18 @@ func (s *script) pass() (string, tickPass) {
 		s.t.Fatalf("pass %d: the watch should have stopped", s.n+1)
 	}
 	s.n++
+	s.calls = append(s.calls, "pass")
 	return s.outs[s.n-1], s.passes[s.n-1]
+}
+
+func (s *script) poll() tickPass {
+	s.t.Helper()
+	if s.m >= len(s.polls) {
+		s.t.Fatalf("poll %d: not expected", s.m+1)
+	}
+	s.m++
+	s.calls = append(s.calls, "poll")
+	return s.polls[s.m-1]
 }
 
 // watchRun runs the loop with a sleeper that records its pauses and calls after(n) on
@@ -35,15 +49,37 @@ func watchRun(t *testing.T, forever bool, s *script, after func(n int, cancel co
 	var out, errb bytes.Buffer
 	sleeper := func(_ context.Context, d time.Duration) {
 		pauses = append(pauses, d)
+		s.calls = append(s.calls, "sleep")
 		if after != nil {
 			after(len(pauses), cancel)
 		}
 	}
-	code = watchLoop(ctx, 7*time.Second, forever, s.pass, sleeper, &out, &errb)
+	code = watchLoop(ctx, 7*time.Second, forever, s.pass, s.poll, sleeper, &out, &errb)
 	return code, out.String(), errb.String(), pauses
 }
 
 func live() tickPass { return tickPass{live: true} }
+
+// cancelAt is a signal that arrives during the nth pause.
+func cancelAt(nth int) func(int, context.CancelFunc) {
+	return func(n int, cancel context.CancelFunc) {
+		if n == nth {
+			cancel()
+		}
+	}
+}
+
+const (
+	idleLine   = "berimbau tick: idle: nothing taken here waits on the engine; polling every 7s (Ctrl-C stops)\n"
+	resumeLine = "berimbau tick: resuming: a card taken here waits on the engine again\n"
+)
+
+func wantLines(t *testing.T, errOut string, idle, resume int) {
+	t.Helper()
+	if i, r := strings.Count(errOut, idleLine), strings.Count(errOut, resumeLine); i != idle || r != resume {
+		t.Errorf("%d idle and %d resume lines, want %d and %d:\n%s", i, r, idle, resume, errOut)
+	}
+}
 
 func TestWatchPrintsOnlyWhatChanged(t *testing.T) {
 	s := &script{t: t,
@@ -56,8 +92,11 @@ func TestWatchPrintsOnlyWhatChanged(t *testing.T) {
 	if want := slices.Repeat([]time.Duration{7 * time.Second}, 5); !slices.Equal(pauses, want) {
 		t.Errorf("pauses %v, want 5 of the interval", pauses)
 	}
-	if !strings.Contains(errOut, "nothing taken here waits on the engine") {
-		t.Errorf("stderr %q does not say why it stopped", errOut)
+	if !strings.Contains(errOut, "nothing taken here waits on the engine") || !strings.Contains(errOut, "--forever") {
+		t.Errorf("stderr %q does not say why it stopped and how to stay", errOut)
+	}
+	if s.m != 0 {
+		t.Errorf("polled %d times without --forever", s.m)
 	}
 }
 
@@ -67,18 +106,88 @@ func TestWatchStopsWhenNothingWaitsOnTheEngine(t *testing.T) {
 	if code != 0 || out != "x  park: awaiting_human (gate)\n" || len(pauses) != 0 {
 		t.Errorf("exit %d, stdout %q, %d pauses; want the last output, exit 0, no sleep", code, out, len(pauses))
 	}
+	if s.m != 0 {
+		t.Errorf("polled %d times without --forever", s.m)
+	}
 }
 
 func TestWatchForeverOnlyStopsOnASignal(t *testing.T) {
-	s := &script{t: t, outs: []string{"", "", "", ""}, passes: []tickPass{{quiet: true}, {quiet: true}, {quiet: true}, {quiet: true}}}
-	code, _, errOut, pauses := watchRun(t, true, s, func(n int, cancel context.CancelFunc) {
-		if n == 3 {
-			cancel()
-		}
-	})
-	if code != 0 || len(pauses) != 3 || s.n != 3 || !strings.Contains(errOut, "stopped") {
-		t.Errorf("exit %d after %d passes and %d pauses, stderr %q; want 0 after 3 each", code, s.n, len(pauses), errOut)
+	s := &script{t: t, outs: []string{"", "", ""}, passes: []tickPass{live(), live(), {seen: "a"}},
+		polls: []tickPass{{seen: "a"}}}
+	code, _, errOut, pauses := watchRun(t, true, s, cancelAt(4))
+	if code != 0 || len(pauses) != 4 || s.n != 3 || s.m != 1 || !strings.Contains(errOut, "stopped") {
+		t.Errorf("exit %d after %d passes, %d polls and %d pauses, stderr %q; want 0 after 3, 1 and 4",
+			code, s.n, s.m, len(pauses), errOut)
 	}
+}
+
+func TestWatchForeverIdlesOnPollsOnly(t *testing.T) {
+	s := &script{t: t, outs: []string{""}, passes: []tickPass{{seen: "a"}},
+		polls: []tickPass{{seen: "a"}, {seen: "a"}, {seen: "a"}}}
+	code, _, errOut, _ := watchRun(t, true, s, cancelAt(4))
+	if code != 0 || s.n != 1 || s.m != 3 {
+		t.Errorf("exit %d after %d passes and %d polls, want 0, 1 and 3", code, s.n, s.m)
+	}
+	wantLines(t, errOut, 1, 0)
+}
+
+func TestWatchForeverResumesWhenThePollIsLive(t *testing.T) {
+	s := &script{t: t, outs: []string{"X\n", "X\n", ""}, passes: []tickPass{{seen: "a"}, {live: true, seen: "b"}, {seen: "c"}},
+		polls: []tickPass{{live: true, seen: "b"}}}
+	code, out, errOut, _ := watchRun(t, true, s, cancelAt(3))
+	if code != 0 || out != "X\nX\n" {
+		t.Errorf("exit %d, stdout %q; want 0 and X again after the resume", code, out)
+	}
+	if want := []string{"pass", "sleep", "poll", "pass", "sleep", "pass", "sleep"}; !slices.Equal(s.calls, want) {
+		t.Errorf("calls %v, want %v", s.calls, want)
+	}
+	wantLines(t, errOut, 2, 1)
+}
+
+func TestWatchForeverTicksOnceOnAChangeThatLeavesNothingToDo(t *testing.T) {
+	s := &script{t: t, outs: []string{"", "released\n"}, passes: []tickPass{{seen: "a"}, {seen: "b"}},
+		polls: []tickPass{{seen: "b"}, {seen: "b"}}}
+	code, out, errOut, _ := watchRun(t, true, s, cancelAt(3))
+	if code != 0 || out != "released\n" || s.n != 2 || s.m != 2 {
+		t.Errorf("exit %d, stdout %q after %d passes and %d polls; want 0, 2 and 2", code, out, s.n, s.m)
+	}
+	wantLines(t, errOut, 1, 0)
+}
+
+func TestWatchForeverRetriesAfterABusyTick(t *testing.T) {
+	s := &script{t: t, outs: []string{"", ""}, passes: []tickPass{{}, {seen: "a"}}, polls: []tickPass{{seen: "a"}}}
+	if code, _, _, _ := watchRun(t, true, s, cancelAt(2)); code != 0 || s.n != 2 {
+		t.Errorf("exit %d after %d passes, want another pass after the busy one", code, s.n)
+	}
+}
+
+func TestWatchForeverStopsWithTheCodeOfAFailedPoll(t *testing.T) {
+	for _, code := range []int{exitInvalid, exitUnavailable} {
+		s := &script{t: t, outs: []string{""}, passes: []tickPass{{seen: "a"}}, polls: []tickPass{{code: code}}}
+		got, _, _, pauses := watchRun(t, true, s, nil)
+		if got != code || s.n != 1 || len(pauses) != 1 {
+			t.Errorf("poll exit %d: watch exit %d, %d passes, %d pauses", code, got, s.n, len(pauses))
+		}
+	}
+}
+
+func TestWatchForeverSignalDuringAPoll(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var out, errb bytes.Buffer
+	passes := 0
+	pass := func() (string, tickPass) {
+		passes++
+		return "", tickPass{seen: "a"}
+	}
+	poll := func() tickPass {
+		cancel() // the signal arrives during the poll
+		return tickPass{live: true, seen: "b"}
+	}
+	code := watchLoop(ctx, 7*time.Second, true, pass, poll, func(context.Context, time.Duration) {}, &out, &errb)
+	if code != 0 || passes != 1 || !strings.Contains(errb.String(), "stopped") {
+		t.Errorf("exit %d after %d passes, stderr %q; want 0, 1 pass, stopped", code, passes, errb.String())
+	}
+	wantLines(t, errb.String(), 1, 0)
 }
 
 func TestWatchSignalEndsAfterThePassThatIsRunning(t *testing.T) {
@@ -91,7 +200,8 @@ func TestWatchSignalEndsAfterThePassThatIsRunning(t *testing.T) {
 		return "launch builder\n", live()
 	}
 	sleeper := func(context.Context, time.Duration) { t.Error("slept after a signal") }
-	if code := watchLoop(ctx, time.Second, false, pass, sleeper, &out, &errb); code != 0 || passes != 1 || out.String() != "launch builder\n" {
+	poll := func() tickPass { t.Error("polled without --forever"); return tickPass{} }
+	if code := watchLoop(ctx, time.Second, false, pass, poll, sleeper, &out, &errb); code != 0 || passes != 1 || out.String() != "launch builder\n" {
 		t.Errorf("exit %d after %d passes, stdout %q; want the running pass finished, printed, exit 0", code, passes, out.String())
 	}
 }
