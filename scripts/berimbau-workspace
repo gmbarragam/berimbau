@@ -1,0 +1,38 @@
+#!/bin/sh
+# berimbau's workspace hook (board.toml `workspace`): one git worktree per card, so cards can run at once.
+#   prepare <card>  create (or reuse) the card's worktree from origin/main, warm its dependencies, print its path
+#   release <card>  remove the worktree (the card's branch stays: it is pushed and has its PR)
+# Modules are downloaded only when go.sum changed since the last download in that worktree; go reuses its
+# module cache under $HOME, as the shared checkout does.
+set -eu
+root=$(cd "$(dirname "$0")/.." && pwd)
+trees=${BERIMBAU_TREES:-$(dirname "$root")/$(basename "$root")-cards}
+card=${2:?usage: berimbau-workspace prepare|release <card>}
+case $card in *[!a-z0-9]*) echo "bad card id: $card" >&2; exit 2;; esac
+dir=$trees/$card
+PATH=$HOME/.local/go/bin:$PATH
+export PATH
+
+hash() { if [ -f "$1" ]; then sha256sum "$1" | cut -c1-16; else echo none; fi; }
+
+case $1 in
+prepare)
+  if [ ! -d "$dir" ]; then
+    mkdir -p "$trees"
+    git -C "$root" fetch -q origin main
+    git -C "$root" worktree add -q --detach "$dir" origin/main >&2
+  fi
+  cd "$dir"
+  stamp=$(git rev-parse --absolute-git-dir)/go-sum-hash   # in the worktree's git dir, so the tree stays clean
+  if [ "$(cat "$stamp" 2>/dev/null)" != "$(hash go.sum)" ]; then
+    go mod download >&2
+    hash go.sum > "$stamp"
+  fi
+  echo "$dir"
+  ;;
+release)
+  if [ -d "$dir" ]; then git -C "$root" worktree remove --force "$dir"; fi
+  git -C "$root" worktree prune
+  ;;
+*) echo "usage: berimbau-workspace prepare|release <card>" >&2; exit 2 ;;
+esac
