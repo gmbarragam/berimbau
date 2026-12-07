@@ -477,7 +477,7 @@ closes its run.
 | `run_ended` | run is not `Active` | close it in `Open`, nothing else |
 | `run_ended{done}` | Active | `running/exit`, `LastRun`, `ExitPassed=nil`; text `card` ≠ "" → `Body` = it (step 5, E5) |
 | `run_ended{not_yet}` | Active | `idle/enter`; attempts unchanged |
-| `run_ended{needs_human}` | Active | `awaiting_human/held`, Reason `agent_needs_human` |
+| `run_ended{needs_human}` | Active | `awaiting_human/held`, Reason `agent_needs_human`, Detail = first non-empty line of the run's text `summary`, trimmed (the agent's question; "" with none) |
 | `run_ended{failed\|timeout}` | Active | `Attempts++`, `Resumes=0`, `idle/enter`, Detail = outcome |
 | `check_result{enter\|when, fail\|needs_human}` | phase `enter` | `awaiting_human/held`, Reason `<phase>_check_<outcome>`, Feedback = output |
 | `check_result{exit, pass}` | phase `exit` | append index to `ExitPassed` |

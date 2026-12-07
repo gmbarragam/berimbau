@@ -441,6 +441,37 @@ func heldBy(reason string) func(*testing.T, *hist, state.Card, state.Card) {
 	}
 }
 
+func needsHuman(text map[string]string) *hist {
+	b := newHist().running()
+	b.add(ev{kind: event.RunEnded, run: b.run, data: event.RunEndedData{Outcome: "needs_human", ResumeHex: "7431"}, text: text})
+	return b
+}
+
+func TestNeedsHumanKeepsTheQuestion(t *testing.T) {
+	for _, summary := range []string{"which DB?\nscribe text", "\n  \n  which DB?  \r\nscribe text"} {
+		if c := needsHuman(map[string]string{"summary": summary}).fold(); c.Detail != "which DB?" {
+			t.Errorf("summary %q: Detail %q, want the question", summary, c.Detail)
+		}
+	}
+}
+
+func TestNeedsHumanWithoutSummary(t *testing.T) {
+	for _, text := range []map[string]string{nil, {"summary": ""}, {"summary": " \n\t\n"}} {
+		c := needsHuman(text).fold()
+		if c.Detail != "" || c.Reason != state.ReasonAgentNeedsHuman {
+			t.Errorf("text %q: Reason %q, Detail %q", text, c.Reason, c.Detail)
+		}
+	}
+}
+
+func TestApproveClearsTheQuestion(t *testing.T) {
+	b := needsHuman(map[string]string{"summary": "which DB?"})
+	b.add(approve(ana, "")(b, b.fold()))
+	if c := b.fold(); c.Status != state.Running || c.Detail != "" {
+		t.Errorf("card %s, Detail %q after approve; want running and empty", c.Status, c.Detail)
+	}
+}
+
 func TestFoldTable(t *testing.T) {
 	for _, r := range slices.Concat(rows, peopleRows) {
 		t.Run(r.name, func(t *testing.T) {

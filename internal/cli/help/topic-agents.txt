@@ -55,6 +55,9 @@ Optional files in $BERIMBAU_RUN_DIR, which the engine stores and never runs:
                   "text": {"summary","decisions","changes","card"}}
                  text.card, from a done run, becomes the card's text: this is
                  how a planner writes the task.
+                 On needs_human (exit 76), the first non-empty line of
+                 text.summary is the card's detail, which `status` and `inbox`
+                 show: put your question there.
   progress.json  updated live; `berimbau status` shows it
 
 CHECKS
