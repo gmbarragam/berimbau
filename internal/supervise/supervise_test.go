@@ -209,9 +209,15 @@ func TestExecFailure(t *testing.T) {
 func TestTimeoutKillsTheWholeGroup(t *testing.T) {
 	t.Parallel()
 	dir, s := newRun(t, sh("sleep 30 & echo $! > child.pid; wait")...)
-	s.Timeout = 300 * time.Millisecond
+	// The timeout drives this test, so it has to leave the shell room to start the
+	// child on a loaded machine.
+	s.Timeout = 2 * time.Second
 	p := launch(t, dir, s)
 	e := waitExit(t, dir)
+	pid, err := os.ReadFile(filepath.Join(s.Dir, "child.pid"))
+	if err != nil {
+		t.Fatalf("the timeout ended the shell before it wrote child.pid: %v", err)
+	}
 	if e.DurationMs == nil || !e.TimedOut || e.Killed || e.Stopped || e.Signal != "term" || e.Class() != contract.ClassTimeout {
 		t.Fatalf("exit = %+v, want a timeout ended by TERM", e)
 	}
@@ -220,7 +226,7 @@ func TestTimeoutKillsTheWholeGroup(t *testing.T) {
 	if got := time.Duration(*e.DurationMs) * time.Millisecond; got < s.Timeout || p.Deadline != p.StartedAt.Add(s.Timeout) {
 		t.Fatalf("ran %s, deadline %s", got, p.Deadline)
 	}
-	child, err := strconv.Atoi(strings.TrimSpace(readFile(t, filepath.Join(s.Dir, "child.pid"))))
+	child, err := strconv.Atoi(strings.TrimSpace(string(pid)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,10 +255,15 @@ func TestNormalExitKillsLeftovers(t *testing.T) {
 
 func TestTermIgnoredEscalatesToKill(t *testing.T) {
 	t.Parallel()
-	dir, s := newRun(t, sh("trap '' TERM; sleep 30")...)
-	s.Timeout, s.Grace = 200*time.Millisecond, 300*time.Millisecond
+	dir, s := newRun(t, sh("trap '' TERM; touch trapped; sleep 30")...)
+	// The timeout drives this test, so it has to leave the shell room to set its trap
+	// on a loaded machine.
+	s.Timeout, s.Grace = 2*time.Second, 300*time.Millisecond
 	launch(t, dir, s)
 	e := waitExit(t, dir)
+	if _, err := os.Stat(filepath.Join(s.Dir, "trapped")); err != nil {
+		t.Fatalf("the timeout ended the shell before it ignored TERM: %v", err)
+	}
 	if !e.TimedOut || !e.Killed || e.Signal != "kill" || e.Code != 137 {
 		t.Fatalf("exit = %+v, want KILL after the grace", e)
 	}
