@@ -107,8 +107,10 @@ func Main(dir string) int {
 	signal.Notify(stop, syscall.SIGTERM)
 
 	self := proc.Self()
-	cmd, err := start(dir, s)
+	// Read before the agent exists: the supervisor can be scheduled again long after the
+	// agent began to run, and that time belongs to the run.
 	started := time.Now()
+	cmd, err := start(dir, s)
 	if err != nil {
 		logf("%v", err)
 		werr := contract.WriteExit(dir, contract.Exit{Code: contract.CodeExecFailed, Err: err.Error(), EndedAt: started,
@@ -184,11 +186,14 @@ func start(dir string, s contract.Spec) (*exec.Cmd, error) {
 		defer f.Close()
 		*o.to = f
 	}
-	if err := cmd.Start(); err != nil {
+	if err := startCmd(cmd); err != nil {
 		return nil, err
 	}
 	return cmd, nil
 }
+
+// startCmd is (*exec.Cmd).Start; a test makes it return late, as under load.
+var startCmd = (*exec.Cmd).Start
 
 // lookPath resolves a bare name on the agent's PATH, not the supervisor's.
 func lookPath(name string, env []string) (string, error) {

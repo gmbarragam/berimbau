@@ -370,8 +370,10 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 		}
 	case "needs_human":
 		c.set(AwaitingHuman, Held)
-		// The summary's first line is the agent's question; status and inbox show it.
-		c.Reason, c.Detail = ReasonAgentNeedsHuman, firstText(r.Text["summary"])
+		c.Reason = ReasonAgentNeedsHuman
+		// The summary's first line is the agent's question.
+		question, _, _ := strings.Cut(strings.TrimSpace(r.Text["summary"]), "\n")
+		c.Detail = strings.TrimSpace(question)
 	case "failed", "timeout":
 		c.useAttempt()
 		c.set(Idle, Enter)
@@ -383,12 +385,6 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 		c.warn("run_ended %s: outcome %q on the active run uses no attempt", r.ID, data.Outcome)
 	}
 	return ""
-}
-
-// firstText is the first non-empty line of s, trimmed.
-func firstText(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	return strings.TrimSpace(line)
 }
 
 func checkResult(c *Card, r eventlog.Record, d any) string {

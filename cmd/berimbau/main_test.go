@@ -273,7 +273,56 @@ func TestCLIWithABrokenBoard(t *testing.T) {
 
 func (c *cli) root() string { return filepath.Dir(filepath.Dir(c.dir)) }
 
-// TestAgentReadsTheEnginesConfig: an agent that runs `berimbau report` reads the
+// TestHeldCardShowsTheAgentsQuestion: the built binary, with an agent that leaves a
+// question and exits 76, shows it in card and inbox. `go test -v` prints the session.
+func TestHeldCardShowsTheAgentsQuestion(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skipf("needs git: %v", err)
+	}
+	c := newCLI(t, build(t), config)
+	root := c.root()
+	const question = "Qual banco devo usar para o cadastro de clientes, sabendo que o volume é pequeno " +
+		"e ainda não há servidor de banco de dados no projeto: escolha A, B ou C"
+	write(t, filepath.Join(root, ".berimbau", "board.toml"), "[[step]]\nid = \"build\"\nagents = [{ name = \"ask\" }]\n")
+	write(t, filepath.Join(root, ".berimbau", ".gitignore"), "runs/\nstore/\n")
+	agent := filepath.Join(root, ".berimbau", "agents", "ask")
+	write(t, agent, "#!/bin/sh\nprintf '%s' '{\"text\":{\"summary\":\""+question+"\\nscribe line\"}}' > \"$BERIMBAU_RUN_DIR/meta.json\"\nexit 76\n")
+	if err := os.Chmod(agent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := exec.Command("/bin/sh", "-c", "git init -q -b main && git add -A && git commit -qm board")
+	git.Dir = root
+	git.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com"}
+	if out, err := git.CombinedOutput(); err != nil {
+		t.Fatalf("git: %v\n%s", err, out)
+	}
+	show := func(args ...string) string {
+		t.Helper()
+		out, errOut, code := c.run(args...)
+		if code != 0 {
+			t.Fatalf("berimbau %v: exit %d\n%s", args, code, errOut)
+		}
+		t.Logf("$ berimbau %s\n%s", strings.Join(args, " "), out)
+		return out
+	}
+	show("update", "--yes")
+	id := strings.Fields(show("new", "cadastro", "--take"))[0]
+	var view card
+	for end := time.Now().Add(20 * time.Second); view.Status != "awaiting_human" && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		show("tick")
+		c.ok(&view, "card", id)
+	}
+	if out := show("card", id); !strings.Contains(out, "\ndetail: "+question+"\n") {
+		t.Errorf("card does not show the question")
+	}
+	show("inbox")
+	if out := show("inbox", "--json"); !strings.Contains(out, question) {
+		t.Errorf("inbox --json does not carry the question")
+	}
+}
+
+// TestAgentReadsTheEnginesConfig:an agent that runs `berimbau report` reads the
 // config the engine loaded, not the one in its HOME, which has none.
 func TestAgentReadsTheEnginesConfig(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {

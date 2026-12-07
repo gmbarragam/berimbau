@@ -43,7 +43,8 @@ Exit codes, from an agent and from a check:
   0    agent: done, run the exit checks.   check: passed
   75   agent: not yet, run again next tick, no attempt used.
        check: not yet (CI pending, say), ask again next tick
-  76   needs a human: the card parks awaiting_human
+  76   needs a human: the card parks awaiting_human. From an agent, the first
+       line of meta.json's text.summary is its question (below)
   any other code, or a timeout: failed. An agent uses one attempt. A check's
        stdout and stderr become BERIMBAU_FEEDBACK for the next agent run
 
@@ -55,9 +56,10 @@ Optional files in $BERIMBAU_RUN_DIR, which the engine stores and never runs:
                   "text": {"summary","decisions","changes","card"}}
                  text.card, from a done run, becomes the card's text: this is
                  how a planner writes the task.
-                 On needs_human (exit 76), the first non-empty line of
-                 text.summary is the card's detail, which `status` and `inbox`
-                 show: put your question there.
+                 For an agent that exits 76, the first line of text.summary is
+                 its question. It is the card's detail in `berimbau card` and
+                 `berimbau inbox` (cut in the plain inbox, whole with --json).
+                 Without a summary there is no question to show.
   progress.json  updated live; `berimbau status` shows it
 
 CHECKS
@@ -101,7 +103,8 @@ THE AGENT FILE (read by the runner, not by the engine)
                      task to $BERIMBAU_RUN_DIR/task.md, and it becomes the card
   An unknown key, a repeated key or a missing required key refuses the run:
   the runner exits 76, so the card parks awaiting_human (agent_needs_human).
-  The reason is in the run's summary and its stderr.
+  The reason is in the run's summary and its stderr, and it is the card's
+  detail.
   The body, after the frontmatter, is the agent's instructions. {{card_id}},
   {{step}} and {{attempt}} in it are replaced with the real values. The
   runner hands the agent the card and the feedback as data blocks, never as
@@ -113,6 +116,8 @@ THE AGENT FILE (read by the runner, not by the engine)
 
   The last non-empty line counts (exit 0, 75, 76). With no such line the run
   counts as done. A failed claude run exits 1; a stopped run exits 143.
+  The runner puts the <why> of needs_human on the first line of the run's
+  summary, so it is the question the card shows.
 
 A .md check has the same frontmatter and body. Its last line is one of
   VERDICT: pass | fail | not_yet | needs_human

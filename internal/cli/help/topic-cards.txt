@@ -64,7 +64,8 @@ REASONS (the reason of awaiting_human, or of failed)
 
   agent_needs_human
       The agent ended with exit 76 (BERIMBAU: needs_human). It needs an
-      answer or a decision.
+      answer or a decision. The agent's question is the card's detail; read it
+      with `berimbau card <card>`.
       Do: if you handled it yourself, approve <card>: the step goes on into
       its exit checks. To answer the agent, reject <card> <answer>: the step
       reruns and the agent reads it as feedback. Or move, stop or cancel.

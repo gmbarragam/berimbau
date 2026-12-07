@@ -14,6 +14,10 @@ this checkout's flow; it writes nothing. The kinds:
 "Your" card means you own it or you took it. Prints "nothing waits for you"
 when the list is empty.
 
+For a card held with agent_needs_human, the plain output cuts the agent's
+question to one line of 120 characters; --json and `berimbau card` give it
+whole.
+
 flags:
   --json  print the items as JSON
 

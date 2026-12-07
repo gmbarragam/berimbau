@@ -25,8 +25,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "__run" {
 		os.Exit(cli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
 	}
-	// The suite is itself run by agents and checks, whose BERIMBAU_CONTRACT would make
-	// every people command refuse. The tests of that refusal set it themselves.
+	// The suite plays a person. Under an agent or a check, as this repo's own board
+	// runs it, the inherited variable would refuse every people command. The tests of
+	// that refusal set it themselves.
 	os.Unsetenv("BERIMBAU_CONTRACT")
 	os.Exit(m.Run())
 }
@@ -369,6 +370,76 @@ func TestInboxAndMine(t *testing.T) {
 	p.as("bob")
 	if out, _, code := p.run("inbox"); code != 0 || out != "nothing waits for you\n" {
 		t.Fatalf("bob's inbox: exit %d\n%s", code, out)
+	}
+}
+
+// heldWithQuestion is a project whose card's agent left question as the first line of
+// its summary and exited 76, ticked until the card is held.
+func heldWithQuestion(t *testing.T, question string) (*project, string) {
+	t.Helper()
+	p := newProject(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"ask\" }]\n", map[string]string{"agents/ask": `
+cp "$BERIMBAU_PROJECT/meta.json" "$BERIMBAU_RUN_DIR/meta.json"
+exit 76`})
+	meta, err := json.Marshal(map[string]any{"text": map[string]string{"summary": question + "\nscribe line"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(p.root, "meta.json"), string(meta), 0o644)
+	p.run("update", "--yes")
+	var c card
+	p.ok(&c, "new", "a card", "--take")
+	for end := time.Now().Add(20 * time.Second); c.Status != "awaiting_human"; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the card was never held: %+v", c)
+		}
+		p.run("tick")
+		p.ok(&c, "card", c.ID)
+	}
+	return p, c.ID
+}
+
+type inboxItems struct {
+	Items []struct{ Kind, Card, Reason, Detail string }
+}
+
+// TestNeedsHumanQuestionReachesCardAndInbox: the first line of the summary of a run
+// that exits 76 is the card's detail, whole, in card and inbox --json.
+func TestNeedsHumanQuestionReachesCardAndInbox(t *testing.T) {
+	question := "Não sei qual banco usar: " + strings.Repeat("é", 120) + "; escolha A, B ou C"
+	p, id := heldWithQuestion(t, question)
+
+	var view struct{ Detail string }
+	p.ok(&view, "card", id)
+	if view.Detail != question {
+		t.Errorf("card --json detail = %q, want %q", view.Detail, question)
+	}
+	var inbox inboxItems
+	p.ok(&inbox, "inbox")
+	if len(inbox.Items) != 1 || inbox.Items[0].Kind != "held" || inbox.Items[0].Card != id ||
+		inbox.Items[0].Reason != "agent_needs_human" || inbox.Items[0].Detail != question {
+		t.Errorf("inbox --json = %+v", inbox.Items)
+	}
+	if out, _, code := p.run("card", id); code != 0 || !strings.Contains(out, "\ndetail: "+question+"\n") {
+		t.Errorf("card: exit %d\n%s", code, out)
+	}
+}
+
+// TestInboxCutsALongQuestion: the plain inbox shows the question without control
+// characters and cut to 120 runes; inbox --json keeps it whole.
+func TestInboxCutsALongQuestion(t *testing.T) {
+	question := "qual\tbanco\x1b[31m? " + strings.Repeat("é", 120) + "; escolha A, B ou C"
+	p, id := heldWithQuestion(t, question)
+
+	shown := []rune("qualbanco[31m? " + strings.Repeat("é", 120))
+	out, _, code := p.run("inbox")
+	if code != 0 || !strings.Contains(out, "agent_needs_human: "+string(shown[:119])+"…  a card\n") ||
+		strings.Contains(out, "escolha") || strings.ContainsAny(out, "\t\x1b") {
+		t.Errorf("inbox: exit %d\n%q", code, out)
+	}
+	var inbox inboxItems
+	p.ok(&inbox, "inbox")
+	if len(inbox.Items) != 1 || inbox.Items[0].Detail != question || inbox.Items[0].Card != id {
+		t.Errorf("inbox --json = %+v", inbox.Items)
 	}
 }
 

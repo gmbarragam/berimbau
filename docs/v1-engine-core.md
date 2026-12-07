@@ -353,6 +353,8 @@ func (s *Store) Delete(path string) error          // test helper: removes the p
 **`storetest`** is the conformance suite, written against `store.Pages`. It runs on the file store now and, in step 4,
 unchanged on ai-memory, against a throwaway server the test starts (§14.6). It checks these properties:
 - create-only returns `ErrExists`, and 10 goroutines plus 10 subprocesses racing on one path give exactly 1 winner;
+- concurrent `Create`s of one new path (N = 2, 5, 10; 100 rounds each) give exactly one success, `ErrExists` to the
+  rest, and the winner's body, on both stores;
 - after `Overwrite`, `Latest.Supersedes != ""` and `First` returns the v1 body and author;
 - after `Delete`, `create_only` on the same path succeeds with `Supersedes == ""` (the server's behaviour, which
   `Cached` must catch);
@@ -393,6 +395,10 @@ so a retry of an event that landed has a different body but the same envelope (�
 `Claim` returning `created` is not a win. A contender whose view is one epoch stale computes a slot nobody else contends
 for, and its create succeeds (§9 C1). The engine refolds after the claim and launches only when the fold made that run
 `Active`.
+
+Consent is held by one checkout at a time. When a `take` moves it between another checkout's decision to launch and
+that checkout's claim, both write the same claim page: the page decides, and exactly one of them launches
+(`TestTwoCheckoutsRaceToLaunch` in `kit/claude`).
 
 `Load`:
 1. Take the `cards/<card>/{events,claims}/*.md` rows from `List`.
@@ -477,7 +483,7 @@ closes its run.
 | `run_ended` | run is not `Active` | close it in `Open`, nothing else |
 | `run_ended{done}` | Active | `running/exit`, `LastRun`, `ExitPassed=nil`; text `card` ≠ "" → `Body` = it (step 5, E5) |
 | `run_ended{not_yet}` | Active | `idle/enter`; attempts unchanged |
-| `run_ended{needs_human}` | Active | `awaiting_human/held`, Reason `agent_needs_human`, Detail = first non-empty line of the run's text `summary`, trimmed (the agent's question; "" with none) |
+| `run_ended{needs_human}` | Active | `awaiting_human/held`, Reason `agent_needs_human`, Detail = first line of the `summary` text, trimmed (the agent's question) |
 | `run_ended{failed\|timeout}` | Active | `Attempts++`, `Resumes=0`, `idle/enter`, Detail = outcome |
 | `check_result{enter\|when, fail\|needs_human}` | phase `enter` | `awaiting_human/held`, Reason `<phase>_check_<outcome>`, Feedback = output |
 | `check_result{exit, pass}` | phase `exit` | append index to `ExitPassed` |
@@ -652,7 +658,8 @@ func Signal(dir string, p contract.Proc) error   // stop: TERM the supervisor (s
    anything. An instant of another boot has always been reached. Only a `spec.json` without `launch_by_mono` (written by
    an older binary) is judged by `LaunchBy` and the wall clock.
 2. Start the agent with `Setpgid: true`, so pgid is the agent's own pid and *not* the supervisor's group. stdin is
-   `/dev/null`.
+   `/dev/null`. `StartedAt` is read just before the start: a busy supervisor may run again only after the agent has
+   run for a while, and `DurationMs` must count that time.
 3. Create `proc.json` with `O_EXCL`. A second supervisor for the same directory exits without starting anything.
    Close fd 3.
 4. Wait for the first of three things: the agent exits, the deadline passes, or a SIGTERM arrives.
@@ -828,6 +835,10 @@ The claim *is* the `claimed` event, so there is no window in which a claim page 
 `→ failed`. After a crash, `exit.json` is still there and the act repeats. The fold accepts the first `run_ended` per
 run, and row 5 no longer matches after it.
 
+A `needs_human` agent's question travels with this event: the first line of the runner's `meta.json` `text.summary` →
+the `run_ended` text `summary` (capped at 8 KiB, as all run text but `card`) → `Card.Detail` → `card` and `inbox`. With
+no summary there is no question. The fold reads it from the stored record, so cards already held show it too.
+
 **Interrupt**: `{S}` `SignalGroup(pgid, KILL)` under the guard, in case the supervisor died alone. `{S}` read
 `meta.json`. `[E interrupted{supervisor_dead}]` with `resume_hex` and text `resume`. A crash before the event gives the
 same facts next tick, and the kill is idempotent. A resumed run gets a fresh deadline.
@@ -873,6 +884,9 @@ The harness:
 - Tests run with `PATH=/usr/bin:/bin`. If a test needs git, `gh`, Claude or a server, the boundary leaked.
 - `testkit.Clock` is real time plus a forward-only offset, so `LaunchBy` and deadlines stay coherent with the real
   supervisor. `LaunchByMono` is read from the real monotonic clock, which a test's clock does not move.
+- A test waits for the event it means (process exit, file written, server ready), not for a duration. Every supervisor
+  and agent group it started is gone before it returns. A fixed bound is asserted only where the bound is the contract
+  under test.
 
 1. **page**: round-trip every kind; golden bodies; the `Lint` reflection test over every data struct; `Scrub` over every
    encoded body leaves the envelope byte-identical; hostile text (`X_TOKEN=` as the last line, nested fences, ANSI) still
@@ -2235,7 +2249,7 @@ Each tool call appears once in the digest, tagged `[ok]`, `[denied]` (its id is 
 | `stopping` set | 143 | stopped / timeout (supervisor flags decide) |
 | preflight refusal | 76 | needs_human, no claude call |
 | `result.subtype == error_max_budget_usd` | 76 | needs_human ("spend cap $n reached"); retrying spends again |
-| `result` success, last non-empty line `BERIMBAU: needs_human: …` / `not_yet: …` | 76 / 75 | reason → summary first line |
+| `result` success, last non-empty line `BERIMBAU: needs_human: …` / `not_yet: …` | 76 / 75 | reason → summary first line (on 76, the card's detail) |
 | `result` success otherwise (marker `done` or none) | 0 | done → exit checks |
 | any other `is_error` / error subtype, or no `result` line | 1 | failed, one attempt |
 No error-text matching in v1 (auth, rate/usage limit): they fail fast at ~$0 and park after `max_attempts`.

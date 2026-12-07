@@ -51,6 +51,7 @@ func Run(t *testing.T, h Harness) {
 	}
 	t.Run("CreateOnly", func(t *testing.T) { testCreateOnly(t, h) })
 	t.Run("Race", func(t *testing.T) { testRace(t, h) })
+	t.Run("ConcurrentCreate", func(t *testing.T) { testConcurrentCreate(t, h) })
 	t.Run("Author", func(t *testing.T) { testAuthor(t, h) })
 	t.Run("List", func(t *testing.T) { testList(t, h) })
 	t.Run("Changed", func(t *testing.T) { testChanged(t, h) })
@@ -196,6 +197,62 @@ func testRace(t *testing.T, h Harness) {
 	if v.Body != body(winner) || v.Author != h.Authors[winner%2] || v.Supersedes != "" {
 		t.Errorf("stored %q by %q (supersedes %q), want racer %d's body by %q", v.Body, v.Author, v.Supersedes,
 			winner, h.Authors[winner%2])
+	}
+}
+
+// testConcurrentCreate races n writers on a new path, round after round: the launch
+// claim is one such Create.
+func testConcurrentCreate(t *testing.T, h Harness) {
+	const rounds = 100
+	for _, n := range []int{2, 5, 10} {
+		t.Run(fmt.Sprintf("N=%d", n), func(t *testing.T) {
+			backing := h.NewBacking(t)
+			racers := make([]store.Pages, n)
+			for i := range racers {
+				racers[i] = h.Open(backing, h.Authors[i%2])
+			}
+			reader := h.Open(backing, "")
+			counts := map[string]int{}
+			for round := range rounds {
+				path := fmt.Sprintf("concurrent/n%d/%d.md", n, round)
+				body := func(i int) string { return fmt.Sprintf("# Race\n\nround %d racer %d\n", round, i) }
+				results := make([]string, n)
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				for i, s := range racers {
+					wg.Go(func() {
+						<-start
+						results[i] = outcome(s.Create(ctx, newPage(path, body(i))))
+					})
+				}
+				close(start)
+				wg.Wait()
+
+				winner, created, exists := -1, 0, 0
+				for i, r := range results {
+					switch r {
+					case "created":
+						winner, created = i, created+1
+					case "exists":
+						exists++
+					default:
+						counts["other"]++
+						t.Errorf("round %d racer %d: %s", round, i, r)
+					}
+				}
+				counts["created"] += created
+				counts["exists"] += exists
+				if created != 1 || exists != n-1 {
+					t.Fatalf("round %d: %d created and %d exists, want 1 and %d: %q", round, created, exists, n-1, results)
+				}
+				v := latest(t, reader, path)
+				if v.Body != body(winner) || v.Author != h.Authors[winner%2] || v.Supersedes != "" {
+					t.Fatalf("round %d: stored %q by %q (supersedes %q), want racer %d's body by %q", round, v.Body,
+						v.Author, v.Supersedes, winner, h.Authors[winner%2])
+				}
+			}
+			t.Logf("rounds %d, created %d, exists %d, other %d", rounds, counts["created"], counts["exists"], counts["other"])
+		})
 	}
 }
 
