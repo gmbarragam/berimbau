@@ -24,7 +24,8 @@ import (
 type Board struct {
 	Root      string `toml:"-"` // the project: the directory holding .berimbau/
 	MinEngine string `toml:"min_engine"`
-	Runner    string `toml:"runner"` // runs agents/<n>.md and checks/<n>.md: .berimbau/runners/<Runner>
+	Runner    string `toml:"runner"`    // runs agents/<n>.md and checks/<n>.md: .berimbau/runners/<Runner>
+	Workspace string `toml:"workspace"` // the workspace hook, relative to Root; "" runs every job in Root
 	Defaults  Limits `toml:"defaults"`
 	Steps     []Step `toml:"step"` // Steps[0] is where `new` puts a card
 }
@@ -137,6 +138,9 @@ func (b *Board) validate() []error {
 	if b.Runner != "" {
 		_, err := b.executable("runners", "runner", b.Runner)
 		wrap("runner", err)
+	}
+	if b.Workspace != "" {
+		wrap("workspace", b.workspaceErr())
 	}
 	seen := map[string]bool{}
 	for _, s := range b.Steps {
@@ -364,6 +368,31 @@ func (b *Board) executable(dir, what, name string) (string, error) {
 		return "", fmt.Errorf("%s %q: %s is not an executable file", what, name, rel)
 	}
 	return path, nil
+}
+
+// WorkspaceHook is the workspace hook's absolute path, or "" when the board has none.
+func (b *Board) WorkspaceHook() string {
+	if b.Workspace == "" {
+		return ""
+	}
+	path, _ := filepath.Abs(filepath.Join(b.Root, b.Workspace))
+	return path
+}
+
+func (b *Board) workspaceErr() error {
+	if !filepath.IsLocal(b.Workspace) {
+		return fmt.Errorf("%q must be a path inside the project, relative to it", b.Workspace)
+	}
+	fi, err := os.Stat(b.WorkspaceHook())
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("%s does not exist", b.Workspace)
+	case err != nil:
+		return err
+	case !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0:
+		return fmt.Errorf("%s is not an executable file", b.Workspace)
+	}
+	return nil
 }
 
 // MinEngine reads min_engine from a board.toml and nothing else, so an engine learns

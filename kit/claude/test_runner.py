@@ -323,6 +323,25 @@ class Kit(unittest.TestCase):
         stream = read(os.path.join(r.run_dir, "stream.jsonl"))
         self.assertIn('"session_id": "%s"' % sid, stream)
 
+    def test_workspace_is_the_work_tree(self):
+        """With BERIMBAU_WORKSPACE, claude and git work there; the board stays the project's."""
+        ws = os.path.join(self.tmp, "ws")
+        git(self.project, "worktree", "add", "-q", "-b", "card", ws)
+        r = self.run_agent("basic.md", extra={"BERIMBAU_WORKSPACE": ws})
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(r.calls[0]["cwd"], ws)
+        self.assertEqual(r.calls[0]["problems"], [])
+        self.assertIn("README.md | 2 +-", r.meta["text"]["changes"])
+        self.assertEqual(read(os.path.join(self.project, "README.md")), "hello\n", "the project's tree was touched")
+        fp = subprocess.run([RUNNER, "fingerprint"], env={"PATH": PATH, "BERIMBAU_PROJECT": self.project,
+                                                         "BERIMBAU_WORKSPACE": ws},
+                            stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+        self.assertEqual(fp, r.meta["fingerprint"])
+        _, _, _, calls, _, _ = self.run_check("check_pass", extra={"BERIMBAU_WORKSPACE": ws})
+        self.assertEqual(calls[0]["cwd"], ws)
+        r = self.run_agent("basic.md", extra={"BERIMBAU_WORKSPACE": os.path.join(self.tmp, "gone")})
+        self.assertEqual((r.code, r.calls), (76, []))
+
     def test_writes_card(self):
         r = self.run_agent("full.md")
         self.assertEqual(r.meta["text"]["card"], "TASK: build the thing\n")

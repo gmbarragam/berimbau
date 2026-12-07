@@ -39,6 +39,7 @@ identity = "github:ana"
 machine = "laptop"
 consent = "step"
 kill_grace = "3s"
+wip = 3
 [store]
 root = "data/events"
 [env]
@@ -47,7 +48,7 @@ root = "data/events"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Identity != "github:ana" || c.Machine != "laptop" || c.Consent != "step" || c.KillGrace != 3*time.Second || c.InlineWait != 20*time.Second {
+	if c.Identity != "github:ana" || c.Machine != "laptop" || c.Consent != "step" || c.KillGrace != 3*time.Second || c.InlineWait != 20*time.Second || c.WIP != 3 {
 		t.Fatalf("config = %+v", c)
 	}
 	if !filepath.IsAbs(c.Path) || filepath.Base(c.Path) != "config.toml" {
@@ -100,6 +101,8 @@ func TestLoadRejects(t *testing.T) {
 		{"file with url", base + "[store]\nurl = \"http://h:1\"\n", `url, workspace, project and key_file are for kind = "ai-memory"`},
 		{"bad duration", "identity = \"github:ana\"\nmachine = \"pc\"\nkill_grace = \"soon\"\n", "kill_grace"},
 		{"unknown key", "identity = \"github:ana\"\nmachine = \"pc\"\nconsent_scope = \"card\"\n", `unknown key "consent_scope"`},
+		{"wip zero", base + "wip = 0\n", "wip 0 must be at least 1"},
+		{"wip not a number", base + "wip = \"2\"\n", "wip"},
 		{"bad consent", "identity = \"github:ana\"\nmachine = \"pc\"\nconsent = \"run\"\n", `consent "run" must be card or step`},
 		{"bad env key", "identity = \"github:ana\"\nmachine = \"pc\"\n[env]\nfixer = [\"X\"]\n", `env key "fixer"`},
 		{"engine-set env name", base + "[env]\n\"agent:shipper\" = [\"GOFLAGS\", \"BERIMBAU_CONFIG\"]\n",
@@ -152,6 +155,13 @@ func TestLoadNotifiers(t *testing.T) {
 	}
 	if a.Argv[0] != "/bin/sh" || a.About != "all" || !a.Self || a.Timeout != 250*time.Millisecond {
 		t.Errorf("all = %+v", a)
+	}
+}
+
+func TestLoadDefaultsWIPToOne(t *testing.T) {
+	c, err := load(t, base)
+	if err != nil || c.WIP != 1 {
+		t.Fatalf("Load = %+v, %v; want wip 1", c, err)
 	}
 }
 

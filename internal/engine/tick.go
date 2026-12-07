@@ -67,7 +67,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		return TickResult{}, err
 	}
 	for _, h := range hs {
-		t.running[h.Card] = state.Fold(h).Status == state.Running
+		t.running[h.Card] = runsHere(state.Fold(h), t.e.d.Actor.Checkout)
 	}
 	var res TickResult
 	for _, h := range hs {
@@ -89,7 +89,7 @@ type ticker struct {
 	runs     string
 	flow     FlowFacts                 // read once, at the start
 	waited   time.Duration             // spent in WaitCheck so far
-	running  map[string]bool           // by card, as last folded
+	running  map[string]bool           // by card, as last folded: runsHere
 	launched map[string]map[JobID]bool // check jobs this tick started, by card
 }
 
@@ -105,7 +105,7 @@ func (t *ticker) card(ctx context.Context, id string) CardTick {
 			ct.Err = err
 			return ct
 		}
-		t.running[id] = c.Status == state.Running
+		t.running[id] = runsHere(c, t.e.d.Actor.Checkout)
 		f, err := t.observe(c)
 		if err != nil {
 			ct.Err = err
@@ -150,13 +150,15 @@ func (t *ticker) now() time.Time { return t.e.d.Clock.Now() }
 func (t *ticker) at(point string) { t.e.at(point) }
 
 func (t *ticker) env(card string) Env {
-	other := false
-	for id, running := range t.running {
-		other = other || running && id != card
+	here := 0
+	for _, running := range t.running {
+		if running {
+			here++
+		}
 	}
-	cfg := t.e.d.Config
-	return Env{Checkout: t.e.d.Actor.Checkout, OtherRunning: other, Launched: t.launched[card],
-		InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
+	cfg := t.e.d.Config // a Config built in code has WIP 0, which reads as config.Load's default 1
+	return Env{Checkout: t.e.d.Actor.Checkout, RunningHere: here, WIP: max(cfg.WIP, 1), Launched: t.launched[card],
+		Workspaces: t.e.d.Board.Workspace != "", InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
 }
 
 func (t *ticker) cardDir(card string) string      { return filepath.Join(t.runs, card) }
@@ -204,7 +206,8 @@ func (t *ticker) observe(c state.Card) (Facts, error) {
 		return Facts{}, err
 	}
 	f.Jobs = jobs
-	return f, nil
+	f.Workspace, err = readWorkspace(t.runs, c.ID)
+	return f, err
 }
 
 // readJobs reads every job directory under dir, a card's jobs directory.
@@ -325,6 +328,10 @@ func describe(a Action) string {
 		return fmt.Sprintf("stop run %s", a.Run.ID)
 	case RunCheck:
 		return fmt.Sprintf("start %s check %s", a.Job.Phase, a.Check.Check)
+	case PrepareWorkspace:
+		return "prepare the card's workspace"
+	case ReleaseWorkspace:
+		return "release workspace " + a.Dir
 	case RecordCheck:
 		return fmt.Sprintf("%s check %s: %s", a.Job.Phase, a.Result.Check, a.Result.Outcome)
 	case Advance:

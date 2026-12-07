@@ -4,7 +4,7 @@
 
     runner agent <agent.md>     run the agent once (berimbau contract v1)
     runner hook <run_dir>       claude's SessionEnd hook
-    runner fingerprint          print the project's fingerprint
+    runner fingerprint          print the work tree's fingerprint
     runner check <check.md>     run a .md check
 
 Stdlib only, Python >= 3.9. A project copies this file to .berimbau/runners/claude.
@@ -160,13 +160,23 @@ def parse_agent(text: str) -> Spec:
 class Run:
     runner: str
     md: str
-    project: str
-    board: str
+    project: str  # the tree claude and git work in: BERIMBAU_WORKSPACE, else BERIMBAU_PROJECT
+    board: str    # BERIMBAU_PROJECT/.berimbau
     run_dir: str
     env: Dict[str, str]
 
     def path(self, name: str) -> str:
         return os.path.join(self.run_dir, name)
+
+
+def work_tree(env: Dict[str, str], project: str) -> str:
+    """The card's workspace when the board has a workspace hook, else the project."""
+    ws = env.get("BERIMBAU_WORKSPACE", "")
+    if not ws:
+        return os.path.abspath(project)
+    if not os.path.isdir(ws):
+        raise Refusal("BERIMBAU_WORKSPACE is not a directory")
+    return os.path.abspath(ws)
 
 
 def run_context(md: str, env: Dict[str, str]) -> Run:
@@ -177,7 +187,7 @@ def run_context(md: str, env: Dict[str, str]) -> Run:
     if not run_dir or not os.path.isdir(run_dir):
         raise Refusal("BERIMBAU_RUN_DIR is not a directory")
     return Run(runner=os.path.realpath(__file__), md=os.path.abspath(md),
-               project=os.path.abspath(project), board=os.path.join(os.path.abspath(project), ".berimbau"),
+               project=work_tree(env, project), board=os.path.join(os.path.abspath(project), ".berimbau"),
                run_dir=os.path.abspath(run_dir), env=env)
 
 
@@ -1053,7 +1063,7 @@ def check(md: str) -> int:
             project = env.get("BERIMBAU_PROJECT", "")
             if not project or not os.path.isdir(project):
                 raise Refusal("BERIMBAU_PROJECT is not a directory")
-            run = Run(runner=os.path.realpath(__file__), md=os.path.abspath(md), project=os.path.abspath(project),
+            run = Run(runner=os.path.realpath(__file__), md=os.path.abspath(md), project=work_tree(env, project),
                       board=os.path.join(os.path.abspath(project), ".berimbau"), run_dir=tmp, env=env)
             try:
                 with open(run.md, "r", encoding="utf-8") as f:
@@ -1107,7 +1117,7 @@ def main(argv: List[str]) -> int:
     if len(argv) == 3 and argv[1] == "check":
         return check(argv[2])
     if len(argv) == 2 and argv[1] == "fingerprint":
-        project = os.environ.get("BERIMBAU_PROJECT") or os.getcwd()
+        project = os.environ.get("BERIMBAU_WORKSPACE") or os.environ.get("BERIMBAU_PROJECT") or os.getcwd()
         print(fingerprint(Run("", "", project, "", "", {})))
         return 0
     if len(argv) == 2 and argv[1] == "--version":

@@ -27,6 +27,7 @@ type Config struct {
 	Consent    string        // card | step: how long a take holds (design §13.4)
 	KillGrace  time.Duration // TERM → KILL
 	InlineWait time.Duration // per tick, total wait for checks before yielding
+	WIP        int           // cards that may run at once in a checkout; more than 1 needs a workspace hook
 	Store      Store
 	Env        map[string][]string // "agent:<name>" | "check:<name>" → variables passed through
 	Notifiers  []Notifier
@@ -63,6 +64,7 @@ type file struct {
 	Consent    string `toml:"consent"`
 	KillGrace  string `toml:"kill_grace"`
 	InlineWait string `toml:"inline_wait"`
+	WIP        *int   `toml:"wip"`
 	Store      struct {
 		Kind      string `toml:"kind"`
 		Root      string `toml:"root"`
@@ -157,6 +159,13 @@ func Load(path, project string) (*Config, error) {
 			add("%s %q is not a duration such as \"10s\"", d.name, d.raw)
 		}
 		*d.out = v
+	}
+	c.WIP = 1
+	if f.WIP != nil {
+		if *f.WIP < 1 {
+			add("wip %d must be at least 1", *f.WIP)
+		}
+		c.WIP = *f.WIP
 	}
 	switch s := &c.Store; s.Kind {
 	case "", "file":

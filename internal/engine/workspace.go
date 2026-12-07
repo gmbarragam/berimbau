@@ -1,0 +1,112 @@
+package engine
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"berimbau/internal/contract"
+	"berimbau/internal/event"
+	"berimbau/internal/proc"
+	"berimbau/internal/state"
+)
+
+// The workspace a hook prepared for a card is a fact about this checkout, so it lives
+// in a local file and not in an event: runs/<card>/workspace holds its directory.
+// runs/<card>/workspace.log keeps the output of the last hook run that failed.
+const (
+	workspaceName    = "workspace"
+	workspaceLogName = "workspace.log"
+)
+
+// readWorkspace is the directory recorded for card, "" when none is.
+func readWorkspace(runs, card string) (string, error) {
+	b, err := os.ReadFile(filepath.Join(runs, card, workspaceName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return strings.TrimSpace(string(b)), err
+}
+
+// maxHookTail is how much of a failed hook's stderr the tick prints.
+const maxHookTail = 2 << 10
+
+// prepareWorkspace runs the hook's prepare and records the directory it printed. A
+// hook that fails parks the card; its stderr stays on this machine, in the tick's
+// warning and in workspace.log (brief §9), and the event names only the failure.
+func (t *ticker) prepareWorkspace(ctx context.Context, c state.Card, a PrepareWorkspace, ct *CardTick) error {
+	stdout, stderr, err := t.runHook(c, "prepare", a.Timeout)
+	var dir string
+	if err == nil {
+		dir, err = preparedDir(stdout)
+	}
+	if err == nil {
+		path := filepath.Join(t.cardDir(c.ID), workspaceName)
+		return writeFileAtomic(path, []byte(dir+"\n"))
+	}
+	logPath := filepath.Join(t.cardDir(c.ID), workspaceLogName)
+	if werr := os.WriteFile(logPath, append(stdout, stderr...), 0o600); werr != nil {
+		ct.warn("workspace prepare: cannot keep its output: %v", werr)
+	}
+	ct.warn("workspace prepare failed: %v\n%s", err, tail(string(stderr), maxHookTail))
+	rel, _ := filepath.Rel(t.e.d.Root, logPath)
+	detail := fmt.Sprintf("`%s prepare %s` failed: %v; its output is in %s", t.e.d.Board.Workspace, c.ID, err, rel)
+	d := event.ParkedData{Status: string(state.AwaitingHuman), Reason: ReasonWorkspaceFailed}
+	return t.append(ctx, t.event(c, event.Parked, nil, d, textOf("detail", detail)))
+}
+
+// preparedDir is the last line the hook printed, which must name a directory by its
+// absolute path.
+func preparedDir(stdout []byte) (string, error) {
+	lines := strings.Split(strings.TrimRight(string(stdout), "\n"), "\n")
+	dir := strings.TrimSpace(lines[len(lines)-1])
+	switch fi, err := os.Stat(dir); {
+	case dir == "":
+		return "", errors.New("it printed no directory")
+	case !filepath.IsAbs(dir):
+		return "", fmt.Errorf("its last line %q is not an absolute path", dir)
+	case err != nil || !fi.IsDir():
+		return "", fmt.Errorf("its last line %q is not a directory", dir)
+	}
+	return filepath.Clean(dir), nil
+}
+
+// releaseWorkspace runs the hook's release once: the record goes whatever the hook
+// does, and a failure is only a warning.
+func (t *ticker) releaseWorkspace(c state.Card, a ReleaseWorkspace, ct *CardTick) error {
+	if t.e.d.Board.Workspace == "" {
+		ct.warn("workspace %s: the board has no workspace hook to release it; it is forgotten", a.Dir)
+	} else if _, stderr, err := t.runHook(c, "release", a.Timeout); err != nil {
+		ct.warn("workspace release of %s failed: %v\n%s", a.Dir, err, tail(string(stderr), maxHookTail))
+	}
+	return os.Remove(filepath.Join(t.cardDir(c.ID), workspaceName))
+}
+
+// runHook runs `<hook> <verb> <card>` in the project, in a process group of its own,
+// for at most timeout.
+func (t *ticker) runHook(c state.Card, verb string, timeout time.Duration) (stdout, stderr []byte, err error) {
+	if err := os.MkdirAll(t.cardDir(c.ID), 0o755); err != nil {
+		return nil, nil, err
+	}
+	var out, errOut bytes.Buffer
+	hook := t.e.d.Board.WorkspaceHook()
+	cmd := &exec.Cmd{Path: hook, Args: []string{hook, verb, c.ID}, Dir: t.e.d.Root, Stdout: &out, Stderr: &errOut,
+		Env: contract.HookEnv(contract.EnvInput{Project: t.e.d.Root, CardID: c.ID, Step: c.Step, Config: t.e.d.Config.Path}, os.LookupEnv)}
+	err = proc.RunGroup(cmd, timeout, max(t.e.d.Config.KillGrace, time.Second))
+	return out.Bytes(), errOut.Bytes(), err
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

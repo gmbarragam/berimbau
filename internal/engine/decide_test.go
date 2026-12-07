@@ -39,7 +39,7 @@ var (
 	treeA, treeB = strings.Repeat("a", 40), strings.Repeat("b", 40)
 	active       = &state.FlowVersion{Event: epoch, Tree: treeA, Commit: strings.Repeat("c", 40), By: "github:ana"}
 	// machine is a checkout whose flow is the board's active one.
-	machine = engine.Env{Checkout: me, InlineLeft: 20 * time.Second, KillGrace: 10 * time.Second,
+	machine = engine.Env{Checkout: me, WIP: 1, InlineLeft: 20 * time.Second, KillGrace: 10 * time.Second,
 		Flow: engine.FlowFacts{Active: active, Local: flow.Local{Tree: treeA, Commit: active.Commit}, Engine: engine.Version}}
 
 	routed = board.Step{ID: "fix",
@@ -534,13 +534,15 @@ func TestRow13AttemptsExhausted(t *testing.T) {
 	})
 }
 
-func TestRow14OneRunningCardAtATime(t *testing.T) {
-	busy := func(x *in) { x.env.OtherRunning = true }
+func TestRow14WIPPerCheckout(t *testing.T) {
+	running := func(n, wip int) func(*in) { return func(x *in) { x.env.RunningHere, x.env.WIP = n, wip } }
+	start := engine.RunCheck{Job: enterJob(1, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout}
 	decide(t, []row{
-		{"another card is running", at(idleCard()).with(busy), engine.Nothing{}},
-		{"a checks-only step waits too", at(idleCard()).inStep(checksOnly).with(busy), engine.Nothing{}},
-		{"near miss: none running falls to row 15", at(idleCard()),
-			engine.RunCheck{Job: enterJob(1, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout}},
+		{"wip 1, one card running here", at(idleCard()).with(running(1, 1)), engine.Nothing{}},
+		{"a checks-only step waits too", at(idleCard()).inStep(checksOnly).with(running(1, 1)), engine.Nothing{}},
+		{"wip 2, two running here", at(idleCard()).with(running(2, 2)), engine.Nothing{}},
+		{"near miss: wip 2, one running here falls to row 15", at(idleCard()).with(running(1, 2)), start},
+		{"near miss: none running falls to row 15", at(idleCard()), start},
 	})
 }
 
@@ -634,7 +636,7 @@ func TestRow18ChecksOnlyStep(t *testing.T) {
 
 func TestFirstMatchWins(t *testing.T) {
 	exhausted := afterFailures(3)
-	busy := func(x *in) { x.env.OtherRunning = true }
+	busy := func(x *in) { x.env.RunningHere = 1 }
 	b := run(runB, me)
 	orphanFirst := withOrphan(claimedCard(b), started(run(runA, me)))
 	decide(t, []row{
@@ -749,4 +751,55 @@ func constsOf(t *testing.T, typ string) []string {
 		}
 	}
 	return out
+}
+
+const wsDir = "/work/trees/card"
+
+// hooked is a checkout whose board has a workspace hook; ws is the directory it
+// prepared for the card, "" for none yet.
+func hooked(ws string) func(*in) {
+	return func(x *in) { x.env.Workspaces, x.facts.Workspace = true, ws }
+}
+
+func TestRowWWorkspaceBeforeTheFirstJob(t *testing.T) {
+	a := run(runA, me)
+	prepare := engine.PrepareWorkspace{Timeout: limits.CheckTimeout}
+	bare := board.Step{ID: "fix", Agents: []board.AgentEntry{{Name: "fixer"}}, Gate: "none"}
+	decide(t, []row{
+		{"an enter check prepares the workspace first", at(idleCard()).with(hooked("")), prepare},
+		{"so does a launch with no checks", at(idleCard()).inStep(bare).with(hooked("")), prepare},
+		{"so does an exit check", at(exitCard(a)).with(hooked("")), prepare},
+		{"so does a resume", at(interruptedCard(a, 0)).with(hooked("")), prepare},
+		{"a prepared card's check runs in it", at(idleCard()).with(hooked(wsDir)),
+			engine.RunCheck{Job: enterJob(1, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout, Workspace: wsDir}},
+		{"a prepared card's agent runs in it", at(idleCard()).inStep(bare).with(hooked(wsDir)),
+			engine.Launch{Slot: slot(1), Entry: 0, Agent: bare.Agents[0], Attempt: 1, Timeout: limits.Timeout, Workspace: wsDir}},
+		{"waiting on a running check prepares nothing", at(idleCard()).job(enterJob(1, 0), alive()).with(hooked("")),
+			engine.WaitCheck{Job: enterJob(1, 0), Max: machine.InlineLeft}},
+		{"near miss: no hook, the check runs in the project", at(idleCard()),
+			engine.RunCheck{Job: enterJob(1, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout}},
+		{"near miss: a recorded workspace is unused once the hook is gone", at(idleCard()).with(func(x *in) { x.facts.Workspace = wsDir }),
+			engine.RunCheck{Job: enterJob(1, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout}},
+	})
+}
+
+func TestRow02EndedCardReleasesItsWorkspace(t *testing.T) {
+	release := engine.ReleaseWorkspace{Dir: wsDir, Timeout: limits.CheckTimeout}
+	orphan := withOrphan(card(state.Cancelled, state.Closed), started(run(runA, me)))
+	rows := []row{
+		{"an orphan closes before the release", at(orphan).run(runA, exited(exitWith(0))).with(hooked(wsDir)),
+			engine.CloseOrphan{Run: started(run(runA, me)), Outcome: "cancelled", Proc: proc0, Exit: ptr(exitWith(0))}},
+		{"released even after the hook left the board", at(card(state.Done, state.Closed)).with(func(x *in) { x.facts.Workspace = wsDir }),
+			release},
+		{"near miss: nothing prepared, nothing to release", at(card(state.Done, state.Closed)).with(hooked("")), engine.Nothing{}},
+	}
+	for _, sp := range []struct {
+		s    state.Status
+		p    state.Phase
+		want engine.Action
+	}{{state.Cancelled, state.Closed, release}, {state.Done, state.Closed, release}, {state.Failed, state.Held, release},
+		{state.Stopped, state.Held, engine.Nothing{}}, {state.AwaitingHuman, state.Held, engine.Nothing{}}} {
+		rows = append(rows, row{string(sp.s), at(card(sp.s, sp.p)).with(hooked(wsDir)), sp.want})
+	}
+	decide(t, rows)
 }

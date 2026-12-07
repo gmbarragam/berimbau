@@ -10,8 +10,9 @@ is still going is picked up by the next tick. Run tick again, by hand or from
 a timer, until nothing changes. Checks get inline_wait (config, default 20s)
 per tick before tick returns and leaves them running.
 
-One agent runs at a time in a checkout; the other cards stay idle. Only one
-tick runs at a time: a second prints "tick already running".
+Up to wip cards (config, default 1) run at a time in a checkout; the others
+stay idle. Cards running in other checkouts do not count. Only one tick runs
+at a time: a second prints "tick already running".
 
 Output is one line per act, warning and hold, such as "launch builder
 (attempt 1)" or "park: awaiting_human (gate)".
