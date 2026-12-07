@@ -456,6 +456,10 @@ func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 		return nil, nil, err
 	}
 	b, boardErr := board.Load(root)
+	if b != nil && cfg.WIP > 1 && b.Workspace == "" {
+		b, boardErr = nil, fmt.Errorf("config: %s: wip = %d needs a workspace hook: board.toml has no `workspace`, "+
+			"so %d cards would share one working tree; set wip = 1 or add the hook (berimbau help flow)", cfg.Path, cfg.WIP, cfg.WIP)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, nil, err

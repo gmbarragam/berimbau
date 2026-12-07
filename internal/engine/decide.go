@@ -39,13 +39,14 @@ type RunFacts struct {
 
 // Env is the tick around the card.
 type Env struct {
-	Checkout     string         // a run is this tick's to act on when its claim came from here
-	OtherRunning bool           // another card is running: one at a time in v1
-	Launched     map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
-	Workspaces   bool           // the board has a workspace hook: each card's jobs run in a directory of its own
-	InlineLeft   time.Duration  // what this tick may still spend waiting for checks
-	KillGrace    time.Duration
-	Flow         FlowFacts
+	Checkout    string         // a run is this tick's to act on when its claim came from here
+	RunningHere int            // cards running a run of this checkout
+	WIP         int            // how many may: config.toml wip
+	Launched    map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
+	Workspaces  bool           // the board has a workspace hook: each card's jobs run in a directory of its own
+	InlineLeft  time.Duration  // what this tick may still spend waiting for checks
+	KillGrace   time.Duration
+	Flow        FlowFacts
 }
 
 type CheckPhase string
@@ -343,6 +344,20 @@ func checkKey(c state.Card) string {
 	return ""
 }
 
+// runsHere reports whether c counts against this checkout's WIP: it is running, and
+// its run (the active one, else the one its exit checks judge) was claimed here. A
+// running card with no run, as in a checks-only step's exit, runs here.
+func runsHere(c state.Card, checkout string) bool {
+	if c.Status != state.Running {
+		return false
+	}
+	r := c.Active
+	if r == nil {
+		r = c.LastRun
+	}
+	return r == nil || r.Checkout == checkout
+}
+
 // orphan is row 1, for the first Open run of this checkout that is not Active.
 func orphan(c state.Card, f Facts, env Env) Action {
 	for _, r := range c.Open {
@@ -495,7 +510,7 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 	if c.Attempts >= lim.MaxAttempts || checksOnly && c.Feedback != nil {
 		return Park{Status: state.Status(lim.OnExhausted), Reason: ReasonAttemptsExhausted, Detail: lastFailure(c)}
 	}
-	if env.OtherRunning {
+	if env.RunningHere >= env.WIP {
 		return Nothing{}
 	}
 	slot := c.NextSlot()

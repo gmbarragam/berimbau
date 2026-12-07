@@ -39,7 +39,7 @@ var (
 	treeA, treeB = strings.Repeat("a", 40), strings.Repeat("b", 40)
 	active       = &state.FlowVersion{Event: epoch, Tree: treeA, Commit: strings.Repeat("c", 40), By: "github:ana"}
 	// machine is a checkout whose flow is the board's active one.
-	machine = engine.Env{Checkout: me, InlineLeft: 20 * time.Second, KillGrace: 10 * time.Second,
+	machine = engine.Env{Checkout: me, WIP: 1, InlineLeft: 20 * time.Second, KillGrace: 10 * time.Second,
 		Flow: engine.FlowFacts{Active: active, Local: flow.Local{Tree: treeA, Commit: active.Commit}, Engine: engine.Version}}
 
 	routed = board.Step{ID: "fix",
@@ -534,13 +534,15 @@ func TestRow13AttemptsExhausted(t *testing.T) {
 	})
 }
 
-func TestRow14OneRunningCardAtATime(t *testing.T) {
-	busy := func(x *in) { x.env.OtherRunning = true }
+func TestRow14WIPPerCheckout(t *testing.T) {
+	running := func(n, wip int) func(*in) { return func(x *in) { x.env.RunningHere, x.env.WIP = n, wip } }
+	start := engine.RunCheck{Job: enterJob(1, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout}
 	decide(t, []row{
-		{"another card is running", at(idleCard()).with(busy), engine.Nothing{}},
-		{"a checks-only step waits too", at(idleCard()).inStep(checksOnly).with(busy), engine.Nothing{}},
-		{"near miss: none running falls to row 15", at(idleCard()),
-			engine.RunCheck{Job: enterJob(1, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout}},
+		{"wip 1, one card running here", at(idleCard()).with(running(1, 1)), engine.Nothing{}},
+		{"a checks-only step waits too", at(idleCard()).inStep(checksOnly).with(running(1, 1)), engine.Nothing{}},
+		{"wip 2, two running here", at(idleCard()).with(running(2, 2)), engine.Nothing{}},
+		{"near miss: wip 2, one running here falls to row 15", at(idleCard()).with(running(1, 2)), start},
+		{"near miss: none running falls to row 15", at(idleCard()), start},
 	})
 }
 
@@ -634,7 +636,7 @@ func TestRow18ChecksOnlyStep(t *testing.T) {
 
 func TestFirstMatchWins(t *testing.T) {
 	exhausted := afterFailures(3)
-	busy := func(x *in) { x.env.OtherRunning = true }
+	busy := func(x *in) { x.env.RunningHere = 1 }
 	b := run(runB, me)
 	orphanFirst := withOrphan(claimedCard(b), started(run(runA, me)))
 	decide(t, []row{

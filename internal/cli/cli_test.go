@@ -396,6 +396,24 @@ func TestFailingNotifierWarnsAndTickExitsZero(t *testing.T) {
 	}
 }
 
+// TestWIPAboveOneNeedsAWorkspaceHook: wip = 2 with no hook refuses the commands that
+// need the board, as a board that does not load does; with the hook it loads.
+func TestWIPAboveOneNeedsAWorkspaceHook(t *testing.T) {
+	p := newProject(t, plainSteps, map[string]string{"ws": "true"})
+	write(t, filepath.Join(p.root, "config.toml"), "identity = \"github:ana\"\nmachine = \"laptop\"\nwip = 2\n", 0o644)
+	_, errOut, code := p.run("tick")
+	if code != 1 || !strings.Contains(errOut, "wip = 2 needs a workspace hook: board.toml has no `workspace`") {
+		t.Fatalf("tick: exit %d\n%s", code, errOut)
+	}
+	if _, errOut, code := p.run("status"); code != 0 || !strings.Contains(errOut, "warning: no card advances") {
+		t.Fatalf("status: exit %d\n%s", code, errOut)
+	}
+	write(t, filepath.Join(p.root, ".berimbau", "board.toml"), "workspace = \".berimbau/ws\"\n"+plainSteps, 0o644)
+	if _, errOut, code := p.run("tick"); code != 0 {
+		t.Fatalf("tick with the hook: exit %d\n%s", code, errOut)
+	}
+}
+
 // TestStatusShowsTheAgentsProgressLine: a running agent's progress.json line shows
 // under its card in status, cleaned and cut; status --json and card --json carry the
 // whole object; a line that is not a string shows nothing.
