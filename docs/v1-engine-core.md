@@ -874,6 +874,9 @@ The harness:
 - Tests run with `PATH=/usr/bin:/bin`. If a test needs git, `gh`, Claude or a server, the boundary leaked.
 - `testkit.Clock` is real time plus a forward-only offset, so `LaunchBy` and deadlines stay coherent with the real
   supervisor. `LaunchByMono` is read from the real monotonic clock, which a test's clock does not move.
+- A test waits for the event it means (process exit, file written, server ready), not for a duration. Every supervisor
+  and agent group it started is gone before it returns. A fixed bound is asserted only where the bound is the contract
+  under test.
 
 1. **page**: round-trip every kind; golden bodies; the `Lint` reflection test over every data struct; `Scrub` over every
    encoded body leaves the envelope byte-identical; hostile text (`X_TOKEN=` as the last line, nested fences, ANSI) still
