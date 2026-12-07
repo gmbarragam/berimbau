@@ -40,14 +40,41 @@ dele, não só a ideia:
 |---|---|
 | `title = ""` e desenha o próprio cabeçalho `● System Health · problems detected` | `title = ""` e `● Berimbau · <o mais urgente> · <o resto>`. O `●` tem a cor do pior estado |
 | `position = "bottom"`: faixa de largura total, altura pelo conteúdo | também `bottom`, porque uma linha por card precisa de largura |
-| Variáveis semânticas por tema: `G` ok, `Y` aviso, `R` erro, `D` secundário, `B` título, `LBL` rótulos | as mesmas seis, com os **mesmos códigos** de cada tema (tabela abaixo), copiados do script do Akita |
+| Variáveis semânticas por tema: `G` ok, `Y` aviso, `R` erro, `D` secundário, `B` título, `LBL` rótulos | os mesmos seis papéis, com as cores num arquivo de paletas (ver "Paletas") |
 | Glifos por tema: `default` ✔ ▲ ✖; `evangelion` ◆ △ ▣; `nerv` ◆ ▲ ▣ | os mesmos: rodando = OK, espera você = aviso, store fora = erro |
 | Tema: `--theme`, depois `TCLOCK_SYSTEM_HEALTH_THEME`, depois `TCLOCK_WIDGET_THEME`, depois `default` | `--theme`, depois `TCLOCK_BERIMBAU_THEME`, depois `TCLOCK_WIDGET_THEME`, depois `default`. Com `Shift+T` o widget troca junto com o relógio no próximo refresh |
 | `--list-themes` | igual |
 | Popup `d` com `args = ["--details"]` | igual: o detalhe de cada item e o comando para agir |
 | Tema novo = uma função `theme_<nome>` com as seis variáveis, sem cor espalhada na lógica | mesma regra: a lógica só fala em `ok`, `warn`, `err`; o tema decide a cor |
 
-Códigos de cada tema (do `tclock-system-health` v0.16.0):
+## Paletas
+
+O widget não fica preso aos temas do Akita. As cores de cada papel vêm de
+`~/.config/berimbau/tclock-themes.toml`:
+
+```toml
+[themes.meu]
+ok = "#3AA99F"      # rodando
+warn = "#DA702C"    # espera você
+err = "#D14D41"     # falhou, store fora
+dim = "#878580"     # secundário
+title = "#CECDC3"   # "Berimbau" no cabeçalho
+label = "#4385BE"   # nome do projeto
+glyphs = ["◆", "▲", "▣"]   # ok, warn, err (opcional)
+```
+
+- O nome do tema vem do tclock (`TCLOCK_WIDGET_THEME`). O widget procura esse nome no arquivo, depois
+  nas paletas embutidas, e por fim usa `default`.
+- Já vêm embutidas `default`, `evangelion` e `nerv`, com os códigos do `tclock-system-health`
+  (tabela abaixo), para não destoar do relógio nesses temas.
+- O formato é o mesmo do `theme.toml` do fork do miillerb (cor por nome, hex ou índice 0–255), para
+  que um tema seu tenha o mesmo nome e a mesma sintaxe no relógio e no widget.
+- Uma cor inválida derruba só aquele tema, com o erro na primeira linha do widget.
+
+Hoje, um tema que o tclock do Akita não conhece pinta o widget, mas o relógio fica no visual padrão.
+A seção "O que muda no tclock" resolve isso sem fork.
+
+Códigos embutidos (do `tclock-system-health` v0.16.0):
 
 | Tema | `G` ok | `Y` aviso | `R` erro | `D` secundário | `B` título | `LBL` rótulo |
 |---|---|---|---|---|---|---|
@@ -55,8 +82,6 @@ Códigos de cada tema (do `tclock-system-health` v0.16.0):
 | `evangelion` | `38;5;118` | `38;5;208` | `38;5;196` | `38;5;103` | `1;38;5;171` | `1;38;5;99` |
 | `nerv` | `38;5;48` | `38;5;214` | `38;5;196` | `38;5;242` | `1;38;5;214` | `1;38;5;208` |
 
-Assim, quando o Akita mudar uma paleta, a mudança é copiar seis códigos. Se ele um dia extrair as
-paletas para um arquivo comum, o widget passa a ler de lá.
 
 ## O que mostra
 
@@ -65,9 +90,15 @@ paletas para um arquivo comum, o widget passa a ler de lá.
 - **Uma linha por card** que espera você ou está rodando, os que esperam primeiro:
   `<glifo> <projeto> <estado> <título> <etapa · detalhe>`. O detalhe é a rodada de revisão e o turno
   do agente, quando existem.
+- **Trilha de etapas** em cada linha de card, quando a largura deixa:
+  `plan ✓ ▸ build ✓ ▸ pr ✓ ▸ review ● ▸ validate`. `✓` passou, `●` está aqui, sem marca falta.
+  Em largura curta vira `review 4/5`. A ordem das etapas vem de `berimbau flow --json` (proposta
+  `flow-graph.md`), não do widget.
 - **No máximo 6 linhas.** Passando disso, `+N more · press d`.
 - **Popup `d`:** cada item com o motivo completo e o comando para agir (`berimbau approve|reject|take
-  <id>`), mostrado só como texto. O widget nunca age.
+  <id>`), mostrado só como texto. O widget nunca age. Cada card mostra também o seu pedaço do mapa:
+  o check que falhou, a rodada de revisão e para onde volta com `reject`, como `berimbau graph
+  --card <id> --format text` desenha.
 
 ## De onde vêm os dados
 
@@ -75,6 +106,8 @@ paletas para um arquivo comum, o widget passa a ler de lá.
   widget não abre arquivos do board nem chama nada que decida.
 - Um projeto por entrada em `~/.config/berimbau/tclock.toml` (`path`, `config` opcional, `name`
   opcional), ou `--project PATH[=CONFIG]`. Sem nada, o diretório atual se tiver `.berimbau/`.
+- A largura vem de `TCLOCK_WIDGET_WIDTH` quando o tclock a informa (fork do miillerb, e proposta
+  abaixo para o do Akita), senão de `COLUMNS`, senão 100.
 - Cada chamada tem limite próprio de 8 s, abaixo dos 30 s do `tclock`. Um projeto lento vira uma linha
   `▣`, nunca um widget travado.
 
@@ -117,6 +150,34 @@ args = ["--details"]
   widget como contribuição para o próprio fork, em `examples/widgets/`. Decido isso com um teste de
   tamanho: se o parser de JSON em bash passar de ~40 linhas, vai python.
 
+## O que muda no tclock: nada obrigatório, dois PRs genéricos
+
+O widget é um comando externo. A trilha, o popup e as paletas próprias funcionam no tclock do Akita
+como ele está. **Não precisa de fork.** Duas coisas ficariam melhores com mudanças no tclock, e as
+duas servem a qualquer widget, não só ao berimbau:
+
+| Mudança | Para quê | Quem já fez |
+|---|---|---|
+| Registro de temas em `theme.toml` (cinco cores do relógio por tema, entra no `Shift+T`, lembra o último) | o relógio também segue um tema seu, sem recompilar | miillerb, no fork dele (`docs/theme-registry.md`), nunca enviado ao Akita |
+| `TCLOCK_WIDGET_WIDTH` para cada widget | o widget sabe a própria largura, em vez de adivinhar | miillerb, no mesmo fork |
+
+Plano, nesta ordem:
+
+1. Falar com o miillerb: o código é dele. O melhor é ele mesmo abrir os dois PRs no Akita. Se ele
+   não quiser, portamos os dois commits com o crédito dele (`Co-authored-by`).
+2. Dois PRs pequenos e separados no `akitaonrails/clock-tui`, cada um com teste, no estilo dos que
+   ele já aceitou (#3 grupos, #4 XDG, #10 clima).
+3. O widget do berimbau não espera por isso: usa `TCLOCK_WIDGET_WIDTH` e o tema quando existirem, e
+   funciona sem eles.
+
+**Fork só como último recurso:** se o Akita recusar e você quiser o relógio no seu tema. Seria um
+fork que carrega só esses dois commits por cima do dele, rebaseado a cada release, sem divergir em
+mais nada. Um fork que junte tudo (relógio, widgets, temas) viraria mais um projeto para manter, e
+nenhum dos 17 forks atuais conseguiu voltar para o original depois de divergir.
+
+Opcional, para o futuro: oferecer o próprio `tclock-berimbau` ao Akita como exemplo em
+`examples/widgets/`, como o `tclock-weather` entrou.
+
 ## Limites
 
 - **Polling.** O widget só sabe o que havia no último refresh. Cada refresh lê o board inteiro, duas
@@ -130,7 +191,11 @@ args = ["--details"]
    fora disso.
 2. **Widget na linha de colunas (`position = "auto"`).** A linha divide a largura com até 6 widgets, e
    um card por linha não cabe. A faixa de baixo é o lugar do system-health pelo mesmo motivo.
-3. **Paleta própria.** Ficaria destoando do relógio a cada `Shift+T`.
+3. **Só as paletas do Akita.** Prenderia o widget a três temas. Ficou: paletas próprias, com as dele
+   embutidas.
+4. **Um fork do tclock que faça tudo.** Ver "O que muda no tclock".
+5. **Convive com o `tclock-agents`** (fork matlopes-lab), que lista as sessões de agentes rodando. Ele
+   mostra quem está rodando; o berimbau mostra o que estão fazendo no board e o que espera você.
 
 ## Próximos passos
 
