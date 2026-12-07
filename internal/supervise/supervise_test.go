@@ -367,7 +367,8 @@ func TestAgentIsolation(t *testing.T) {
 
 func TestRunOutlivesItsLauncher(t *testing.T) {
 	t.Parallel()
-	dir, s := newRun(t, sh("sleep 0.5; echo done; exit 3")...)
+	// The agent runs until the test releases it, after the liveness check.
+	dir, s := newRun(t, sh("while [ ! -e release ]; do sleep 0.01; done; echo done; exit 3")...)
 	if err := contract.WriteSpec(dir, s); err != nil {
 		t.Fatal(err)
 	}
@@ -383,6 +384,9 @@ func TestRunOutlivesItsLauncher(t *testing.T) {
 	}
 	if !proc.Alive(sys, p.Supervisor) {
 		t.Fatal("supervisor died with its launcher")
+	}
+	if err := os.WriteFile(filepath.Join(s.Dir, "release"), nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	e := waitExit(t, dir)
 	if e.Code != 3 || readFile(t, filepath.Join(dir, "stdout.log")) != "done\n" {
