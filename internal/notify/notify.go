@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"syscall"
 	"time"
 
 	"berimbau/internal/config"
@@ -126,37 +125,8 @@ func (c Cursor) floor() string {
 // n.Timeout the group gets TERM, then KILL after Grace. The error says why the
 // notifier failed: it could not start, it exited non-zero, or it timed out.
 func Run(n config.Notifier, stdin []byte) error {
-	cmd := &exec.Cmd{
-		Path:        n.Argv[0],
-		Args:        n.Argv,
-		Env:         Env(n),
-		Stdin:       bytes.NewReader(stdin),
-		SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
-		WaitDelay:   Grace,
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	timer := time.NewTimer(n.Timeout)
-	defer timer.Stop()
-	select {
-	case err := <-done:
-		return err
-	case <-timer.C:
-	}
-	var sys proc.OS
-	pgid := cmd.Process.Pid
-	sys.SignalGroup(pgid, syscall.SIGTERM)
-	select {
-	case <-done:
-	case <-time.After(Grace):
-		sys.SignalGroup(pgid, syscall.SIGKILL)
-		<-done
-	}
-	sys.SignalGroup(pgid, syscall.SIGKILL) // what the leader left behind
-	return fmt.Errorf("timed out after %s", n.Timeout)
+	cmd := &exec.Cmd{Path: n.Argv[0], Args: n.Argv, Env: Env(n), Stdin: bytes.NewReader(stdin)}
+	return proc.RunGroup(cmd, n.Timeout, Grace)
 }
 
 // Env is the environment a notifier runs with.
