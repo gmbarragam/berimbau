@@ -22,6 +22,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/flow"
+	"berimbau/internal/graph"
 	"berimbau/internal/ids"
 	"berimbau/internal/report"
 	"berimbau/internal/store"
@@ -45,6 +46,7 @@ const commandList = `  berimbau init [--runner claude|none]
   berimbau card <card> [--json]
   berimbau report <card>
   berimbau flow --json
+  berimbau graph [--card <card>] [--format mermaid|dot|text]
   berimbau tick [--json]
   berimbau update [--yes] [--json]
   berimbau help [<topic>|<command>]
@@ -112,6 +114,8 @@ type call struct {
 	watch, forever        bool
 	interval              time.Duration // --watch's pause between ticks; 0 until --interval sets it
 	intervalSet           bool
+	card, format          string // graph's
+	cardSet               bool
 	interactive           bool
 	json                  bool
 	in                    io.Reader
@@ -233,6 +237,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 		return printReport(args[1:], stdout, stderr)
 	case "flow":
 		return printFlow(args[1:], stdout, stderr, newRepo)
+	case "graph":
+		return printGraph(args[1:], stdout, stderr)
 	}
 	cmd, ok := commands[name]
 	if !ok {
@@ -445,6 +451,63 @@ func printFlow(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	return exitCode(stderr, "flow", err)
 }
 
+// graphFormats are the drawings `graph --format` names.
+var graphFormats = map[string]func(*board.Board, *graph.Trail) []byte{
+	"mermaid": graph.Mermaid, "dot": graph.Dot, "text": graph.Text,
+}
+
+// printGraph draws the loaded board, with --card the card's trail on it. It takes no
+// lock and writes nothing; without --card it reads board.toml alone, and with it the
+// store as report does, skipping the page cache.
+func printGraph(args []string, stdout, stderr io.Writer) int {
+	a, err := parse("graph", command{flags: "card format"}, args)
+	switch {
+	case err != nil:
+	case a.json:
+		err = errors.New("graph has no --json: the flow as data is `berimbau flow --json`")
+	case a.cardSet && a.card == "":
+		err = errors.New("--card needs a card id")
+	case graphFormats[a.format] == nil:
+		err = fmt.Errorf("unknown format %q", a.format)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "berimbau graph: %v\nusage: berimbau graph [--card <card>] [--format mermaid|dot|text]\n", err)
+		return exitInvalid
+	}
+	ctx := context.Background()
+	err = func() error {
+		root, err := projectRoot()
+		if err != nil {
+			return err
+		}
+		b, err := board.Load(root)
+		if err != nil {
+			return err
+		}
+		var trail *graph.Trail
+		if a.cardSet {
+			_, pages, err := openStore(root)
+			if err != nil {
+				return err
+			}
+			l := &eventlog.Log{Pages: pages}
+			id, err := l.Resolve(ctx, a.card)
+			if err != nil {
+				return err
+			}
+			h, err := l.Load(ctx, id)
+			if err != nil {
+				return err
+			}
+			t := graph.Follow(h)
+			trail = &t
+		}
+		_, err = stdout.Write(graphFormats[a.format](b, trail))
+		return err
+	}()
+	return exitCode(stderr, "graph", err)
+}
+
 func exitCode(stderr io.Writer, name string, err error) int {
 	switch {
 	case err == nil:
@@ -491,6 +554,13 @@ func parse(name string, cmd command, args []string) (a call, err error) {
 			})
 		case "runner":
 			fs.StringVar(&a.runner, "runner", "claude", "")
+		case "card":
+			fs.Func("card", "", func(v string) error {
+				a.card, a.cardSet = v, true
+				return nil
+			})
+		case "format":
+			fs.StringVar(&a.format, "format", "mermaid", "")
 		}
 	}
 	for {

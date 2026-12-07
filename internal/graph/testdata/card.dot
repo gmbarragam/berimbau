@@ -1,0 +1,27 @@
+digraph berimbau {
+  rankdir=LR;
+  node [shape=box];
+  "@new" [label="new", shape=oval];
+  "plan" [label="plan\nplanner", class="visited", style=filled, fillcolor="#dcfce7"];
+  "build" [label="build\nbuilder\nexit: tests", class="visited", style=filled, fillcolor="#dcfce7"];
+  "pr" [label="pr\nshipper\nenter: tests\nexit: pr-synced", class="visited", style=filled, fillcolor="#dcfce7"];
+  "review" [label="review\nfixer\nexit: merged-tests · review · pr-synced", class="current", style=filled, fillcolor="#fde68a", penwidth=3];
+  "validate" [label="validate\nchecks only\nexit: merged-tests · pr-synced"];
+  "@done" [label="done", shape=oval];
+  "@human" [label="waits for you\nreject: plan · build · pr · review", shape=hexagon];
+  "@new" -> "plan" [label="1x"];
+  "plan" -> "build" [label="✓ · 1x"];
+  "plan" -> "@human" [label="✗ exhausted", style=dotted];
+  "build" -> "pr" [label="✓ · 1x"];
+  "build" -> "build" [label="✗ retry, up to 2x", style=dotted];
+  "build" -> "@human" [label="✗ exhausted", style=dotted];
+  "pr" -> "review" [label="✓ · 1x"];
+  "pr" -> "pr" [label="✗ retry, up to 2x", style=dotted];
+  "pr" -> "@human" [label="✗ exhausted", style=dotted];
+  "review" -> "validate" [label="✓"];
+  "review" -> "review" [label="✗ retry, up to 3x · 1x", style=dotted];
+  "review" -> "@human" [label="✗ exhausted", style=dotted];
+  "validate" -> "@done" [label="✓"];
+  "validate" -> "@human" [label="✗ check", style=dotted];
+  "validate" -> "@human" [label="✗ exhausted", style=dotted];
+}

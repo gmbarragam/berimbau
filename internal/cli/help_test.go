@@ -23,10 +23,10 @@ func run(args ...string) (code int, stdout, stderr string) {
 }
 
 // commandNames is every command that has help: the commands map, plus init, tick,
-// report, flow and help, which Main handles itself.
+// report, flow, graph and help, which Main handles itself.
 func commandNames() []string {
 	names := slices.Collect(maps.Keys(commands))
-	names = append(names, "init", "tick", "report", "flow", "help")
+	names = append(names, "init", "tick", "report", "flow", "graph", "help")
 	slices.Sort(names)
 	return names
 }

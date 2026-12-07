@@ -1,0 +1,3 @@
+plan ✓ ─▸ build ✓ ─▸ pr ✓ ─▸ review ● ─▸ validate ─▸ done
+                        ↺ review ✗ 1/3: "no test for partial payment"
+                        ✗ exhausted → waits for you → reject goes back to review

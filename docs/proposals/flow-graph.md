@@ -1,7 +1,7 @@
 # Proposta: o mapa do fluxo, tirado do código (`berimbau flow` e `berimbau graph`)
 
-Status: a parte 1 (`berimbau flow --json`, passos 1 e 2) está implementada, em
-`docs/v1-engine-core.md` §19. O `berimbau graph` e a trilha no widget não. Escrita em 2026-12-07.
+Status: a parte 1 (`berimbau flow --json`, passos 1 e 2) e a parte 2 (`berimbau graph`, passo 3)
+estão implementadas, em `docs/v1-engine-core.md` §19. A trilha no widget não. Escrita em 2026-12-07.
 
 ## Objetivo
 
@@ -59,32 +59,53 @@ berimbau graph --format text        # para o terminal e o popup do widget
 berimbau graph --format dot         # Graphviz
 ```
 
-O board do webshop, como `graph` o desenharia hoje:
+O board do webshop, como `graph` o desenha. É a saída real do binário deste PR (commit `0e1ae54`),
+rodado pelo operador dentro do repositório do webshop, só leitura, sem `--card`. A mesma saída está
+presa em `internal/graph/testdata/webshop.mmd`:
 
 ```mermaid
 flowchart LR
-  new([new]) --> plan
-  plan["plan<br/>planner"] -->|ok| build
-  build["build<br/>builder<br/>exit: tests"] -->|tests ✓| pr
-  build -.->|tests ✗, tenta de novo| build
-  pr["pr<br/>shipper<br/>enter: tests · exit: pr-synced"] -->|✓| review
-  review["review<br/>fixer<br/>exit: tests · review · pr-synced"] -->|✓| validate
-  review -.->|review ✗ até 3x| review
-  validate["validate<br/>só checks: tests · pr-synced"] -->|✓| done([done])
-  build & pr & review -.->|tentativas esgotadas| human{{espera você}}
-  validate -.->|check ✗| human
-  human -.->|reject| review
+  nnew(["new"])
+  s0["plan<br/>planner"]
+  s1["build<br/>builder<br/>exit: tests"]
+  s2["pr<br/>shipper<br/>enter: tests<br/>exit: pr-synced"]
+  s3["review<br/>fixer<br/>exit: tests · review · pr-synced"]
+  s4["validate<br/>checks only<br/>exit: tests · pr-synced"]
+  ndone(["done"])
+  nhuman{{"waits for you<br/>reject: plan · build · pr · review"}}
+  nnew --> s0
+  s0 -->|"✓"| s1
+  s0 -.->|"✗ exhausted"| nhuman
+  s1 -->|"✓"| s2
+  s1 -.->|"✗ retry, up to 2x"| s1
+  s1 -.->|"✗ exhausted"| nhuman
+  s2 -->|"✓"| s3
+  s2 -.->|"✗ retry, up to 2x"| s2
+  s2 -.->|"✗ exhausted"| nhuman
+  s3 -->|"✓"| s4
+  s3 -.->|"✗ retry, up to 3x"| s3
+  s3 -.->|"✗ exhausted"| nhuman
+  s4 -->|"✓"| ndone
+  s4 -.->|"✗ check"| nhuman
+  s4 -.->|"✗ exhausted"| nhuman
 ```
 
-Com `--card`, as etapas visitadas ficam marcadas, a atual destacada e cada aresta percorrida traz
-quantas vezes (por exemplo `review ✗ 2x`).
+Onde o desenho difere do esboço original: o `reject` não é uma seta por etapa. As etapas para onde
+ele pode mandar o card estão no rótulo do nó "waits for you". O `reject` só vira seta quando o card
+o usou.
 
-O formato `text` cabe num terminal:
+Com `--card`, as etapas visitadas ficam marcadas, a atual destacada e cada aresta percorrida traz
+quantas vezes (por exemplo `✗ retry, up to 3x · 2x`).
+
+O formato `text` cabe num terminal. A saída do binário para um card de um projeto descartável
+(agentes em shell), depois de o check de review falhar uma vez e a segunda execução pedir uma pessoa
+(o card é o de `TestGraphCardRetried`):
 
 ```
 plan ✓ ─▸ build ✓ ─▸ pr ✓ ─▸ review ● ─▸ validate ─▸ done
-                              ↺ review ✗ 1/3: "sem teste para o caso de pagamento parcial"
-                              ✗ esgotado → espera você → reject volta para review
+                        ↺ review ✗ 1/3: "no test for partial payment"
+                        ● awaiting_human: agent_needs_human
+                        ✗ exhausted → waits for you → reject goes back to review
 ```
 
 ## Onde cada um aparece

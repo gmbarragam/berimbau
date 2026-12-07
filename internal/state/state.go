@@ -168,7 +168,12 @@ func SameLogin(a, b string) bool {
 }
 
 // Fold replays h. A record a guard refuses only adds a warning.
-func Fold(h eventlog.History) Card {
+func Fold(h eventlog.History) Card { return Replay(h, nil) }
+
+// Replay is Fold that tells accepted, when not nil, of each record no guard refused, with
+// the card before and after it. The two share slices and runs: read only the scalar
+// fields of before (Status, Phase, Step, Reason, GateApproved, Active.ID).
+func Replay(h eventlog.History, accepted func(before, after Card, r eventlog.Record)) Card {
 	c := Card{ID: h.Card}
 	for _, r := range h.Records {
 		if r.Tampered {
@@ -177,13 +182,17 @@ func Fold(h eventlog.History) Card {
 		if !r.Kind.People() && r.Author != "" && r.Actor.Kind == event.ActorHuman && !SameLogin(r.Actor.ID, r.Author) {
 			c.warn("%s %s: actor %s is not the author %s", r.Kind, r.ID, r.Actor.ID, r.Author)
 		}
-		before := Place{c.Status, c.Phase, c.Reason, ""}
-		if why := c.apply(r); why != "" {
+		prev := c
+		why := c.apply(r)
+		if why != "" {
 			c.warn("ignored %s %s: %s", r.Kind, r.ID, why)
-		} else if (Place{c.Status, c.Phase, c.Reason, ""}) != before {
+		} else if c.Status != prev.Status || c.Phase != prev.Phase || c.Reason != prev.Reason {
 			c.Since = stampOf(r)
 		}
 		c.Head = r.ID
+		if why == "" && accepted != nil {
+			accepted(prev, c, r)
+		}
 	}
 	for _, s := range h.Skipped {
 		if s.Why == eventlog.TamperedUnrecoverable && c.Phase != Closed {
