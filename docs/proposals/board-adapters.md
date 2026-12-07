@@ -156,6 +156,46 @@ issue para assignee e comentários (o Project não muda assignee pelo campo do i
   id do card e a máquina, e cada berimbau só empurra e lê os cards que estão no seu store. Uma
   intenção para um card que não existe no store local é ignorada.
 
+## Onde fica a verdade quando o time inteiro usa o berimbau
+
+Pergunta do dono (2026-12-06): o ai-memory não seria a verdade? E, se todos usarem o berimbau, o
+próprio berimbau não poderia ter rotinas que impeçam as corridas por card?
+
+**Sim, a verdade compartilhada já é o ai-memory.** É o "modo compartilhado" do brief (§7 e §11), e o
+`store/aimemory` já existe e passa a mesma suíte `storetest` do store local. O teste `Race` dessa suíte
+dispara 20 processos criando a mesma página, e exatamente um vence. O servidor também carimba o autor
+pela chave de cada pessoa, então ninguém se passa por outro. O board do GitHub continua sendo só a tela.
+
+**Rotinas no cliente não substituem uma escrita condicional no servidor.** Toda rotina de cliente
+lê o estado, decide e depois escreve. Entre a leitura e a escrita, outro cliente pode fazer o mesmo, e
+os dois passam na checagem. Uma trava só é segura quando o próprio armazenamento recusa a segunda
+escrita, com "crie só se não existir", compare-and-swap ou um token de cerca que o armazenamento
+confere (Kleppmann). O berimbau já depende disso: a página `claims/<slot>` só pode ser criada uma vez.
+O GitHub Projects não oferece isso. A API REST não aceita `If-Match` em escritas, e os campos do
+Project não têm atualização condicional. Além disso, nem toda escrita passa pelo berimbau, porque a
+interface do GitHub também escreve. O que o cliente consegue é detectar depois: dois claims para o
+mesmo slot aparecem no fold e um é interrompido. Só que, a essa altura, os dois agentes já rodaram e
+custaram, e os dois podem ter aberto PR.
+
+**Três lugares para a verdade, com o que cada um garante:**
+
+| | Criação atômica (trava) | Imutável / adulteração | Autor confiável | Precisa de servidor | Situação |
+|---|---|---|---|---|---|
+| Arquivos locais | sim (O_EXCL) | sim, na máquina | não se aplica | não | pronto; uma máquina só |
+| ai-memory | sim (`create_only`, teste Race) | parcial: uma chave pessoal pode apagar (C7) | sim, pela chave | sim | pronto; carga não medida |
+| Git (branch/refs de eventos) | sim: criar uma ref que já existe é recusado (probe local: 20 de 20) | sim, com proteção contra force-push | pela assinatura do commit | não (o GitHub serve) | ideia; não testado no GitHub |
+| GitHub Projects | não | não | sim (ator da API) | não | só como tela |
+
+**Recomendação:** o ai-memory é a verdade do modo compartilhado, como já foi desenhado, e o board do
+GitHub é a tela, por meio do `Tracker`. O store em git fica como alternativa para quem não quer manter
+um servidor. Para o ai-memory estar pronto para um time:
+1. um servidor que todos alcancem, com uma chave `aim_` por pessoa (§14.4);
+2. um teste de carga com o volume de um projeto como o webshop, porque cada `tick` ainda lê o board
+   inteiro (§14.7);
+3. a passada de notificação usando `Changed` em vez de `List` (§14.7);
+4. contra a exclusão por chave pessoal (C7): pedir ao ai-memory um grant só de criação; até lá, o
+   cache local de cada máquina é a testemunha.
+
 ## Outros boards pelo mesmo contrato
 
 | Board | Itens e colunas | Ler mudanças | Observação |
@@ -214,4 +254,7 @@ verificada.
 - [API REST de itens de Project](https://docs.github.com/en/rest/projects/items)
 - [Issue: eventos de Projects para Actions](https://github.com/dessant/issue-states/issues/2)
 - [Copilot coding agent a partir de issues](https://docs.github.com/en/copilot/using-github-copilot/coding-agent/using-copilot-to-work-on-an-issue)
+- [Kleppmann: How to do distributed locking](https://martin.kleppmann.com/2016/02/08/how-to-do-distributed-locking.html)
+- [GitHub: boas práticas da API REST (requisições condicionais)](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)
+- [GitHub: API de refs do git](https://docs.github.com/en/rest/git/refs)
 - [Atividade de agentes em Issues e Projects](https://github.blog/changelog/2026-03-26-agent-activity-in-github-issues-and-projects/)
