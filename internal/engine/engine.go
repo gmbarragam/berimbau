@@ -93,6 +93,8 @@ func checkoutID(machine, root string) string {
 type View struct {
 	Card     state.Card
 	Hold     *Hold
+	Mine     bool            // taken here: the consent is valid in this checkout
+	RunsHere bool            // running, with the active run in this checkout
 	Progress json.RawMessage // a JSON object, or nil
 	Records  []eventlog.Record
 	Skipped  []eventlog.Skip
@@ -104,7 +106,9 @@ type View struct {
 // view is c as Status and Card show it. It reads the run directory and writes nothing.
 func (e *Engine) view(c state.Card, env Env) View {
 	v := View{Card: c, Hold: HoldFor(c, env)}
+	v.Mine, _ = c.ConsentFor(e.d.Actor.Checkout)
 	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {
+		v.RunsHere = c.Status == state.Running
 		v.Progress = contract.ReadProgress(filepath.Join(runsDir(e.d.Root), c.ID, r.ID))
 	}
 	return v
@@ -199,14 +203,11 @@ func (e *Engine) status(ctx context.Context) ([]View, Env, error) {
 // Mine is Status for the cards taken in this checkout: their consent is valid here.
 func (e *Engine) Mine(ctx context.Context) ([]View, error) {
 	views, err := e.Status(ctx)
-	return e.takenHere(views), err
+	return takenHere(views), err
 }
 
-func (e *Engine) takenHere(views []View) []View {
-	return slices.DeleteFunc(views, func(v View) bool {
-		valid, _ := v.Card.ConsentFor(e.d.Actor.Checkout)
-		return !valid
-	})
+func takenHere(views []View) []View {
+	return slices.DeleteFunc(views, func(v View) bool { return !v.Mine })
 }
 
 // Overview is what `status` shows: the cards, and how many of this checkout's WIP
@@ -231,7 +232,7 @@ func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
 	}
 	e.markReserver(views)
 	if mine {
-		views = e.takenHere(views)
+		views = takenHere(views)
 	}
 	o.Cards = views
 	return o, nil

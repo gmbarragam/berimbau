@@ -2,11 +2,20 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"strings"
+	"time"
 
 	"berimbau/internal/engine"
 )
+
+// SetPause replaces the watch's sleep with f until restore is called.
+func SetPause(f func(context.Context, time.Duration)) (restore func()) {
+	old := pause
+	pause = f
+	return func() { pause = old }
+}
 
 // InboxSession is `inbox -i` after its terminal checks, on any reader and writer.
 func InboxSession(in io.Reader, out, stderr io.Writer, cols, rows int, newRepo NewRepo) int {

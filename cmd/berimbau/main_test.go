@@ -322,6 +322,86 @@ func TestHeldCardShowsTheAgentsQuestion(t *testing.T) {
 	}
 }
 
+// TestWatchForeverPicksUpARejectFromAnotherProcess: the built binary's
+// `tick --watch --forever` idles at the gate, ticks the reject another process wrote,
+// and ends with 0 on SIGTERM. `go test -v` prints the session.
+func TestWatchForeverPicksUpARejectFromAnotherProcess(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skipf("needs git: %v", err)
+	}
+	c := newCLI(t, build(t), config)
+	root := c.root()
+	write(t, filepath.Join(root, ".berimbau", "board.toml"),
+		"[[step]]\nid = \"plan\"\nagents = [{ name = \"ok\" }]\nnext = \"review\"\n\n[[step]]\nid = \"review\"\ngate = \"human\"\n")
+	write(t, filepath.Join(root, ".berimbau", ".gitignore"), "runs/\nstore/\n")
+	write(t, filepath.Join(root, ".berimbau", "agents", "ok"), "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(filepath.Join(root, ".berimbau", "agents", "ok"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := exec.Command("/bin/sh", "-c", "git init -q -b main && git add -A && git commit -qm board")
+	git.Dir = root
+	git.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com"}
+	if out, err := git.CombinedOutput(); err != nil {
+		t.Fatalf("git: %v\n%s", err, out)
+	}
+	c.ok(&struct{}{}, "update", "--yes")
+	var created card
+	c.ok(&created, "new", "a card", "--take")
+
+	// Both streams in one file, as a terminal shows them.
+	log, err := os.Create(filepath.Join(t.TempDir(), "watch.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	watch := exec.Command(c.bin, "tick", "--watch", "--forever", "--interval", "1s")
+	watch.Dir = c.dir
+	watch.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "BERIMBAU_CONFIG=" + c.configPath}
+	watch.Stdout, watch.Stderr = log, log
+	if err := watch.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer watch.Process.Kill() // a no-op once Wait returned
+	session := func() string {
+		b, err := os.ReadFile(log.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	waitIdle := func(n int) {
+		t.Helper()
+		for end := time.Now().Add(30 * time.Second); strings.Count(session(), "berimbau tick: idle:") < n; time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("no idle line number %d:\n%s", n, session())
+			}
+		}
+	}
+
+	waitIdle(1)
+	time.Sleep(2500 * time.Millisecond) // two polls that find nothing new
+	out, errOut, code := c.run("reject", created.ID, "redo", "--to", "plan")
+	if code != 0 {
+		t.Fatalf("reject: exit %d\n%s", code, errOut)
+	}
+	t.Logf("second process: $ berimbau reject %s redo --to plan\n%s", created.ID, out)
+	waitIdle(2)
+	if err := watch.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := watch.Wait(); err != nil {
+		t.Errorf("the watch after SIGTERM: %v", err)
+	}
+	got := session()
+	t.Logf("$ berimbau tick --watch --forever --interval 1s   (then SIGTERM, exit %d)\n%s", watch.ProcessState.ExitCode(), got)
+	if strings.Count(got, "launch ok") != 2 || strings.Count(got, "berimbau tick: resuming:") != 1 || !strings.Contains(got, "stopped") {
+		t.Errorf("session:\n%s", got)
+	}
+	out, errOut, code = c.run("tick", "--watch")
+	t.Logf("$ berimbau tick --watch   (exit %d)\n%s%s", code, out, errOut)
+}
+
 // TestAgentReadsTheEnginesConfig:an agent that runs `berimbau report` reads the
 // config the engine loaded, not the one in its HOME, which has none.
 func TestAgentReadsTheEnginesConfig(t *testing.T) {

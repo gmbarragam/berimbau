@@ -29,8 +29,8 @@ flags:
   --watch     keep ticking until nothing is left to do (below)
   --interval  with --watch, the pause between ticks: a Go duration such as 5s
               or 1m, at least 1s; default 15s
-  --forever   with --watch, never stop by itself: wait for new cards, gates and
-              approvals; only a signal ends it
+  --forever   with --watch, stay when nothing is left to do: poll the board and
+              pick up your answers (IDLE, below)
   --json      print the result as JSON; with --watch, one JSON object per line
 
 WATCH
@@ -45,9 +45,29 @@ the engine. A card does while it is idle, running or interrupted and has no
 hold. A card done, cancelled, failed, stopped, parked awaiting_human (a gate,
 exhausted attempts, needs_human) or held (needs_take, no_active_flow...) waits
 on a person, so the watch ends and says so. After berimbau approve the card is
-running again, so run tick --watch again; if you approve while a watch is
-running (--forever), it moves the card on its next tick. Cards created or
-taken after the watch ended need a new watch; with --forever it picks them up.
+running again, so run tick --watch again. Cards created or taken after the
+watch ended need a new watch too. With --forever neither does.
+
+IDLE
+With --forever the watch does not stop there. It says once, on stderr:
+
+  berimbau tick: idle: nothing taken here waits on the engine; polling every
+  15s (Ctrl-C stops)
+
+(one line) and then only reads the board's status each --interval: no tick, no
+notifier pass, no tick lock. When a card taken here waits on the engine again
+it says, on stderr,
+
+  berimbau tick: resuming: a card taken here waits on the engine again
+
+and ticks at once. What wakes it: reject, approve, take or move; a hold cleared
+by update or by a commit; a card whose run is still going here, held or not,
+which is ticked every interval and never counts as idle. A change that leaves
+nothing to do, such as cancel on a parked card, still gets one tick (which
+releases its workspace and runs the notifiers), and the watch stays idle.
+Notifications left over by a pass wait for the next such change or command.
+The exit codes are the same while idle: a board that stops loading ends the
+watch with 1, an unavailable store with 3.
 
 SIGINT (Ctrl-C) and SIGTERM end it, with exit 0, after the tick that is running
 finishes. Agents and checks are detached from the watch: they keep running and
@@ -60,3 +80,4 @@ load; 3 the store is unavailable.
 example:
   berimbau tick
   berimbau tick --watch --interval 5s
+  berimbau tick --watch --forever

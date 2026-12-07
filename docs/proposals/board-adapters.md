@@ -82,8 +82,10 @@ Decisões do contrato:
 - **Idempotência por `Source`.** O evento gravado leva `source`, e uma intenção com um `Source` já
   visto é ignorada. Um `Pull` repetido depois de um crash não aplica nada duas vezes.
 - **Quem roda:** uma passada de sincronização no fim de cada `tick`, como a dos notificadores, que já
-  existe. Ela vem depois das ações do motor e sob o mesmo lock. `berimbau sync` roda só essa passada,
-  e `tick --watch --forever` a repete a cada intervalo.
+  existe. Ela vem depois das ações do motor e sob o mesmo lock. `berimbau sync` roda só essa passada.
+  Um `tick --watch --forever` ocioso não faz mais um `tick` a cada intervalo: ele só lê o status do
+  board e roda o `tick` quando algo muda. Por isso uma sincronização que precisa ver mudanças no
+  tracker tem de rodar como parte dessa consulta ociosa.
 - **Configuração:** um bloco `[tracker]` no `board.toml`, que é versionado e vale para todo o time.
   As credenciais nunca ficam ali: vêm do `gh auth token` ou de uma variável de ambiente. Sem
   `[tracker]`, nada muda, e esse é o modo local de hoje.
