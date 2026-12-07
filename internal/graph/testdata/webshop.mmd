@@ -1,0 +1,24 @@
+flowchart LR
+  nnew(["new"])
+  s0["plan<br/>planner"]
+  s1["build<br/>builder<br/>exit: tests"]
+  s2["pr<br/>shipper<br/>enter: tests<br/>exit: pr-synced"]
+  s3["review<br/>fixer<br/>exit: tests · review · pr-synced"]
+  s4["validate<br/>checks only<br/>exit: tests · pr-synced"]
+  ndone(["done"])
+  nhuman{{"waits for you<br/>reject: plan · build · pr · review"}}
+  nnew --> s0
+  s0 -->|"✓"| s1
+  s0 -.->|"✗ exhausted"| nhuman
+  s1 -->|"✓"| s2
+  s1 -.->|"✗ retry, up to 2x"| s1
+  s1 -.->|"✗ exhausted"| nhuman
+  s2 -->|"✓"| s3
+  s2 -.->|"✗ retry, up to 2x"| s2
+  s2 -.->|"✗ exhausted"| nhuman
+  s3 -->|"✓"| s4
+  s3 -.->|"✗ retry, up to 3x"| s3
+  s3 -.->|"✗ exhausted"| nhuman
+  s4 -->|"✓"| ndone
+  s4 -.->|"✗ check"| nhuman
+  s4 -.->|"✗ exhausted"| nhuman

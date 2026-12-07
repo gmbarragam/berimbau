@@ -55,7 +55,8 @@ berimbau <command> --help
 ```
 
 `berimbau flow --json` prints your board as data: its steps and every way a card
-moves between them.
+moves between them. `berimbau graph` draws it as Mermaid, dot or terminal text,
+and `--card <card>` marks where that card has been.
 
 The design is in `docs/v1-brief.md` (what and why) and
 `docs/v1-engine-core.md` (how).

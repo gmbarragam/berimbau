@@ -131,3 +131,5 @@ THE FLOW AS DATA
   `berimbau flow --json` prints this board's steps and every way a card moves
   between them, failures, retries, gates and reject included. It only reads.
   berimbau flow --help lists its fields.
+  `berimbau graph` draws the same map as Mermaid, dot or terminal text, and with
+  --card <card> marks where that card has been.

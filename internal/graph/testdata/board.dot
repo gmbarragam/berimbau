@@ -1,0 +1,27 @@
+digraph berimbau {
+  rankdir=LR;
+  node [shape=box];
+  "@new" [label="new", shape=oval];
+  "plan" [label="plan\nplanner"];
+  "build" [label="build\nbuilder\nexit: tests"];
+  "pr" [label="pr\nshipper\nenter: tests\nexit: pr-synced"];
+  "review" [label="review\nfixer\nexit: merged-tests · review · pr-synced"];
+  "validate" [label="validate\nchecks only\nexit: merged-tests · pr-synced"];
+  "@done" [label="done", shape=oval];
+  "@human" [label="waits for you\nreject: plan · build · pr · review", shape=hexagon];
+  "@new" -> "plan";
+  "plan" -> "build" [label="✓"];
+  "plan" -> "@human" [label="✗ exhausted", style=dotted];
+  "build" -> "pr" [label="✓"];
+  "build" -> "build" [label="✗ retry, up to 2x", style=dotted];
+  "build" -> "@human" [label="✗ exhausted", style=dotted];
+  "pr" -> "review" [label="✓"];
+  "pr" -> "pr" [label="✗ retry, up to 2x", style=dotted];
+  "pr" -> "@human" [label="✗ exhausted", style=dotted];
+  "review" -> "validate" [label="✓"];
+  "review" -> "review" [label="✗ retry, up to 3x", style=dotted];
+  "review" -> "@human" [label="✗ exhausted", style=dotted];
+  "validate" -> "@done" [label="✓"];
+  "validate" -> "@human" [label="✗ check", style=dotted];
+  "validate" -> "@human" [label="✗ exhausted", style=dotted];
+}

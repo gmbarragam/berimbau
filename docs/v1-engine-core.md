@@ -37,7 +37,8 @@ internal/page         page shapes, paths, event⇄page codec, envelope lint, scr
 internal/store        Pages interface + errors; store/filestore; store/storetest (conformance); store/cached (decorator)
                       step 4 (§14): store/aimemory
 internal/eventlog     Log: Append, Claim, Load. Ordering, tamper rule, author
-internal/state        Fold(History) Card. Pure
+internal/state        Fold(History) Card; Replay, the fold that reports each accepted record. Pure
+internal/graph        the flow drawn as mermaid, dot or text, with a card's trail (§19). Pure; the engine never imports it
 internal/board        board.toml schema, defaults, validation, executable resolution
 internal/config       ~/.config/berimbau/config.toml
 internal/contract     §6 of the brief: env builder, exit classes, run-dir layout, spec/proc/exit/meta types
@@ -2686,3 +2687,62 @@ id is HEAD's. The pseudo-nodes are `@new`, `@human`, `@done` and `@failed`; no s
 `flow.Repo.Local`. No config.toml, store, `runs/cache`, lock or notifier, and it writes nothing, so it also runs inside
 an agent. `--json` is required. `berimbau help flow` stays the board.toml topic; the command's help is
 `berimbau flow --help`.
+
+### `berimbau graph`
+
+`berimbau graph [--card <card>] [--format mermaid|dot|text]` draws the same map (proposal part 2). `internal/graph` is
+pure (no I/O, no clock; the engine does not import it): `Follow(history) Trail` and `Mermaid`, `Dot` and `Text` of
+`(board, *Trail)`. Edges come in `Transitions` order. `--json`, a positional argument, an unknown format and an empty
+`--card` are usage errors.
+
+**What the command reads:** `board.toml` as `flow` does, without git. Only with `--card` also config.toml and the
+store, as `report` does (uncached; exit 3 when unavailable). No lock, write, page cache or notifier; it runs inside an
+agent.
+
+**The rule:** a change to `Decide`, to a person's command or to `Transitions` updates `Follow` in the same commit.
+
+`Follow` reads the records the fold accepts (`state.Replay`), so an ignored record counts nothing. `s` is the step of
+the visit:
+
+| Record | Condition | Move |
+|---|---|---|
+| `card_created` | | `@new` → step, `new` |
+| `step_entered` | the gate was approved | `@human` → new step, `gate_approve` |
+| `step_entered` | else | s → new step, `exit_pass` |
+| `card_done` | the gate was approved | `@human` → `@done`, `gate_approve` |
+| `card_done` | else | s → `@done`, `done` |
+| `parked` | `gate` | s → `@human`, `exit_pass` |
+| `parked` | `attempts_exhausted` | s → `@failed` or `@human` (by the parked status), `exhausted` |
+| `parked` | `resumes_exhausted` | s → `@human`, `exhausted` |
+| `parked` | `no_agent_matched` | s → `@human`, `enter_fail` |
+| `parked` | any other reason, `too_heavy` included | none |
+| `check_result` | enter or when | s → `@human`, `enter_fail` |
+| `check_result` | exit, needs_human | s → `@human`, `exit_fail` |
+| `run_ended` | the active run, needs_human | s → `@human`, `exit_fail` |
+| `claimed` | a failure is pending in this visit | s → s, the pending one |
+| `approved` | not at a gate (answers the agent) | `@human` → s, `gate_approve` |
+| `rejected` | at the gate, to s | `@human` → s, `gate_reject` |
+| `rejected` | else | `@human`, `@failed` or `@done` (by the status) → to, `reject` |
+| `stopped` | the card was not stopped | s → `@human`, `stopped` |
+| `moved`, `cancelled`, `taken`, `assigned` | | none |
+
+A pending failure is set by an exit check that fails (`exit_fail`) and by a run that failed, timed out or was
+interrupted (`timeout`). The claim that retries it consumes it, and a new visit drops it. So a retry counts only when
+the agent really ran again; `not_yet` counts nothing.
+
+**Drawn without a card** (mermaid and dot): `new`; `exit_pass` and `done`; for a gated step, to `@human` ("gate") and
+on to its next ("approve"); the `exit_fail` retry loop; `exhausted`; for a checks-only step, its `exit_fail` to
+`@human`. `reject` is not one arrow per step: the `@human` node lists its targets. `@failed` is a node only when some
+step resolves `on_exhausted = "failed"`. Every other edge (`stopped`, `timeout`, `enter_fail`, an agent step's
+`exit_fail` to `@human`, `reject`, `gate_approve` back into a step) is drawn only when the card took it. Mermaid node
+ids are positional, so no step name can break the syntax.
+
+**With a card:** each taken edge's label ends in its count (`2x`); visited steps have class `visited`; the card's step,
+and `@human`, `@failed` or `@done` when it is there, class `current`. A taken move the board has no edge for (the board
+changed) is a comment line, `not on this board: a → b (on) 1x`.
+
+**Text:** the chain of `next` from the first step, then `also:` for the steps it does not reach. `●` is the card's step
+(`done ●` when done); `✓` a step whose latest visit passed and that is not current. Under the current step: `↺` the
+feedback and attempts, `●` the status and reason of a card that is not moving, and `✗` where exhaustion leads and how
+to reject (`--to` the last agent step visited, for a checks-only step). No line exceeds 80 runes, and feedback is cut to
+its first line without control characters.

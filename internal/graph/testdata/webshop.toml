@@ -1,0 +1,44 @@
+# The webshop board, as of 2026-12-07: the drawing in docs/proposals/flow-graph.md.
+runner = "claude"
+workspace = "scripts/berimbau-workspace"
+
+[defaults]
+max_attempts  = 2
+max_resumes   = 1
+timeout       = "20m"
+check_timeout = "10m"
+on_exhausted  = "awaiting_human"
+
+[[step]]
+id = "plan"
+role = "plan"
+agents = [{ name = "planner" }]
+next = "build"
+
+[[step]]
+id = "build"
+role = "execution"
+agents = [{ name = "builder" }]
+exit = [{ check = "tests" }]
+next = "pr"
+
+[[step]]
+id = "pr"
+role = "execution"
+agents = [{ name = "shipper" }]
+enter = [{ check = "tests" }]
+exit = [{ check = "pr-synced" }]
+next = "review"
+
+[[step]]
+id = "review"
+role = "execution"
+agents = [{ name = "fixer" }]
+exit = [{ check = "tests" }, { check = "review" }, { check = "pr-synced" }]
+max_attempts = 3
+next = "validate"
+
+[[step]]
+id = "validate"
+role = "validation"
+exit = [{ check = "tests" }, { check = "pr-synced" }]

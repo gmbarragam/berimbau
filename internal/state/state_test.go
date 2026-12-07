@@ -511,6 +511,33 @@ func TestFoldTable(t *testing.T) {
 
 // A tampered page and a human actor who is not the author only warn, on a kind any
 // writer may write. A people kind from such an actor is ignored (TestPeopleKindAuthorRule).
+// TestReplayAcceptedOnly: the callback sees the records no guard refused, with the card
+// around each, and Replay returns Fold's card.
+func TestReplayAcceptedOnly(t *testing.T) {
+	b := newHist().created().claim(nil).start().claim(nil)
+	var seen []string
+	var steps []state.Status
+	c := state.Replay(b.h, func(before, after state.Card, r eventlog.Record) {
+		seen = append(seen, string(r.Kind))
+		steps = append(steps, before.Status, after.Status)
+		if after.Head != r.ID {
+			t.Errorf("%s: after.Head %s is not the record %s", r.Kind, after.Head, r.ID)
+		}
+	})
+	if want := []string{"card_created", "claimed", "run_started"}; !slices.Equal(seen, want) {
+		t.Errorf("accepted %v, want %v", seen, want)
+	}
+	if want := []state.Status{"", state.Idle, state.Idle, state.Running, state.Running, state.Running}; !slices.Equal(steps, want) {
+		t.Errorf("statuses %q, want %q", steps, want)
+	}
+	if !reflect.DeepEqual(c, state.Fold(b.h)) {
+		t.Errorf("Replay %+v is not Fold %+v", c, state.Fold(b.h))
+	}
+	if len(c.Warnings) != 1 {
+		t.Errorf("warnings %v, want the refused claim", c.Warnings)
+	}
+}
+
 func TestTamperedAndForeignAuthorWarn(t *testing.T) {
 	b := newHist()
 	r := b.add(ev{kind: event.CardCreated, data: event.CardCreatedData{Step: "plan"}, text: map[string]string{"title": "T"},

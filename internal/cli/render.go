@@ -7,11 +7,11 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
-	"unicode"
 
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/flow"
+	"berimbau/internal/graph"
 	"berimbau/internal/state"
 )
 
@@ -158,20 +158,8 @@ func toHeldJSON(v engine.View) heldJSON {
 // maxAgentLine is how many runes of a line an agent wrote a table prints.
 const maxAgentLine = 120
 
-// clipLine makes agent output safe for a table: no control characters (tabs and
-// escape codes included) and at most max runes, the last one "…" when cut.
-func clipLine(s string, max int) string {
-	s = strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s))
-	if r := []rune(s); len(r) > max {
-		s = string(r[:max-1]) + "…"
-	}
-	return s
-}
+// clipLine makes agent output safe for a table (graph.Clip).
+func clipLine(s string, max int) string { return graph.Clip(s, max) }
 
 // progressLine is the top-level string "line" of a progress.json, clipped; "" when
 // there is none.
