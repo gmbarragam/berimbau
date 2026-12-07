@@ -96,6 +96,9 @@ type View struct {
 	Progress json.RawMessage // a JSON object, or nil
 	Records  []eventlog.Record
 	Skipped  []eventlog.Skip
+	// ReservedSince is when the card began to hold newer cards back in this checkout.
+	// Only Overview sets it, on at most one card.
+	ReservedSince *time.Time
 }
 
 // view is c as Status and Card show it. It reads the run directory and writes nothing.
@@ -213,8 +216,9 @@ type Overview struct {
 	Used, WIP int
 }
 
-// Overview is Status, or Mine when mine, with the capacity. Used counts every card of
-// the board either way.
+// Overview is Status, or Mine when mine, with the capacity and the reservation. Used
+// counts every card of the board either way, and so does the choice of the reserver.
+// It writes nothing.
 func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
 	views, env, err := e.status(ctx)
 	if err != nil {
@@ -225,11 +229,28 @@ func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
 	for _, v := range views {
 		o.Used += t.slotOnDisk(v.Card).units
 	}
+	e.markReserver(views)
 	if mine {
 		views = e.takenHere(views)
 	}
 	o.Cards = views
 	return o, nil
+}
+
+// markReserver sets ReservedSince on the oldest card of views, which are in id order,
+// that waits for room here and has waited reserve_after.
+func (e *Engine) markReserver(views []View) {
+	after, now := e.d.Config.ReserveAfter, e.d.Clock.Now()
+	for i, v := range views {
+		if v.Card.Status != state.Idle || v.Hold != nil {
+			continue
+		}
+		if since, ok := waitingSince(runsDir(e.d.Root), v.Card.ID); ok && reserves(since, now, after) {
+			began := since.Add(*after)
+			views[i].ReservedSince = &began
+			return
+		}
+	}
 }
 
 // weight is the units a card of step takes. Without a board every step weighs 1.

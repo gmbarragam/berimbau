@@ -568,6 +568,7 @@ machine     = "laptop"              # default: hostname, lowercased, other chars
 kill_grace  = "10s"                 # TERM → KILL
 inline_wait = "20s"                 # per tick, total time spent waiting for checks before yielding
 wip         = 1                     # this checkout's capacity in weight units (§7.2 row 14); > 1 needs board.toml workspace
+reserve_after = "10m"               # wait for room before a card holds newer ones back (§7.2 Reservation); "0" at once, "off" never
 
 [store]
 kind = "file"                       # or "ai-memory" with url, workspace, project, key_file (§14.5)
@@ -724,13 +725,14 @@ tick:
      loop ≤ 16:
         c := Fold(Log.Load(card))                    # refold from the store after every act
         a := Decide(c, step, observe(c), env)
-        if a is Nothing or Yield: break
+        if a is Nothing, NoRoom or Yield: break
         act(a)                                        # a per-card error is reported; other cards continue
 ```
 
 `env` holds this checkout's id (§2.1), the time, how many of this checkout's WIP weight units other cards take ahead of
 this one (`SlotsTaken`) and how many there are (`WIP`, config `wip`, default 1; §7.2 rows 13b and 14), whether the board
-has a workspace hook (row W), and the inline-wait budget left.
+has a workspace hook (row W), whether an older card reserves the room (`Reserved`, §7.2 Reservation), and the
+inline-wait budget left.
 
 A card takes the weight of its current step (`[defaults]` or the step's `weight`, default 1) of this checkout, or
 nothing. It is **running** when its status is `running` and its run (`Active`, else `LastRun`; none counts) belongs to
@@ -752,6 +754,7 @@ func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) A
 
 type Action interface{ action() }
 type ( Nothing struct{}; Yield struct{}
+       NoRoom struct{ Short bool }                       // row 14: short of room, or held by a reservation
        CloseOrphan struct{ Run, Outcome string }        // stopped | cancelled | superseded
        Adopt struct{ Run string }                        // run_started/resumed from proc.json
        LoseLaunch struct{ Run string }                   // interrupted{launch_lost}
@@ -788,7 +791,7 @@ A change to a row here that moves a card differently changes `engine.Transitions
 | 12 | `interrupted`, otherwise | `Park{awaiting_human, resumes_exhausted}` |
 | 13 | `idle/enter`, `Attempts >= max_attempts`, or a checks-only step with `Feedback` in this epoch | `Park{on_exhausted, attempts_exhausted, last failure}` (rerunning an unchanged check is pointless) |
 | 13b | `idle/enter`, the step's weight > `WIP`: the card could never run here | `Park{awaiting_human, too_heavy, both numbers}` |
-| 14 | `idle/enter`, `SlotsTaken + weight > WIP`, and rows 15–18 would give `RunCheck` or `Launch` (row 14 below) | `Nothing`; a lighter card later in id order may still fit (backfill). Rows 11 and 12 ignore capacity |
+| 14 | `idle/enter`, `SlotsTaken + weight > WIP` or `Reserved`, and rows 15–18 would give `RunCheck` or `Launch` (row 14 and Reservation below) | `NoRoom{Short}`, `Short` when the weight does not fit; a lighter card later in id order may still fit (backfill) until an older card reserves. Rows 11 and 12 ignore capacity and reservation |
 | 15 | `idle/enter`, next enter check not passed for `NextSlot()` | `RunCheck{enter}` |
 | 16 | `idle/enter`, step has agents, routing not decided | `RunCheck{when, entry, index}`; no entry left → `Park{awaiting_human, no_agent_matched}` |
 | 17 | `idle/enter`, step has agents, routing decided | `Launch{entry}` |
@@ -804,6 +807,19 @@ lowered `wip`, or cards stuck before this rule), so a checking card counts only 
 one. The exception to oldest first is a 75 from a job an earlier tick started: before an idle card runs that check
 again, tick gives every other card its turn, and the gate then applies to the rerun. Several such cards go in the order
 their 75s ended, so none of them keeps the others from asking.
+
+**Reservation (row 14).** Backfill alone lets a stream of light cards keep a heavy one out for ever. A card that ends
+its turn `NoRoom{Short}` writes `runs/<card>/waiting-since`, one RFC3339Nano UTC time, unless a valid one is there; an
+unreadable one, or one after now, is replaced. A card held by a reservation alone (`NoRoom{}`), one waiting to ask a 75
+again, and one whose fold or observe failed keep the file as it is. Every other action removes it, so a card that
+started, parked, stopped or lost consent is no longer waiting. No event records any of this: capacity is a checkout's,
+so the wait is too. A card **reserves** once it has waited config `reserve_after` (default 10m). One card reserves at a
+time, the lowest id among those past the deadline that ended this tick's turn short of room, and only cards with a
+higher id are `Reserved`: they start no check and no agent until it fits. Older cards, checking cards, running work,
+resumes, exit checks and the recording of results are not held. A step heavier than `wip` parks at row 13b, so it never
+reserves. `reserve_after = "0"` reserves in the same tick (strict FIFO) and `"off"` never does (pure backfill). `status`
+writes nothing: it marks the first card in id order that is `idle`, has no hold and has waited long enough, with the
+time the reservation began (`waiting-since + reserve_after`).
 
 **Row W (workspace hook).** With `workspace` in `board.toml`, a `RunCheck` or `Launch` from any row above, for a card
 with no workspace recorded in this checkout, becomes `PrepareWorkspace`: run `<hook> prepare <card>` in the project root,
@@ -1117,8 +1133,13 @@ Each item is in the code with a test; the code is the reference where this list 
   weighed the same. A step now has a `weight` (default 1) and `wip` is the checkout's capacity in those units; with no
   weights nothing changes. One number, not CPU and memory: "light or heavy" is what a board author knows
   (`docs/proposals/capacity-and-auto-take.md`, decision 1). A step heavier than `wip` parks `too_heavy` instead of
-  waiting forever. Cards that do not fit are skipped and lighter ones run; nothing yet reserves room for a heavy card
-  that waits (decision 2). A checking card takes its step's weight, as it takes a slot (below).
+  waiting forever. Cards that do not fit are skipped and lighter ones run. A checking card takes its step's weight, as
+  it takes a slot (below).
+- **Reservation by age (§7.2 row 14).** Backfill could starve a heavy card: lighter ones kept arriving and the room it
+  needed was never free at once. After `reserve_after` the card now holds newer ones back (decision 2 of the same
+  proposal), so it waits at most that long plus the time the work under way takes. Age, not Slurm's backfill, which
+  needs to know how long each card runs. A checking card is exempt: it is work under way, and held before its next
+  check or its agent it would keep its units for ever, so the reserver would never fit: a deadlock.
 - **A checking card keeps its slot (§7.2 row 14).** Row 14 returned `Nothing` before it read any check job, and only
   `running` cards counted. A card whose enter check outlived `inline_wait` held no slot, so the next card by id launched,
   and then the gate kept the first card from reading its own passed check: seen on this board with `wip = 1`, a code 0
@@ -1916,7 +1937,8 @@ Each item is in the code with a test, and §13.6–§13.7 above already say it.
   `needs_take` or `blocked`. `needs_take` is `HoldFor`'s own reason, and `HoldFor` checks consent first, so a checkout
   hold on a card means its consent is valid here.
 - **`inbox --json`** is `{"items": […]}`; `status --json` is `{"cards": […], "used": n, "wip": n}`. `status [--mine]` is
-  `Engine.Overview`.
+  `Engine.Overview`. The one card that reserves (§7.2 Reservation) also has `reserved_since` (RFC3339); the others omit
+  it.
 
 ### 13.15 Where the gate fixes refined this design
 

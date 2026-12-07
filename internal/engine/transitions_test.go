@@ -98,7 +98,7 @@ func checkEdge(t *testing.T, x in, a engine.Action) {
 		default:
 			t.Fatalf("no edge rule for a run that ended %q", a.Outcome)
 		}
-	case engine.Nothing, engine.Yield, engine.Hold, engine.DropJob, engine.CloseOrphan, engine.Adopt, engine.LoseLaunch,
+	case engine.Nothing, engine.NoRoom, engine.Yield, engine.Hold, engine.DropJob, engine.CloseOrphan, engine.Adopt, engine.LoseLaunch,
 		engine.Interrupt, engine.Backstop, engine.RunCheck, engine.WaitCheck, engine.PrepareWorkspace, engine.ReleaseWorkspace:
 		// no edge: bookkeeping inside a step
 	default:

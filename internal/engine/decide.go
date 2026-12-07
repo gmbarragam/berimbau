@@ -47,6 +47,7 @@ type Env struct {
 	// by one.
 	SlotsTaken int
 	WIP        int            // how many units there are: config.toml wip
+	Reserved   bool           // an older card reserves the room, so this one may not start anything
 	Launched   map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
 	Workspaces bool           // the board has a workspace hook: each card's jobs run in a directory of its own
 	InlineLeft time.Duration  // what this tick may still spend waiting for checks
@@ -81,10 +82,16 @@ const (
 	ReasonTooHeavy          = "too_heavy"
 )
 
-// Action is what tick does next for a card. Nothing, Yield and Hold end the card's turn.
+// Action is what tick does next for a card. Nothing, NoRoom, Yield and Hold end the
+// card's turn.
 type Action interface{ action() }
 
 type Nothing struct{}
+
+// NoRoom: the card would start a check or an agent, and row 14 holds it back. Short
+// says that its step's weight does not fit; otherwise it fits and an older card's
+// reservation holds it.
+type NoRoom struct{ Short bool }
 
 // Yield: a check job is still running past the inline budget, or a job this tick
 // started said 75.
@@ -204,6 +211,7 @@ type Launch struct {
 }
 
 func (Nothing) action()          {}
+func (NoRoom) action()           {}
 func (Hold) action()             {}
 func (Yield) action()            {}
 func (DropJob) action()          {}
@@ -527,7 +535,7 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 
 // idle is rows 13 to 18, with 13b between 13 and 14. Row 14, the WIP gate, holds back
 // only what would start a process: what the card's finished jobs say is recorded
-// whatever the WIP.
+// whatever the WIP and whoever reserves.
 func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
 	if h := held(c, env); h != nil {
 		return h
@@ -547,7 +555,10 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 	switch a.(type) {
 	case RunCheck, Launch:
 		if env.SlotsTaken+lim.Units() > env.WIP {
-			return Nothing{}
+			return NoRoom{Short: true}
+		}
+		if env.Reserved {
+			return NoRoom{}
 		}
 	}
 	return a
