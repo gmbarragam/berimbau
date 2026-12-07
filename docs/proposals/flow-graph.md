@@ -59,8 +59,8 @@ berimbau graph --format text        # para o terminal e o popup do widget
 berimbau graph --format dot         # Graphviz
 ```
 
-O board do webshop, como `graph` o desenha (a saída de `graph.Mermaid` sobre uma cópia do
-`board.toml` dele, presa em `internal/graph/testdata/webshop.mmd`):
+O board do webshop, como `graph` o desenha (a saída do binário sobre uma cópia do `board.toml`
+dele, com scripts vazios no lugar dos agentes e checks; presa em `internal/graph/testdata/webshop.mmd`):
 
 ```mermaid
 flowchart LR
@@ -96,9 +96,9 @@ o usou.
 Com `--card`, as etapas visitadas ficam marcadas, a atual destacada e cada aresta percorrida traz
 quantas vezes (por exemplo `✗ retry, up to 3x · 2x`).
 
-O formato `text` cabe num terminal. Um card de um projeto descartável (agentes em shell), depois de
-o check de review falhar uma vez e a segunda execução pedir uma pessoa
-(`TestGraphCardRetried`):
+O formato `text` cabe num terminal. A saída do binário para um card de um projeto descartável
+(agentes em shell), depois de o check de review falhar uma vez e a segunda execução pedir uma pessoa
+(o card é o de `TestGraphCardRetried`):
 
 ```
 plan ✓ ─▸ build ✓ ─▸ pr ✓ ─▸ review ● ─▸ validate ─▸ done

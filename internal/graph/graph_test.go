@@ -459,10 +459,16 @@ func TestTextFits(t *testing.T) {
 	b.Steps[11].Next = ""
 	// The card's step is deep in a line, so the indent has to shrink.
 	for _, at := range []int{0, 1, 11} {
-		s := newStory(long(at))
+		// A card is created at the first step; a move, which counts nothing, takes it there.
+		s := newStory(long(0))
+		if at > 0 {
+			s.step = long(at)
+			s.event(ana, event.Moved, nil, event.MovedData{From: long(0), To: long(at)}, nil)
+		}
 		s.check("exit", s.ran(), "fail", "\x1b[31mfirst "+strings.Repeat("very long ", 40)+"\x1b[0m\r\nsecond line")
 		s.park(state.AwaitingHuman, strings.Repeat("reason", 30))
 		tr := graph.Follow(s.h)
+		onBoard(t, b, tr)
 		out := graph.Text(b, &tr)
 		fits(t, out)
 		for _, want := range []string{`: "first very long`, "…\"", long(at) + " ●"} {
@@ -500,6 +506,7 @@ func TestChecksOnlyReject(t *testing.T) {
 	s.check("exit", nil, "fail", "red")
 	s.park(state.AwaitingHuman, engine.ReasonAttemptsExhausted)
 	tr := graph.Follow(s.h)
+	onBoard(t, b, tr)
 	out := graph.Text(b, &tr)
 	fits(t, out)
 	for _, want := range []string{"● awaiting_human: attempts_exhausted", "waits for you → reject --to review\n"} {
