@@ -352,8 +352,17 @@ func TestInboxAndMine(t *testing.T) {
 		Items []struct{ Kind, Card, Step, Reason, Owner, Since string }
 	}
 	p.ok(&inbox, "inbox")
-	if len(inbox.Items) != 2 || inbox.Items[0].Kind != "gate" || inbox.Items[0].Card != c.ID || inbox.Items[0].Owner != "github:ana" ||
-		inbox.Items[0].Since == "" || inbox.Items[1].Kind != "needs_take" || inbox.Items[1].Card != other.ID {
+	// Newest first by event id. Separate commands mint those from the wall clock, which
+	// may step back, so which of the two is newer is read from the ids, not assumed.
+	if len(inbox.Items) != 2 || inbox.Items[0].Since < inbox.Items[1].Since {
+		t.Fatalf("ana's inbox --json = %+v, want two items, newest first", inbox.Items)
+	}
+	gate, untaken := inbox.Items[0], inbox.Items[1]
+	if gate.Kind != "gate" {
+		gate, untaken = untaken, gate
+	}
+	if gate.Kind != "gate" || gate.Card != c.ID || gate.Owner != "github:ana" || gate.Since == "" ||
+		untaken.Kind != "needs_take" || untaken.Card != other.ID {
 		t.Fatalf("ana's inbox --json = %+v", inbox.Items)
 	}
 	out, _, code := p.run("inbox")

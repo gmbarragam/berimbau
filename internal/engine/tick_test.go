@@ -105,6 +105,38 @@ func TestBenchCardsSortByCreationWhenTheClockStepsBack(t *testing.T) {
 	}
 }
 
+// forward is a clock that always moves forward. Tests compare the times of events,
+// and the wall clock can step back between two of them.
+type forward struct {
+	clock ids.Clock
+	mu    sync.Mutex
+	last  time.Time
+}
+
+func (c *forward) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Round(0) drops the monotonic reading, so the wall times are what is compared:
+	// they are all an event keeps.
+	now := c.clock.Now().Round(0)
+	if !now.After(c.last) {
+		now = c.last.Add(time.Nanosecond)
+	}
+	c.last = now
+	return now
+}
+
+func TestBenchEventTimesGoForwardWhenTheClockStepsBack(t *testing.T) {
+	t.Parallel()
+	clock := ids.NewFakeClock(time.Now())
+	c := &forward{clock: clock}
+	first := c.Now()
+	clock.Advance(-2 * time.Second)
+	if second := c.Now(); !second.After(first) {
+		t.Fatalf("the second time %s is not after the first %s", second, first)
+	}
+}
+
 func newBench(t *testing.T, boardTOML string, scripts map[string]string) *bench {
 	t.Helper()
 	root := t.TempDir()
@@ -124,7 +156,7 @@ func newBench(t *testing.T, boardTOML string, scripts map[string]string) *bench 
 	b.files = &filestore.Store{Root: filepath.Join(root, ".berimbau", "store"), Author: "github:ana"}
 	b.fake = flow.NewFake(boardTOML)
 	b.deps = engine.Deps{
-		Pages: b.files, IDs: &inOrder{gen: ids.New()}, Clock: ids.System(), Repo: b.fake,
+		Pages: b.files, IDs: &inOrder{gen: ids.New()}, Clock: &forward{clock: ids.System()}, Repo: b.fake,
 		Config: &config.Config{Identity: "github:ana", Machine: "laptop", Consent: "card", KillGrace: 2 * time.Second,
 			InlineWait: 10 * time.Second, Env: map[string][]string{}},
 		Root: root, Board: brd, Actor: ana, Supervisor: []string{self},

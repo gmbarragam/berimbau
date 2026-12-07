@@ -15,10 +15,12 @@ default 1), this checkout's capacity; the others stay idle, and a step heavier
 than wip parks its card (too_heavy). A card keeps its room while the checks
 before its agent run, and until the agent starts. A check that says 75 (not
 now) gives the room up, and the card asks again after the other cards have had
-their turn. Otherwise free room goes to the oldest card that fits in it, until
-an older card reserves: one that has waited reserve_after (config) for room
-holds newer cards back until it fits. Cards running in other checkouts do not
-count. Only one tick runs at a time: a second prints "tick already running".
+their turn. Otherwise room is given after the tick has collected everything
+that ended, to the oldest waiting card that fits in it, even over the next
+step or retry of a newer card that just freed it, until an older card
+reserves: one that has waited reserve_after (config) for room holds newer
+cards back until it fits. Cards running in other checkouts do not count. Only
+one tick runs at a time: a second prints "tick already running".
 
 Output is one line per act, warning and hold, such as "launch builder
 (attempt 1)" or "park: awaiting_human (gate)".
