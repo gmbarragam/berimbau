@@ -3,6 +3,7 @@ package engine_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,6 +172,63 @@ func TestAnEnterCheckSaying75FreesTheSlot(t *testing.T) {
 	write(t, filepath.Join(b.out, "go"), "")
 	b.until(newer, "done", is(state.Done))
 	eventually(t, "the check to run again", func() bool { b.tick(); return len(b.read("runs")) > len("x\n") })
+}
+
+func TestA75ReadByALaterTickFreesTheSlot(t *testing.T) {
+	t.Parallel()
+	b, a, newer := checking(t, `echo x >> "$OUT/runs"; `+slowCheck+"\nexit 75")
+	b.tick()
+	b.wantStatus(newer, state.Idle)
+	write(t, filepath.Join(b.out, "check"), "")
+	b.checkExited(a, 1)
+	b.tick()
+	b.wantStatus(a, state.Idle)
+	b.wantStatus(newer, state.Running)
+	if got := b.read("runs"); got != "x\n" {
+		t.Fatalf("the check ran %q, want once: the newer card has the slot", got)
+	}
+}
+
+func TestA75EndingWhileALaterTickWaitsFreesTheSlot(t *testing.T) {
+	t.Parallel()
+	b, a, newer := checking(t, `echo x >> "$OUT/runs"; `+slowCheck+"\nexit 75")
+	b.tick()
+	b.deps.Config.InlineWait = 10 * time.Second
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		os.WriteFile(filepath.Join(b.out, "check"), nil, 0o644)
+	}()
+	b.tick()
+	b.wantStatus(a, state.Idle)
+	b.wantStatus(newer, state.Running)
+	if got := b.read("runs"); got != "x\n" {
+		t.Fatalf("the check ran %q, want once: the newer card has the slot", got)
+	}
+}
+
+// Of the cards whose check said 75, the one that has waited longest asks again.
+func TestCardsSaying75TakeTurns(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, slowPR, map[string]string{"agents/wait": waiting,
+		"checks/slow": `basename "$(dirname "$BERIMBAU_CARD")" >> "$OUT/runs"; ` + slowCheck + "\nexit 75"})
+	b.deps.Config.InlineWait = 0
+	gate := filepath.Join(b.out, "check")
+	t.Cleanup(func() { os.WriteFile(gate, nil, 0o644) })
+	a, newer := b.newCard("").ID, b.newCard("").ID
+	b.moveToPR(a)
+	b.moveToPR(newer)
+	for _, card := range []string{a, newer, a, newer} {
+		b.tick()
+		write(t, gate, "")
+		b.checkExited(card, 1)
+		if err := os.Remove(gate); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := strings.Repeat(a+"\n"+newer+"\n", 2)
+	if got := b.read("runs"); got != want {
+		t.Fatalf("the checks ran for %q, want %q", got, want)
+	}
 }
 
 func TestMoreCheckingCardsThanWIPGoOldestFirst(t *testing.T) {

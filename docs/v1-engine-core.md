@@ -795,9 +795,9 @@ passes too. A checking card keeps its slot until its agent launches or a check f
 the slot would stall the board, or deadlock it when the check waits on another card. A stop or a hold gives it up too.
 Free slots go to the oldest card first (tick walks cards by id). The log may hold more checking cards than `wip` (a
 lowered `wip`, or cards stuck before this rule), so a checking card counts only the older ones, and they launch one by
-one. One consequence of oldest first: a tick that reads a 75 from a job an earlier tick started runs the check again at
-once if the slot is free. So a newer card gets the slot of a 75 only when the 75 arrives within the tick that started
-the check (`inline_wait`); a check that takes longer to say 75 keeps its card's place.
+one. The exception to oldest first is a 75 from a job an earlier tick started: before an idle card runs that check
+again, tick gives every other card its turn, and the gate then applies to the rerun. Several such cards go in the order
+their 75s ended, so none of them keeps the others from asking.
 
 **Row W (workspace hook).** With `workspace` in `board.toml`, a `RunCheck` or `Launch` from any row above, for a card
 with no workspace recorded in this checkout, becomes `PrepareWorkspace`: run `<hook> prepare <card>` in the project root,
@@ -1100,7 +1100,8 @@ Each item is in the code with a test; the code is the reference where this list 
   agreed. A tick that crashes forgets its jobs, so the next tick runs every 75 it finds again.
 - **WIP per checkout (§7.2 row 14, §10).** Row 14 read "another card is running", from every card in the log, so a card
   running in another checkout or on another machine kept this one idle. It now counts the cards whose run belongs to
-  this checkout (`Env.RunningHere`, replacing `OtherRunning`) against config `wip` (`Env.WIP`, default 1). A running
+  this checkout (`Env.RunningHere`, replacing `OtherRunning`; the next note replaces it with `Env.SlotsTaken`, which
+  also counts checking cards) against config `wip` (`Env.WIP`, default 1). A running
   card with no run (a checks-only step's exit) counts, as before. `wip > 1` without a `workspace` hook is refused
   where config and board meet (the CLI's `open`), like a board that does not load: `tick`, `new`, `move` and `reject` fail,
   read commands warn. Two cards in one working tree is the bug it prevents. `wip` is in config.toml, which is per
@@ -1111,6 +1112,8 @@ Each item is in the code with a test; the code is the reference where this list 
   and then the gate kept the first card from reading its own passed check: seen on this board with `wip = 1`, a code 0
   `exit.json` still unrecorded 40 minutes later. `Env.RunningHere` is now `Env.SlotsTaken`, a card with checks in flight
   takes a slot, and the gate stops only `RunCheck` and `Launch`. Resumes of interrupted runs (row 11) are still ungated.
+  Walking by id alone let an old card whose 75 a later tick read rerun its check at once, so it never gave the slot up;
+  such reruns now come after the other cards' turns.
 - **Workspace hook (§7.2 row W, §10).** Several cards at once need a working tree each, and the engine knows nothing
   about git, so the tree comes from an executable: `board.toml` `workspace`, called `prepare <card>` before the card's
   first job here and `release <card>` once when it ends. The prepared directory is a fact about this checkout, so it is
