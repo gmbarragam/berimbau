@@ -42,7 +42,7 @@ const commandList = `  berimbau init [--runner claude|none]
   berimbau stop <card> [<reason>] [--json]
   berimbau cancel <card> [<reason>] [--json]
   berimbau status [--mine] [--json]
-  berimbau inbox [--json]
+  berimbau inbox [-i] [--json]
   berimbau card <card> [--json]
   berimbau report <card>
   berimbau tick [--json]
@@ -69,6 +69,7 @@ update brings .berimbau/ and the board's active flow to the upstream's.
 inbox lists what waits for you: gates you decide, cards assigned to you, your
 cards that are held, failed or stopped, cards nobody has taken, and cards taken
 here that this checkout holds back. status --mine lists the cards taken here.
+inbox -i lists the same on a terminal and acts on an item with one key.
 
 tick and every command that writes end with a pass of your [[notifier]]s, which
 get each new event about you once.
@@ -96,7 +97,7 @@ type command struct {
 	args   string // positional arguments, for the usage error
 	min    int    // fewest positional arguments
 	max    int    // most, or -1 for no limit
-	flags  string // what it takes besides --json: body, take, yes, to, step, mine
+	flags  string // what it takes besides --json: body, take, yes, to, step, mine, interactive
 	board  bool   // needs board.toml; the others run, with a warning, when it does not load
 	people bool   // a person's command: refused inside an agent or a check
 	writes bool   // writes events, so a notifier pass follows it
@@ -111,6 +112,7 @@ type call struct {
 	watch, forever        bool
 	interval              time.Duration // --watch's pause between ticks; 0 until --interval sets it
 	intervalSet           bool
+	interactive           bool
 	json                  bool
 	in                    io.Reader
 	out                   io.Writer // where update shows its diff and asks; stderr with --json
@@ -155,7 +157,7 @@ var commands = map[string]command{
 		}
 		return e.Status(ctx)
 	}},
-	"inbox": {"", 0, 0, "", false, false, false, func(ctx context.Context, e *engine.Engine, _ call) (any, error) {
+	"inbox": {"[-i]", 0, 0, "interactive", false, false, false, func(ctx context.Context, e *engine.Engine, _ call) (any, error) {
 		return e.Inbox(ctx)
 	}},
 	"card": {"<card>", 1, 1, "", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
@@ -193,8 +195,9 @@ func verdict(r engine.UpdateReport) string {
 	return fmt.Sprintf("min_engine %s: this engine (%s) meets it", r.MinEngine, engine.Version)
 }
 
-func isTerminal(r io.Reader) bool {
-	f, ok := r.(*os.File)
+// isTerminal reports whether stream, a reader or a writer, is a terminal.
+func isTerminal(stream any) bool {
+	f, ok := stream.(*os.File)
 	if !ok {
 		return false
 	}
@@ -241,6 +244,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau %s: %v\nusage: berimbau %s %s\n", name, err, name, cmd.args)
 		return exitInvalid
+	}
+	if a.interactive {
+		return interactiveInbox(a, stdin, stdout, stderr, newRepo)
 	}
 	a.in, a.out = stdin, stdout
 	if a.json {
@@ -407,6 +413,9 @@ func parse(name string, cmd command, args []string) (a call, err error) {
 			fs.BoolVar(&a.step, "step", false, "")
 		case "mine":
 			fs.BoolVar(&a.mine, "mine", false, "")
+		case "interactive":
+			fs.BoolVar(&a.interactive, "i", false, "")
+			fs.BoolVar(&a.interactive, "interactive", false, "")
 		case "watch":
 			fs.BoolVar(&a.watch, "watch", false, "")
 		case "forever":

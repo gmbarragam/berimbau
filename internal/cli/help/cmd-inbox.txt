@@ -1,7 +1,7 @@
-usage: berimbau inbox [--json]
+usage: berimbau inbox [-i] [--json]    (-i is --interactive)
 
 Lists what waits for you, newest first. It is computed from the events and
-this checkout's flow; it writes nothing. The kinds:
+this checkout's flow; without -i it writes nothing. The kinds:
 
   gate        a gate you decide
   assigned    a card assigned to you that you have not acted on
@@ -15,7 +15,37 @@ this checkout's flow; it writes nothing. The kinds:
 when the list is empty.
 
 flags:
-  --json  print the items as JSON
+  --interactive, -i  act on the items with single keys
+  --json             print the items as JSON
+
+INTERACTIVE
+It needs a terminal on stdin and stdout, has no --json, and refuses to run
+inside an agent or a check.
+
+  up, k / down, j  move in the list
+  enter            open the card: `berimbau card`, then the question, the last
+                   run's summary and the PR
+  esc              back to the list; in the list, quit
+  q, ctrl-c        quit
+
+  key  action   offered on
+  a    approve  gate, when you decide it
+  r    reject   gate and held, when you decide the card and the board loads
+  t    take     needs_take, assigned and stopped, unless the card is done
+  s    stop     any kind, unless the card is stopped, failed or done
+  o    PR       a card with a workspace in this checkout that has a PR
+
+Each action does what the command of the same name does, with no note on
+approve and no reason on stop, prints the same lines, runs your notifiers and
+reloads the list. approve and stop ask y/N first. reject opens an editor:
+enter adds a line, backspace deletes, ctrl-d sends and esc cancels; a blank
+reason sends nothing. When the card changed since it was listed, nothing is
+written and the list reloads.
+
+The PR is what `gh pr view` says in the card's workspace directory (see
+berimbau help flow); `o` runs `gh pr view --web` there. A card with no
+workspace has no PR here.
 
 example:
   berimbau inbox
+  berimbau inbox -i

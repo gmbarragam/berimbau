@@ -1330,8 +1330,8 @@ half the checks done). A hold leaves the phase where it is, and `take` re-pins w
 run.
 
 **Agents cannot use people commands by accident.** `take`, `new --take`, `approve`, `reject`, `assign`, `move` and
-`update` refuse when `BERIMBAU_CONTRACT` is set: "people commands cannot run inside an agent or a check". The CLI checks
-it, before it opens the project. This guards against accidents only (§13.11 C6).
+`update` refuse when `BERIMBAU_CONTRACT` is set: "people commands cannot run inside an agent or a check", and so does
+`inbox -i` (§13.6). The CLI checks it, before it opens the project. This guards against accidents only (§13.11 C6).
 
 Each refusal comes before any write and exits 1, as today.
 
@@ -1556,6 +1556,26 @@ card's creation could list below it. `me` is `config.identity`. "My card" means 
 | `blocked` | consent valid here and `HoldFor` is a checkout hold (`engine_too_old` to `flow_changed`) |
 
 `status --mine` lists the cards whose consent is valid in this checkout.
+
+**`inbox -i` (`--interactive`)** is a front end in `internal/cli` over `Approve`, `Reject`, `Take` and `Stop`: it lists the
+items, opens one as `card` does, and runs an action with one key. It adds no event and no rule; the engine gives it only
+two more reads, `Me()` and `Workspace(card)`. `inbox` without it still writes nothing. Which actions an item offers:
+
+| Key | Action | Offered when |
+|---|---|---|
+| `a` | `Approve`, no note | kind `gate` and `MayDecide(me)` |
+| `r` | `Reject` with the typed reason, no `--to` | kind `gate` or `held`, `MayDecide(me)` and the board loaded |
+| `t` | `Take` | kind `needs_take`, `assigned` or `stopped`, and the card is not done |
+| `s` | `Stop`, no reason | any kind, unless the status is `stopped`, `failed` or `done` |
+| `o` | `gh pr view --web` | the card has a workspace directory here and `gh` has not said there is no PR |
+
+- **Stale rows.** Before any write the card is read again. A `Head` other than the row's writes nothing and reloads, so
+  a key never passes a gate the person did not see.
+- **Terminal.** It refuses, before it opens the project, when stdin or stdout is no terminal, with `--json`, and when
+  `BERIMBAU_CONTRACT` is set. The terminal's state is restored on every return and on SIGTERM and SIGHUP.
+- **After an action** it shows what the command would print, runs one notifier pass (§13.7) and reloads.
+- The PR link is asked of `gh` in the card's workspace, whose branch names it; no event stores it. Control characters
+  are removed from everything it draws.
 
 ### 13.7 Notifiers
 
@@ -1818,7 +1838,8 @@ Each item is in the code with a test, and §13.6–§13.7 above already say it.
 
 - **The CLI runs the pass.** `Engine.Notify` is one pass. `cli.Main` calls it after `tick` (busy or not) and after
   every command that writes, once the engine has returned, so the project lock is released. Its warnings go to stderr
-  as `berimbau <command>: warning: …` and never change the exit code. `status`, `card` and `inbox` run no pass.
+  as `berimbau <command>: warning: …` and never change the exit code. `status`, `card` and `inbox` run no pass;
+  `inbox -i` runs one after each action (§13.6), with its warnings on the same screen.
 - **"I wrote" means a person's event.** `self = false` and the inbox's "a later record is mine" both match a record
   whose actor is human and whose author (else actor id) is my login. The file store stamps the configured identity as
   the author of every page, the engine events of my own tick included, so a rule on the author alone would drop my
