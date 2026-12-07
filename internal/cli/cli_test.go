@@ -25,8 +25,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "__run" {
 		os.Exit(cli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
 	}
-	// The board runs this suite as a check, and an agent runs it too: both set
-	// BERIMBAU_CONTRACT, which refuses the people commands the tests use.
+	// The suite plays a person. Under an agent or a check, as this repo's own board
+	// runs it, the inherited variable would refuse every people command. The tests of
+	// that refusal set it themselves.
 	os.Unsetenv("BERIMBAU_CONTRACT")
 	os.Exit(m.Run())
 }
