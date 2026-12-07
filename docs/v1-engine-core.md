@@ -814,8 +814,11 @@ unreadable one, or one after now, is replaced. A card held by a reservation alon
 again, and one whose fold or observe failed keep the file as it is. Every other action removes it, so a card that
 started, parked, stopped or lost consent is no longer waiting. No event records any of this: capacity is a checkout's,
 so the wait is too. A card **reserves** once it has waited config `reserve_after` (default 10m). One card reserves at a
-time, the lowest id among those past the deadline that ended this tick's turn short of room, and only cards with a
-higher id are `Reserved`: they start no check and no agent until it fits. Older cards, checking cards, running work,
+time, the lowest id among those past the deadline that ended this tick's turn short of room or waiting to ask a 75
+again, and only cards with a higher id are `Reserved`: they start no check and no agent until it fits. The 75 case
+matters because such a card asks only after the others' turns: unless it reserves first, they take the room each time
+it comes free and the check is never asked again. If the rerun says 75 once more, the card is no longer waiting for
+room, and its next wait starts anew. Older cards, checking cards, running work,
 resumes, exit checks and the recording of results are not held. A step heavier than `wip` parks at row 13b, so it never
 reserves. `reserve_after = "0"` reserves in the same tick (strict FIFO) and `"off"` never does (pure backfill). `status`
 writes nothing: it marks the first card in id order that is `idle`, has no hold and has waited long enough, with the

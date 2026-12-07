@@ -232,6 +232,71 @@ func TestOlderCardIsNotHeld(t *testing.T) {
 	b.finish(older, running, heavy)
 }
 
+// behind75 is a weighted bench at wip 3 with steps w1 and w3, and g1 and g3 of the same
+// weights behind an enter check that says 75 until $OUT/ready exists.
+func behind75(t *testing.T, after *time.Duration) (*bench, *ids.FakeClock) {
+	t.Helper()
+	step := func(id, more string) string {
+		return "[[step]]\nid = \"" + id + "\"\nagents = [{ name = \"wait\" }]\n" + more
+	}
+	const gate = "enter = [{ check = \"gate\" }]\n"
+	b := newBench(t, "workspace = \".berimbau/ws\"\n[defaults]\ntimeout = \"48h\"\n"+
+		step("w1", "")+step("w3", "weight = 3\n")+step("g1", gate)+step("g3", "weight = 3\n"+gate),
+		map[string]string{"agents/wait": oneByOne, "checks/gate": `[ -f "$OUT/ready" ] || exit 75`, "ws": "FAIL=\n" + wsHook})
+	release(t, b)
+	clk := ids.NewFakeClock(time.Now())
+	b.deps.Clock, b.deps.Config.WIP, b.deps.Config.ReserveAfter = clk, 3, after
+	return b, clk
+}
+
+// A card about to ask a 75 again holds newer cards back first: they would otherwise
+// take the room before its turn in the second pass, every time it came free.
+func TestReserverAskingA75AgainKeepsItsRoom(t *testing.T) {
+	t.Parallel()
+	b, clk := behind75(t, wait(10*time.Minute))
+	heavy := b.cardIn("g3")
+	b.tick() // its check says 75
+	light := b.cardIn("w1")
+	b.tick()
+	b.want("idle running", heavy, light)
+	clk.Advance(10 * time.Minute)
+	queued := b.cardIn("w1")
+	write(t, filepath.Join(b.out, "ready"), "")
+	b.finish(light)
+	b.tick()
+	b.want("running idle", heavy, queued)
+	b.finish(heavy, queued)
+}
+
+func TestOlderCardAsksA75AgainPastANewerReserver(t *testing.T) {
+	t.Parallel()
+	b, _ := behind75(t, wait(0))
+	older := b.cardIn("g1")
+	b.tick() // its check says 75
+	running := b.cardIn("w1")
+	heavy := b.cardIn("w3")
+	write(t, filepath.Join(b.out, "ready"), "")
+	b.tick()
+	b.want("running running idle", older, running, heavy)
+	b.finish(older, running, heavy)
+}
+
+// The older card is short only in the second pass, after a newer one became the
+// reserver. It takes over, so a card between the two is held too.
+func TestOlderCardTakesOverTheReservation(t *testing.T) {
+	t.Parallel()
+	b, _ := behind75(t, wait(0))
+	older := b.cardIn("g3")
+	middle := b.cardIn("g1")
+	b.tick() // both checks say 75, the older one's first
+	light := b.cardIn("w1")
+	heavy := b.cardIn("w3")
+	write(t, filepath.Join(b.out, "ready"), "")
+	b.tick()
+	b.want("idle idle running idle", older, middle, light, heavy)
+	b.finish(light, older, middle, heavy)
+}
+
 func TestCheckingCardPassesTheReservation(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, "workspace = \".berimbau/ws\"\n"+

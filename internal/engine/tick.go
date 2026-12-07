@@ -114,9 +114,10 @@ type ticker struct {
 	waited   time.Duration             // spent in WaitCheck so far
 	slots    map[string]slot           // by card, as last folded and observed
 	launched map[string]map[JobID]bool // check jobs this tick started, by card
-	// reserver is the lowest card id that this tick found short of room for
-	// reserve_after or longer, "" when none: newer cards start nothing. It is not read
-	// from disk first, since tick walks by id and an older card has had its turn.
+	// reserver is the lowest card id that this tick found waiting for reserve_after or
+	// longer, short of room or about to ask a 75 again, "" when none: newer cards start
+	// nothing. It is not read from disk first, since tick walks by id and an older card
+	// has had its turn.
 	reserver string
 }
 
@@ -189,6 +190,11 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, yield75 bool) (said75 t
 		case RunCheck:
 			// Decide reruns only a 75 this tick did not start.
 			if ex := f.Jobs[a.Job].Exit; yield75 && c.Status == state.Idle && ex != nil && ex.Class() == contract.ClassNotYet {
+				// A card that has come to reserve does so before the others' turns, or
+				// they take the room before it asks.
+				if since, ok := waitingSince(t.runs, id); ok {
+					t.reserve(id, since)
+				}
 				return ex.EndedAt
 			}
 		}
@@ -222,18 +228,22 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, yield75 bool) (said75 t
 	return
 }
 
-// wait records that card is short of room, and makes it the reserver when it has
-// waited long enough and no older card reserves.
+// wait records that card is short of room, and lets it reserve.
 func (t *ticker) wait(card string) error {
-	now := t.now()
-	since, err := recordWaiting(t.runs, card, now)
+	since, err := recordWaiting(t.runs, card, t.now())
 	if err != nil {
 		return err
 	}
-	if reserves(since, now, t.e.d.Config.ReserveAfter) && (t.reserver == "" || card < t.reserver) {
+	t.reserve(card, since)
+	return nil
+}
+
+// reserve makes card, waiting since then, the reserver when it has waited long enough
+// and no older card reserves.
+func (t *ticker) reserve(card string, since time.Time) {
+	if reserves(since, t.now(), t.e.d.Config.ReserveAfter) && (t.reserver == "" || card < t.reserver) {
 		t.reserver = card
 	}
-	return nil
 }
 
 func (t *ticker) fold(ctx context.Context, card string) (state.Card, error) {
