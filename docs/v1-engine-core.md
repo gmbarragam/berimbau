@@ -508,6 +508,7 @@ after a refold shows the run `Active` (§3.4).
 ```toml
 min_engine = "0.1.0"                 # step 3: travels in flow_version_set; below it, engine_too_old (§13.5)
 runner     = "claude"                # step 5: runs agents/<n>.md and checks/<n>.md (§15.2.2 E1)
+workspace  = "scripts/worktree"      # optional workspace hook, relative to the project root (§7.2 row W)
 
 [defaults]                           # each [[step]] can override any of these
 max_attempts  = 3
@@ -586,6 +587,8 @@ name with an error that says so, instead of dropping it.
   <card>/jobs/<slot-or-run>/<phase>-<entry>-<index>/   # one check job: same spec/proc/exit files, stdout.log, stderr.log,
                                           # usage.json (optional, the check's: {"models": [Usage]}) → BERIMBAU_JOB_DIR
   <card>/feedback/<check_result id>.txt   # full stdout + stderr of a failed check, never shared
+  <card>/workspace                        # the directory the workspace hook prepared for the card here (row W)
+  <card>/workspace.log                    # stdout + stderr of the last prepare that failed, never shared
 ```
 
 A check job's directory is keyed by the claim slot (enter and `when`) or the run (exit). A result therefore cannot
@@ -686,6 +689,7 @@ func Alive(p Procs, id event.ProcID) bool            // exists AND same token
 ```go
 func contract.Env(in EnvInput, lookup func(string) (string, bool)) []string
 // exactly: PATH, HOME, BERIMBAU_CONTRACT=1, BERIMBAU_PROJECT, BERIMBAU_CARD_ID, BERIMBAU_CARD, BERIMBAU_STEP,
+// BERIMBAU_WORKSPACE (the card's workspace, with a workspace hook; it is then the working directory),
 // BERIMBAU_RUN_ID/RUN_DIR (check: LastRun; unset when none), BERIMBAU_JOB_DIR (check only: its own job directory,
 // §6.1, where it may leave usage.json), BERIMBAU_ATTEMPT (agent only),
 // BERIMBAU_FEEDBACK (when Feedback), BERIMBAU_RESUME (resume launch with a token), BERIMBAU_APPROVALS (always a file),
@@ -750,7 +754,7 @@ boards. Step 3 adds the hold row H between rows 8 and 9 and changes row 10 (§13
 |---|---|---|
 | 0 | a check job of mine whose key is not the one the card waits on (below), unless it is still starting | `DropJob` (stop it through its supervisor, remove its directory, no event) |
 | 1 | an `Open` run of mine that is not `Active`, with `exit.json`, or a dead supervisor, or no `proc.json` after `LaunchBy`, or no run directory at all | `CloseOrphan` (outcome from status: stopped / cancelled / superseded; kills remnants under the guard) |
-| 2 | status `cancelled`, `done`, `failed`, `stopped`, `awaiting_human` (incl. `log_tampered`) | `Nothing` |
+| 2 | status `cancelled`, `done`, `failed`, `stopped`, `awaiting_human` (incl. `log_tampered`) | `Nothing`; but `cancelled`, `done` or `failed` with a workspace recorded here → `ReleaseWorkspace` |
 | 3 | `running/claimed`, `proc.json` present | `Adopt` |
 | 4 | `running/claimed`, no `proc.json`, now > `LaunchBy` | `LoseLaunch` (before it: `Nothing`) |
 | 5 | `running/agent`, `exit.json` present | `Finish` |
@@ -767,6 +771,17 @@ boards. Step 3 adds the hold row H between rows 8 and 9 and changes row 10 (§13
 | 16 | `idle/enter`, step has agents, routing not decided | `RunCheck{when, entry, index}`; no entry left → `Park{awaiting_human, no_agent_matched}` |
 | 17 | `idle/enter`, step has agents, routing decided | `Launch{entry}` |
 | 18 | `idle/enter`, checks-only step | phase moves to exit: rows 9–10 with run = null |
+
+**Row W (workspace hook).** With `workspace` in `board.toml`, a `RunCheck` or `Launch` from any row above, for a card
+with no workspace recorded in this checkout, becomes `PrepareWorkspace`: run `<hook> prepare <card>` in the project root,
+and record the absolute directory printed as the last stdout line in `runs/<card>/workspace`. Exit ≠ 0, or a last line
+that is not an existing absolute directory, writes `parked{awaiting_human, workspace_failed}`. Its detail names the
+failure and `runs/<card>/workspace.log`, which keeps the hook's stdout and stderr; the tick's warning prints the
+stderr tail. Stderr never reaches the store (§9 C5). With a workspace recorded, `RunCheck` and `Launch` carry it as the
+job's working directory and `BERIMBAU_WORKSPACE`. `ReleaseWorkspace` runs `<hook> release <card>` and removes the record
+whatever the hook does, so it runs once; a failure is a warning. Both hook calls get `HookEnv` (PATH, HOME,
+`BERIMBAU_CONTRACT`, `_PROJECT`, `_CARD_ID`, `_STEP`, `_CONFIG`) and the step's `check_timeout`, in a process group
+of their own.
 
 The key a card waits on: `NextSlot()` while `idle` (enter, `when`, and exit in a checks-only step); `LastRun.ID` while
 `running/exit`; none in every other status and phase. So a `stopped`, `cancelled`, `awaiting_human`, `failed`, `done`
@@ -1049,6 +1064,15 @@ Each item is in the code with a test; the code is the reference where this list 
   `exit.json`'s `ended_at`, read on the supervisor's wall clock, with the tick's start on its own. With the engine's
   clock ahead, a check reran up to the 16-act cap in one tick. With it behind, a 75 sat out ticks until the clocks
   agreed. A tick that crashes forgets its jobs, so the next tick runs every 75 it finds again.
+- **Workspace hook (§7.2 row W, §10).** Several cards at once need a working tree each, and the engine knows nothing
+  about git, so the tree comes from an executable: `board.toml` `workspace`, called `prepare <card>` before the card's
+  first job here and `release <card>` once when it ends. The prepared directory is a fact about this checkout, so it is
+  a local file (`runs/<card>/workspace`), not an event, as §13's rule puts it: another checkout prepares its own. A
+  failing prepare parks the card with a new reason, `workspace_failed`, because no existing reason says that the
+  card's place to work is missing. `BERIMBAU_PROJECT`, the card, run and job files stay in the project root, so
+  `.berimbau/` and the runs resolve as before; the job's working directory and `BERIMBAU_WORKSPACE` are the
+  workspace. The request put the hook's stderr in the park's detail; brief §9 keeps stderr off the store, so the
+  detail names the failure and the local log instead, and the tick prints the stderr tail.
 - **Launch fence on the monotonic clock (§6.2, §7.2 row 4, §7.3).** The fence "a lost launch never coexists with a late
   agent" compared two wall-clock readings in two processes: the supervisor refused to start when `now >= LaunchBy`, and
   a later tick declared the launch lost when `now > LaunchBy + 5s`. WSL steps its wall clock back by 8–20 s under load,

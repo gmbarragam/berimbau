@@ -150,6 +150,9 @@ func TestLoadRejects(t *testing.T) {
 		{"missing check", "[[step]]\nid = \"a\"\nexit = [{ check = \"ghost\" }]\n", []string{`check "ghost": .berimbau/checks/ghost does not exist`}},
 		{"missing when check", "[[step]]\nid = \"a\"\nagents = [{ name = \"fixer\", when = [{ check = \"ghost\" }] }]\n",
 			[]string{`check "ghost"`}},
+		{"workspace outside the project", "workspace = \"../ws\"\n[[step]]\nid = \"a\"\n", []string{`workspace: "../ws" must be a path inside the project`}},
+		{"absolute workspace", "workspace = \"/bin/true\"\n[[step]]\nid = \"a\"\n", []string{`workspace: "/bin/true" must be a path inside the project`}},
+		{"missing workspace", "workspace = \"bin/ws\"\n[[step]]\nid = \"a\"\n", []string{"workspace: bin/ws does not exist"}},
 		{"unknown top key", "colour = \"red\"\n[[step]]\nid = \"a\"\n", []string{`unknown key "colour"`}},
 		{"unknown step key", "[[step]]\nid = \"a\"\nmax_attempt = 3\n", []string{`unknown key "step.max_attempt"`}},
 		{"unknown agent key", "[[step]]\nid = \"a\"\nagents = [{ name = \"fixer\", isolated = true }]\n", []string{"unknown key", "isolated"}},
@@ -179,6 +182,27 @@ func TestLoadRejectsNonExecutable(t *testing.T) {
 	write(t, filepath.Join(root, ".berimbau", "checks", "plain"), "#!/bin/sh\n", 0o644)
 	if _, err := board.Load(root); err == nil || !strings.Contains(err.Error(), "not an executable file") {
 		t.Fatalf("Load = %v, want a not-executable error", err)
+	}
+}
+
+func TestWorkspaceHook(t *testing.T) {
+	root := project(t, "workspace = \"bin/ws\"\n[[step]]\nid = \"a\"\n")
+	write(t, filepath.Join(root, "bin", "ws"), "#!/bin/sh\n", 0o644)
+	if _, err := board.Load(root); err == nil || !strings.Contains(err.Error(), "workspace: bin/ws is not an executable file") {
+		t.Fatalf("Load = %v, want a not-executable error", err)
+	}
+	if err := os.Chmod(filepath.Join(root, "bin", "ws"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b, err := board.Load(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.WorkspaceHook(); got != filepath.Join(root, "bin", "ws") {
+		t.Fatalf("WorkspaceHook = %q", got)
+	}
+	if got := (&board.Board{Root: root}).WorkspaceHook(); got != "" {
+		t.Fatalf("WorkspaceHook without the key = %q, want none", got)
 	}
 }
 

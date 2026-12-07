@@ -109,6 +109,13 @@ REASONS (the reason of awaiting_human, or of failed)
       board.
       Do: move <card> <a step that exists>.
 
+  workspace_failed
+      The workspace hook (board.toml `workspace`) failed to prepare the
+      card's directory, so no check or agent ran. The detail names the
+      failure; the hook's output is in .berimbau/runs/<card>/workspace.log,
+      and tick printed its stderr. Neither goes to the store.
+      Do: fix the hook or what it needs, then move <card> <its step>.
+
   log_tampered
       A page of the card's history in the store has more than one version and
       its first version cannot be read. The detail names the page; berimbau

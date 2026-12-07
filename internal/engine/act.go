@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -63,6 +64,10 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		return supervise.Signal(t.runDir(c.ID, a.Run.ID), a.Proc)
 	case RunCheck:
 		return t.runCheck(c, a)
+	case PrepareWorkspace:
+		return t.prepareWorkspace(ctx, c, a, ct)
+	case ReleaseWorkspace:
+		return t.releaseWorkspace(c, a, ct)
 	case WaitCheck:
 		return t.waitCheck(ctx, c, a)
 	case RecordCheck:
@@ -118,7 +123,7 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch) error {
 	}
 
 	dir := t.runDir(c.ID, run)
-	in := contract.EnvInput{RunID: run, RunDir: dir, Attempt: a.Attempt, Resume: a.Resume,
+	in := contract.EnvInput{RunID: run, RunDir: dir, Workspace: a.Workspace, Attempt: a.Attempt, Resume: a.Resume,
 		IsolatedHome: a.Agent.IsolatedHome, Allow: t.e.d.Config.Env["agent:"+a.Agent.Name]}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -156,7 +161,8 @@ func (t *ticker) feedback(c state.Card) []byte {
 }
 
 // prepare writes what every agent and check run reads, card.md, params.toml and
-// approvals.json, and returns the spec that runs argv in dir.
+// approvals.json, and returns the spec that runs argv, in the card's workspace when it
+// has one and in the project otherwise.
 func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in contract.EnvInput, argv []string, timeout time.Duration) (contract.Spec, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return contract.Spec{}, err
@@ -182,7 +188,7 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 		return contract.Spec{}, err
 	}
 	return contract.Spec{
-		Argv: argv, Dir: t.e.d.Root, Env: contract.Env(in, os.LookupEnv),
+		Argv: argv, Dir: cmp.Or(in.Workspace, t.e.d.Root), Env: contract.Env(in, os.LookupEnv),
 		Timeout: timeout, Grace: t.e.d.Config.KillGrace, LaunchBy: t.now().Add(launchWindow), LaunchByMono: mono.Add(launchWindow),
 		Stdout: stdoutLog, Stderr: stderrLog,
 	}, nil
@@ -354,7 +360,7 @@ func (t *ticker) runCheck(c state.Card, a RunCheck) error {
 	if err != nil {
 		return err
 	}
-	in := contract.EnvInput{JobDir: dir, Allow: t.e.d.Config.Env["check:"+a.Check.Check]}
+	in := contract.EnvInput{JobDir: dir, Workspace: a.Workspace, Allow: t.e.d.Config.Env["check:"+a.Check.Check]}
 	if r := a.Run; r != nil {
 		in.RunID, in.RunDir = r.ID, t.runDir(c.ID, r.ID)
 	}

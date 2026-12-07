@@ -13,13 +13,16 @@ Checks are the same, run as `<runner> check <file>`. Keep one form per name:
 having both is an error. A .md file without `runner` in board.toml is an error.
 
 THE CONTRACT (version 1)
-Where it runs: the project root is the working directory. stdin is closed. The
+Where it runs: the project root is the working directory, or the card's own
+directory when board.toml names a workspace hook (berimbau help flow). stdin
+is closed. The
 run is its own process group. The environment is clean: PATH, HOME, the
 BERIMBAU_ variables below and the names config.toml lists under [env] for
 "agent:<name>" or "check:<name>". Nothing else.
 
   BERIMBAU_CONTRACT   1
-  BERIMBAU_PROJECT    the project root
+  BERIMBAU_PROJECT    the project root, which holds .berimbau/
+  BERIMBAU_WORKSPACE  the card's own directory, when there is a workspace hook
   BERIMBAU_CONFIG     path of the machine's config.toml
   BERIMBAU_CARD_ID    the card id
   BERIMBAU_CARD       file with the card's text

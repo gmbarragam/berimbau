@@ -9,6 +9,8 @@ TOP LEVEL
                         (MAJOR.MINOR.PATCH)
   runner = "claude"     the runner for agents/<n>.md and checks/<n>.md: the
                         executable .berimbau/runners/<runner>
+  workspace = "<path>"  the workspace hook: an executable, by its path
+                        relative to the project root (see WORKSPACES)
 
 LIMITS (in [defaults] and in each step; step beats [defaults] beats engine)
   max_attempts   engine default 3   attempts a step may use (at least 1)
@@ -76,6 +78,24 @@ GATES AND OWNERS
   kept per step with the fingerprint of the run they judged (an agent may
   write one to meta.json) and are listed in BERIMBAU_APPROVALS, so a check can
   tell that the code changed after approval. Merge and deploy stay human.
+
+WORKSPACES
+  Without a workspace hook every check and agent runs in the project root,
+  so two cards would share one working tree. With one, each card gets a
+  directory of its own, such as a git worktree:
+    <hook> prepare <card-id>  runs before the card's first check or agent
+        in this checkout. It must be idempotent and print the directory's
+        absolute path as its last line of stdout. Exit 0 records the
+        directory; any other exit parks the card (workspace_failed).
+    <hook> release <card-id>  runs once when the card ends: done, cancelled
+        or failed. It must be idempotent; a failure is a warning, and the
+        directory is forgotten either way.
+  Both run in the project root with PATH, HOME, BERIMBAU_CONTRACT,
+  BERIMBAU_PROJECT, BERIMBAU_CARD_ID, BERIMBAU_STEP and BERIMBAU_CONFIG, for
+  at most the step's check_timeout. Every job of the card then runs in the
+  directory, with BERIMBAU_WORKSPACE set to it; BERIMBAU_PROJECT, the card,
+  run and job files stay in the project root. The directory is remembered
+  in .berimbau/runs/<card>/workspace, per checkout.
 
 FLOW VERSIONS AND UPDATE
   The flow version is the git tree hash of .berimbau/ at HEAD. The board keeps

@@ -156,7 +156,7 @@ func (t *ticker) env(card string) Env {
 	}
 	cfg := t.e.d.Config
 	return Env{Checkout: t.e.d.Actor.Checkout, OtherRunning: other, Launched: t.launched[card],
-		InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
+		Workspaces: t.e.d.Board.Workspace != "", InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
 }
 
 func (t *ticker) cardDir(card string) string      { return filepath.Join(t.runs, card) }
@@ -204,7 +204,8 @@ func (t *ticker) observe(c state.Card) (Facts, error) {
 		return Facts{}, err
 	}
 	f.Jobs = jobs
-	return f, nil
+	f.Workspace, err = readWorkspace(t.runs, c.ID)
+	return f, err
 }
 
 // readJobs reads every job directory under dir, a card's jobs directory.
@@ -325,6 +326,10 @@ func describe(a Action) string {
 		return fmt.Sprintf("stop run %s", a.Run.ID)
 	case RunCheck:
 		return fmt.Sprintf("start %s check %s", a.Job.Phase, a.Check.Check)
+	case PrepareWorkspace:
+		return "prepare the card's workspace"
+	case ReleaseWorkspace:
+		return "release workspace " + a.Dir
 	case RecordCheck:
 		return fmt.Sprintf("%s check %s: %s", a.Job.Phase, a.Result.Check, a.Result.Outcome)
 	case Advance:

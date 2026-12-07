@@ -111,7 +111,7 @@ The contract belongs to the engine. Agents and checks only implement it.
 | Variable | Content |
 |---|---|
 | `BERIMBAU_CONTRACT` | `1` |
-| `BERIMBAU_PROJECT` | project root, also the working directory |
+| `BERIMBAU_PROJECT` | project root, also the working directory unless a workspace hook gives the card its own (`BERIMBAU_WORKSPACE`, engine-core §7.2 row W) |
 | `BERIMBAU_CARD_ID`, `BERIMBAU_CARD` | card id and the path of the card text |
 | `BERIMBAU_STEP` | step id |
 | `BERIMBAU_RUN_ID`, `BERIMBAU_RUN_DIR` | current run (for a check, the agent's last run in this step) |

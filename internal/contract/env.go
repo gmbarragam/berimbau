@@ -11,7 +11,8 @@ import (
 // EnvInput is what a run's environment is built from. Empty optional fields leave
 // their variable unset.
 type EnvInput struct {
-	Project      string // BERIMBAU_PROJECT, also the working directory
+	Project      string // BERIMBAU_PROJECT: the directory holding .berimbau/; the working directory without Workspace
+	Workspace    string // optional: BERIMBAU_WORKSPACE, the card's own directory and then the working directory
 	Config       string // optional: BERIMBAU_CONFIG, the absolute path of the engine's config.toml
 	CardID       string
 	Card         string // path of card.md
@@ -50,6 +51,7 @@ func Env(in EnvInput, lookup func(string) (string, bool)) []string {
 	}
 	set("BERIMBAU_CONTRACT", "1")
 	set("BERIMBAU_PROJECT", in.Project)
+	setOpt("BERIMBAU_WORKSPACE", in.Workspace)
 	set("BERIMBAU_CARD_ID", in.CardID)
 	set("BERIMBAU_CARD", in.Card)
 	set("BERIMBAU_STEP", in.Step)
@@ -77,6 +79,23 @@ func Env(in EnvInput, lookup func(string) (string, bool)) []string {
 		if v, ok := lookup(k); ok {
 			set(k, v)
 		}
+	}
+	return env
+}
+
+// HookEnv is the workspace hook's environment: PATH, HOME, BERIMBAU_CONTRACT,
+// BERIMBAU_PROJECT, BERIMBAU_CARD_ID, BERIMBAU_STEP and, when set, BERIMBAU_CONFIG.
+// The hook runs before any job of the card, so it has no run, job or card file.
+func HookEnv(in EnvInput, lookup func(string) (string, bool)) []string {
+	var env []string
+	for _, k := range []string{"PATH", "HOME"} {
+		if v, ok := lookup(k); ok {
+			env = append(env, k+"="+v)
+		}
+	}
+	env = append(env, "BERIMBAU_CONTRACT=1", "BERIMBAU_PROJECT="+in.Project, "BERIMBAU_CARD_ID="+in.CardID, "BERIMBAU_STEP="+in.Step)
+	if in.Config != "" {
+		env = append(env, "BERIMBAU_CONFIG="+in.Config)
 	}
 	return env
 }

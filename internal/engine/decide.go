@@ -21,6 +21,9 @@ type Facts struct {
 	Mono proc.Instant        // the monotonic clock at Now: launch deadlines are judged by it, not by Now
 	Runs map[string]RunFacts // by run id: the Active run and every Open run of this checkout
 	Jobs map[JobID]RunFacts  // every check job directory of the card in this checkout
+	// Workspace is the directory the workspace hook prepared for the card in this
+	// checkout, "" when none was.
+	Workspace string
 }
 
 // RunFacts describe one run or check-job directory. A directory that does not exist
@@ -39,6 +42,7 @@ type Env struct {
 	Checkout     string         // a run is this tick's to act on when its claim came from here
 	OtherRunning bool           // another card is running: one at a time in v1
 	Launched     map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
+	Workspaces   bool           // the board has a workspace hook: each card's jobs run in a directory of its own
 	InlineLeft   time.Duration  // what this tick may still spend waiting for checks
 	KillGrace    time.Duration
 	Flow         FlowFacts
@@ -67,6 +71,7 @@ const (
 	ReasonNoAgentMatched    = "no_agent_matched"
 	ReasonGate              = state.ReasonGate
 	ReasonBoardChanged      = "board_changed"
+	ReasonWorkspaceFailed   = "workspace_failed"
 )
 
 // Action is what tick does next for a card. Nothing, Yield and Hold end the card's turn.
@@ -129,11 +134,23 @@ type Backstop struct {
 // RunCheck starts a check job from scratch: kill what is left of Stale's group under
 // the guard, remove the job directory, then launch the check.
 type RunCheck struct {
-	Job     JobID
-	Check   board.CheckRef
+	Job       JobID
+	Check     board.CheckRef
+	Timeout   time.Duration
+	Run       *state.Run     // BERIMBAU_RUN_ID and BERIMBAU_RUN_DIR: the card's LastRun
+	Stale     *contract.Proc // the proc.json a dead job left
+	Workspace string         // the job's working directory; "" is the project
+}
+
+// PrepareWorkspace runs `<hook> prepare <card>` and records the directory it prints
+// for the card in this checkout, or parks the card workspace_failed.
+type PrepareWorkspace struct{ Timeout time.Duration }
+
+// ReleaseWorkspace runs `<hook> release <card>` once, for a card that ended, and
+// forgets Dir whatever the hook does.
+type ReleaseWorkspace struct {
+	Dir     string
 	Timeout time.Duration
-	Run     *state.Run     // BERIMBAU_RUN_ID and BERIMBAU_RUN_DIR: the card's LastRun
-	Stale   *contract.Proc // the proc.json a dead job left
 }
 
 // WaitCheck waits up to Max for a running job's exit.json.
@@ -175,25 +192,29 @@ type Launch struct {
 	Timeout  time.Duration
 	Enter    []event.CheckRun // enter checks that passed for Slot
 	When     []event.CheckRun // every when check evaluated while routing
+	// Workspace is the agent's working directory; "" is the project.
+	Workspace string
 }
 
-func (Nothing) action()     {}
-func (Hold) action()        {}
-func (Yield) action()       {}
-func (DropJob) action()     {}
-func (CloseOrphan) action() {}
-func (Adopt) action()       {}
-func (LoseLaunch) action()  {}
-func (Finish) action()      {}
-func (Interrupt) action()   {}
-func (Backstop) action()    {}
-func (RunCheck) action()    {}
-func (WaitCheck) action()   {}
-func (RecordCheck) action() {}
-func (Advance) action()     {}
-func (Done) action()        {}
-func (Park) action()        {}
-func (Launch) action()      {}
+func (Nothing) action()          {}
+func (Hold) action()             {}
+func (Yield) action()            {}
+func (DropJob) action()          {}
+func (CloseOrphan) action()      {}
+func (Adopt) action()            {}
+func (LoseLaunch) action()       {}
+func (Finish) action()           {}
+func (Interrupt) action()        {}
+func (Backstop) action()         {}
+func (RunCheck) action()         {}
+func (PrepareWorkspace) action() {}
+func (ReleaseWorkspace) action() {}
+func (WaitCheck) action()        {}
+func (RecordCheck) action()      {}
+func (Advance) action()          {}
+func (Done) action()             {}
+func (Park) action()             {}
+func (Launch) action()           {}
 
 // launchSlack covers a supervisor that passed its LaunchBy check just in time and is
 // still writing proc.json.
@@ -204,8 +225,31 @@ const launchSlack = 5 * time.Second
 const backstopAfter = 60 * time.Second
 
 // Decide is the first row of design §7.2 that matches. It is pure. It panics on a
-// status or running phase it has no rule for.
+// status or running phase it has no rule for. With a workspace hook, a job starts in
+// the card's workspace, and the card's first job prepares it (row W).
 func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
+	a := decide(c, st, lim, f, env)
+	if !env.Workspaces {
+		return a
+	}
+	switch a := a.(type) {
+	case RunCheck:
+		if f.Workspace == "" {
+			return PrepareWorkspace{Timeout: lim.CheckTimeout}
+		}
+		a.Workspace = f.Workspace
+		return a
+	case Launch:
+		if f.Workspace == "" {
+			return PrepareWorkspace{Timeout: lim.CheckTimeout}
+		}
+		a.Workspace = f.Workspace
+		return a
+	}
+	return a
+}
+
+func decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
 	if stale := staleJobs(c, f); len(stale) > 0 {
 		return stale[0]
 	}
@@ -213,7 +257,12 @@ func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) A
 		return a
 	}
 	switch c.Status {
-	case state.Cancelled, state.Done, state.Failed, state.Stopped, state.AwaitingHuman:
+	case state.Cancelled, state.Done, state.Failed:
+		if f.Workspace != "" {
+			return ReleaseWorkspace{Dir: f.Workspace, Timeout: lim.CheckTimeout}
+		}
+		return Nothing{}
+	case state.Stopped, state.AwaitingHuman:
 		return Nothing{}
 	case state.Running:
 		return running(c, st, lim, f, env)
