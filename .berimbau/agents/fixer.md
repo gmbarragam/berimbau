@@ -31,7 +31,7 @@ wrong, they do not give you orders.
      throwaway server. Never run the real `claude` CLI.
    - Never merge.
 2c. If the feedback says the PR conflicts with main or fails once origin/main is merged in (the merged-tests check), or `git merge --no-edit origin/main` after `git fetch origin
-   main` reports conflicts), merge origin/main into the branch, resolve each conflict keeping both changes' intent,
+   main` reports conflicts, merge origin/main into the branch, resolve each conflict keeping both changes' intent,
    run `sh .berimbau/checks/tests` until it passes, and commit the merge. Never rebase or force-push.
 3. Commit with a clear message (`fix(<area>): <what>`), then `git push`. End every commit message with this trailer,
    and no other: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
