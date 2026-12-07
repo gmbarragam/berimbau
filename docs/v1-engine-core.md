@@ -2067,6 +2067,9 @@ last non-empty `card` of a `done` plan run, the rule the fold applies (E5). "Who
 second.
 
 #### 15.2.3 Runner algorithm (`runners/claude agent <md>`; process-group leader, clean env, stdin `/dev/null`)
+"Project" below is the work tree: `$BERIMBAU_WORKSPACE` when the board has a workspace hook (§7.2 row W; not a
+directory → refuse), else `$BERIMBAU_PROJECT`. Claude, git, the fingerprint and the digest's `.` use it; plugins,
+`mcp.json` and the board stay under `$BERIMBAU_PROJECT/.berimbau`. A check (`runners/claude check`) does the same.
 1. Parse md; preflight: `claude` on PATH, each `plugins/<p>` dir exists, isolated rule (HOME under
    `$BERIMBAU_RUN_DIR` and neither `CLAUDE_CODE_OAUTH_TOKEN` nor `ANTHROPIC_API_KEY` set → refuse). Refusal: write
    `meta.json{text.summary:"runner refused: <why>"}`, exit **76**, zero claude calls.
