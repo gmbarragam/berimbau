@@ -652,7 +652,8 @@ func Signal(dir string, p contract.Proc) error   // stop: TERM the supervisor (s
    anything. An instant of another boot has always been reached. Only a `spec.json` without `launch_by_mono` (written by
    an older binary) is judged by `LaunchBy` and the wall clock.
 2. Start the agent with `Setpgid: true`, so pgid is the agent's own pid and *not* the supervisor's group. stdin is
-   `/dev/null`.
+   `/dev/null`. `StartedAt` is read just before the start: a busy supervisor may run again only after the agent has
+   run for a while, and `DurationMs` must count that time.
 3. Create `proc.json` with `O_EXCL`. A second supervisor for the same directory exits without starting anything.
    Close fd 3.
 4. Wait for the first of three things: the agent exits, the deadline passes, or a SIGTERM arrives.
@@ -874,6 +875,9 @@ The harness:
 - Tests run with `PATH=/usr/bin:/bin`. If a test needs git, `gh`, Claude or a server, the boundary leaked.
 - `testkit.Clock` is real time plus a forward-only offset, so `LaunchBy` and deadlines stay coherent with the real
   supervisor. `LaunchByMono` is read from the real monotonic clock, which a test's clock does not move.
+- A test waits for the event it means (process exit, file written, server ready), not for a duration. Every supervisor
+  and agent group it started is gone before it returns. A fixed bound is asserted only where the bound is the contract
+  under test.
 
 1. **page**: round-trip every kind; golden bodies; the `Lint` reflection test over every data struct; `Scrub` over every
    encoded body leaves the envelope byte-identical; hostile text (`X_TOKEN=` as the last line, nested fences, ANSI) still

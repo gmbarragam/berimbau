@@ -3,6 +3,7 @@ package claude_test
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -266,9 +267,9 @@ func newProject(t *testing.T, files map[string]string) *board {
 	if got := strings.TrimSpace(b.sh("command -v claude")); got != filepath.Join(fakeBin, "claude") {
 		t.Fatalf("claude on PATH is %q, not the fake", got)
 	}
+	t.Cleanup(b.killRuns) // before the first command that can start a run
 	b.sh("git init -q -b main && git add -A && git commit -qm board")
 	b.run("update", "--yes")
-	t.Cleanup(b.killRuns)
 	return b
 }
 
@@ -334,15 +335,125 @@ func (b *board) waitFor(f func() string) string {
 	return ""
 }
 
-// killRuns ends any supervisor a failed test left, by the pid in its proc.json and
-// only while that process is still the one recorded.
+// killRuns ends every agent run and check job a test left, and returns only once their
+// supervisors and agent groups are gone, so nothing still writes into the temp dir when
+// t.TempDir removes it. It signals only what a proc.json records.
 func (b *board) killRuns() {
-	for _, p := range b.glob(".berimbau/runs/*/*/proc.json") {
-		if pr, err := contract.ReadProc(filepath.Dir(p)); err == nil && pr.Supervisor.PID > 1 {
-			if proc.Alive(proc.OS{}, pr.Supervisor) {
-				syscall.Kill(pr.Supervisor.PID, syscall.SIGTERM)
+	b.t.Helper()
+	var sys proc.OS
+	termed := map[event.ProcID]bool{}
+	// A hang guard: past a run's kill_grace and a launch's 30 s.
+	for end := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		late, left := time.Now().After(end), 0
+		filepath.WalkDir(filepath.Join(b.dir, ".berimbau", "runs"), func(path string, de fs.DirEntry, err error) error {
+			if err != nil || de.Name() != contract.SpecFile {
+				return nil // no runs/ yet, or not a run or job directory
+			}
+			dir := filepath.Dir(path)
+			p, err := contract.ReadProc(dir)
+			if err != nil {
+				if launching(dir) {
+					left++
+					if late {
+						b.t.Errorf("cleanup: %s has no proc.json: %v", dir, err)
+					}
+				}
+				return nil
+			}
+			alive := proc.Alive(sys, p.Supervisor)
+			group := p.Agent.PID > 1 && sys.GroupAlive(p.PGID()) // no agent when exec failed
+			if !alive && !group {
+				return nil
+			}
+			left++
+			switch {
+			case late:
+				b.t.Errorf("cleanup: %s: supervisor alive %t, agent group alive %t; killing", dir, alive, group)
+				if alive {
+					syscall.Kill(p.Supervisor.PID, syscall.SIGKILL)
+				}
+				proc.KillGroup(sys, p.Agent, syscall.SIGKILL)
+			case alive && !termed[p.Supervisor]:
+				termed[p.Supervisor] = true
+				syscall.Kill(p.Supervisor.PID, syscall.SIGTERM)
+			case !alive: // nobody else will end this group
+				proc.KillGroup(sys, p.Agent, syscall.SIGKILL)
+			}
+			return nil
+		})
+		if left == 0 || late {
+			return
+		}
+	}
+}
+
+// launching reports a run directory with no proc.json whose supervisor may still start
+// an agent: the launch deadline is ahead, or a supervisor passed it and holds the lock.
+func launching(dir string) bool {
+	s, err := contract.ReadSpec(dir)
+	if err != nil {
+		return false
+	}
+	if now, err := proc.Now(); err == nil && !s.LaunchByMono.Reached(now) {
+		return true
+	}
+	_, lockErr := os.Stat(filepath.Join(dir, contract.SupervisorLock))
+	_, exitErr := os.Stat(filepath.Join(dir, contract.ExitFile))
+	return lockErr == nil && exitErr != nil
+}
+
+// TestCleanupEndsASlowAgent: when killRuns returns, a run's supervisor and agent group
+// are gone. Calling it again, or on a board with no runs, does nothing.
+func TestCleanupEndsASlowAgent(t *testing.T) {
+	b := newBoard(t, "---\nmodel: opus\ntools: Read,Bash\nmax_budget_usd: 0.5\n---\nfake-scenario: slow\nwork\n")
+	(&board{t: t, dir: b.dir}).killRuns() // no runs/ directory yet
+	b.newCard()
+	dir := b.waitFor(func() string {
+		for _, p := range b.glob(".berimbau/runs/*/*/progress.json") {
+			if raw, err := os.ReadFile(p); err == nil && strings.Contains(string(raw), `"turns": 1`) {
+				return filepath.Dir(p)
 			}
 		}
+		return ""
+	})
+	b.cleanupEnds(dir)
+	b.killRuns()
+}
+
+// TestCleanupEndsASlowCheck: the same for a check job, which lives deeper under runs/.
+func TestCleanupEndsASlowCheck(t *testing.T) {
+	b := newProject(t, map[string]string{
+		"board.toml":       "runner = \"claude\"\n\n[[step]]\nid = \"work\"\nagents = [{ name = \"a\" }]\nexit = [{ check = \"review\" }]\n",
+		"agents/a.md":      "---\nmodel: opus\ntools: Read\nmax_budget_usd: 0.5\n---\nwork\n",
+		"checks/review.md": "---\nmodel: opus\ntools: Read\nmax_budget_usd: 0.2\n---\nfake-scenario: check_slow\nreview\n",
+	})
+	b.newCard()
+	dir := b.waitFor(func() string {
+		for _, p := range b.glob(".berimbau/runs/*/jobs/*/*/proc.json") {
+			return filepath.Dir(p)
+		}
+		return ""
+	})
+	b.cleanupEnds(dir)
+}
+
+// cleanupEnds calls killRuns on a live run and wants its processes gone on return.
+func (b *board) cleanupEnds(dir string) {
+	b.t.Helper()
+	var sys proc.OS
+	p, err := contract.ReadProc(dir)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if !proc.Alive(sys, p.Supervisor) || !sys.GroupAlive(p.PGID()) {
+		b.t.Fatalf("the run in %s ended before the cleanup", dir)
+	}
+	b.killRuns()
+	if proc.Alive(sys, p.Supervisor) {
+		b.t.Errorf("supervisor %d alive after the cleanup", p.Supervisor.PID)
+	}
+	if sys.GroupAlive(p.PGID()) {
+		b.t.Errorf("agent group %d alive after the cleanup", p.PGID())
 	}
 }
 
