@@ -114,3 +114,8 @@ FLOW VERSIONS AND UPDATE
   asks y/N (or --yes), fast-forwards, and makes that tree the active version.
   The engine never pulls on its own. Each card keeps the flow it was taken on.
   Change a flow with a commit (a reviewed PR), then run update.
+
+THE FLOW AS DATA
+  `berimbau flow --json` prints this board's steps and every way a card moves
+  between them, failures, retries, gates and reject included. It only reads.
+  berimbau flow --help lists its fields.

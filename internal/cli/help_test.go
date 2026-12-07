@@ -22,11 +22,11 @@ func run(args ...string) (code int, stdout, stderr string) {
 	return code, out.String(), errb.String()
 }
 
-// commandNames is every command that has help: the commands map, plus tick, report
-// and help, which Main handles itself.
+// commandNames is every command that has help: the commands map, plus init, tick,
+// report, flow and help, which Main handles itself.
 func commandNames() []string {
 	names := slices.Collect(maps.Keys(commands))
-	names = append(names, "init", "tick", "report", "help")
+	names = append(names, "init", "tick", "report", "flow", "help")
 	slices.Sort(names)
 	return names
 }
@@ -34,9 +34,18 @@ func commandNames() []string {
 func TestEveryCommandHasHelp(t *testing.T) {
 	for _, name := range commandNames() {
 		t.Run(name, func(t *testing.T) {
-			code, out, errs := run("help", name)
+			ask := []string{"help", name}
+			if slices.Contains(topics, name) {
+				// `help <name>` is the topic, so the command's help is `<name> --help`.
+				code, topic, errs := run(ask...)
+				if code != exitOK || errs != "" || topic != helpText("topic-"+name) || !strings.Contains(topic, "berimbau "+name+" --json") {
+					t.Errorf("help %s: exit %d, stderr %q: want the topic, naming the command", name, code, errs)
+				}
+				ask = []string{name, "--help"}
+			}
+			code, out, errs := run(ask...)
 			if code != exitOK || errs != "" {
-				t.Fatalf("help %s: exit %d, stderr %q", name, code, errs)
+				t.Fatalf("%v: exit %d, stderr %q", ask, code, errs)
 			}
 			first, _, _ := strings.Cut(out, "\n")
 			if !strings.HasPrefix(first, "usage: berimbau "+name) {
