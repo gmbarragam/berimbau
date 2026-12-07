@@ -340,7 +340,7 @@ def step_order(project_path):
     """The step ids of the project's board, in order; [] if it cannot be read.
 
     The only place the order is read: .berimbau/board.toml for now, to be switched to
-    `berimbau flow --json` once that exists."""
+    `berimbau flow --json`."""
     try:
         with open(os.path.join(project_path, ".berimbau", "board.toml"), "rb") as f:
             return [clean(s["id"]) for s in tomllib.load(f).get("step", [])]

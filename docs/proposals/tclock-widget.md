@@ -109,7 +109,8 @@ Códigos embutidos (do `tclock-system-health` v0.16.0):
 - **Trilha de etapas** quando a largura deixa:
   `plan ✓ ▸ build ✓ ▸ pr ✓ ▸ review ● ▸ validate`. `✓` passou, `●` está aqui, sem marca falta.
   Em largura curta vira `review 4/5`. A ordem das etapas vem dos `[[step]]` de `.berimbau/board.toml`,
-  lidos numa única função, até existir `berimbau flow --json` (proposta `flow-graph.md`). Board
+  lidos numa única função. `berimbau flow --json` (proposta `flow-graph.md`) já existe; a troca para
+  ele ainda não foi feita. Board
   ilegível ou etapa fora da ordem: só o nome da etapa.
 - **No máximo 6 linhas.** Passando disso, `+N more · press d`. As linhas de falha contam entre as 6 e
   nunca são as que ficam de fora.
