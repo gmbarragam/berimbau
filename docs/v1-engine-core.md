@@ -353,6 +353,8 @@ func (s *Store) Delete(path string) error          // test helper: removes the p
 **`storetest`** is the conformance suite, written against `store.Pages`. It runs on the file store now and, in step 4,
 unchanged on ai-memory, against a throwaway server the test starts (§14.6). It checks these properties:
 - create-only returns `ErrExists`, and 10 goroutines plus 10 subprocesses racing on one path give exactly 1 winner;
+- concurrent `Create`s of one new path (N = 2, 5, 10; 100 rounds each) give exactly one success, `ErrExists` to the
+  rest, and the winner's body, on both stores;
 - after `Overwrite`, `Latest.Supersedes != ""` and `First` returns the v1 body and author;
 - after `Delete`, `create_only` on the same path succeeds with `Supersedes == ""` (the server's behaviour, which
   `Cached` must catch);
@@ -393,6 +395,10 @@ so a retry of an event that landed has a different body but the same envelope (�
 `Claim` returning `created` is not a win. A contender whose view is one epoch stale computes a slot nobody else contends
 for, and its create succeeds (§9 C1). The engine refolds after the claim and launches only when the fold made that run
 `Active`.
+
+Consent is held by one checkout at a time. When a `take` moves it between another checkout's decision to launch and
+that checkout's claim, both write the same claim page: the page decides, and exactly one of them launches
+(`TestTwoCheckoutsRaceToLaunch` in `kit/claude`).
 
 `Load`:
 1. Take the `cards/<card>/{events,claims}/*.md` rows from `List`.
@@ -477,7 +483,7 @@ closes its run.
 | `run_ended` | run is not `Active` | close it in `Open`, nothing else |
 | `run_ended{done}` | Active | `running/exit`, `LastRun`, `ExitPassed=nil`; text `card` ≠ "" → `Body` = it (step 5, E5) |
 | `run_ended{not_yet}` | Active | `idle/enter`; attempts unchanged |
-| `run_ended{needs_human}` | Active | `awaiting_human/held`, Reason `agent_needs_human` |
+| `run_ended{needs_human}` | Active | `awaiting_human/held`, Reason `agent_needs_human`, Detail = first line of the `summary` text, trimmed (the agent's question) |
 | `run_ended{failed\|timeout}` | Active | `Attempts++`, `Resumes=0`, `idle/enter`, Detail = outcome |
 | `check_result{enter\|when, fail\|needs_human}` | phase `enter` | `awaiting_human/held`, Reason `<phase>_check_<outcome>`, Feedback = output |
 | `check_result{exit, pass}` | phase `exit` | append index to `ExitPassed` |
@@ -558,7 +564,7 @@ identity    = "github:login"
 machine     = "laptop"              # default: hostname, lowercased, other chars → "-", ≤64; must pass §2.2
 kill_grace  = "10s"                 # TERM → KILL
 inline_wait = "20s"                 # per tick, total time spent waiting for checks before yielding
-wip         = 1                     # cards running at once in this checkout (§7.2 row 14); > 1 needs board.toml workspace
+wip         = 1                     # cards running or checking at once in this checkout (§7.2 row 14); > 1 needs board.toml workspace
 
 [store]
 kind = "file"                       # or "ai-memory" with url, workspace, project, key_file (§14.5)
@@ -652,7 +658,8 @@ func Signal(dir string, p contract.Proc) error   // stop: TERM the supervisor (s
    anything. An instant of another boot has always been reached. Only a `spec.json` without `launch_by_mono` (written by
    an older binary) is judged by `LaunchBy` and the wall clock.
 2. Start the agent with `Setpgid: true`, so pgid is the agent's own pid and *not* the supervisor's group. stdin is
-   `/dev/null`.
+   `/dev/null`. `StartedAt` is read just before the start: a busy supervisor may run again only after the agent has
+   run for a while, and `DurationMs` must count that time.
 3. Create `proc.json` with `O_EXCL`. A second supervisor for the same directory exits without starting anything.
    Close fd 3.
 4. Wait for the first of three things: the agent exits, the deadline passes, or a SIGTERM arrives.
@@ -718,9 +725,16 @@ tick:
         act(a)                                        # a per-card error is reported; other cards continue
 ```
 
-`env` holds this checkout's id (§2.1), the time, how many cards are running a run of this checkout (`RunningHere`) and how
-many may (`WIP`, config `wip`, default 1; §7.2 row 14), whether the board has a workspace hook (row W), and the
-inline-wait budget left.
+`env` holds this checkout's id (§2.1), the time, how many of this checkout's WIP slots other cards take ahead of this
+one (`SlotsTaken`) and how many there are (`WIP`, config `wip`, default 1; §7.2 row 14), whether the board has a
+workspace hook (row W), and the inline-wait budget left.
+
+A card takes at most one slot of this checkout. It is **running** when its status is `running` and its run (`Active`,
+else `LastRun`; none counts) belongs to this checkout. It is **checking** when it is `idle`, has no hold (§13.3), has at
+least one check job for `NextSlot()` here (enter, `when`, or a checks-only step's exit), and none of those jobs exited 75. A
+job that is starting, alive, passed, failed and not yet recorded, dead or lost all count. `SlotsTaken` counts every
+other running card, and every other checking card, except that for a card that is itself checking only the checking
+cards with a lower id count.
 
 ```go
 type Facts struct {
@@ -751,6 +765,7 @@ type ( Nothing struct{}; Yield struct{}
 A run is "mine" when `run.Checkout == env.Checkout`: its claim came from this checkout (§2.1). The machine name plays
 no part. An active run of another checkout, on this machine or another, gives `Nothing`, which is the slot for shared
 boards. Step 3 adds the hold row H between rows 8 and 9 and changes row 10 (§13.3).
+A change to a row here that moves a card differently changes `engine.Transitions` too (§19).
 
 | # | Condition | Action |
 |---|---|---|
@@ -768,11 +783,22 @@ boards. Step 3 adds the hold row H between rows 8 and 9 and changes row 10 (§13
 | 11 | `interrupted`, `Resumes < max_resumes` | `Launch{LastRun.Entry, ResumeOf: LastRun.ID}` (another checkout's run: `Nothing`, the shared-board slot) |
 | 12 | `interrupted`, otherwise | `Park{awaiting_human, resumes_exhausted}` |
 | 13 | `idle/enter`, `Attempts >= max_attempts`, or a checks-only step with `Feedback` in this epoch | `Park{on_exhausted, attempts_exhausted, last failure}` (rerunning an unchanged check is pointless) |
-| 14 | `idle/enter`, `RunningHere >= WIP`: the cards `running` whose run (`Active`, else `LastRun`; none counts) belongs to this checkout | `Nothing` |
+| 14 | `idle/enter`, `SlotsTaken >= WIP`, and rows 15–18 would give `RunCheck` or `Launch` (row 14 below) | `Nothing` |
 | 15 | `idle/enter`, next enter check not passed for `NextSlot()` | `RunCheck{enter}` |
 | 16 | `idle/enter`, step has agents, routing not decided | `RunCheck{when, entry, index}`; no entry left → `Park{awaiting_human, no_agent_matched}` |
 | 17 | `idle/enter`, step has agents, routing decided | `Launch{entry}` |
 | 18 | `idle/enter`, checks-only step | phase moves to exit: rows 9–10 with run = null |
+
+**Row 14 (WIP).** The gate holds back only what starts a process: a check or an agent. Rows 15–18 are decided first, and
+a finished result is recorded (and the card parked, advanced or done) whatever the WIP; waiting for a running check
+passes too. A checking card keeps its slot until its agent launches or a check fails, so a check longer than
+`inline_wait` still ends in a launch. A 75 gives the slot up: the check says "not now" (CI pending, say), and holding
+the slot would stall the board, or deadlock it when the check waits on another card. A stop or a hold gives it up too.
+Free slots go to the oldest card first (tick walks cards by id). The log may hold more checking cards than `wip` (a
+lowered `wip`, or cards stuck before this rule), so a checking card counts only the older ones, and they launch one by
+one. The exception to oldest first is a 75 from a job an earlier tick started: before an idle card runs that check
+again, tick gives every other card its turn, and the gate then applies to the rerun. Several such cards go in the order
+their 75s ended, so none of them keeps the others from asking.
 
 **Row W (workspace hook).** With `workspace` in `board.toml`, a `RunCheck` or `Launch` from any row above, for a card
 with no workspace recorded in this checkout, becomes `PrepareWorkspace`: run `<hook> prepare <card>` in the project root,
@@ -828,6 +854,10 @@ The claim *is* the `claimed` event, so there is no window in which a claim page 
 `→ failed`. After a crash, `exit.json` is still there and the act repeats. The fold accepts the first `run_ended` per
 run, and row 5 no longer matches after it.
 
+A `needs_human` agent's question travels with this event: the first line of the runner's `meta.json` `text.summary` →
+the `run_ended` text `summary` (capped at 8 KiB, as all run text but `card`) → `Card.Detail` → `card` and `inbox`. With
+no summary there is no question. The fold reads it from the stored record, so cards already held show it too.
+
 **Interrupt**: `{S}` `SignalGroup(pgid, KILL)` under the guard, in case the supervisor died alone. `{S}` read
 `meta.json`. `[E interrupted{supervisor_dead}]` with `resume_hex` and text `resume`. A crash before the event gives the
 same facts next tick, and the kill is idempotent. A resumed run gets a fresh deadline.
@@ -873,6 +903,9 @@ The harness:
 - Tests run with `PATH=/usr/bin:/bin`. If a test needs git, `gh`, Claude or a server, the boundary leaked.
 - `testkit.Clock` is real time plus a forward-only offset, so `LaunchBy` and deadlines stay coherent with the real
   supervisor. `LaunchByMono` is read from the real monotonic clock, which a test's clock does not move.
+- A test waits for the event it means (process exit, file written, server ready), not for a duration. Every supervisor
+  and agent group it started is gone before it returns. A fixed bound is asserted only where the bound is the contract
+  under test.
 
 1. **page**: round-trip every kind; golden bodies; the `Lint` reflection test over every data struct; `Scrub` over every
    encoded body leaves the envelope byte-identical; hostile text (`X_TOKEN=` as the last line, nested fences, ANSI) still
@@ -984,7 +1017,7 @@ The harness:
 | inbox, notifiers | **designed in §13.** A computed inbox (§13.6); notifiers read a feed after tick and commands, and `Log.Hook` is removed (§13.7). `Pages.Changed` is built in step 4; the swap from the `List` scan is left (§14.7) |
 | ai-memory store | **built in §14.** `store/aimemory` implementing `Pages` (MCP `memory_write_page`; REST `/pages`, `/pages/{p}`, `/history/{p}`, `/recent`), `store.Cached` in front, `storetest` unchanged |
 | runner kit, report | **designed in §15.** `.md` agents and checks run through `runners/<board.runner>`; `run_ended` text `summary, decisions, changes, card` and `models`; step `role`; pure `internal/report` |
-| several cards, shared board | **built (§12, workspace hook and WIP).** Row 14 counts only this checkout's running cards against config `wip`; `wip > 1` needs the `workspace` hook, so each card has its own tree. Left: `Record.StoredAt` vs ULID time for backdated events; `IDGen.New(after)` keeps order causal under clock skew |
+| several cards, shared board | **built (§12, workspace hook and WIP).** Row 14 counts only this checkout's running and checking cards against config `wip`; `wip > 1` needs the `workspace` hook, so each card has its own tree. Left: `Record.StoredAt` vs ULID time for backdated events; `IDGen.New(after)` keeps order causal under clock skew |
 
 ## 11. Synthesis note (how this design was made)
 
@@ -1068,12 +1101,20 @@ Each item is in the code with a test; the code is the reference where this list 
   agreed. A tick that crashes forgets its jobs, so the next tick runs every 75 it finds again.
 - **WIP per checkout (§7.2 row 14, §10).** Row 14 read "another card is running", from every card in the log, so a card
   running in another checkout or on another machine kept this one idle. It now counts the cards whose run belongs to
-  this checkout (`Env.RunningHere`, replacing `OtherRunning`) against config `wip` (`Env.WIP`, default 1). A running
+  this checkout (`Env.RunningHere`, replacing `OtherRunning`; the next note replaces it with `Env.SlotsTaken`, which
+  also counts checking cards) against config `wip` (`Env.WIP`, default 1). A running
   card with no run (a checks-only step's exit) counts, as before. `wip > 1` without a `workspace` hook is refused
   where config and board meet (the CLI's `open`), like a board that does not load: `tick`, `new`, `move` and `reject` fail,
   read commands warn. Two cards in one working tree is the bug it prevents. `wip` is in config.toml, which is per
   machine, so a `wip > 1` refuses every project on the machine that has no hook; set it per project with
   `BERIMBAU_CONFIG`.
+- **A checking card keeps its slot (§7.2 row 14).** Row 14 returned `Nothing` before it read any check job, and only
+  `running` cards counted. A card whose enter check outlived `inline_wait` held no slot, so the next card by id launched,
+  and then the gate kept the first card from reading its own passed check: seen on this board with `wip = 1`, a code 0
+  `exit.json` still unrecorded 40 minutes later. `Env.RunningHere` is now `Env.SlotsTaken`, a card with checks in flight
+  takes a slot, and the gate stops only `RunCheck` and `Launch`. Resumes of interrupted runs (row 11) are still ungated.
+  Walking by id alone let an old card whose 75 a later tick read rerun its check at once, so it never gave the slot up;
+  such reruns now come after the other cards' turns.
 - **Workspace hook (§7.2 row W, §10).** Several cards at once need a working tree each, and the engine knows nothing
   about git, so the tree comes from an executable: `board.toml` `workspace`, called `prepare <card>` before the card's
   first job here and `release <card>` once when it ends. The prepared directory is a fact about this checkout, so it is
@@ -2257,7 +2298,7 @@ Each tool call appears once in the digest, tagged `[ok]`, `[denied]` (its id is 
 | `stopping` set | 143 | stopped / timeout (supervisor flags decide) |
 | preflight refusal | 76 | needs_human, no claude call |
 | `result.subtype == error_max_budget_usd` | 76 | needs_human ("spend cap $n reached"); retrying spends again |
-| `result` success, last non-empty line `BERIMBAU: needs_human: …` / `not_yet: …` | 76 / 75 | reason → summary first line |
+| `result` success, last non-empty line `BERIMBAU: needs_human: …` / `not_yet: …` | 76 / 75 | reason → summary first line (on 76, the card's detail) |
 | `result` success otherwise (marker `done` or none) | 0 | done → exit checks |
 | any other `is_error` / error subtype, or no `result` line | 1 | failed, one attempt |
 No error-text matching in v1 (auth, rate/usage limit): they fail fast at ~$0 and park after `max_attempts`.
@@ -2471,13 +2512,17 @@ English, ASCII, at most 80 columns:
 - `topic-<name>.txt` for the topics `start`, `flow`, `cards`, `agents` and `config`.
 - `cmd-<name>.txt` for each command: usage line, what it does, flags, example. `<command> --help` and `-h` (before any
   `--`) print the same text as `help <command>`, with exit 0. An unknown topic or command exits 1 and lists the topics.
+  The exception is a name that is both a topic and a command (`flow`): `help <name>` prints the topic and
+  `<name> --help` prints the command's help.
 
 `internal/cli/help_test.go` enforces that the texts follow the code:
 
-- every key of the `commands` map, plus `tick`, `report` and `help`, has a `cmd-` file whose usage line holds the
-  command's `args` and each of its `flags` (and `--json`), with each flag described and an example;
-- `<command> --help` and `-h` equal `help <command>`; every topic the overview lists resolves, and the overview lists
-  exactly the topics the code knows;
+- every key of the `commands` map, plus `init`, `tick`, `report`, `flow` and `help`, has a `cmd-` file with a usage line
+  and an example; for a key of the `commands` map, the usage line holds the command's `args` and each of its `flags`
+  (and `--json`), with each flag described;
+- `<command> --help` and `-h` equal `help <command>` (for `flow`, `help flow` equals the topic, which names
+  `berimbau flow --json`); every topic the overview lists resolves, and the overview lists exactly the topics the code
+  knows;
 - no help file is an orphan, and every text is ASCII with no line over 80 columns;
 - every `Status` constant of `internal/state`, every `Reason*` constant of `internal/state` and `internal/engine`, and
   every `Hold*` constant of `internal/engine` has its own entry in the `cards` topic. The test reads those constants from
@@ -2561,3 +2606,70 @@ Tests: `watch_test.go` drives `watchLoop` with a fake pass and a fake sleeper (d
 during a pass, exit codes 1 and 3, flag checks). `watch_run_test.go` uses real supervisors: plan, gate park, approve and
 done through two watches; the empty and held cases return at once; a bad board exits 1; SIGTERM to the process ends a
 watch with 0 while the `sleep 30` agent keeps running, and a manual tick during the sleep is not "already running".
+
+## 19. The flow map
+
+`engine.Transitions(*board.Board) []Edge` (`internal/engine/transitions.go`) is every way a card moves on a board:
+failure, retry, gate and `reject` included. It is pure and reads only the board (`b.Limits(id)` for the limits).
+`engine.Map(b, flow.Local)` adds the steps and the flow version, and `berimbau flow --json` prints it
+(proposal `docs/proposals/flow-graph.md`, part 1).
+
+**The rule:** a change to a `Decide` row (§7.2, §13.3) that moves a card differently changes `Transitions` in the same
+commit. A test enforces it: the `decide(t, rows)` helper of the table tests passes every row's action to `checkEdge`
+(`transitions_test.go`), which builds a board from the row's step and limits and fails the row when a launch, retry,
+park, advance or done has no declared edge. An action, park reason, check outcome or run outcome it does not know fails
+too, and every exemption is listed in it. The test checks that no move of `Decide` is missing from the map, not that
+every edge is reachable; the edges of `approve`, `reject`, `stop` and `new` are pinned by the exact-list tests.
+
+Below, `s` is a step, `next` is `s.next` or `@done`, and `X` is `@human` or `@failed` by the resolved `on_exhausted`. A
+checks-only step has no agents.
+
+| Edge | `on` | Declared when |
+|---|---|---|
+| `@new` → first step | `new` | always |
+| s → `s.next` | `exit_pass` | gate none and `next` set |
+| s → `@done` | `done` | gate none and no `next` |
+| s → `@human` | `exit_pass` | gate human (waits at the gate) |
+| `@human` → next | `gate_approve` | gate human |
+| `@human` → s | `gate_approve` | s has agents (`approve` answers an agent's needs_human; exit checks run) |
+| `@human` → s | `gate_reject` | gate human and s has agents |
+| s → `@human` | `enter_fail` | s has enter checks, or any agent has `when` (check failed or needs a person, or no agent matched) |
+| s → s | `exit_fail` | s has agents and exit checks (new attempt with the feedback) |
+| s → `@human` | `exit_fail` | s has agents or exit checks (a check or the agent asks for a person) |
+| s → s | `timeout` | s has agents (run failed, timed out or was interrupted: runs again) |
+| s → X | `exhausted` | s has agents (attempts used up), or is checks-only with exit checks (a failing check parks at once) |
+| s → `@human` | `exhausted` | s has agents (resumes used up; always a person, whatever `on_exhausted` says) |
+| s → `@human` | `stopped` | always (`stop`; `take` brings it back) |
+| `@human` → each step with agents | `reject` | always |
+| `@failed` → each step with agents | `reject` | some step resolves `on_exhausted = "failed"` |
+| `@done` → each step with agents | `reject` | always (reopens a done card) |
+
+Order: the `@new` edge, then each step's edges in board order, then the edges leaving `@human`, `@failed` and `@done`.
+There is one edge per `(from, to, on)`; when two rows give the same one (a gated step's `next` that has agents, or
+attempts and resumes both ending at `@human`), their `note`s are joined with `; `. `note` is for people, not a field to
+parse.
+
+Not edges: `move` and `cancel` (a person overriding the flow), `board_changed` (it comes from a board that no longer
+matches the card) and `workspace_failed` (the checkout's hook failed). A run that ends not_yet runs again without
+using an attempt and has no edge of its own, and `take` returning a stopped card has none either.
+
+**JSON** (empty lists are `[]`, never `null`):
+
+```json
+{
+  "flow": "64bc8d7a4e7f",
+  "flow_problem": "dirty",
+  "steps": [{"id": "build", "role": "execution", "agents": ["builder"], "enter": [], "exit": ["tests"],
+             "gate": "none", "max_attempts": 2, "on_exhausted": "awaiting_human"}],
+  "edges": [{"from": "build", "to": "build", "on": "exit_fail", "note": "new attempt with the feedback"}]
+}
+```
+
+`flow` is `flow.Short` of `HEAD:.berimbau`, `""` when there is none. `flow_problem` is left out when the checkout is
+clean, else `not_git`, `uncommitted` or `dirty`: with a dirty `.berimbau/` the map comes from the working tree while the
+id is HEAD's. The pseudo-nodes are `@new`, `@human`, `@done` and `@failed`; no step id starts with `@`.
+
+**What the command reads:** `board.toml` (and the agent and check files `board.Load` validates) and
+`flow.Repo.Local`. No config.toml, store, `runs/cache`, lock or notifier, and it writes nothing, so it also runs inside
+an agent. `--json` is required. `berimbau help flow` stays the board.toml topic; the command's help is
+`berimbau flow --help`.

@@ -127,6 +127,16 @@ func (b *hist) end(outcome string) *hist {
 	return b
 }
 
+// endWith ends the last claimed run with a summary; "" is a run that left none.
+func (b *hist) endWith(outcome, summary string) *hist {
+	var text map[string]string
+	if summary != "" {
+		text = map[string]string{"summary": summary}
+	}
+	b.add(ev{kind: event.RunEnded, run: b.run, data: event.RunEndedData{Outcome: outcome}, text: text})
+	return b
+}
+
 func (b *hist) atExit() *hist { return b.running().end("done") }
 
 func (b *hist) then(e ev) *hist { b.add(e); return b }
@@ -438,6 +448,40 @@ func heldBy(reason string) func(*testing.T, *hist, state.Card, state.Card) {
 		if c.Reason != reason || c.Feedback == nil || c.Feedback.From != b.head || c.Feedback.Text != "fix X" {
 			t.Errorf("Reason %q, Feedback %+v", c.Reason, c.Feedback)
 		}
+	}
+}
+
+// TestNeedsHumanDetail: the card's detail is the first line of the summary of the
+// active run that ended needs_human, for as long as the card is held on it.
+func TestNeedsHumanDetail(t *testing.T) {
+	asked := func(summary string) *hist { return newHist().running().endWith("needs_human", summary) }
+	then := func(b *hist, e func(*hist, state.Card) ev) *hist { return b.then(e(b, b.fold())) }
+	for _, tc := range []struct {
+		name           string
+		b              *hist
+		reason, detail string
+	}{
+		{"first line", asked("which database?\nmore"), state.ReasonAgentNeedsHuman, "which database?"},
+		{"no summary", asked(""), state.ReasonAgentNeedsHuman, ""},
+		{"blank lines, spaces and CRLF", asked("\n\n  q?  \r\nrest"), state.ReasonAgentNeedsHuman, "q?"},
+		{"done", newHist().running().endWith("done", "did it"), "", ""},
+		{"not_yet", newHist().running().endWith("not_yet", "CI pending"), "", ""},
+		{"failed", newHist().running().endWith("failed", "broke"), "", "failed"},
+		{"stopped then taken", then(asked("q?").then(stopped), take(ana, "ana", "card")), state.ReasonAgentNeedsHuman, "q?"},
+		{"approved", then(asked("q?"), approve(ana, "ana")), "", ""},
+		{"rejected", then(asked("q?"), reject(ana, "ana", "use X")), "", ""},
+		{"asked again", then(asked("old?"), reject(ana, "ana", "use X")).claim(nil).start().endWith("needs_human", "new?"),
+			state.ReasonAgentNeedsHuman, "new?"},
+		{"a run that is not active", asked("q?").then(ev{kind: event.RunEnded, run: otherID,
+			data: event.RunEndedData{Outcome: "needs_human"}, text: map[string]string{"summary": "other?"}}),
+			state.ReasonAgentNeedsHuman, "q?"},
+		{"the run a stop took away", stopRun(newHist().running()).endWith("needs_human", "late?"), "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if c := tc.b.fold(); c.Reason != tc.reason || c.Detail != tc.detail {
+				t.Errorf("Reason %q, Detail %q; want %q, %q (warnings %q)", c.Reason, c.Detail, tc.reason, tc.detail, c.Warnings)
+			}
+		})
 	}
 }
 

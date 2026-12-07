@@ -231,6 +231,7 @@ func decide(t *testing.T, rows []row) {
 			if !reflect.DeepEqual(got, r.want) {
 				t.Errorf("\ngot  %s\nwant %s", show(got), show(r.want))
 			}
+			checkEdge(t, r.in, got)
 		})
 	}
 }
@@ -535,7 +536,7 @@ func TestRow13AttemptsExhausted(t *testing.T) {
 }
 
 func TestRow14WIPPerCheckout(t *testing.T) {
-	running := func(n, wip int) func(*in) { return func(x *in) { x.env.RunningHere, x.env.WIP = n, wip } }
+	running := func(n, wip int) func(*in) { return func(x *in) { x.env.SlotsTaken, x.env.WIP = n, wip } }
 	start := engine.RunCheck{Job: enterJob(1, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout}
 	decide(t, []row{
 		{"wip 1, one card running here", at(idleCard()).with(running(1, 1)), engine.Nothing{}},
@@ -543,6 +544,31 @@ func TestRow14WIPPerCheckout(t *testing.T) {
 		{"wip 2, two running here", at(idleCard()).with(running(2, 2)), engine.Nothing{}},
 		{"near miss: wip 2, one running here falls to row 15", at(idleCard()).with(running(1, 2)), start},
 		{"near miss: none running falls to row 15", at(idleCard()), start},
+	})
+}
+
+func TestRow14GatesOnlyWhatStartsAProcess(t *testing.T) {
+	taken := func(x *in) { x.env.SlotsTaken = 1 }
+	entered := at(idleCard()).job(enterJob(1, 0), exited(exitWith(0)))
+	routedAll := entered.job(whenJob(1, 0, 0), exited(exitWith(0)))
+	two := routed
+	two.Enter = []board.CheckRef{{Check: "pr-exists"}, {Check: "ci"}}
+	decide(t, []row{
+		{"a failed enter result is recorded", at(idleCard()).job(enterJob(1, 0), exited(exitWith(1))).with(taken),
+			engine.RecordCheck{Job: enterJob(1, 0), Result: result("pr-exists", 0, "fail", 1)}},
+		{"a needs_human enter result is recorded", at(idleCard()).job(enterJob(1, 0), exited(exitWith(76))).with(taken),
+			engine.RecordCheck{Job: enterJob(1, 0), Result: result("pr-exists", 0, "needs_human", 76)}},
+		{"a needs_human when result is recorded", entered.job(whenJob(1, 0, 0), exited(exitWith(76))).with(taken),
+			engine.RecordCheck{Job: whenJob(1, 0, 0), Result: result("touches-frontend", 0, "needs_human", 76)}},
+		{"passed checks wait to launch", routedAll.with(taken), engine.Nothing{}},
+		{"near miss: passed checks launch in a free slot", routedAll,
+			engine.Launch{Slot: slot(1), Entry: 0, Agent: routed.Agents[0], Attempt: 1, Timeout: limits.Timeout,
+				Enter: []event.CheckRun{pass("pr-exists", 0)}, When: []event.CheckRun{pass("touches-frontend", 0)}}},
+		{"a running check is waited for", at(idleCard()).job(enterJob(1, 0), alive()).with(taken),
+			engine.WaitCheck{Job: enterJob(1, 0), Max: machine.InlineLeft}},
+		{"a 75 does not run again", at(idleCard()).job(enterJob(1, 0), exited(exitWith(75))).with(taken), engine.Nothing{}},
+		{"a dead job does not run again", at(idleCard()).job(enterJob(1, 0), dead()).with(taken), engine.Nothing{}},
+		{"the next check does not start", entered.inStep(two).with(taken), engine.Nothing{}},
 	})
 }
 
@@ -636,7 +662,7 @@ func TestRow18ChecksOnlyStep(t *testing.T) {
 
 func TestFirstMatchWins(t *testing.T) {
 	exhausted := afterFailures(3)
-	busy := func(x *in) { x.env.RunningHere = 1 }
+	busy := func(x *in) { x.env.SlotsTaken = 1 }
 	b := run(runB, me)
 	orphanFirst := withOrphan(claimedCard(b), started(run(runA, me)))
 	decide(t, []row{
