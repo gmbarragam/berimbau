@@ -332,10 +332,13 @@ func TestAgentGetsExactlyTheContractEnv(t *testing.T) {
 func TestAgentIsolation(t *testing.T) {
 	t.Parallel()
 	dir, s := newRun(t, sh("if read x; then echo data; else echo eof; fi; exec sleep 30")...)
-	began := time.Now()
 	p := launch(t, dir, s)
-	if took := time.Since(began); took > 3*time.Second {
-		t.Fatalf("Launch waited %s for a long agent", took)
+	// Launch did not wait for the run: the run has not ended and its agent is alive.
+	if e, err := contract.ReadExit(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("exit.json when Launch returned: %+v, %v; want none", e, err)
+	}
+	if !proc.Alive(sys, p.Agent) {
+		t.Fatal("agent not running when Launch returned")
 	}
 	eventually(t, "the stdin probe", func() bool {
 		b, _ := os.ReadFile(filepath.Join(dir, "stdout.log"))
