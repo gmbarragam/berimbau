@@ -1,6 +1,7 @@
 # Proposta: o mapa do fluxo, tirado do código (`berimbau flow` e `berimbau graph`)
 
-Status: proposta, nada implementado. Escrita em 2026-12-07.
+Status: a parte 1 (`berimbau flow --json`, passos 1 e 2) está implementada, em
+`docs/v1-engine-core.md` §19. O `berimbau graph` e a trilha no widget não. Escrita em 2026-12-07.
 
 ## Objetivo
 
@@ -22,22 +23,26 @@ Só lê, como `status --json`. Devolve as etapas do board carregado e as transi�
 ```json
 {
   "flow": "64bc8d7a4e7f",
+  "flow_problem": "dirty",
   "steps": [
     {"id": "build", "role": "execution", "agents": ["builder"], "enter": [], "exit": ["tests"],
-     "gate": "none", "max_attempts": 2, "on_exhausted": "awaiting_human", "weight": 1}
+     "gate": "none", "max_attempts": 2, "on_exhausted": "awaiting_human"}
   ],
   "edges": [
     {"from": "build", "to": "pr", "on": "exit_pass"},
-    {"from": "build", "to": "build", "on": "exit_fail", "note": "nova tentativa com o feedback, até max_attempts"},
-    {"from": "build", "to": "@human", "on": "exhausted"},
+    {"from": "build", "to": "build", "on": "exit_fail", "note": "new attempt with the feedback"},
+    {"from": "build", "to": "@human", "on": "exhausted", "note": "attempts used up; resumes used up"},
     {"from": "@human", "to": "build", "on": "reject"}
   ]
 }
 ```
 
-Tipos de transição (`on`): `exit_pass`, `exit_fail`, `enter_fail`, `exhausted`, `gate_approve`,
-`gate_reject`, `reject`, `timeout`, `stopped`, `done`. Pseudo-nós: `@new`, `@human`, `@done`,
-`@failed`.
+`flow_problem` (`not_git`, `uncommitted` ou `dirty`) só aparece quando há problema. Com `dirty`, o
+mapa vem da árvore de trabalho e o `flow` é o do HEAD.
+
+Tipos de transição (`on`): `new`, `exit_pass`, `exit_fail`, `enter_fail`, `exhausted`,
+`gate_approve`, `gate_reject`, `reject`, `timeout`, `stopped`, `done`. Pseudo-nós: `@new`, `@human`,
+`@done`, `@failed`.
 
 **O ponto que impede o mapa de mentir:** as transições não são escritas à parte. O motor ganha uma
 função `Transitions(board) []Edge`, e um teste confere que cada resultado dos testes de tabela de

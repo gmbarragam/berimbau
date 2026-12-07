@@ -28,9 +28,9 @@ WEIGHT AND CAPACITY
   start while a bigger one waits for room; nothing yet stops a steady stream
   of small ones from keeping the big one waiting. A step with weight above
   the wip parks the card (too_heavy). So a step with weight above 1 needs wip
-  above 1, which needs the `workspace` hook. A step of weight 1 takes no room
-  while only its checks run (enter, when, or a checks-only step's); a
-  heavier one does. Resuming an interrupted run ignores capacity.
+  above 1, which needs the `workspace` hook. A card takes its step's weight
+  also while only its checks run (enter, when, or a checks-only step's),
+  until one says 75. Resuming an interrupted run ignores capacity.
 
 STEPS: [[step]] tables, in order. The first is where `new` puts a card.
   id        lowercase letters, digits, - and _ (the name events carry)
@@ -126,3 +126,8 @@ FLOW VERSIONS AND UPDATE
   asks y/N (or --yes), fast-forwards, and makes that tree the active version.
   The engine never pulls on its own. Each card keeps the flow it was taken on.
   Change a flow with a commit (a reviewed PR), then run update.
+
+THE FLOW AS DATA
+  `berimbau flow --json` prints this board's steps and every way a card moves
+  between them, failures, retries, gates and reject included. It only reads.
+  berimbau flow --help lists its fields.

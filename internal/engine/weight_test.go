@@ -16,7 +16,7 @@ import (
 
 func TestDecideWeighsRow14(t *testing.T) {
 	weighs := func(w, running, wip int) func(*in) {
-		return func(x *in) { x.lim.Weight, x.env.RunningHere, x.env.WIP = w, running, wip }
+		return func(x *in) { x.lim.Weight, x.env.SlotsTaken, x.env.WIP = w, running, wip }
 	}
 	start := engine.RunCheck{Job: enterJob(1, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout}
 	tooHeavy := engine.Park{Status: state.AwaitingHuman, Reason: engine.ReasonTooHeavy,
@@ -50,7 +50,7 @@ func TestAllOnesMatchesCountingCards(t *testing.T) {
 		for running := range 4 {
 			for wip := 1; wip <= 3; wip++ {
 				x := at(idleCard())
-				x.lim.Weight, x.env.RunningHere, x.env.WIP = w, running, wip
+				x.lim.Weight, x.env.SlotsTaken, x.env.WIP = w, running, wip
 				got := engine.Decide(x.card, x.step, x.lim, x.facts, x.env)
 				if p, ok := got.(engine.Park); ok {
 					t.Errorf("weight %d, running %d, wip %d: parked %s", w, running, wip, p.Reason)
@@ -235,7 +235,9 @@ func TestHeavyCardWaitsInlineForItsOwnCheck(t *testing.T) {
 	}
 }
 
-func TestDeadCheckJobTakesNoRoom(t *testing.T) {
+// TestDeadCheckJobKeepsRoom: a lost or dead job keeps the card's weight, as it keeps a
+// weight-1 card's slot.
+func TestDeadCheckJobKeepsRoom(t *testing.T) {
 	t.Parallel()
 	t.Run("lost", func(t *testing.T) {
 		t.Parallel()
@@ -246,8 +248,8 @@ func TestDeadCheckJobTakesNoRoom(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(b.root, ".berimbau", "runs", id, "jobs", slot, "exit-0-0"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if n := b.used(); n != 0 {
-			t.Fatalf("used %d for a lost job, want 0", n)
+		if n := b.used(); n != 2 {
+			t.Fatalf("used %d for a lost job, want 2", n)
 		}
 	})
 	t.Run("supervisor died", func(t *testing.T) {
@@ -271,13 +273,13 @@ func TestDeadCheckJobTakesNoRoom(t *testing.T) {
 		syscall.Kill(p.Supervisor.PID, syscall.SIGKILL)
 		proc.KillGroup(sys, p.Agent, syscall.SIGKILL)
 		eventually(t, "the supervisor to die", func() bool { return !proc.Alive(sys, p.Supervisor) })
-		if n := b.used(); n != 0 {
-			t.Fatalf("used %d with a dead supervisor, want 0", n)
+		if n := b.used(); n != 2 {
+			t.Fatalf("used %d with a dead supervisor, want 2", n)
 		}
 		b.take(light)
-		b.tick()
-		if got := b.view(light).Card; got.Status != state.Running {
-			t.Fatalf("the light card is %s, want it to run: a dead job takes no room", got.Status)
+		b.tick() // the heavy card runs its dead check again
+		if got := b.view(light).Card; got.Status != state.Idle {
+			t.Fatalf("the light card is %s, want idle: the heavy card keeps its room for the rerun", got.Status)
 		}
 		write(t, filepath.Join(b.out, "go"), "")
 		b.until(light, "done", is(state.Done))
@@ -317,25 +319,23 @@ func TestOverviewCountsUsedWeight(t *testing.T) {
 	b.allDone(id)
 }
 
-// TestOverviewMineCountsLeftOutCards: --mine lists fewer cards, and uses no less room.
-// Another checkout takes a heavy idle card while its check job still runs here.
-func TestOverviewMineCountsLeftOutCards(t *testing.T) {
+// TestOverviewDropsAHeldCheckingCard: a hold gives up the card's room, also while its
+// check job still runs here: another checkout takes the card.
+func TestOverviewDropsAHeldCheckingCard(t *testing.T) {
 	t.Parallel()
 	b := heavyCheck(t, waiting)
 	b.deps.Config.InlineWait = 0
 	other := b.checkout()
 	id := b.cardIn("build")
 	b.tick()
+	if n := b.used(); n != 2 {
+		t.Fatalf("used %d with the check running, want 2", n)
+	}
 	if _, err := engine.Open(other).Take(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	o, err := b.engine().Overview(ctx, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if o.Used != 2 || len(o.Cards) != 0 {
-		t.Fatalf("used %d with %d cards, want 2 with 0", o.Used, len(o.Cards))
+	if n := b.used(); n != 0 {
+		t.Fatalf("used %d for a card taken elsewhere, want 0", n)
 	}
 	write(t, filepath.Join(b.out, "go"), "")
-	eventually(t, "the check to end", func() bool { return b.used() == 0 })
 }

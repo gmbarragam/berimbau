@@ -162,20 +162,26 @@ func (e *Engine) Cancel(ctx context.Context, ref, reason string) (state.Card, er
 
 // Status folds every card, in id order, with its hold here. The views carry no records.
 func (e *Engine) Status(ctx context.Context) ([]View, error) {
+	views, _, err := e.status(ctx)
+	return views, err
+}
+
+// status is Status with the Env the holds were read from.
+func (e *Engine) status(ctx context.Context) ([]View, Env, error) {
 	l := e.log()
 	hs, err := l.LoadAll(ctx)
 	if err != nil {
-		return nil, err
+		return nil, Env{}, err
 	}
 	env, err := e.holdEnv(ctx, l)
 	if err != nil {
-		return nil, err
+		return nil, Env{}, err
 	}
 	views := make([]View, len(hs))
 	for i, h := range hs {
 		views[i] = e.view(state.Fold(h), env)
 	}
-	return views, nil
+	return views, env, nil
 }
 
 // Mine is Status for the cards taken in this checkout: their consent is valid here.
@@ -201,14 +207,14 @@ type Overview struct {
 // Overview is Status, or Mine when mine, with the capacity. Used counts every card of
 // the board either way.
 func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
-	views, err := e.Status(ctx)
+	views, env, err := e.status(ctx)
 	if err != nil {
 		return Overview{}, err
 	}
 	o := Overview{WIP: e.wip()}
-	t := &ticker{e: e, runs: runsDir(e.d.Root)}
+	t := &ticker{e: e, runs: runsDir(e.d.Root), flow: env.Flow}
 	for _, v := range views {
-		o.Used += t.occupied(v.Card)
+		o.Used += t.slotOnDisk(v.Card).units
 	}
 	if mine {
 		views = e.takenHere(views)

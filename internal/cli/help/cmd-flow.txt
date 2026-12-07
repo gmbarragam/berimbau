@@ -1,0 +1,45 @@
+usage: berimbau flow --json
+
+Prints the loaded board as data: its steps and every way a card moves between
+them. It reads board.toml and the checkout's git state and nothing else: no
+config.toml, no store, no lock. It writes nothing and may run inside an agent.
+(`berimbau help flow` is the guide to board.toml, not this command.)
+
+  --json   required: there is no text output
+
+FIELDS
+  flow          12 characters of the git tree of .berimbau/ at HEAD; "" when
+                there is none
+  flow_problem  not_git, uncommitted or dirty; left out when clean. With dirty
+                the map is the working tree's and `flow` is HEAD's.
+  steps         in board order: id, role, agents (names), enter and exit (check
+                names), gate (none or human), max_attempts and on_exhausted
+                (as resolved: step, then [defaults], then the engine)
+  edges         from, to, on, and sometimes note
+
+NODES: from and to are a step id or one of
+  @new     where `new` comes from
+  @human   the card waits for a person
+  @done    the card is done
+  @failed  attempts used up with on_exhausted = "failed"
+
+ON: what moves the card
+  new           `new` creates the card in the first step
+  exit_pass     the step passed: to the next step, or to its gate
+  done          the last step passed
+  gate_approve  `approve`: past a gate, or back into the step to answer an
+                agent that asked for a person
+  gate_reject   `reject` at the step's gate
+  reject        `reject --to <step>`
+  enter_fail    an enter or when check did not let the step start
+  exit_fail     an exit check failed (a new attempt), or a check or the agent
+                asked for a person
+  timeout       the run failed, timed out or was interrupted: it runs again
+  exhausted     attempts or resumes used up
+  stopped       `stop`
+
+`move` and `cancel` are a person overriding the flow and are not edges, and
+neither are the parks board_changed and workspace_failed.
+
+example:
+  berimbau flow --json > flow.json

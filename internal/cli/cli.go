@@ -45,6 +45,7 @@ const commandList = `  berimbau init [--runner claude|none]
   berimbau inbox [--json]
   berimbau card <card> [--json]
   berimbau report <card>
+  berimbau flow --json
   berimbau tick [--json]
   berimbau update [--yes] [--json]
   berimbau help [<topic>|<command>]
@@ -228,6 +229,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 		return tick(args[1:], stdout, stderr, newRepo)
 	case "report":
 		return printReport(args[1:], stdout, stderr)
+	case "flow":
+		return printFlow(args[1:], stdout, stderr, newRepo)
 	}
 	cmd, ok := commands[name]
 	if !ok {
@@ -371,6 +374,35 @@ func printReport(args []string, stdout, stderr io.Writer) int {
 		return err
 	}()
 	return exitCode(stderr, "report", err)
+}
+
+// printFlow writes the loaded board's flow map. It reads board.toml and the
+// checkout's git state and nothing else: no config.toml, no store, no lock.
+func printFlow(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
+	a, err := parse("flow", command{}, args)
+	if err == nil && !a.json {
+		err = errors.New("--json is required: flow has no text output")
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "berimbau flow: %v\nusage: berimbau flow --json\n", err)
+		return exitInvalid
+	}
+	err = func() error {
+		root, err := projectRoot()
+		if err != nil {
+			return err
+		}
+		b, err := board.Load(root)
+		if err != nil {
+			return err
+		}
+		local, err := newRepo(root).Local(context.Background())
+		if err != nil {
+			return err
+		}
+		return render(stdout, engine.Map(b, local), true)
+	}()
+	return exitCode(stderr, "flow", err)
 }
 
 func exitCode(stderr io.Writer, name string, err error) int {
