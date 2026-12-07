@@ -25,6 +25,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "__run" {
 		os.Exit(cli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
 	}
+	// A test run inside a berimbau agent or check inherits BERIMBAU_CONTRACT, which
+	// refuses the people commands the tests call. The tests that mean it set it.
+	os.Unsetenv("BERIMBAU_CONTRACT")
 	os.Exit(m.Run())
 }
 
