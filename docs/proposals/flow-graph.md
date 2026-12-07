@@ -59,8 +59,9 @@ berimbau graph --format text        # para o terminal e o popup do widget
 berimbau graph --format dot         # Graphviz
 ```
 
-O board do webshop, como `graph` o desenha (a saída do binário sobre uma cópia do `board.toml`
-dele, com scripts vazios no lugar dos agentes e checks; presa em `internal/graph/testdata/webshop.mmd`):
+O board do webshop, como `graph` o desenha. É a saída real do binário deste PR (commit `0e1ae54`),
+rodado pelo operador dentro do repositório do webshop, só leitura, sem `--card`. A mesma saída está
+presa em `internal/graph/testdata/webshop.mmd`:
 
 ```mermaid
 flowchart LR
