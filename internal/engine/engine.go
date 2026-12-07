@@ -65,6 +65,15 @@ func Open(d Deps) *Engine {
 	return &Engine{d: d}
 }
 
+// Me is config.identity, whose inbox this is.
+func (e *Engine) Me() string { return e.d.Config.Identity }
+
+// Workspace is the directory the workspace hook prepared for card in this checkout, ""
+// when there is none.
+func (e *Engine) Workspace(card string) (string, error) {
+	return readWorkspace(runsDir(e.d.Root), card)
+}
+
 // checkoutID names the checkout at root on this machine. It is derived, not stored, so
 // it survives a wiped runs directory; two checkouts that share a store under one
 // machine name still get different ids.
