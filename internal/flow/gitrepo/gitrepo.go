@@ -145,6 +145,21 @@ func (r repo) git(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// Origin reads what the clone knows: it never asks the remote. Each git command here
+// fails when what it reads is not there (no origin, no origin/HEAD, a detached HEAD).
+func (r repo) Origin(ctx context.Context) (flow.Origin, error) {
+	o := flow.Origin{Base: "main"}
+	if url, err := r.git(ctx, "remote", "get-url", "origin"); err == nil {
+		o.URL = url
+	}
+	if ref, err := r.git(ctx, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		o.Base = strings.TrimPrefix(ref, "origin/")
+	} else if branch, err := r.git(ctx, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
+		o.Base = branch
+	}
+	return o, ctx.Err()
+}
+
 // run reads no input, never prompts and never takes git's optional index lock, so it
 // neither hangs on a credential nor races a person's own git command.
 func (r repo) run(ctx context.Context, args ...string) ([]byte, error) {

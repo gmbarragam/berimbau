@@ -25,6 +25,12 @@ const (
 // Ref is a commit and the tree of .berimbau/ in it.
 type Ref struct{ Commit, Tree string }
 
+// Origin is where the checkout's repository comes from: what `init` fits a board to.
+type Origin struct {
+	URL  string // the origin remote's URL; "" without origin
+	Base string // origin/HEAD's branch, else the current branch, else main
+}
+
 // ErrDiverged is FastForward's refusal: HEAD is not an ancestor of the upstream.
 var ErrDiverged = errors.New("flow: diverged")
 
@@ -37,6 +43,7 @@ type Repo interface {
 	IsAncestor(ctx context.Context, a, b string) (bool, error)         // an unknown a is no ancestor
 	FastForward(ctx context.Context) error                             // merge --ff-only @{u}; ErrDiverged
 	File(ctx context.Context, tree, name string) ([]byte, error)       // the blob at <tree>:<name>
+	Origin(ctx context.Context) (Origin, error)
 }
 
 // Facts are what `update` read before it plans.

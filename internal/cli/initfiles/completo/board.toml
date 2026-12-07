@@ -1,0 +1,58 @@
+# The board: the steps a card walks through. It is code: change it, commit it, push it, then
+# run `berimbau update --yes` so every machine runs the new version. Reference: berimbau help flow
+#
+# Flow "completo": plan -> build -> pr -> review (with fixes) -> validate -> done, on a GitHub
+# pull request (it needs gh). A card ends with a green PR; you merge it.
+@RUNNER@
+# One git worktree per card, so a card's branch never starts on another card's.
+workspace = ".berimbau/workspace"
+
+# Limits for every step. A step can override any of them with the same key.
+[defaults]
+max_attempts  = 2                # runs of an agent per visit to a step before giving up
+max_resumes   = 1                # times a stopped or lost run is picked up again
+timeout       = "20m"            # time limit of one agent run
+check_timeout = "10m"            # time limit of one check
+on_exhausted  = "awaiting_human" # when attempts run out: park for a person (or "failed")
+
+[[step]]                         # the first step is where `berimbau new` puts a card
+id = "plan"                      # a name: lowercase letters, digits, - and _
+role = "plan"                    # plan | execution | validation; labels the step in reports
+agents = [{ name = "planner" }]  # .berimbau/agents/planner@MD@
+next = "build"                   # where the card goes when this step passes
+
+[[step]]                         # implements on branch card/<id8> and commits
+id = "build"
+role = "execution"
+agents = [{ name = "builder" }]
+exit = [                         # run after the agent is done; if one fails, the card goes back to
+  { check = "tests" },           # the agent with the check's output as feedback
+@EVIDENCE@
+]
+next = "pr"
+
+[[step]]                         # pushes and opens the pull request
+id = "pr"
+role = "execution"
+agents = [{ name = "shipper" }]
+enter = [{ check = "tests" }]    # run before the agent starts
+exit = [{ check = "pr-synced" }]
+next = "review"
+
+[[step]]                         # review <-> fix: the reviewer is the fix step's exit check
+id = "review"
+role = "execution"
+agents = [{ name = "fixer" }]    # does nothing until a check sends the card back
+exit = [
+  { check = "merged-tests" },    # the tests with the base branch merged in
+@EVIDENCE@
+  { check = "review" },
+  { check = "pr-synced" },
+]
+max_attempts = 3
+next = "validate"
+
+[[step]]                         # checks only: a green PR is where the card ends; you merge it
+id = "validate"
+role = "validation"
+exit = [{ check = "merged-tests" }, { check = "pr-synced" }]

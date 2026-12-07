@@ -1,0 +1,4 @@
+#!/bin/sh
+# An exit check that only echoes: the real one tests the branch merged with the base.
+echo "merged-tests: nothing to merge or test in this example, so it passes"
+exit 0

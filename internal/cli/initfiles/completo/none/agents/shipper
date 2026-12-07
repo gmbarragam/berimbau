@@ -1,0 +1,4 @@
+#!/bin/sh
+# With a model, this pushes the branch and opens the pull request. Here it only echoes.
+echo "shipper: would open a pull request for: $(head -n 1 "$BERIMBAU_CARD")"
+exit 0

@@ -1,0 +1,33 @@
+#!/bin/sh
+# The tests check, run on the card's branch merged with the base branch on origin: what GitHub
+# would merge, not only the branch. A branch can pass alone, then conflict or fail once a
+# sibling card has merged. Output goes to stdout so a failure reaches the next run as feedback.
+base=@BASE_SH@
+fix="run: git fetch origin $base; git merge --no-edit origin/$base
+then resolve each conflict keeping both changes' intent, fix what fails, and run: git push"
+ws="${BERIMBAU_WORKSPACE:-${BERIMBAU_PROJECT:-.}}"
+cd "$ws" || { echo "cannot enter $ws: run: berimbau tick"; exit 1; }
+git fetch -q origin "$base" || { echo "could not fetch $base from origin"; echo "$fix"; exit 1; }
+if git merge-base --is-ancestor "origin/$base" HEAD; then
+	exec sh "$BERIMBAU_PROJECT/.berimbau/checks/tests"
+fi
+prefix=$(git rev-parse --show-prefix)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/berimbau-merged.XXXXXX") || { echo "mktemp failed: run: df -h ${TMPDIR:-/tmp}"; exit 1; }
+cleanup() { git -C "$ws" worktree remove --force "$tmp" >/dev/null 2>&1; rm -f "$tmp.out"; }
+trap cleanup EXIT INT TERM
+git worktree add -q --detach "$tmp" HEAD || { echo "could not add a temporary worktree: run: git worktree prune"; exit 1; }
+if ! git -C "$tmp" -c user.name=berimbau -c user.email=berimbau@localhost merge -q --no-edit "origin/$base" >/dev/null 2>&1; then
+	echo "The branch conflicts with $base:"
+	git -C "$tmp" diff --name-only --diff-filter=U
+	echo "$fix"
+	exit 1
+fi
+BERIMBAU_WORKSPACE="$tmp/$prefix" sh "$BERIMBAU_PROJECT/.berimbau/checks/tests" >"$tmp.out" 2>&1
+status=$?
+if [ $status -ne 0 ]; then
+	cat "$tmp.out"
+	echo
+	echo "The tests fail with origin/$base merged into the branch."
+	echo "$fix"
+fi
+exit $status

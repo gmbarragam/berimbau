@@ -1,0 +1,28 @@
+#!/bin/sh
+# The current branch's pull request is open, its head is the local HEAD and its body is the
+# card's report.
+base=@BASE_SH@
+create="run: git push -u origin HEAD
+then: berimbau report $BERIMBAU_CARD_ID | gh pr create --base $base --title '<title>' --body-file -"
+ws="${BERIMBAU_WORKSPACE:-${BERIMBAU_PROJECT:-.}}"
+cd "$ws" || { echo "cannot enter $ws: run: berimbau tick"; exit 1; }
+head=$(git rev-parse HEAD) || { echo "no HEAD: run: git status"; exit 1; }
+if ! pr=$(gh pr view --json state,headRefOid --jq '.state + " " + .headRefOid' 2>&1); then
+	echo "no PR for this branch: $(printf '%s\n' "$pr" | head -n 1)"
+	echo "$create"
+	exit 1
+fi
+state=${pr%% *}
+oid=${pr#* }
+[ "$state" = OPEN ] || { echo "PR is $state, not OPEN"; echo "$create"; exit 1; }
+[ "$oid" = "$head" ] || { echo "PR head $oid is not local HEAD $head"; echo "run: git push"; exit 1; }
+first=$(gh pr view --json body --jq .body 2>/dev/null | head -n 1)
+case "$first" in
+"# Report"*) ;;
+*)
+	echo "PR body is not the report (first line: ${first:-empty})"
+	echo "run: berimbau report $BERIMBAU_CARD_ID | gh pr edit --body-file -"
+	exit 1
+	;;
+esac
+echo "PR open at $head with the report as its body"

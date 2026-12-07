@@ -17,7 +17,8 @@ go build -o berimbau ./cmd/berimbau   # Go 1.27 or newer
 
 Put the binary on your `PATH`. The engine needs nothing else. The Claude
 runner kit (the default agents of `berimbau init`) also needs `python3` 3.9+
-and the `claude` CLI.
+and the `claude` CLI. `gh`, logged in, is needed only by the `completo` template,
+which works through GitHub pull requests.
 
 ## Five minutes, no model cost
 
@@ -31,17 +32,19 @@ berimbau init --runner none            # a board whose agents only echo
 git add .berimbau .gitignore && git commit -m "add berimbau board"
 berimbau update --yes                  # make the committed board active
 berimbau new "first card" --take       # create a card, run it here
-berimbau tick --watch                  # runs plan and build, stops at the review gate
-berimbau approve <card>                # pass the gate
-berimbau tick --watch                  # done
+berimbau tick --watch                  # plan, build, review, done
 berimbau report <card>                 # what happened, from the events
 ```
 
-`berimbau tick --watch --forever` stays running instead: it idles at the gate
-and picks up your `approve` or `reject` without a restart.
+`init` writes one of two flows and says which and why. `simples` (plan → build →
+review ⇄ fix) needs only git: you merge the branch `card/<id8>` when the card is
+done. `completo` (plan → build → PR → review ⇄ fix → validate), picked for a
+GitHub repository, ends with a green pull request that you merge; commit and push
+the board for it. `--flow` forces either, and `berimbau help init` has the checks.
 
 For real agents, run `berimbau init` (Claude runner) instead and edit the
-agent files in `.berimbau/agents/`.
+agent files in `.berimbau/agents/`. `berimbau tick --watch --forever` stays
+running, and picks up new work and your answers without a restart.
 
 ## Learn more
 

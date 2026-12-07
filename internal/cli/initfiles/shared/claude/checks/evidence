@@ -1,0 +1,56 @@
+#!/bin/sh
+# The evidence check: when a covered path changed, a run of the evidence command newer than
+# the last change must have passed. Green tests do not show a change working, and a run older
+# than the last change proves nothing. It runs only when board.toml references it:
+#   { check = "evidence", params = { command = "...", paths = "src web" } }
+base=@BASE_SH@
+remote=@REMOTE@
+ws="${BERIMBAU_WORKSPACE:-${BERIMBAU_PROJECT:-.}}"
+cd "$ws" || { echo "cannot enter $ws: run: berimbau tick"; exit 1; }
+
+# param <key>: a string of the TOML params file, with \" and \\ unescaped.
+param() {
+	sed -n "s/^$1 = \"\(.*\)\"\$/\1/p" "$BERIMBAU_PARAMS" | sed 's/\\\(["\\]\)/\1/g'
+}
+command=$(param command)
+paths=$(param paths)
+for key in command paths; do
+	if [ -z "$(param $key)" ]; then
+		echo "the evidence check has no \`$key\` param: set params = { command = \"...\", paths = \"...\" } on it in"
+		echo ".berimbau/board.toml, commit, then run: berimbau update --yes"
+		exit 1
+	fi
+done
+run="sh .berimbau/bin/evidence '$(printf '%s\n' "$command" | sed "s/'/'\\\\''/g")'"
+fail() {
+	printf '%s\n' "$1" "after your last change, run: $run"   # printf: echo may eat backslashes
+	exit 1
+}
+
+from=$base
+if [ "$remote" = yes ] && git rev-parse -q --verify "refs/remotes/origin/$base" >/dev/null; then
+	from=origin/$base
+fi
+mb=$(git merge-base "$from" HEAD) || fail "no merge base with $from (run: git fetch origin $base)"
+set -f
+# Committed, staged and unstaged changes since the merge base, and untracked files.
+changed=$(git -c core.quotePath=false diff --name-only --no-renames --relative "$mb" -- $paths &&
+	git -c core.quotePath=false ls-files --others --exclude-standard -- $paths) || fail "git could not list the changes under: $paths"
+if [ -z "$changed" ]; then
+	echo "evidence: nothing changed under $paths"
+	exit 0
+fi
+
+report=.berimbau/runs/evidence/report.txt
+start=.berimbau/runs/evidence/start
+[ -f "$report" ] && [ -f "$start" ] || fail "no evidence run: these changed under $paths:
+$changed"
+[ "$(sed -n 1p "$report")" = "OK evidence" ] || fail "the last evidence run failed:
+$(sed -n '3,$p' "$report" | tail -n 40)"
+[ "$(sed -n 2p "$report")" = "command: $command" ] || fail "the report is from another command ($(sed -n 2p "$report"))"
+newer=$(printf '%s\n' "$changed" | while IFS= read -r f; do
+	if [ "$f" -nt "$start" ]; then printf '%s\n' "$f"; fi
+done)
+[ -z "$newer" ] || fail "changed after the evidence run:
+$newer"
+echo "evidence: $command passed after the last change"

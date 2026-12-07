@@ -1,25 +1,66 @@
-usage: berimbau init [--runner claude|none]
+usage: berimbau init [--flow simples|completo] [--runner claude|none]
+         [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>]
 
 Starts a board in the current directory, which must be inside a git
-repository. It writes a small .berimbau/ that loads and runs, and adds
-.berimbau/runs/ and .berimbau/store/ to .gitignore. It then prints the commands
-to run next. It never overwrites: it refuses when this directory or one above
-it already has a .berimbau/, and outside a git repository.
+repository. It writes a .berimbau/ that loads and runs, adds .berimbau/runs/
+and .berimbau/store/ to .gitignore, and prints the commands to run next. It
+never overwrites: it refuses when this directory or one above it already has a
+.berimbau/, and outside a git repository.
 
-The board has three steps: plan (an agent), build (an agent and the exit check
-tests) and review (a human gate). board.toml has a comment on each key.
+THE TWO TEMPLATES
 
-  .berimbau/board.toml
-  .berimbau/agents/planner, builder   (planner.md, builder.md with claude)
-  .berimbau/checks/tests
-  .berimbau/runners/claude            (only with claude)
+  flow      steps                                      needs         ends with
+  simples   plan, build, review                        git           a branch
+  completo  plan, build, pr, review, validate          git, gh,      a green PR
+                                                       GitHub
+
+init picks completo when origin's host is github.com and gh repo view works,
+else simples, and prints which and why. Neither template has a human gate.
+In both, you merge: no agent does.
+
+steps:
+  plan      the planner writes the task into the card
+  build     the builder implements it on branch card/<id8>; exit tests
+  pr        completo: the shipper opens the PR; enter tests, exit pr-synced
+  review    the fixer works only when a check fails; exit tests (completo:
+            merged-tests), review and (completo) pr-synced; 3 attempts
+  validate  completo: no agent; exit merged-tests, pr-synced
+
+checks:
+  tests         runs the project's test command in the card's worktree
+  merged-tests  the tests with the base branch on origin merged in
+  review        a model reviews the change and ends with a verdict
+  pr-synced     the PR is open, at the local HEAD, with the report as body
+  evidence      a command that shows the change working ran after the last
+                change; off unless you wire it
+
+Two lessons are built in. merged-tests: a PR can be green and then conflict
+or break once a sibling card has merged. evidence: green tests do not show a
+change working, and a run older than the last change proves nothing.
+
+Each card runs in its own git worktree, made by .berimbau/workspace under
+$BERIMBAU_TREES or <repository>-cards. Install dependencies there.
 
 flags:
+  --flow simples|completo
+          force a template. completo without a usable GitHub origin is written
+          anyway, with a warning.
   --runner claude|none
           claude (default): the agents are Markdown files run by the Claude
           kit, which needs python3 and the claude CLI, and spends money.
-          none: the agents and the check are shell scripts that only echo, so
-          you can watch a card go through with no model and no cost.
+          none: agents and checks are shell scripts that only echo, so a card
+          reaches done with no model, network or gh.
+  --test <cmd>
+          the test command. Without it: sh scripts/test if scripts/test
+          exists, else go test ./... (go.mod), npm test (package.json with a
+          test script), pytest (pytest.ini, conftest.py or [tool.pytest in
+          pyproject.toml). If none applies, checks/tests says so in a comment
+          and passes without checking until you edit it.
+  --evidence <cmd>, --evidence-paths <paths>
+          wire the evidence check into build and review: <paths> is a space
+          separated list, and a change under one needs a passing run of
+          sh .berimbau/bin/evidence '<cmd>'. Without the two flags, the entry
+          is a comment in board.toml.
   --json  not supported: init prints plain text
 
 init does not need config.toml, but every other command does. If it is missing,
