@@ -46,7 +46,13 @@ func (b *bench) openGate(card, gate, content string) {
 	if c.Active == nil {
 		b.t.Fatalf("card %s has no run to end: %s/%s", card, c.Status, c.Phase)
 	}
-	write(b.t, filepath.Join(b.out, gate), content)
+	// Renamed into place: the agent reads the exit code as soon as the file exists, and
+	// an empty one would end it with a failure.
+	path := filepath.Join(b.out, gate)
+	write(b.t, path+".tmp", content)
+	if err := os.Rename(path+".tmp", path); err != nil {
+		b.t.Fatal(err)
+	}
 	exit := filepath.Join(b.root, ".berimbau", "runs", card, c.Active.ID, contract.ExitFile)
 	eventually(b.t, "the run's exit.json", func() bool { _, err := os.Stat(exit); return err == nil })
 }
