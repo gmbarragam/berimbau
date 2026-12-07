@@ -53,6 +53,29 @@ func TestUpdateAsksOnATerminal(t *testing.T) {
 	}
 }
 
+// TestInboxInteractiveRefusals: -i needs a person on a terminal and writes nothing
+// when it refuses.
+func TestInboxInteractiveRefusals(t *testing.T) {
+	p := newProject(t, plainSteps, nil)
+	p.run("new", "a card")
+	before := p.pages()
+	const noTerminal = "berimbau inbox: inbox -i needs a terminal on stdin and stdout; run `berimbau inbox` for the list\n"
+	refused := func(name, want string, args ...string) {
+		t.Helper()
+		out, errOut, code := p.run(args...)
+		if code != 1 || out != "" || errOut != want || p.pages() != before {
+			t.Errorf("%s: exit %d, %d new pages, stdout %q, stderr %q", name, code, p.pages()-before, out, errOut)
+		}
+	}
+	refused("buffer stdin", noTerminal, "inbox", "-i")
+	_, slave := terminal(t)
+	p.in = slave
+	refused("buffer stdout", noTerminal, "inbox", "--interactive")
+	refused("--json", "berimbau inbox: inbox -i has no --json\n", "inbox", "-i", "--json")
+	t.Setenv("BERIMBAU_CONTRACT", "1")
+	refused("in an agent", "berimbau inbox: people commands cannot run inside an agent or a check\n", "inbox", "-i")
+}
+
 func lastEvent(t *testing.T, p *project) string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(p.root, ".berimbau", "store", "pages", "board", "events"))
