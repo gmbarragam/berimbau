@@ -183,8 +183,28 @@ custaram, e os dois podem ter aberto PR.
 |---|---|---|---|---|---|
 | Arquivos locais | sim (O_EXCL) | sim, na máquina | não se aplica | não | pronto; uma máquina só |
 | ai-memory | sim (`create_only`, teste Race) | parcial: uma chave pessoal pode apagar (C7) | sim, pela chave | sim | pronto; carga não medida |
-| Git (branch/refs de eventos) | sim: criar uma ref que já existe é recusado (probe local: 20 de 20) | sim, com proteção contra force-push | pela assinatura do commit | não (o GitHub serve) | ideia; não testado no GitHub |
+| Git (branch/refs de eventos) | sim, no GitHub também (probe de 2026-12-07, abaixo) | sim, com proteção contra force-push | pela assinatura do commit | não (o GitHub serve) | ideia; trava provada no GitHub |
 | GitHub Projects | não | não | sim (ator da API) | não | só como tela |
+
+**Probe no GitHub (2026-12-07, repositório privado descartável, apagado depois).** Oito processos
+disputam a mesma ref `refs/berimbau/claims/<card>` ao mesmo tempo, cada um com um commit próprio sem
+ancestral comum:
+
+| Forma do push | Rodadas | Resultado |
+|---|---|---|
+| `git push origin <sha>:<ref>` (sem `+`) | 10 × 8 | 1 vencedor em todas; a ref remota é a do vencedor |
+| `git push --force-with-lease=<ref>:0000…0000 origin <sha>:<ref>` | 10 × 8 | 1 vencedor em todas |
+| sequencial, a ref já existe, push sem `+` | — | recusado (`non-fast-forward`) |
+| sequencial, `--force-with-lease=<ref>:` (vazio ou zeros) **com** `+` | — | **sobrescreve**: o `+` força e ignora a lease |
+| sequencial, `+<sha>:<ref>` sem lease (controle negativo) | — | sobrescreve, como esperado |
+
+Conclusões: (1) a trava vale no GitHub, mas pela semântica, não pela concorrência. Nos pushes
+forçados concorrentes também saiu um vencedor só, porque o GitHub recusa atualizações simultâneas da
+mesma ref; isso não protege quem chega depois. (2) A forma segura é a lease explícita "espero que
+não exista" (`--force-with-lease=<ref>:<zeros>`) **sem** `+`, ou um push sem `+` de commit sem
+ancestral comum. Um store em git teria de usar só essas formas, com um teste que prove a recusa
+sequencial. (3) Proteção de ref (ruleset bloqueando force-push e exclusão em `refs/berimbau/*`)
+fecha o resto: sem ela, qualquer pessoa com push pode apagar um claim.
 
 **Recomendação:** o ai-memory é a verdade do modo compartilhado, como já foi desenhado, e o board do
 GitHub é a tela, por meio do `Tracker`. O store em git fica como alternativa para quem não quer manter
@@ -240,7 +260,8 @@ verificada.
 
 ## Perguntas em aberto
 
-1. O Project fica na sua conta ou numa organização? Numa organização, os webhooks ficam disponíveis.
+1. ~~O Project fica na sua conta ou numa organização?~~ Decidido (2026-12-07): **conta pessoal**. Sem
+   webhooks de Project, o `Pull` é por polling (seção acima) e a fase 1 mede o Project de usuário.
 2. Um card precisa sempre de uma issue, ou rascunhos bastam para cards que não viram PR?
 3. O comentário de relatório no fim do card: completo ou só o resumo com link?
 
