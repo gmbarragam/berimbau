@@ -652,7 +652,8 @@ func Signal(dir string, p contract.Proc) error   // stop: TERM the supervisor (s
    anything. An instant of another boot has always been reached. Only a `spec.json` without `launch_by_mono` (written by
    an older binary) is judged by `LaunchBy` and the wall clock.
 2. Start the agent with `Setpgid: true`, so pgid is the agent's own pid and *not* the supervisor's group. stdin is
-   `/dev/null`.
+   `/dev/null`. `StartedAt` is read just before the start: a busy supervisor may run again only after the agent has
+   run for a while, and `DurationMs` must count that time.
 3. Create `proc.json` with `O_EXCL`. A second supervisor for the same directory exits without starting anything.
    Close fd 3.
 4. Wait for the first of three things: the agent exits, the deadline passes, or a SIGTERM arrives.
