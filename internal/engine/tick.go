@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -77,14 +78,13 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	// Room may free at any card's turn, so no card without a slot takes any until every
 	// card has settled. Both of the first two passes go by id. A card about to ask again
 	// after an earlier tick's 75 gave its slot up, so it waits until the others had their
-	// turn; the longest waiting asks first.
+	// turn; of those, the one whose 75 ended first asks first.
 	turns := make([]CardTick, len(hs))
 	var waiting, again []int
-	said := map[int]time.Time{} // when the 75 of each of those in again ended
+	said := map[int]int64{} // the turn key of each of those in again, as card returns it
 	for i, h := range hs {
 		turns[i].Card = h.Card
-		_, waits := t.card(ctx, &turns[i], settle)
-		if waits {
+		if t.card(ctx, &turns[i], settle).waits {
 			waiting = append(waiting, i)
 		}
 		if err := turns[i].Err; errors.Is(err, store.ErrUnavailable) {
@@ -92,14 +92,14 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		}
 	}
 	for _, i := range waiting {
-		if at, _ := t.card(ctx, &turns[i], giveRoom); !at.IsZero() {
-			again, said[i] = append(again, i), at
+		if end := t.card(ctx, &turns[i], giveRoom); end.yielded75 {
+			again, said[i] = append(again, i), end.said75
 		}
 		if err := turns[i].Err; errors.Is(err, store.ErrUnavailable) {
 			return t.result(turns), err
 		}
 	}
-	slices.SortStableFunc(again, func(i, j int) int { return said[i].Compare(said[j]) })
+	slices.SortStableFunc(again, func(i, j int) int { return cmp.Compare(said[i], said[j]) })
 	for _, i := range again {
 		t.card(ctx, &turns[i], rerun75)
 		if err := turns[i].Err; errors.Is(err, store.ErrUnavailable) {
@@ -181,12 +181,23 @@ func (t *ticker) slotOnDisk(c state.Card) slot {
 
 var errStaleClaim = errors.New("stale claim")
 
+// turnEnd is why a card's turn stopped, where a later pass has to know. The zero value
+// asks for nothing.
+type turnEnd struct {
+	waits     bool // settle: the card waits for room
+	yielded75 bool // giveRoom: the card stepped aside before running a 75 again
+	// said75 orders the yielded: when that 75 ended, in nanoseconds on this boot's
+	// monotonic clock. It is 0 for a 75 of an earlier boot or with no ended_mono, which
+	// ended before any of this boot's.
+	said75 int64
+}
+
 // card is one card's turn in pass p: refold, observe, decide and act until Decide has
 // nothing to do now. In settle, it also stops before an idle card holding no slot would
 // start anything, or at a free card auto_take may take, and reports that the card waits
 // for room. In giveRoom, it takes such a card when it fits, and stops before an idle card
-// would run again a check that said 75, returning when that 75 ended.
-func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (said75 time.Time, waits bool) {
+// would run again a check that said 75, reporting that it yielded and that 75's turn key.
+func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 	id := ct.Card
 	asked := false // auto_take asks once a turn: an ignored take is not written again
 	for range maxActs {
@@ -210,7 +221,7 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (said75 time.Ti
 		if h, ok := a.(Hold); ok && h.Reason == HoldNeedsTake && !asked && t.e.autoTakes(c, t.flow) {
 			switch env := t.env(id); {
 			case p == settle:
-				return said75, true
+				return turnEnd{waits: true}
 			// A card that does not fit keeps its hold and writes nothing: nobody took it,
 			// so it neither waits nor reserves.
 			case p == giveRoom && !env.Reserved && env.SlotsTaken+t.e.weight(c.Step) <= env.WIP:
@@ -226,7 +237,7 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (said75 time.Ti
 		if p == settle && c.Status == state.Idle && t.slots[id].kind == noSlot {
 			switch a.(type) {
 			case NoRoom, RunCheck, Launch, PrepareWorkspace:
-				return said75, true
+				return turnEnd{waits: true}
 			}
 		}
 		switch a := a.(type) {
@@ -244,7 +255,11 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (said75 time.Ti
 				if since, ok := waitingSince(t.runs, id); ok {
 					t.reserve(id, since)
 				}
-				return ex.EndedAt, false
+				end.yielded75 = true
+				if ex.EndedMono.Boot == f.Mono.Boot {
+					end.said75 = ex.EndedMono.Nanos
+				}
+				return end
 			}
 		}
 		// Anything else means the card is not waiting for room: it starts, parks, is

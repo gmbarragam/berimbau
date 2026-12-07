@@ -79,6 +79,10 @@ type Exit struct {
 	// DurationMs is from Proc.StartedAt to EndedAt on the supervisor's monotonic
 	// clock. It is nil in an exit.json written before the field existed.
 	DurationMs *int64 `json:"duration_ms,omitempty"`
+	// EndedMono is the supervisor's monotonic reading at the end, which orders ends
+	// that EndedAt cannot: the wall clock can step backwards. It is zero in an
+	// exit.json written before the field existed.
+	EndedMono proc.Instant `json:"ended_mono,omitzero"`
 }
 
 // Ms is how long the run took: DurationMs, or without it the wall-clock time from

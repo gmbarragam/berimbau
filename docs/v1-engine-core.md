@@ -644,6 +644,7 @@ type Exit struct {
     TimedOut, Stopped, Killed bool
     EndedAt time.Time
     DurationMs *int64 `json:"duration_ms,omitempty"` // StartedAt to EndedAt, monotonic; nil in older files
+    EndedMono proc.Instant `json:"ended_mono,omitzero"` // monotonic reading at the end; zero in older files
 }
 type Meta struct { Resume, ResumeToken, Fingerprint string; Usage *event.Usage } // meta.json ≤256 KiB, brief's names
 // step 5 (E3): + Models []event.Usage `json:"models"`; Text MetaText `json:"text"`,
@@ -675,7 +676,10 @@ func Signal(dir string, p contract.Proc) error   // stop: TERM the supervisor (s
      and `Killed` to match.
    - After the agent is reaped, `kill(-pgid, KILL)` once, which removes grandchildren left in the group.
 5. Write `exit.json` (temp, fsync, rename), then exit. `DurationMs` is measured on the supervisor's monotonic clock,
-   so a wall-clock step during the run moves `EndedAt` but not the duration.
+   so a wall-clock step during the run moves `EndedAt` but not the duration. `ended_mono` is that clock's reading at
+   the end (`proc.Now`, with its boot id), which orders the 75 reruns (§7.2 row 14); a failed exec writes it too. If
+   the clock cannot be read, the field is left out, the failure goes to `supervisor.log` and `exit.json` is still
+   written.
 
 `kill(-pgid)` never reaches the supervisor, so `exit.json` is always written: for a normal exit, a timeout, a stop or a
 cancel. The supervisor holds no store, key or board, and it is about 120 lines long.
@@ -727,7 +731,7 @@ tick:
   hs := Log.LoadAll                                   → ErrUnavailable: exit 3, nothing touched
   for each card, by id:      turn(card, settle)      # settle: results, parks, advances, resumes, held slots
   for each waiting card, by id: turn(card, giveRoom)  # free room goes to the oldest that fits
-  for each card stepped aside, by when its 75 ended: turn(card, rerun75)
+  for each card stepped aside, by when its 75 ended: turn(card, rerun75)   # monotonic, §7.2 row 14
 
 turn(card, pass):
   loop ≤ 16:                                          # the bound is per turn, so per card and pass
@@ -824,7 +828,9 @@ newer card that freed it: a card whose step or run just ended holds no slot, and
 lowered `wip`, or cards stuck before this rule), so a checking card counts only the older ones, and they launch one by
 one. The exception to oldest first is a 75 from a job an earlier tick started: before an idle card runs that check
 again, tick gives every other card its turn, and the gate then applies to the rerun. Several such cards go in the order
-their 75s ended, so none of them keeps the others from asking, and these reruns still come last.
+their 75s ended, so none of them keeps the others from asking, and these reruns still come last. That order is the
+monotonic clock's: 75s of this boot go by `exit.json`'s `ended_mono`; a 75 of an earlier boot, or with no
+`ended_mono`, ended before all of those, so it asks first, and several such go by id. `ended_at` takes no part.
 
 **Reservation (row 14).** Backfill alone lets a stream of light cards keep a heavy one out for ever. A card that ends
 its turn `NoRoom{Short}` writes `runs/<card>/waiting-since`, one RFC3339Nano UTC time, unless a valid one is there; an
@@ -1141,6 +1147,9 @@ Each item is in the code with a test; the code is the reference where this list 
   `exit.json`'s `ended_at`, read on the supervisor's wall clock, with the tick's start on its own. With the engine's
   clock ahead, a check reran up to the 16-act cap in one tick. With it behind, a 75 sat out ticks until the clocks
   agreed. A tick that crashes forgets its jobs, so the next tick runs every 75 it finds again.
+- **Order of 75 reruns (§6.2, §7.2 row 14).** The cards that stepped aside were sorted by `exit.json`'s `ended_at`. When
+  the wall clock stepped back between two 75s, the card that had just asked sorted first and asked again while the other
+  waited. The supervisor now also writes `ended_mono`, and tick sorts by it; there is no wall-clock fallback.
 - **WIP per checkout (§7.2 row 14, §10).** Row 14 read "another card is running", from every card in the log, so a card
   running in another checkout or on another machine kept this one idle. It now counts the cards whose run belongs to
   this checkout (`Env.RunningHere`, replacing `OtherRunning`; the next note replaces it with `Env.SlotsTaken`, which
