@@ -1,7 +1,7 @@
 # Proposta: um widget do berimbau para o tclock do Akita
 
-Status: proposta, nada implementado. Escrita em 2026-12-07. A trilha de decisões está em
-`.audit/tclock-widget.tsv`.
+Status: implementada em `kit/tclock/` (uso em `kit/tclock/README.md`). Escrita em 2026-12-07. A trilha
+de decisões está em `.audit/tclock-widget.tsv`.
 
 ## Objetivo
 
@@ -23,13 +23,16 @@ cabeçalho são os do tema de verdade), acima do `tclock-system-health` que vem 
 ![tema evangelion](tclock-widget/evangelion.png)
 
 ```
-● Berimbau · 1 waits on you · 2 running · US$ 4.10 today
+● Berimbau · 1 waits on you · 2 running · 1 queued
 
-▲ webshop  waits on you  Pet allergies on the booking form  gate · plan
-◆ webshop  running       Charge at delivery                 review · round 2 · turn 14
-◆ webshop  running       WhatsApp reminders for tomorrow    build · turn 31
-▣ berimbau store unavailable  ai-memory did not answer in 8 s
+▲ webshop  waits on you Pet allergies on the booking form plan · gate
+◆ webshop  running      Charge at delivery                review · attempt 2 · turn 14
+◆ webshop  running      WhatsApp reminders for tomorrow   build · turn 31
+◆ webshop  queued       Loyalty points                    plan
+▣ berimbau store unavailable
 ```
+
+(As imagens acima são a maquete original: ainda mostram o custo do dia e não têm a linha `queued`.)
 
 ## O padrão do fork, e como o widget o segue
 
@@ -85,25 +88,42 @@ Códigos embutidos (do `tclock-system-health` v0.16.0):
 
 ## O que mostra
 
-- **Cabeçalho:** a contagem mais urgente primeiro (`N waits on you`), depois `N running`, e o custo do
-  dia quando houver. Sem nada: `● Berimbau · idle`, em `D`.
-- **Uma linha por card** que espera você ou está rodando, os que esperam primeiro:
-  `<glifo> <projeto> <estado> <título> <etapa · detalhe>`. O detalhe é a rodada de revisão e o turno
-  do agente, quando existem.
-- **Trilha de etapas** em cada linha de card, quando a largura deixa:
+- **Uma entrada por card** (projeto, id), num de três estados. O cabeçalho, as linhas e o popup saem
+  da mesma lista:
+  - `waits on you`: o card tem algum item no inbox. Vence os outros dois. O primeiro motivo é
+    `gate`/`held`/`failed`/`stopped`, depois `blocked`, `needs_take` e `assigned`.
+  - `running`: status `running`, sem item no inbox.
+  - `queued`: tomado (`consent`), `idle` ou `interrupted`, sem `hold` e sem item no inbox (atrás do
+    `wip`). Glifo de ok na cor secundária.
+  - Os demais cards não aparecem.
+- **Cabeçalho:** `● Berimbau · N waits on you · N running · N queued`, sem as partes zeradas. Conta
+  cards, não itens do inbox. O `●` tem a cor do pior estado (uma falha de projeto é a pior). Sem nada:
+  `● Berimbau · idle`, em `D`.
+- **Sem custo do dia:** nem `status --json` nem `inbox --json` trazem custo.
+- **Linhas:** `<glifo> <projeto> <estado> <título> <etapa · detalhe>`, na ordem waits, running, queued,
+  juntando os projetos. Quem espera mostra o motivo e os primeiros 60 caracteres do detalhe (com `…`).
+  Quem roda mostra a tentativa (a partir da 2ª) e o turno do agente, quando existem. Numa linha
+  estreita o título é cortado antes do estado e da etapa; ele fica com 24 caracteres enquanto der, e
+  o detalhe é cortado primeiro.
+- **Pergunta do agente:** num `needs_human`, o detalhe é a primeira linha do `summary` do run.
+- **Trilha de etapas** quando a largura deixa:
   `plan ✓ ▸ build ✓ ▸ pr ✓ ▸ review ● ▸ validate`. `✓` passou, `●` está aqui, sem marca falta.
-  Em largura curta vira `review 4/5`. A ordem das etapas vem de `berimbau flow --json` (proposta
-  `flow-graph.md`), não do widget.
-- **No máximo 6 linhas.** Passando disso, `+N more · press d`.
-- **Popup `d`:** cada item com o motivo completo e o comando para agir (`berimbau approve|reject|take
-  <id>`), mostrado só como texto. O widget nunca age. Cada card mostra também o seu pedaço do mapa:
-  o check que falhou, a rodada de revisão e para onde volta com `reject`, como `berimbau graph
-  --card <id> --format text` desenha.
+  Em largura curta vira `review 4/5`. A ordem das etapas vem dos `[[step]]` de `.berimbau/board.toml`,
+  lidos numa única função, até existir `berimbau flow --json` (proposta `flow-graph.md`). Board
+  ilegível ou etapa fora da ordem: só o nome da etapa.
+- **No máximo 6 linhas.** Passando disso, `+N more · press d`. As linhas de falha contam entre as 6 e
+  nunca são as que ficam de fora.
+- **Popup `d`:** cada card uma vez, sem limite de linhas, com os motivos (o primeiro do inbox na
+  frente) e o detalhe inteiro, a trilha e o comando, só como texto: `approve|reject` num gate e em
+  `agent_needs_human`, `take` em `needs_take` e `flow_changed`, senão `berimbau card <id>`. O widget
+  nunca age. O pedaço do mapa de cada card fica para quando existir `berimbau graph`.
+- **Texto de agente** (título, detalhe, progresso, nome do projeto) perde os caracteres de controle.
 
 ## De onde vêm os dados
 
 - Só `berimbau status --json` e `berimbau inbox --json`, que a CLI documenta como "writes nothing". O
-  widget não abre arquivos do board nem chama nada que decida.
+  widget não chama nada que decida e não escreve arquivo. O único arquivo do board que ele lê é
+  `.berimbau/board.toml`, para a ordem das etapas.
 - Um projeto por entrada em `~/.config/berimbau/tclock.toml` (`path`, `config` opcional, `name`
   opcional), ou `--project PATH[=CONFIG]`. Sem nada, o diretório atual se tiver `.berimbau/`.
 - A largura vem de `TCLOCK_WIDGET_WIDTH` quando o tclock a informa (fork do miillerb, e proposta
@@ -122,7 +142,7 @@ Códigos embutidos (do `tclock-system-health` v0.16.0):
 
 O código de saída é sempre 0, porque o `tclock` mostra o stdout.
 
-## Configuração (quando existir)
+## Configuração
 
 ```toml
 [clock]
@@ -145,10 +165,10 @@ args = ["--details"]
 - **Kit opcional no repositório do berimbau, `kit/tclock/`**, como o `kit/claude/runner`. O motor não
   depende dele (o teste `TestEngineDoesNotDependOnKit` continua valendo). Num repositório separado,
   uma mudança no JSON do `status` quebraria o widget sem que o PR do motor percebesse.
-- **Bash, como o `tclock-system-health`**, se der para ler o JSON sem dependência; senão python3 só
-  com a biblioteca padrão. Bash deixa o arquivo de temas idêntico ao do Akita e permite mandar o
-  widget como contribuição para o próprio fork, em `examples/widgets/`. Decido isso com um teste de
-  tamanho: se o parser de JSON em bash passar de ~40 linhas, vai python.
+- **python3, só com a biblioteca padrão** (3.11 ou mais novo, por causa do `tomllib`; num python mais
+  antigo o widget imprime uma linha `▣` dizendo isso). Bash, como o `tclock-system-health`, foi
+  descartado: o widget junta dois JSON por card e lê dois TOML.
+- Nas tabelas e nos exemplos, `▣` é o glifo de erro do tema (`✖` no `default`).
 
 ## O que muda no tclock: nada obrigatório, dois PRs genéricos
 
@@ -199,7 +219,7 @@ Opcional, para o futuro: oferecer o próprio `tclock-berimbau` ao Akita como exe
 
 ## Próximos passos
 
-1. Se aprovado: implementar no kit (com testes contra um `berimbau` falso e a prova no `tclock` real,
-   nos três temas).
+1. Ver o widget dentro do `tclock` real, nos três temas (os testes cobrem o `berimbau` falso e o
+   binário de verdade, não o relógio).
 2. Oferecer o widget ao fork do Akita como exemplo em `examples/widgets/`.
 3. Custo por card no popup, a partir de `berimbau report`.
