@@ -140,6 +140,18 @@ implementação:** duas checkouts com `auto_take` no mesmo store ai-memory, um c
 `tick` ao mesmo tempo, cem rodadas, sempre uma run só. Já provamos o equivalente no GitHub.
 No ai-memory ainda não.
 
+**Resultado (2026-12-07).** Nenhum lançamento duplo e nenhum `Create` não exclusivo.
+
+- Provado no store de arquivos e no ai-memory 3.2.3 (servidor descartável do teste):
+  `storetest` `ConcurrentCreate`, N = 2, 5 e 10 escritores no mesmo caminho novo, 100 rodadas cada.
+  Sempre um `Create` com sucesso, o resto `ErrExists`, e o corpo gravado é o do vencedor.
+- Provado só no store de arquivos: `TestTwoCheckoutsRaceToLaunch` (`kit/claude`), duas checkouts, 50
+  rodadas soltando os dois claims juntos e 50 soltando um de cada vez. Sempre uma run e um processo
+  de agente. Como `auto_take` ainda não existe, quem muda o consentimento é o `take`: A decide
+  lançar, B pega o card e decide o mesmo, e os dois disputam o claim.
+- Não provado: a corrida das duas checkouts no ai-memory, `auto_take` em si, e escritas ambíguas (um
+  `Create` que grava mas devolve erro).
+
 ## O que muda para o webshop
 
 ```toml
@@ -168,6 +180,8 @@ permite dois builds ao mesmo tempo. Foi com dois cards rodando que a carga da m�
 ## Ordem de implementação (se aprovado)
 
 1. **Prova do claim no ai-memory** (acima). Se falhar, conserta o claim primeiro; o resto depende dele.
+   Feito: o claim não falhou. `ConcurrentCreate` passa no store de arquivos e no ai-memory 3.2.3;
+   `TestTwoCheckoutsRaceToLaunch` passa no store de arquivos. Limites no "Resultado" acima.
 2. Peso e capacidade, com o card `too_heavy`. Peso padrão 1 tem que dar o comportamento de hoje
    sem nenhum teste mudar.
 3. Reserva por idade, com teste de fome: um card de peso 3, um fluxo constante de cards de peso 1,

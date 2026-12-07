@@ -353,6 +353,8 @@ func (s *Store) Delete(path string) error          // test helper: removes the p
 **`storetest`** is the conformance suite, written against `store.Pages`. It runs on the file store now and, in step 4,
 unchanged on ai-memory, against a throwaway server the test starts (§14.6). It checks these properties:
 - create-only returns `ErrExists`, and 10 goroutines plus 10 subprocesses racing on one path give exactly 1 winner;
+- concurrent `Create`s of one new path (N = 2, 5, 10; 100 rounds each) give exactly one success, `ErrExists` to the
+  rest, and the winner's body, on both stores;
 - after `Overwrite`, `Latest.Supersedes != ""` and `First` returns the v1 body and author;
 - after `Delete`, `create_only` on the same path succeeds with `Supersedes == ""` (the server's behaviour, which
   `Cached` must catch);
@@ -393,6 +395,10 @@ so a retry of an event that landed has a different body but the same envelope (�
 `Claim` returning `created` is not a win. A contender whose view is one epoch stale computes a slot nobody else contends
 for, and its create succeeds (§9 C1). The engine refolds after the claim and launches only when the fold made that run
 `Active`.
+
+Consent is held by one checkout at a time. When a `take` moves it between another checkout's decision to launch and
+that checkout's claim, both write the same claim page: the page decides, and exactly one of them launches
+(`TestTwoCheckoutsRaceToLaunch` in `kit/claude`).
 
 `Load`:
 1. Take the `cards/<card>/{events,claims}/*.md` rows from `List`.
