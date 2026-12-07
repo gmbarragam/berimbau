@@ -1877,7 +1877,8 @@ Each item is in the code with a test, and §13.6–§13.7 above already say it.
 - **Items per card.** A card gives at most one of `gate`, `held`, `failed` and `stopped`, then `assigned`, then
   `needs_take` or `blocked`. `needs_take` is `HoldFor`'s own reason, and `HoldFor` checks consent first, so a checkout
   hold on a card means its consent is valid here.
-- **`inbox --json`** is `{"items": […]}`, as `status --json` is `{"cards": […]}`. `status --mine` is `Engine.Mine`.
+- **`inbox --json`** is `{"items": […]}`; `status --json` is `{"cards": […], "used": n, "wip": n}`. `status [--mine]` is
+  `Engine.Overview`.
 
 ### 13.15 Where the gate fixes refined this design
 
