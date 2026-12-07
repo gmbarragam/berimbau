@@ -28,9 +28,13 @@ type Config struct {
 	KillGrace  time.Duration // TERM → KILL
 	InlineWait time.Duration // per tick, total wait for checks before yielding
 	WIP        int           // capacity of a checkout in step weight units; more than 1 needs a workspace hook
-	Store      Store
-	Env        map[string][]string // "agent:<name>" | "check:<name>" → variables passed through
-	Notifiers  []Notifier
+	// ReserveAfter is how long a card waits for room before it holds newer cards back
+	// (design §7.2, Reservation): nil never (pure backfill), 0 at once (strict FIFO).
+	// Load defaults it to 10 minutes.
+	ReserveAfter *time.Duration
+	Store        Store
+	Env          map[string][]string // "agent:<name>" | "check:<name>" → variables passed through
+	Notifiers    []Notifier
 }
 
 // Notifier is a program that gets the events about this person, one JSON object on
@@ -59,13 +63,14 @@ type Store struct {
 }
 
 type file struct {
-	Identity   string `toml:"identity"`
-	Machine    string `toml:"machine"`
-	Consent    string `toml:"consent"`
-	KillGrace  string `toml:"kill_grace"`
-	InlineWait string `toml:"inline_wait"`
-	WIP        *int   `toml:"wip"`
-	Store      struct {
+	Identity     string `toml:"identity"`
+	Machine      string `toml:"machine"`
+	Consent      string `toml:"consent"`
+	KillGrace    string `toml:"kill_grace"`
+	InlineWait   string `toml:"inline_wait"`
+	WIP          *int   `toml:"wip"`
+	ReserveAfter string `toml:"reserve_after"`
+	Store        struct {
 		Kind      string `toml:"kind"`
 		Root      string `toml:"root"`
 		URL       string `toml:"url"`
@@ -166,6 +171,17 @@ func Load(path, project string) (*Config, error) {
 			add("wip %d must be at least 1", *f.WIP)
 		}
 		c.WIP = *f.WIP
+	}
+	if f.ReserveAfter != "off" {
+		after := 10 * time.Minute
+		if f.ReserveAfter != "" {
+			v, err := time.ParseDuration(f.ReserveAfter)
+			if err != nil || v < 0 {
+				add(`reserve_after %q is not a duration such as "10m", "0" or "off"`, f.ReserveAfter)
+			}
+			after = v
+		}
+		c.ReserveAfter = &after
 	}
 	switch s := &c.Store; s.Kind {
 	case "", "file":

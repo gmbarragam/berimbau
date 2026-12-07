@@ -22,11 +22,20 @@ TOP-LEVEL KEYS
                counts cards) fit in it. A card whose checks before the agent
                are running counts, one whose check said 75 does not and asks
                again after the others, and otherwise free room goes to the
-               oldest card that fits in it. Cards running in other checkouts
-               do not count. Above 1, board.toml must name a workspace hook,
-               so each card works in a directory of its own (berimbau help
+               oldest card that fits in it, until an older card reserves
+               (reserve_after). Cards running in other checkouts do not
+               count. Above 1, board.toml must name a workspace hook, so
+               each card works in a directory of its own (berimbau help
                flow, WORKSPACES); without one, tick, new, move and reject
                refuse.
+  reserve_after
+               default "10m". How long a card waits for room before it
+               reserves it: from then on no newer card starts a check or an
+               agent until it fits. One card reserves at a time. Older
+               cards, running agents, resumes and cards already checking go
+               on. "0" reserves at once (strict first come, first served);
+               "off" never does. `status` shows "waiting for room (reserved
+               since HH:MM)" under that card.
 
 [store]  where the events live. kind = "file" (default) or "ai-memory".
   kind = "file"

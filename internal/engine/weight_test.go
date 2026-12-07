@@ -25,7 +25,7 @@ func TestDecideWeighsRow14(t *testing.T) {
 		Detail: "step fix weighs 5, this machine holds 4 (wip in config.toml)"}
 	decide(t, []row{
 		{"fits exactly beside what runs", at(idleCard()).with(weighs(2, 2, 4)), start},
-		{"one unit short", at(idleCard()).with(weighs(2, 3, 4)), engine.Nothing{}},
+		{"one unit short", at(idleCard()).with(weighs(2, 3, 4)), engine.NoRoom{Short: true}},
 		{"the whole machine", at(idleCard()).with(weighs(4, 0, 4)), start},
 		{"too heavy, machine empty", at(idleCard()).with(weighs(5, 0, 4)), tooHeavy},
 		{"too heavy, machine full", at(idleCard()).with(weighs(5, 4, 4)), tooHeavy},
@@ -57,7 +57,7 @@ func TestAllOnesMatchesCountingCards(t *testing.T) {
 				if p, ok := got.(engine.Park); ok {
 					t.Errorf("weight %d, running %d, wip %d: parked %s", w, running, wip, p.Reason)
 				}
-				if _, nothing := got.(engine.Nothing); nothing != (running >= wip) {
+				if (got == engine.Action(engine.NoRoom{Short: true})) != (running >= wip) {
 					t.Errorf("weight %d, running %d, wip %d: %s", w, running, wip, show(got))
 				}
 			}

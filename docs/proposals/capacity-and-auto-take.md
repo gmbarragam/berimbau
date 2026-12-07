@@ -1,7 +1,7 @@
 # Proposta: capacidade por peso, backfill e auto-take
 
-Status: peso e capacidade (decisão 1) implementados. Decisões 2 e 3 continuam propostas. Escrita em
-2026-12-07. A trilha de decisões está em `.audit/capacity-and-auto-take.tsv`.
+Status: peso e capacidade (decisão 1) e reserva por idade (decisão 2) implementados. A decisão 3
+continua proposta. Escrita em 2026-12-07. A trilha de decisões está em `.audit/capacity-and-auto-take.tsv`.
 
 ## Objetivo
 
@@ -104,7 +104,10 @@ reserve_after = "10m"   # padrão; "0" = FIFO estrito; "off" = backfill puro
   A capacidade é de uma máquina, então a espera também é. Um evento por tick sujaria o board.
 - A reserva só impede **novos** lançamentos. O que já roda continua até terminar.
 - Só um card reserva por vez: o mais antigo que passou do prazo.
-- Um card reservado aparece em `status` como `waiting for room (reserved since 10:42)`.
+- Um card reservado aparece em `status` como `waiting for room (reserved since 10:42)`. O horário é o
+  momento em que o prazo passou (`waiting-since + reserve_after`), não o começo da espera.
+- Cards que já estão em check não são segurados: são trabalho em andamento e, parados, guardariam suas
+  unidades para sempre e o reservado nunca caberia (deadlock).
 
 ## Decisão 3: auto-take opcional, ligado por padrão e sempre avisado
 
@@ -192,6 +195,7 @@ permite dois builds ao mesmo tempo. Foi com dois cards rodando que a carga da m�
    sua vaga.
 3. Reserva por idade, com teste de fome: um card de peso 3, um fluxo constante de cards de peso 1,
    e a garantia de que o pesado lança dentro de `reserve_after`.
+   Feito (`docs/v1-engine-core.md` §7.2, "Reservation"; `TestHeavyCardLaunchesAfterReserveAfter`).
 4. Auto-take com os avisos e a marca `auto: true`.
 
 Cada passo com teste, mutação e o binário real, como os anteriores.

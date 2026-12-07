@@ -114,6 +114,11 @@ type ticker struct {
 	waited   time.Duration             // spent in WaitCheck so far
 	slots    map[string]slot           // by card, as last folded and observed
 	launched map[string]map[JobID]bool // check jobs this tick started, by card
+	// reserver is the lowest card id that this tick found waiting for reserve_after or
+	// longer, short of room or about to ask a 75 again, "" when none: newer cards start
+	// nothing. It is not read from disk first, since tick walks by id and an older card
+	// has had its turn.
+	reserver string
 }
 
 // slot is what a card takes of this checkout's WIP: its step's weight, and how.
@@ -176,16 +181,35 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, yield75 bool) (said75 t
 		st, _ := t.e.d.Board.Step(c.Step)
 		a := Decide(c, st, t.e.d.Board.Limits(c.Step), f, t.env(id))
 		switch a := a.(type) {
+		case NoRoom:
+			// Held by a reservation alone, the card keeps the age it has.
+			if a.Short {
+				ct.Err = t.wait(id)
+			}
+			return
+		case RunCheck:
+			// Decide reruns only a 75 this tick did not start.
+			if ex := f.Jobs[a.Job].Exit; yield75 && c.Status == state.Idle && ex != nil && ex.Class() == contract.ClassNotYet {
+				// A card that has come to reserve does so before the others' turns, or
+				// they take the room before it asks.
+				if since, ok := waitingSince(t.runs, id); ok {
+					t.reserve(id, since)
+				}
+				return ex.EndedAt
+			}
+		}
+		// Anything else means the card is not waiting for room: it starts, parks, is
+		// stopped or has lost consent.
+		if err := clearWaiting(t.runs, id); err != nil {
+			ct.Err = err
+			return
+		}
+		switch a := a.(type) {
 		case Nothing, Yield:
 			return
 		case Hold:
 			ct.Hold = &a
 			return
-		case RunCheck:
-			// Decide reruns only a 75 this tick did not start.
-			if ex := f.Jobs[a.Job].Exit; yield75 && c.Status == state.Idle && ex != nil && ex.Class() == contract.ClassNotYet {
-				return ex.EndedAt
-			}
 		}
 		if s := describe(a); s != "" {
 			ct.Acts = append(ct.Acts, s)
@@ -204,6 +228,24 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, yield75 bool) (said75 t
 	return
 }
 
+// wait records that card is short of room, and lets it reserve.
+func (t *ticker) wait(card string) error {
+	since, err := recordWaiting(t.runs, card, t.now())
+	if err != nil {
+		return err
+	}
+	t.reserve(card, since)
+	return nil
+}
+
+// reserve makes card, waiting since then, the reserver when it has waited long enough
+// and no older card reserves.
+func (t *ticker) reserve(card string, since time.Time) {
+	if reserves(since, t.now(), t.e.d.Config.ReserveAfter) && (t.reserver == "" || card < t.reserver) {
+		t.reserver = card
+	}
+}
+
 func (t *ticker) fold(ctx context.Context, card string) (state.Card, error) {
 	h, err := t.log.Load(ctx, card)
 	if err != nil {
@@ -217,7 +259,9 @@ func (t *ticker) now() time.Time { return t.e.d.Clock.Now() }
 func (t *ticker) at(point string) { t.e.at(point) }
 
 // env is the tick around card. SlotsTaken leaves the card's own units out, so its own
-// check job never keeps it from collecting that job.
+// check job never keeps it from collecting that job. A checking card is never
+// Reserved: it is work under way, and held back it would keep its units for ever, so
+// the reserver would never fit.
 func (t *ticker) env(card string) Env {
 	taken := 0
 	for id, s := range t.slots {
@@ -227,7 +271,8 @@ func (t *ticker) env(card string) Env {
 		}
 	}
 	cfg := t.e.d.Config
-	return Env{Checkout: t.e.d.Actor.Checkout, SlotsTaken: taken, WIP: t.e.wip(), Launched: t.launched[card],
+	reserved := t.reserver != "" && card > t.reserver && t.slots[card].kind != checkingSlot
+	return Env{Checkout: t.e.d.Actor.Checkout, SlotsTaken: taken, WIP: t.e.wip(), Reserved: reserved, Launched: t.launched[card],
 		Workspaces: t.e.d.Board.Workspace != "", InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
 }
 

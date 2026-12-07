@@ -158,6 +158,35 @@ func TestLoadNotifiers(t *testing.T) {
 	}
 }
 
+func TestReserveAfter(t *testing.T) {
+	const who = "identity = \"github:ana\"\nmachine = \"laptop\"\n"
+	for _, tc := range []struct{ line, want string }{
+		{"", "10m0s"},
+		{`reserve_after = "90s"`, "1m30s"},
+		{`reserve_after = "0"`, "0s"},
+		{`reserve_after = "off"`, "off"},
+	} {
+		c, err := load(t, who+tc.line+"\n")
+		if err != nil {
+			t.Fatalf("%q: %v", tc.line, err)
+		}
+		got := "off"
+		if c.ReserveAfter != nil {
+			got = c.ReserveAfter.String()
+		}
+		if got != tc.want {
+			t.Errorf("%q: reserve_after = %s, want %s", tc.line, got, tc.want)
+		}
+	}
+	for _, bad := range []string{"-1s", "soon", "OFF"} {
+		_, err := load(t, who+"reserve_after = \""+bad+"\"\n")
+		want := `reserve_after "` + bad + `" is not a duration such as "10m", "0" or "off"`
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: error %v, want %s", bad, err, want)
+		}
+	}
+}
+
 func TestLoadDefaultsWIPToOne(t *testing.T) {
 	c, err := load(t, base)
 	if err != nil || c.WIP != 1 {
