@@ -155,11 +155,26 @@ func toHeldJSON(v engine.View) heldJSON {
 	return heldJSON{toJSON(v.Card), toHoldJSON(v.Hold), v.Progress}
 }
 
-// maxProgressLine is how many runes of an agent's progress line status prints.
-const maxProgressLine = 120
+// maxAgentLine is how many runes of a line an agent wrote a table prints.
+const maxAgentLine = 120
 
-// progressLine is the top-level string "line" of a progress.json, without control
-// characters and cut to maxProgressLine runes; "" when there is none.
+// clipLine makes agent output safe for a table: no control characters (tabs and
+// escape codes included) and at most max runes, the last one "…" when cut.
+func clipLine(s string, max int) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s))
+	if r := []rune(s); len(r) > max {
+		s = string(r[:max-1]) + "…"
+	}
+	return s
+}
+
+// progressLine is the top-level string "line" of a progress.json, clipped; "" when
+// there is none.
 func progressLine(progress json.RawMessage) string {
 	var p struct {
 		Line any `json:"line"`
@@ -168,16 +183,7 @@ func progressLine(progress json.RawMessage) string {
 		return ""
 	}
 	line, _ := p.Line.(string)
-	line = strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, line))
-	if r := []rune(line); len(r) > maxProgressLine {
-		line = string(r[:maxProgressLine-1]) + "…"
-	}
-	return line
+	return clipLine(line, maxAgentLine)
 }
 
 func render(w io.Writer, out any, asJSON bool) error {
@@ -333,7 +339,12 @@ func inboxTable(w io.Writer, items []engine.InboxItem) error {
 	for _, it := range items {
 		why := it.Reason
 		if it.Detail != "" {
-			why = strings.TrimPrefix(why+": "+firstLine(it.Detail), ": ")
+			detail := firstLine(it.Detail)
+			// An agent's question is cut; other details hold commands to copy.
+			if it.Reason == state.ReasonAgentNeedsHuman {
+				detail = clipLine(detail, maxAgentLine)
+			}
+			why = strings.TrimPrefix(why+": "+detail, ": ")
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", it.Kind, it.Card, it.Step, why, firstLine(it.Title))
 	}

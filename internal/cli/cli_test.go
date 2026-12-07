@@ -422,6 +422,25 @@ func TestNeedsHumanQuestionReachesCardAndInbox(t *testing.T) {
 	}
 }
 
+// TestInboxCutsALongQuestion: the plain inbox shows the question without control
+// characters and cut to 120 runes; inbox --json keeps it whole.
+func TestInboxCutsALongQuestion(t *testing.T) {
+	question := "qual\tbanco\x1b[31m? " + strings.Repeat("é", 120) + "; escolha A, B ou C"
+	p, id := heldWithQuestion(t, question)
+
+	shown := []rune("qualbanco[31m? " + strings.Repeat("é", 120))
+	out, _, code := p.run("inbox")
+	if code != 0 || !strings.Contains(out, "agent_needs_human: "+string(shown[:119])+"…  a card\n") ||
+		strings.Contains(out, "escolha") || strings.ContainsAny(out, "\t\x1b") {
+		t.Errorf("inbox: exit %d\n%q", code, out)
+	}
+	var inbox inboxItems
+	p.ok(&inbox, "inbox")
+	if len(inbox.Items) != 1 || inbox.Items[0].Detail != question || inbox.Items[0].Card != id {
+		t.Errorf("inbox --json = %+v", inbox.Items)
+	}
+}
+
 // TestFailingNotifierWarnsAndTickExitsZero: a notifier that fails is a warning on
 // stderr and a line in its log; tick still exits 0.
 func TestFailingNotifierWarnsAndTickExitsZero(t *testing.T) {
