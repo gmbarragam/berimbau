@@ -187,6 +187,29 @@ func TestExitCarriesTheDuration(t *testing.T) {
 	}
 }
 
+func TestExitCarriesTheMonotonicEnd(t *testing.T) {
+	t.Parallel()
+	for name, argv := range map[string][]string{"normal end": sh("exit 75"), "failed exec": {"/nonexistent/agent"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, s := newRun(t, argv...)
+			before, err := proc.Now()
+			if err != nil {
+				t.Fatal(err)
+			}
+			launch(t, dir, s)
+			got := waitExit(t, dir).EndedMono
+			after, err := proc.Now()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Boot != before.Boot || got.Nanos < before.Nanos || got.Nanos > after.Nanos {
+				t.Fatalf("ended_mono = %+v, want between %+v and %+v", got, before, after)
+			}
+		})
+	}
+}
+
 func TestExecFailure(t *testing.T) {
 	t.Parallel()
 	for _, argv0 := range []string{"/nonexistent/agent", "no-such-agent"} {

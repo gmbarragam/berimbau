@@ -14,6 +14,7 @@ import (
 
 	"berimbau/internal/contract"
 	"berimbau/internal/event"
+	"berimbau/internal/proc"
 )
 
 func lookupFrom(m map[string]string) func(string) (string, bool) {
@@ -128,6 +129,24 @@ func TestRunFiles(t *testing.T) {
 	}
 	if got, err := contract.ReadExit(dir); err != nil || got != e {
 		t.Fatalf("ReadExit = %+v, %v", got, err)
+	}
+	exitJSON := func() string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, contract.ExitFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if got := exitJSON(); strings.Contains(got, "ended_mono") {
+		t.Fatalf("a zero EndedMono is written: %s", got)
+	}
+	e.EndedMono = proc.Instant{Boot: "b", Nanos: 42}
+	if err := contract.WriteExit(dir, e); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := contract.ReadExit(dir); err != nil || got != e || !strings.Contains(exitJSON(), `"ended_mono"`) {
+		t.Fatalf("ReadExit = %+v, %v from %s", got, err, exitJSON())
 	}
 	entries, _ := os.ReadDir(dir)
 	if len(entries) != 2 {

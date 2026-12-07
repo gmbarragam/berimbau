@@ -114,7 +114,7 @@ func Main(dir string) int {
 	if err != nil {
 		logf("%v", err)
 		werr := contract.WriteExit(dir, contract.Exit{Code: contract.CodeExecFailed, Err: err.Error(), EndedAt: started,
-			DurationMs: new(int64)})
+			DurationMs: new(int64), EndedMono: endedMono(logf)})
 		if werr == nil {
 			werr = contract.CreateProc(dir, contract.Proc{Supervisor: self, StartedAt: started})
 		}
@@ -145,11 +145,23 @@ func Main(dir string) int {
 	// between them changes EndedAt but not the duration.
 	ex.EndedAt = time.Now()
 	ex.DurationMs = new(ex.EndedAt.Sub(started).Milliseconds())
+	ex.EndedMono = endedMono(logf)
 	if err := contract.WriteExit(dir, ex); err != nil {
 		logf("%v", err)
 		return 1
 	}
 	return 0
+}
+
+// endedMono is exit.json's ended_mono. A clock that cannot be read is logged and left
+// zero: the run's result matters more than its place in a queue.
+func endedMono(logf func(string, ...any)) proc.Instant {
+	now, err := proc.Now()
+	if err != nil {
+		logf("ended_mono: %v", err)
+		return proc.Instant{}
+	}
+	return now
 }
 
 // start runs the agent as the leader of its own process group, stdin on /dev/null.

@@ -10,6 +10,7 @@ import (
 	"berimbau/internal/contract"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
+	"berimbau/internal/proc"
 	"berimbau/internal/state"
 )
 
@@ -206,28 +207,112 @@ func TestA75EndingWhileALaterTickWaitsFreesTheSlot(t *testing.T) {
 	}
 }
 
+// saying75 is a bench with wip 1 and two cards at pr, a the older. Their enter check
+// records its card in $OUT/runs, waits for $OUT/check and says 75. No tick waits for it.
+func saying75(t *testing.T) (b *bench, a, newer string) {
+	t.Helper()
+	b = newBench(t, slowPR, map[string]string{"agents/wait": waiting,
+		"checks/slow": `basename "$(dirname "$BERIMBAU_CARD")" >> "$OUT/runs"; ` + slowCheck + "\nexit 75"})
+	b.deps.Config.InlineWait = 0
+	t.Cleanup(func() { os.WriteFile(filepath.Join(b.out, "check"), nil, 0o644) })
+	a, newer = b.newCard("").ID, b.newCard("").ID
+	b.moveToPR(a)
+	b.moveToPR(newer)
+	return b, a, newer
+}
+
+// round75 ticks once and lets the check of card, which that tick should start, say 75.
+func (b *bench) round75(card string) {
+	b.t.Helper()
+	gate := filepath.Join(b.out, "check")
+	b.tick()
+	write(b.t, gate, "")
+	b.checkExited(card, 1)
+	if err := os.Remove(gate); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+// rewriteExit changes the exit.json of card's only exited check job.
+func (b *bench) rewriteExit(card string, change func(*contract.Exit)) {
+	b.t.Helper()
+	exits, err := filepath.Glob(filepath.Join(b.root, ".berimbau", "runs", card, "jobs", "*", "*", contract.ExitFile))
+	if err != nil || len(exits) != 1 {
+		b.t.Fatalf("exit.json files of %s: %v, %v; want one", card, exits, err)
+	}
+	dir := filepath.Dir(exits[0])
+	e, err := contract.ReadExit(dir)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	change(&e)
+	if err := contract.WriteExit(dir, e); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func (b *bench) wantChecksRan(cards ...string) {
+	b.t.Helper()
+	want := strings.Join(cards, "\n") + "\n"
+	if got := b.read("runs"); got != want {
+		b.t.Fatalf("the checks ran for %q, want %q", got, want)
+	}
+}
+
 // Of the cards whose check said 75, the one that has waited longest asks again.
 func TestCardsSaying75TakeTurns(t *testing.T) {
 	t.Parallel()
-	b := newBench(t, slowPR, map[string]string{"agents/wait": waiting,
-		"checks/slow": `basename "$(dirname "$BERIMBAU_CARD")" >> "$OUT/runs"; ` + slowCheck + "\nexit 75"})
-	b.deps.Config.InlineWait = 0
-	gate := filepath.Join(b.out, "check")
-	t.Cleanup(func() { os.WriteFile(gate, nil, 0o644) })
-	a, newer := b.newCard("").ID, b.newCard("").ID
-	b.moveToPR(a)
-	b.moveToPR(newer)
+	b, a, newer := saying75(t)
 	for _, card := range []string{a, newer, a, newer} {
-		b.tick()
-		write(t, gate, "")
-		b.checkExited(card, 1)
-		if err := os.Remove(gate); err != nil {
-			t.Fatal(err)
-		}
+		b.round75(card)
 	}
-	want := strings.Repeat(a+"\n"+newer+"\n", 2)
-	if got := b.read("runs"); got != want {
-		t.Fatalf("the checks ran for %q, want %q", got, want)
+	b.wantChecksRan(a, newer, a, newer)
+}
+
+// Each 75 is stamped an hour before the one that ended before it, as by a wall clock
+// that steps back. The turns do not change.
+func TestCardsSaying75TakeTurnsWhenTheClockStepsBack(t *testing.T) {
+	t.Parallel()
+	b, a, newer := saying75(t)
+	at := time.Now()
+	for _, card := range []string{a, newer, a, newer} {
+		b.round75(card)
+		at = at.Add(-time.Hour)
+		b.rewriteExit(card, func(e *contract.Exit) { e.EndedAt = at })
+	}
+	b.wantChecksRan(a, newer, a, newer)
+}
+
+// A 75 with no ended_mono, or one of another boot, ended before any of this boot's, so
+// its card asks first; two such go by id.
+func TestA75WithoutAStampOfThisBootAsksFirst(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		stamp func(*contract.Exit)
+	}{
+		{"no ended_mono", func(e *contract.Exit) { e.EndedMono = proc.Instant{} }},
+		{"another boot", func(e *contract.Exit) { e.EndedMono.Boot = "an-earlier-boot" }},
+	} {
+		t.Run(tc.name+", the newer card", func(t *testing.T) {
+			t.Parallel()
+			b, a, newer := saying75(t)
+			b.round75(a)
+			b.round75(newer)
+			b.rewriteExit(newer, tc.stamp)
+			b.round75(newer)
+			b.wantChecksRan(a, newer, newer)
+		})
+		t.Run(tc.name+", both cards", func(t *testing.T) {
+			t.Parallel()
+			b, a, newer := saying75(t)
+			b.round75(a)
+			b.round75(newer)
+			b.rewriteExit(a, tc.stamp)
+			b.rewriteExit(newer, tc.stamp)
+			b.round75(a)
+			b.wantChecksRan(a, newer, a)
+		})
 	}
 }
 
