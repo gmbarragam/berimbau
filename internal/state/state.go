@@ -371,6 +371,9 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 	case "needs_human":
 		c.set(AwaitingHuman, Held)
 		c.Reason = ReasonAgentNeedsHuman
+		// The summary's first line is the agent's question.
+		question, _, _ := strings.Cut(strings.TrimSpace(r.Text["summary"]), "\n")
+		c.Detail = strings.TrimSpace(question)
 	case "failed", "timeout":
 		c.useAttempt()
 		c.set(Idle, Enter)
