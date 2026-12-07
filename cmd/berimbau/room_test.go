@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"berimbau/internal/ids"
 )
 
 // On the board init writes, with wip 1, the slot a newer card frees mid-tick goes to
@@ -58,6 +60,17 @@ func TestWatchGivesAFreedSlotToTheOldestCard(t *testing.T) {
 	git("git add .berimbau .gitignore && git commit -qm board")
 	show("update", "--yes")
 	newCard := func(args ...string) string {
+		// The room goes by card id, and the wall clock can step back between two cards
+		// (WSL2 resyncs it), so wait until it is past the last one's.
+		if len(cards) > 0 {
+			last, err := ids.Time(cards[len(cards)-1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			for time.Now().UnixMilli() <= last.UnixMilli() {
+				time.Sleep(time.Millisecond)
+			}
+		}
 		id := strings.Fields(show(append([]string{"new"}, args...)...))[0]
 		cards = append(cards, id)
 		return id
