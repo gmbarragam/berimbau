@@ -161,10 +161,11 @@ func (c Card) ConsentFor(checkout string) (valid, elsewhere bool) {
 }
 
 // SameLogin compares two GitHub logins written with or without "github:": ai-memory
-// stamps a bare username as the author. An empty login matches nothing.
+// stamps a bare username as the author. GitHub logins ignore case. An empty login
+// matches nothing.
 func SameLogin(a, b string) bool {
 	a, b = strings.TrimPrefix(a, "github:"), strings.TrimPrefix(b, "github:")
-	return a != "" && a == b
+	return a != "" && strings.EqualFold(a, b)
 }
 
 // Fold replays h. A record a guard refuses only adds a warning.

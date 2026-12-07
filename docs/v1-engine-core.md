@@ -1311,7 +1311,7 @@ func (c Card) MayDecide(who string) bool // EffectiveOwner() == "" || SameLogin(
 func (c Card) ConsentFor(checkout string) (valid, elsewhere bool)
     // valid: Consent.Checkout == checkout && (Scope == "card" || Consent.Epoch == c.Epoch)
     // elsewhere: Consent is valid for its own checkout, and that checkout is another one
-func SameLogin(a, b string) bool         // "github:x" == "x": ai-memory authors are bare usernames
+func SameLogin(a, b string) bool         // "github:x" == "x" == "X": ai-memory authors are bare usernames; logins ignore case
 ```
 
 **Owner order** is the brief's: the card owner, else the step assignee for this visit, else the step default
