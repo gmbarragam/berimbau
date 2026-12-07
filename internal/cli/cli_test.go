@@ -25,6 +25,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "__run" {
 		os.Exit(cli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
 	}
+	// The tests are a person's terminal, also when an agent or a check runs them (the
+	// board's own `tests` check does): people commands must not see its contract.
+	os.Unsetenv("BERIMBAU_CONTRACT")
 	os.Exit(m.Run())
 }
 
