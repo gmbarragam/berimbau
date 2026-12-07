@@ -14,6 +14,8 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/BurntSushi/toml"
+
 	"berimbau/internal/config"
 	"berimbau/internal/flow"
 )
@@ -121,8 +123,55 @@ func initBoard(ctx context.Context, dir, runner string, stdout io.Writer, newRep
 	for _, f := range files {
 		fmt.Fprintf(stdout, "  %s\n", f.path)
 	}
-	fmt.Fprint(stdout, nextSteps(runner))
+	said, err := initConfig()
+	if err != nil {
+		return err
+	}
+	fmt.Fprint(stdout, said, nextSteps(runner))
 	return nil
+}
+
+// newConfig is the config.toml init writes for a person who has none. A config without
+// auto_take has it off, so only a new file turns it on.
+const newConfig = `# Each tick takes the free cards that fit this checkout. Every card taken runs an
+# agent and spends tokens. auto_take = false turns this off. (berimbau help config)
+auto_take = true
+# identity = "github:your-login"
+`
+
+// initConfig writes config.toml when there is none, never edits one that exists, and
+// returns what to tell the person about auto_take either way.
+func initConfig() (string, error) {
+	path, err := config.DefaultPath()
+	if err != nil {
+		return "", nil // no home directory: every other command says so
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		var have struct {
+			AutoTake bool `toml:"auto_take"`
+		}
+		if _, err := toml.DecodeFile(path, &have); err != nil {
+			return fmt.Sprintf("\n%s exists and was not changed; it does not load: %v\n", path, err), nil
+		}
+		state, how := "off", "add the line auto_take = true to turn it on"
+		if have.AutoTake {
+			state, how = "on: each tick takes free cards that fit, and each one spends tokens", "set auto_take = false to turn it off"
+		}
+		return fmt.Sprintf("\n%s exists and was not changed.\nauto-take is %s; %s.\n", path, state, how), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(newConfig)
+	if err := errors.Join(err, f.Close()); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("\nwrote %s with\n  auto_take = true\neach tick takes free cards that fit, and each one runs an agent and spends tokens;\n"+
+		"set auto_take = false there to turn it off.\n", path), nil
 }
 
 func writeInitFiles(dir string, files []initFile) error {
@@ -172,7 +221,11 @@ func nextSteps(runner string) string {
 	var b strings.Builder
 	b.WriteString("\n.gitignore now ignores .berimbau/runs/ and .berimbau/store/.\n")
 	if path, err := config.DefaultPath(); err == nil {
-		if _, err := os.Stat(path); err != nil {
+		var have struct {
+			Identity string `toml:"identity"`
+		}
+		// A file that does not read or parse has no identity to show either.
+		if _, err := toml.DecodeFile(path, &have); err != nil || have.Identity == "" {
 			fmt.Fprintf(&b, "\nfirst, say who you are: %s needs the line\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
 		}
 	}

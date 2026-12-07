@@ -458,6 +458,7 @@ func TestSameLogin(t *testing.T) {
 		want bool
 	}{
 		{"github:ana", "ana", true}, {"ana", "github:ana", true}, {"github:ana", "github:ana", true},
+		{"github:Ana", "ana", true}, {"github:ana", "github:ANA", true},
 		{"github:ana", "bob", false}, {"github:ana", "", false}, {"", "", false}, {"github:", "", false},
 	} {
 		if got := state.SameLogin(tc.a, tc.b); got != tc.want {

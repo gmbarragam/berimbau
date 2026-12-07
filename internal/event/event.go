@@ -190,11 +190,13 @@ type ParkedData struct {
 
 type CardDoneData struct{}
 
-// TakenData is a person's consent that the checkout in Actor.Checkout runs the card.
+// TakenData is a person's consent that the checkout in Actor.Checkout runs the card,
+// given by their `take` or by their config's auto_take.
 type TakenData struct {
-	Scope string `json:"scope"` // card | step, from config.toml at take time
-	Flow  string `json:"flow"`  // the active tree the card is pinned to
-	Epoch string `json:"epoch"` // the visit it was taken in; scope step holds only while it lasts
+	Scope string `json:"scope"`          // card | step, from config.toml at take time
+	Flow  string `json:"flow"`           // the active tree the card is pinned to
+	Epoch string `json:"epoch"`          // the visit it was taken in; scope step holds only while it lasts
+	Auto  bool   `json:"auto,omitempty"` // a tick took it under auto_take
 }
 
 // ApprovedData passes the gate of the visit Epoch. Its text is `note`.

@@ -12,6 +12,9 @@ import (
 // f to crash there, or acts as another process there.
 func SetHook(e *Engine, f func(point string)) { e.hook = f }
 
+// FreeToTake is the rule auto_take picks cards by.
+var FreeToTake = freeToTake
+
 // DisableLock lets several engines in one test act at once.
 func DisableLock(e *Engine) { e.noLock = true }
 

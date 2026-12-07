@@ -1,7 +1,7 @@
 # Proposta: capacidade por peso, backfill e auto-take
 
-Status: peso e capacidade (decisão 1) e reserva por idade (decisão 2) implementados. A decisão 3
-continua proposta. Escrita em 2026-12-07. A trilha de decisões está em `.audit/capacity-and-auto-take.tsv`.
+Status: peso e capacidade (decisão 1), reserva por idade (decisão 2) e auto-take (decisão 3, passo 4)
+implementados. Escrita em 2026-12-07. A trilha de decisões está em `.audit/capacity-and-auto-take.tsv`.
 
 ## Objetivo
 
@@ -140,9 +140,18 @@ Como avisa (porque vem ligado):
 5. **Custo:** cada card pego roda um agente e gasta tokens. A primeira vez que uma checkout pega
    sozinha, o aviso diz isso explicitamente, uma vez.
 
-Duas máquinas pegando o mesmo card: as duas podem gravar `taken`, porque eventos têm ids
-diferentes. Quem roda é decidido pelo claim no lançamento, que é `create_only` e só um ganha. O
-perdedor vê a run ativa na outra checkout e para. **Isso precisa de uma prova antes da
+Duas máquinas pegando o mesmo card (a trava do projeto só cobre uma checkout), duas regras do fold
+decidem (design §13.2):
+
+- Um `taken` automático é ignorado se, no seu lugar no log, o card não está `idle`, há consentimento
+  válido em outra checkout ou a visita mudou. Nunca passa por cima de um `take`, não tira de
+  `stopped` e não toca em card parado num gate.
+- **O consentimento automático segue o claim.** Os ids são ordenados pelo relógio de cada máquina, não
+  por quem gravou primeiro. Quando um claim é aceito de outra checkout, o consentimento automático
+  passa para ela, para o vencedor não travar em `taken_elsewhere` nos checks de saída. Um
+  consentimento manual nunca se move assim.
+
+O claim continua sendo `create_only` e só um ganha. **Isso precisava de uma prova antes da
 implementação:** duas checkouts com `auto_take` no mesmo store ai-memory, um card livre, os dois
 `tick` ao mesmo tempo, cem rodadas, sempre uma run só. Já provamos o equivalente no GitHub.
 No ai-memory ainda não.
@@ -154,10 +163,11 @@ No ai-memory ainda não.
   Sempre um `Create` com sucesso, o resto `ErrExists`, e o corpo gravado é o do vencedor.
 - Provado só no store de arquivos: `TestTwoCheckoutsRaceToLaunch` (`kit/claude`), duas checkouts, 50
   rodadas soltando os dois claims juntos e 50 soltando um de cada vez. Sempre uma run e um processo
-  de agente. Como `auto_take` ainda não existe, quem muda o consentimento é o `take`: A decide
-  lançar, B pega o card e decide o mesmo, e os dois disputam o claim.
-- Não provado: a corrida das duas checkouts no ai-memory, `auto_take` em si, e escritas ambíguas (um
-  `Create` que grava mas devolve erro).
+  de agente. Ali quem muda o consentimento é o `take`: A decide lançar, B pega o card e decide o
+  mesmo, e os dois disputam o claim. Com `auto_take`, `TestTwoCheckoutsAutoTakeOneCard`
+  (`internal/engine`) cobre a corrida no store de arquivos.
+- Não provado: a corrida das duas checkouts no ai-memory e escritas ambíguas (um `Create` que grava
+  mas devolve erro).
 
 ## O que muda para o webshop
 
@@ -216,3 +226,7 @@ Cada passo com teste, mutação e o binário real, como os anteriores.
   `capacity` pode vir junto.
 - Peso por card (`berimbau new --weight 5` para um refactor grande). Fica para depois, se o peso
   por etapa não bastar.
+- Um card pesado livre não é reservado: numa máquina ocupada, cards livres mais leves podem passar na
+  frente dele indefinidamente.
+- Um card cujo check responde 75 solta o seu espaço, então o auto-take pega mais cards.
+- A corrida de duas checkouts com `auto_take` ainda não foi provada no ai-memory.

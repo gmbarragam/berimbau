@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"cmp"
 	"crypto/rand"
 	"maps"
 	"slices"
@@ -38,7 +39,7 @@ func (b *bench) inbox(d engine.Deps) map[string][]string {
 func (b *bench) park(card, status, reason string) {
 	b.t.Helper()
 	c := b.view(card).Card
-	l := &eventlog.Log{Pages: b.files, IDs: ids.New(), Clock: ids.System(), Engine: engine.Version, Flow: c.FlowPin,
+	l := &eventlog.Log{Pages: b.files, IDs: ids.New(), Clock: ids.System(), Engine: engine.Version, Flow: cmp.Or(c.FlowPin, "unversioned"),
 		Actor: event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: "laptop"}}
 	ev := l.NewEvent(card, c.Head, event.Parked, c.Step, nil, event.ParkedData{Status: status, Reason: reason}, nil)
 	if err := l.Append(ctx, ev); err != nil {
