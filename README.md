@@ -60,6 +60,9 @@ moves between them.
 The design is in `docs/v1-brief.md` (what and why) and
 `docs/v1-engine-core.md` (how).
 
+`kit/tclock/` is an optional read-only widget that shows the board on the `tclock`
+terminal clock.
+
 ## State
 
 Version 1 is in use on a real project: more than 30 cards driven end to end
