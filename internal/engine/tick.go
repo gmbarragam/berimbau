@@ -59,7 +59,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	if err != nil {
 		return TickResult{}, err
 	}
-	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, running: map[string]bool{},
+	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, units: map[string]int{},
 		launched: map[string]map[JobID]bool{}}
 	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine, Checkout: e.d.Actor.Checkout}
 	hs, err := t.log.LoadAll(ctx)
@@ -67,7 +67,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		return TickResult{}, err
 	}
 	for _, h := range hs {
-		t.running[h.Card] = runsHere(state.Fold(h), t.e.d.Actor.Checkout)
+		t.units[h.Card] = t.occupied(state.Fold(h))
 	}
 	var res TickResult
 	for _, h := range hs {
@@ -89,7 +89,7 @@ type ticker struct {
 	runs     string
 	flow     FlowFacts                 // read once, at the start
 	waited   time.Duration             // spent in WaitCheck so far
-	running  map[string]bool           // by card, as last folded: runsHere
+	units    map[string]int            // by card, as last folded and observed: occupies
 	launched map[string]map[JobID]bool // check jobs this tick started, by card
 }
 
@@ -105,12 +105,12 @@ func (t *ticker) card(ctx context.Context, id string) CardTick {
 			ct.Err = err
 			return ct
 		}
-		t.running[id] = runsHere(c, t.e.d.Actor.Checkout)
 		f, err := t.observe(c)
 		if err != nil {
 			ct.Err = err
 			return ct
 		}
+		t.units[id] = occupies(c, t.e.weight(c.Step), t.e.d.Actor.Checkout, f)
 		st, _ := t.e.d.Board.Step(c.Step)
 		a := Decide(c, st, t.e.d.Board.Limits(c.Step), f, t.env(id))
 		switch a := a.(type) {
@@ -149,15 +149,29 @@ func (t *ticker) now() time.Time { return t.e.d.Clock.Now() }
 
 func (t *ticker) at(point string) { t.e.at(point) }
 
+// occupied is occupies for a card whose directories are not read yet: it reads them
+// only for an idle card of a heavy step. One it cannot read counts no job; the card's
+// turn in tick reports the error.
+func (t *ticker) occupied(c state.Card) int {
+	w := t.e.weight(c.Step)
+	var f Facts
+	if c.Status == state.Idle && w > 1 {
+		f, _ = t.observe(c)
+	}
+	return occupies(c, w, t.e.d.Actor.Checkout, f)
+}
+
+// env is the tick around card. RunningHere leaves the card's own units out, so its
+// own check job never keeps it from collecting that job.
 func (t *ticker) env(card string) Env {
 	here := 0
-	for _, running := range t.running {
-		if running {
-			here++
+	for id, n := range t.units {
+		if id != card {
+			here += n
 		}
 	}
-	cfg := t.e.d.Config // a Config built in code has WIP 0, which reads as config.Load's default 1
-	return Env{Checkout: t.e.d.Actor.Checkout, RunningHere: here, WIP: max(cfg.WIP, 1), Launched: t.launched[card],
+	cfg := t.e.d.Config
+	return Env{Checkout: t.e.d.Actor.Checkout, RunningHere: here, WIP: t.e.wip(), Launched: t.launched[card],
 		Workspaces: t.e.d.Board.Workspace != "", InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
 }
 

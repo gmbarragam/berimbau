@@ -202,7 +202,7 @@ type InterruptedData struct {
 
 type ParkedData struct {
     Status string `json:"status"` // awaiting_human | failed
-    Reason string `json:"reason"` // attempts_exhausted | resumes_exhausted | no_agent_matched | gate
+    Reason string `json:"reason"` // attempts_exhausted | resumes_exhausted | no_agent_matched | gate | too_heavy (§7.2 row 13b)
                                   // step 3 adds none: consent and flow problems are holds (§13.3)
 }   // text: detail
 type CardDoneData struct{}
@@ -522,6 +522,7 @@ max_resumes   = 2
 timeout       = "30m"
 check_timeout = "15m"                # the reviewer is an exit check (brief §5)
 on_exhausted  = "awaiting_human"     # | "failed"
+weight        = 1                    # units of config `wip` a card of the step takes (§7.2 rows 13b, 14); default 1
 
 [[step]]
 id     = "fix"
@@ -535,6 +536,7 @@ gate   = "none"                      # none | human (steps 1–2: human ⇒ park
 owner  = "github:login"              # step 3: recorded as step_owner on entry (§13.1)
 next   = "validate"                  # absent ⇒ passing this step makes the card done
 requires = ["claude>=2"]             # recorded only
+weight = 3                           # heavier than the default: runs the build and the tests
 ```
 
 ```go
@@ -545,7 +547,8 @@ type Step struct {
     Gate, Owner, Next string; Requires []string
     Limits                                     // inline overrides
 }
-type Limits struct { MaxAttempts, MaxResumes *int; Timeout, CheckTimeout *Duration; OnExhausted *string }
+type Limits struct { MaxAttempts, MaxResumes *int; Timeout, CheckTimeout *Duration; OnExhausted *string; Weight *int }
+// Resolved.Weight 0 is unset; Resolved.Units() reads it as 1
 type AgentEntry struct { Name string; When []CheckRef; Params map[string]any; IsolatedHome bool }
 type CheckRef   struct { Check string; Params map[string]any }
 func Load(root string) (*Board, error)                      // strict: unknown keys are errors
@@ -556,7 +559,7 @@ func (b *Board) Check(name string) (argv []string, err error)                // 
 
 Validation: step ids are unique and match `^[a-z0-9][a-z0-9_-]{0,63}$`. Every `next` exists, and no cycle runs only
 through agentless steps. Every agent and check resolves to an executable, or to a `.md` run by `runner` (§15.2.2 E1).
-`gate` and `on_exhausted` take only their listed values. A step with no agents is a checks-only step: enter checks, then exit checks, then gate, `next` or done.
+`gate` and `on_exhausted` take only their listed values, and `weight`, in `[defaults]` or a step, is at least 1. A step with no agents is a checks-only step: enter checks, then exit checks, then gate, `next` or done.
 
 ```toml
 # ~/.config/berimbau/config.toml
@@ -564,7 +567,7 @@ identity    = "github:login"
 machine     = "laptop"              # default: hostname, lowercased, other chars → "-", ≤64; must pass §2.2
 kill_grace  = "10s"                 # TERM → KILL
 inline_wait = "20s"                 # per tick, total time spent waiting for checks before yielding
-wip         = 1                     # cards running at once in this checkout (§7.2 row 14); > 1 needs board.toml workspace
+wip         = 1                     # this checkout's capacity in weight units (§7.2 row 14); > 1 needs board.toml workspace
 
 [store]
 kind = "file"                       # or "ai-memory" with url, workspace, project, key_file (§14.5)
@@ -725,9 +728,21 @@ tick:
         act(a)                                        # a per-card error is reported; other cards continue
 ```
 
-`env` holds this checkout's id (§2.1), the time, how many cards are running a run of this checkout (`RunningHere`) and how
-many may (`WIP`, config `wip`, default 1; §7.2 row 14), whether the board has a workspace hook (row W), and the
-inline-wait budget left.
+`env` holds this checkout's id (§2.1), the time, the weight units the other cards occupy in this checkout
+(`RunningHere`) and the units it holds (`WIP`, config `wip`, default 1; §7.2 rows 13b and 14), whether the board has a
+workspace hook (row W), and the inline-wait budget left.
+
+What a card occupies, with `w` the weight of its current step (`[defaults]` or the step's `weight`, default 1):
+
+1. `running` (agent or exit checks) with its run (`Active`, else `LastRun`; none counts) of this checkout: `w`.
+2. Else `idle`, `w > 1`, and a job directory keyed `NextSlot()` in this checkout is starting or alive (enter, `when` and
+   checks-only checks): `w`.
+3. Else 0.
+
+A card's own units are never in its `RunningHere`, so its own check job does not keep it from collecting that job.
+Rule 2 leaves a gap on purpose: the checks of an idle card of weight 1 are not counted, so a board with no weights
+behaves as it did when `wip` counted running cards. A finished job takes no room either; a heavy idle card whose job
+ended between ticks reads the result when it fits, which may be after a card ahead of it that took the room.
 
 ```go
 type Facts struct {
@@ -775,7 +790,8 @@ boards. Step 3 adds the hold row H between rows 8 and 9 and changes row 10 (§13
 | 11 | `interrupted`, `Resumes < max_resumes` | `Launch{LastRun.Entry, ResumeOf: LastRun.ID}` (another checkout's run: `Nothing`, the shared-board slot) |
 | 12 | `interrupted`, otherwise | `Park{awaiting_human, resumes_exhausted}` |
 | 13 | `idle/enter`, `Attempts >= max_attempts`, or a checks-only step with `Feedback` in this epoch | `Park{on_exhausted, attempts_exhausted, last failure}` (rerunning an unchanged check is pointless) |
-| 14 | `idle/enter`, `RunningHere >= WIP`: the cards `running` whose run (`Active`, else `LastRun`; none counts) belongs to this checkout | `Nothing` |
+| 13b | `idle/enter`, the step's weight > `WIP`: the card could never run here | `Park{awaiting_human, too_heavy, both numbers}` |
+| 14 | `idle/enter`, `RunningHere + weight > WIP` (what the other cards occupy, above) | `Nothing`; a lighter card later in id order may still fit (backfill). Rows 11 and 12 ignore capacity |
 | 15 | `idle/enter`, next enter check not passed for `NextSlot()` | `RunCheck{enter}` |
 | 16 | `idle/enter`, step has agents, routing not decided | `RunCheck{when, entry, index}`; no entry left → `Park{awaiting_human, no_agent_matched}` |
 | 17 | `idle/enter`, step has agents, routing decided | `Launch{entry}` |
@@ -998,7 +1014,7 @@ The harness:
 | inbox, notifiers | **designed in §13.** A computed inbox (§13.6); notifiers read a feed after tick and commands, and `Log.Hook` is removed (§13.7). `Pages.Changed` is built in step 4; the swap from the `List` scan is left (§14.7) |
 | ai-memory store | **built in §14.** `store/aimemory` implementing `Pages` (MCP `memory_write_page`; REST `/pages`, `/pages/{p}`, `/history/{p}`, `/recent`), `store.Cached` in front, `storetest` unchanged |
 | runner kit, report | **designed in §15.** `.md` agents and checks run through `runners/<board.runner>`; `run_ended` text `summary, decisions, changes, card` and `models`; step `role`; pure `internal/report` |
-| several cards, shared board | **built (§12, workspace hook and WIP).** Row 14 counts only this checkout's running cards against config `wip`; `wip > 1` needs the `workspace` hook, so each card has its own tree. Left: `Record.StoredAt` vs ULID time for backdated events; `IDGen.New(after)` keeps order causal under clock skew |
+| several cards, shared board | **built (§12, workspace hook and WIP).** Row 14 adds the weights of only this checkout's running cards against config `wip`, and row 13b parks a step that can never fit (`too_heavy`); `wip > 1` needs the `workspace` hook, so each card has its own tree. Left: `Record.StoredAt` vs ULID time for backdated events; `IDGen.New(after)` keeps order causal under clock skew |
 
 ## 11. Synthesis note (how this design was made)
 
@@ -1088,6 +1104,12 @@ Each item is in the code with a test; the code is the reference where this list 
   read commands warn. Two cards in one working tree is the bug it prevents. `wip` is in config.toml, which is per
   machine, so a `wip > 1` refuses every project on the machine that has no hook; set it per project with
   `BERIMBAU_CONFIG`.
+- **Weight and capacity (§7.2 rows 13b, 14, §10).** `wip` counted cards, so a review and a build that runs every test
+  weighed the same. A step now has a `weight` (default 1) and `wip` is the checkout's capacity in those units; with no
+  weights nothing changes. One number, not CPU and memory: "light or heavy" is what a board author knows
+  (`docs/proposals/capacity-and-auto-take.md`, decision 1). A step heavier than `wip` parks `too_heavy` instead of
+  waiting forever. Cards that do not fit are skipped and lighter ones run; nothing yet reserves room for a heavy card
+  that waits (decision 2). Idle check jobs count only for weight above 1, to keep the old behaviour for all-ones boards.
 - **Workspace hook (§7.2 row W, §10).** Several cards at once need a working tree each, and the engine knows nothing
   about git, so the tree comes from an executable: `board.toml` `workspace`, called `prepare <card>` before the card's
   first job here and `release <card>` once when it ends. The prepared directory is a fact about this checkout, so it is

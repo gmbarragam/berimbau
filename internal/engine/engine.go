@@ -181,11 +181,53 @@ func (e *Engine) Status(ctx context.Context) ([]View, error) {
 // Mine is Status for the cards taken in this checkout: their consent is valid here.
 func (e *Engine) Mine(ctx context.Context) ([]View, error) {
 	views, err := e.Status(ctx)
+	return e.takenHere(views), err
+}
+
+func (e *Engine) takenHere(views []View) []View {
 	return slices.DeleteFunc(views, func(v View) bool {
 		valid, _ := v.Card.ConsentFor(e.d.Actor.Checkout)
 		return !valid
-	}), err
+	})
 }
+
+// Overview is what `status` shows: the cards, and how many of this checkout's WIP
+// weight units are used.
+type Overview struct {
+	Cards     []View
+	Used, WIP int
+}
+
+// Overview is Status, or Mine when mine, with the capacity. Used counts every card of
+// the board either way.
+func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
+	views, err := e.Status(ctx)
+	if err != nil {
+		return Overview{}, err
+	}
+	o := Overview{WIP: e.wip()}
+	t := &ticker{e: e, runs: runsDir(e.d.Root)}
+	for _, v := range views {
+		o.Used += t.occupied(v.Card)
+	}
+	if mine {
+		views = e.takenHere(views)
+	}
+	o.Cards = views
+	return o, nil
+}
+
+// weight is the units a card of step takes. Without a board every step weighs 1.
+func (e *Engine) weight(step string) int {
+	if e.d.Board == nil {
+		return 1
+	}
+	return e.d.Board.Limits(step).Units()
+}
+
+// wip is the units this checkout holds. A Config built in code has WIP 0, which reads
+// as config.Load's default 1.
+func (e *Engine) wip() int { return max(e.d.Config.WIP, 1) }
 
 // Card folds one card; ref is its id or a unique prefix of it.
 func (e *Engine) Card(ctx context.Context, ref string) (View, error) {

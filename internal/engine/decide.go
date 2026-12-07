@@ -40,8 +40,8 @@ type RunFacts struct {
 // Env is the tick around the card.
 type Env struct {
 	Checkout    string         // a run is this tick's to act on when its claim came from here
-	RunningHere int            // cards running a run of this checkout
-	WIP         int            // how many may: config.toml wip
+	RunningHere int            // the weight units the other cards occupy in this checkout (occupies)
+	WIP         int            // the units it holds: config.toml wip
 	Launched    map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
 	Workspaces  bool           // the board has a workspace hook: each card's jobs run in a directory of its own
 	InlineLeft  time.Duration  // what this tick may still spend waiting for checks
@@ -73,6 +73,7 @@ const (
 	ReasonGate              = state.ReasonGate
 	ReasonBoardChanged      = "board_changed"
 	ReasonWorkspaceFailed   = "workspace_failed"
+	ReasonTooHeavy          = "too_heavy"
 )
 
 // Action is what tick does next for a card. Nothing, Yield and Hold end the card's turn.
@@ -344,9 +345,9 @@ func checkKey(c state.Card) string {
 	return ""
 }
 
-// runsHere reports whether c counts against this checkout's WIP: it is running, and
-// its run (the active one, else the one its exit checks judge) was claimed here. A
-// running card with no run, as in a checks-only step's exit, runs here.
+// runsHere reports whether c is running in this checkout, and so occupies its step's
+// weight of the WIP: its run (the active one, else the one its exit checks judge) was
+// claimed here. A running card with no run, as in a checks-only step's exit, runs here.
 func runsHere(c state.Card, checkout string) bool {
 	if c.Status != state.Running {
 		return false
@@ -356,6 +357,27 @@ func runsHere(c state.Card, checkout string) bool {
 		r = c.LastRun
 	}
 	return r == nil || r.Checkout == checkout
+}
+
+// occupies is the units of this checkout's WIP that c takes, w being the weight of its
+// step. A card that runs here takes w. So does an idle card of a step heavier than 1
+// while a check job of its next slot (enter, when, or a checks-only step's exit) is
+// starting or alive here; f is read only for that case. An idle card of weight 1 takes
+// nothing, whatever its checks do.
+func occupies(c state.Card, w int, checkout string, f Facts) int {
+	if runsHere(c, checkout) {
+		return w
+	}
+	if c.Status != state.Idle || w <= 1 {
+		return 0
+	}
+	slot := c.NextSlot()
+	for id, jf := range f.Jobs {
+		if l := lifeOf(jf, f); id.Key == slot && (l == starting || l == alive) {
+			return w
+		}
+	}
+	return 0
 }
 
 // orphan is row 1, for the first Open run of this checkout that is not Active.
@@ -498,7 +520,7 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 		ResumeOf: &id, Resume: r.ResumeToken, Timeout: lim.Timeout}
 }
 
-// idle is rows 13 to 18.
+// idle is rows 13 to 18, with 13b between 13 and 14.
 func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
 	if h := held(c, env); h != nil {
 		return h
@@ -510,7 +532,11 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 	if c.Attempts >= lim.MaxAttempts || checksOnly && c.Feedback != nil {
 		return Park{Status: state.Status(lim.OnExhausted), Reason: ReasonAttemptsExhausted, Detail: lastFailure(c)}
 	}
-	if env.RunningHere >= env.WIP {
+	if w := lim.Units(); w > env.WIP {
+		return Park{Status: state.AwaitingHuman, Reason: ReasonTooHeavy,
+			Detail: fmt.Sprintf("step %s weighs %d, this machine holds %d (wip in config.toml)", c.Step, w, env.WIP)}
+	}
+	if env.RunningHere+lim.Units() > env.WIP {
 		return Nothing{}
 	}
 	slot := c.NextSlot()

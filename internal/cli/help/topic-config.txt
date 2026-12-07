@@ -17,11 +17,12 @@ TOP-LEVEL KEYS
                process group, how long before KILL.
   inline_wait  default "20s". How long one tick waits, in total, for running
                checks before it returns and leaves them for the next tick.
-  wip          default 1. How many cards may run at once in a checkout; cards
-               running in other checkouts do not count. Above 1, board.toml
-               must name a workspace hook, so each card works in a directory
-               of its own (berimbau help flow, WORKSPACES); without one, tick,
-               new, move and reject refuse.
+  wip          default 1. The capacity of a checkout, in weight units: cards
+               run at once while their steps' weights (default 1, so wip
+               counts cards) fit in it; cards running in other checkouts do
+               not count. Above 1, board.toml must name a workspace hook, so
+               each card works in a directory of its own (berimbau help flow,
+               WORKSPACES); without one, tick, new, move and reject refuse.
 
 [store]  where the events live. kind = "file" (default) or "ai-memory".
   kind = "file"

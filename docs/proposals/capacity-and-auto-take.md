@@ -1,7 +1,8 @@
 # Proposta: capacidade por peso, backfill e auto-take
 
-Status: proposta, nada implementado. Escrita em 2026-12-07. A trilha de decisões está em
-`.audit/capacity-and-auto-take.tsv`.
+Status: peso e capacidade (decisão 1) implementados, com uma lacuna: os checks de um card ocioso de
+peso 1 não contam. Decisões 2 e 3 continuam propostas. Escrita em 2026-12-07. A trilha de decisões
+está em `.audit/capacity-and-auto-take.tsv`.
 
 ## Objetivo
 
@@ -184,6 +185,8 @@ permite dois builds ao mesmo tempo. Foi com dois cards rodando que a carga da m�
    `TestTwoCheckoutsRaceToLaunch` passa no store de arquivos. Limites no "Resultado" acima.
 2. Peso e capacidade, com o card `too_heavy`. Peso padrão 1 tem que dar o comportamento de hoje
    sem nenhum teste mudar.
+   Feito (`docs/v1-engine-core.md` §7.2). Lacuna: um card ocioso ocupa espaço com seus checks (enter,
+   `when`, etapa só de checks) apenas se o peso for maior que 1; os de um card de peso 1 não contam.
 3. Reserva por idade, com teste de fome: um card de peso 3, um fluxo constante de cards de peso 1,
    e a garantia de que o pesado lança dentro de `reserve_after`.
 4. Auto-take com os avisos e a marca `auto: true`.
