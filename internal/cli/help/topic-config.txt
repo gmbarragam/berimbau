@@ -19,8 +19,9 @@ TOP-LEVEL KEYS
                checks before it returns and leaves them for the next tick.
   wip          default 1. How many cards may run at once in a checkout; a card
                whose checks before the agent are running counts, one whose check
-               said 75 does not, and a free slot goes to the oldest card. Cards
-               running in other checkouts do not count. Above 1, board.toml
+               said 75 does not and asks again after the others, and otherwise
+               a free slot goes to the oldest card. Cards running in other
+               checkouts do not count. Above 1, board.toml
                must name a workspace hook, so each card works in a directory
                of its own (berimbau help flow, WORKSPACES); without one, tick,
                new, move and reject refuse.
