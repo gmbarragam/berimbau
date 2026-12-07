@@ -25,8 +25,9 @@ LIMITS (in [defaults] and in each step; step beats [defaults] beats engine)
 WEIGHT AND CAPACITY
   A checkout starts a card only while the weights of the cards it runs plus
   the card's own fit in its wip (config.toml, default 1). A smaller card may
-  start while a bigger one waits for room; nothing yet stops a steady stream
-  of small ones from keeping the big one waiting. A step with weight above
+  start while a bigger one waits for room, until the bigger one has waited
+  reserve_after (config.toml, default 10m): from then on no newer card starts
+  anything until it fits (berimbau help config). A step with weight above
   the wip parks the card (too_heavy). So a step with weight above 1 needs wip
   above 1, which needs the `workspace` hook. A card takes its step's weight
   also while only its checks run (enter, when, or a checks-only step's),
