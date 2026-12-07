@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
+	"berimbau/internal/board"
 	"berimbau/internal/contract"
 	"berimbau/internal/engine"
 	"berimbau/internal/proc"
@@ -319,7 +321,51 @@ func TestOverviewCountsUsedWeight(t *testing.T) {
 	b.allDone(id)
 }
 
-// TestOverviewDropsAHeldCheckingCard: a hold gives up the card's room, also while its
+// TestOverviewMineCountsLeftOutCards: a card another checkout takes at the gate and
+// approves is running on the run made here, so --mine leaves it out and still counts it.
+func TestOverviewMineCountsLeftOutCards(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, "workspace = \".berimbau/ws\"\n[[step]]\nid = \"w3\"\nweight = 3\ngate = \"human\"\nagents = [{ name = \"wait\" }]\n",
+		map[string]string{"agents/wait": waiting, "ws": "FAIL=\n" + wsHook})
+	release(t, b)
+	write(t, filepath.Join(b.out, "go"), "")
+	b.deps.Config.WIP = 4
+	other := b.checkout()
+	id := b.cardIn("w3")
+	b.until(id, "the gate", is(state.AwaitingHuman))
+	if _, err := engine.Open(other).Take(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Open(other).Approve(ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	o, err := b.engine().Overview(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Used != 3 || len(o.Cards) != 0 {
+		t.Fatalf("mine: used %d with %d cards, want 3 with 0", o.Used, len(o.Cards))
+	}
+}
+
+// TestTooHeavyIsAnEdge: only a step that can outweigh a wip, which is at least 1,
+// has the too_heavy edge.
+func TestTooHeavyIsAnEdge(t *testing.T) {
+	one, two := 1, 2
+	b := &board.Board{Steps: []board.Step{{ID: "light", Next: "heavy"}, {ID: "heavy"}}}
+	b.Steps[0].Weight, b.Steps[1].Weight = &one, &two
+	var from []string
+	for _, e := range engine.Transitions(b) {
+		if e.On == engine.OnTooHeavy && e.To == engine.NodeHuman {
+			from = append(from, e.From)
+		}
+	}
+	if !slices.Equal(from, []string{"heavy"}) {
+		t.Fatalf("too_heavy edges from %v, want only heavy", from)
+	}
+}
+
+// TestOverviewDropsAHeldCheckingCard:a hold gives up the card's room, also while its
 // check job still runs here: another checkout takes the card.
 func TestOverviewDropsAHeldCheckingCard(t *testing.T) {
 	t.Parallel()

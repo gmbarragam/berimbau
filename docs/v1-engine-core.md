@@ -2651,6 +2651,7 @@ checks-only step has no agents.
 | s → s | `timeout` | s has agents (run failed, timed out or was interrupted: runs again) |
 | s → X | `exhausted` | s has agents (attempts used up), or is checks-only with exit checks (a failing check parks at once) |
 | s → `@human` | `exhausted` | s has agents (resumes used up; always a person, whatever `on_exhausted` says) |
+| s → `@human` | `too_heavy` | s resolves a weight above 1 (row 13b; `wip` is per machine and not on the board, so any such step may not fit) |
 | s → `@human` | `stopped` | always (`stop`; `take` brings it back) |
 | `@human` → each step with agents | `reject` | always |
 | `@failed` → each step with agents | `reject` | some step resolves `on_exhausted = "failed"` |
