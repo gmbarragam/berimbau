@@ -57,8 +57,14 @@ berimbau help config     # config.toml and the store choices
 berimbau <command> --help
 ```
 
+`berimbau flow --json` prints your board as data: its steps and every way a card
+moves between them.
+
 The design is in `docs/v1-brief.md` (what and why) and
 `docs/v1-engine-core.md` (how).
+
+`kit/tclock/` is an optional read-only widget that shows the board on the `tclock`
+terminal clock.
 
 ## State
 

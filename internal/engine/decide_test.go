@@ -231,6 +231,7 @@ func decide(t *testing.T, rows []row) {
 			if !reflect.DeepEqual(got, r.want) {
 				t.Errorf("\ngot  %s\nwant %s", show(got), show(r.want))
 			}
+			checkEdge(t, r.in, got)
 		})
 	}
 }
