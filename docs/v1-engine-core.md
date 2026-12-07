@@ -758,6 +758,7 @@ type ( Nothing struct{}; Yield struct{}
 A run is "mine" when `run.Checkout == env.Checkout`: its claim came from this checkout (§2.1). The machine name plays
 no part. An active run of another checkout, on this machine or another, gives `Nothing`, which is the slot for shared
 boards. Step 3 adds the hold row H between rows 8 and 9 and changes row 10 (§13.3).
+A change to a row here that moves a card differently changes `engine.Transitions` too (§19).
 
 | # | Condition | Action |
 |---|---|---|
@@ -2463,13 +2464,17 @@ English, ASCII, at most 80 columns:
 - `topic-<name>.txt` for the topics `start`, `flow`, `cards`, `agents` and `config`.
 - `cmd-<name>.txt` for each command: usage line, what it does, flags, example. `<command> --help` and `-h` (before any
   `--`) print the same text as `help <command>`, with exit 0. An unknown topic or command exits 1 and lists the topics.
+  The exception is a name that is both a topic and a command (`flow`): `help <name>` prints the topic and
+  `<name> --help` prints the command's help.
 
 `internal/cli/help_test.go` enforces that the texts follow the code:
 
-- every key of the `commands` map, plus `tick`, `report` and `help`, has a `cmd-` file whose usage line holds the
-  command's `args` and each of its `flags` (and `--json`), with each flag described and an example;
-- `<command> --help` and `-h` equal `help <command>`; every topic the overview lists resolves, and the overview lists
-  exactly the topics the code knows;
+- every key of the `commands` map, plus `init`, `tick`, `report`, `flow` and `help`, has a `cmd-` file with a usage line
+  and an example; for a key of the `commands` map, the usage line holds the command's `args` and each of its `flags`
+  (and `--json`), with each flag described;
+- `<command> --help` and `-h` equal `help <command>` (for `flow`, `help flow` equals the topic, which names
+  `berimbau flow --json`); every topic the overview lists resolves, and the overview lists exactly the topics the code
+  knows;
 - no help file is an orphan, and every text is ASCII with no line over 80 columns;
 - every `Status` constant of `internal/state`, every `Reason*` constant of `internal/state` and `internal/engine`, and
   every `Hold*` constant of `internal/engine` has its own entry in the `cards` topic. The test reads those constants from
@@ -2553,3 +2558,70 @@ Tests: `watch_test.go` drives `watchLoop` with a fake pass and a fake sleeper (d
 during a pass, exit codes 1 and 3, flag checks). `watch_run_test.go` uses real supervisors: plan, gate park, approve and
 done through two watches; the empty and held cases return at once; a bad board exits 1; SIGTERM to the process ends a
 watch with 0 while the `sleep 30` agent keeps running, and a manual tick during the sleep is not "already running".
+
+## 19. The flow map
+
+`engine.Transitions(*board.Board) []Edge` (`internal/engine/transitions.go`) is every way a card moves on a board:
+failure, retry, gate and `reject` included. It is pure and reads only the board (`b.Limits(id)` for the limits).
+`engine.Map(b, flow.Local)` adds the steps and the flow version, and `berimbau flow --json` prints it
+(proposal `docs/proposals/flow-graph.md`, part 1).
+
+**The rule:** a change to a `Decide` row (§7.2, §13.3) that moves a card differently changes `Transitions` in the same
+commit. A test enforces it: the `decide(t, rows)` helper of the table tests passes every row's action to `checkEdge`
+(`transitions_test.go`), which builds a board from the row's step and limits and fails the row when a launch, retry,
+park, advance or done has no declared edge. An action, park reason, check outcome or run outcome it does not know fails
+too, and every exemption is listed in it. The test checks that no move of `Decide` is missing from the map, not that
+every edge is reachable; the edges of `approve`, `reject`, `stop` and `new` are pinned by the exact-list tests.
+
+Below, `s` is a step, `next` is `s.next` or `@done`, and `X` is `@human` or `@failed` by the resolved `on_exhausted`. A
+checks-only step has no agents.
+
+| Edge | `on` | Declared when |
+|---|---|---|
+| `@new` → first step | `new` | always |
+| s → `s.next` | `exit_pass` | gate none and `next` set |
+| s → `@done` | `done` | gate none and no `next` |
+| s → `@human` | `exit_pass` | gate human (waits at the gate) |
+| `@human` → next | `gate_approve` | gate human |
+| `@human` → s | `gate_approve` | s has agents (`approve` answers an agent's needs_human; exit checks run) |
+| `@human` → s | `gate_reject` | gate human and s has agents |
+| s → `@human` | `enter_fail` | s has enter checks, or any agent has `when` (check failed or needs a person, or no agent matched) |
+| s → s | `exit_fail` | s has agents and exit checks (new attempt with the feedback) |
+| s → `@human` | `exit_fail` | s has agents or exit checks (a check or the agent asks for a person) |
+| s → s | `timeout` | s has agents (run failed, timed out or was interrupted: runs again) |
+| s → X | `exhausted` | s has agents (attempts used up), or is checks-only with exit checks (a failing check parks at once) |
+| s → `@human` | `exhausted` | s has agents (resumes used up; always a person, whatever `on_exhausted` says) |
+| s → `@human` | `stopped` | always (`stop`; `take` brings it back) |
+| `@human` → each step with agents | `reject` | always |
+| `@failed` → each step with agents | `reject` | some step resolves `on_exhausted = "failed"` |
+| `@done` → each step with agents | `reject` | always (reopens a done card) |
+
+Order: the `@new` edge, then each step's edges in board order, then the edges leaving `@human`, `@failed` and `@done`.
+There is one edge per `(from, to, on)`; when two rows give the same one (a gated step's `next` that has agents, or
+attempts and resumes both ending at `@human`), their `note`s are joined with `; `. `note` is for people, not a field to
+parse.
+
+Not edges: `move` and `cancel` (a person overriding the flow), `board_changed` (it comes from a board that no longer
+matches the card) and `workspace_failed` (the checkout's hook failed). A run that ends not_yet runs again without
+using an attempt and has no edge of its own, and `take` returning a stopped card has none either.
+
+**JSON** (empty lists are `[]`, never `null`):
+
+```json
+{
+  "flow": "64bc8d7a4e7f",
+  "flow_problem": "dirty",
+  "steps": [{"id": "build", "role": "execution", "agents": ["builder"], "enter": [], "exit": ["tests"],
+             "gate": "none", "max_attempts": 2, "on_exhausted": "awaiting_human"}],
+  "edges": [{"from": "build", "to": "build", "on": "exit_fail", "note": "new attempt with the feedback"}]
+}
+```
+
+`flow` is `flow.Short` of `HEAD:.berimbau`, `""` when there is none. `flow_problem` is left out when the checkout is
+clean, else `not_git`, `uncommitted` or `dirty`: with a dirty `.berimbau/` the map comes from the working tree while the
+id is HEAD's. The pseudo-nodes are `@new`, `@human`, `@done` and `@failed`; no step id starts with `@`.
+
+**What the command reads:** `board.toml` (and the agent and check files `board.Load` validates) and
+`flow.Repo.Local`. No config.toml, store, `runs/cache`, lock or notifier, and it writes nothing, so it also runs inside
+an agent. `--json` is required. `berimbau help flow` stays the board.toml topic; the command's help is
+`berimbau flow --help`.
