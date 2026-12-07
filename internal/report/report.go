@@ -331,6 +331,9 @@ func decision(r eventlog.Record) Decision {
 	switch v := data.(type) {
 	case *event.TakenData:
 		d.What = "consent " + v.Scope
+		if v.Auto {
+			d.What += " automatic"
+		}
 	case *event.ApprovedData:
 		d.What, d.Label = "run "+cmp.Or(deref(v.Run), "(none)"), "note"
 	case *event.RejectedData:

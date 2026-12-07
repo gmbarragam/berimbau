@@ -32,9 +32,11 @@ type Config struct {
 	// (design §7.2, Reservation): nil never (pure backfill), 0 at once (strict FIFO).
 	// Load defaults it to 10 minutes.
 	ReserveAfter *time.Duration
-	Store        Store
-	Env          map[string][]string // "agent:<name>" | "check:<name>" → variables passed through
-	Notifiers    []Notifier
+	// AutoTake lets tick take the free cards that fit (design §13.4). Absent is false.
+	AutoTake  bool
+	Store     Store
+	Env       map[string][]string // "agent:<name>" | "check:<name>" → variables passed through
+	Notifiers []Notifier
 }
 
 // Notifier is a program that gets the events about this person, one JSON object on
@@ -70,6 +72,7 @@ type file struct {
 	InlineWait   string `toml:"inline_wait"`
 	WIP          *int   `toml:"wip"`
 	ReserveAfter string `toml:"reserve_after"`
+	AutoTake     bool   `toml:"auto_take"`
 	Store        struct {
 		Kind      string `toml:"kind"`
 		Root      string `toml:"root"`
@@ -124,7 +127,7 @@ func Load(path, project string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
-	c := &Config{Path: abs, Identity: f.Identity, Machine: f.Machine, Consent: f.Consent, Env: f.Env,
+	c := &Config{Path: abs, Identity: f.Identity, Machine: f.Machine, Consent: f.Consent, Env: f.Env, AutoTake: f.AutoTake,
 		Store: Store{Kind: f.Store.Kind, Root: f.Store.Root, URL: f.Store.URL, Workspace: f.Store.Workspace,
 			Project: f.Store.Project, KeyFile: f.Store.KeyFile}}
 	switch err := page.SafeName(c.Identity); {

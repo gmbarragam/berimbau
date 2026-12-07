@@ -125,8 +125,15 @@ type call struct {
 var commands = map[string]command{
 	"new": {"<title>", 1, -1, "body take", true, false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		c, err := e.New(ctx, strings.Join(a.pos, " "), a.body)
-		if err != nil || !a.take {
+		if err != nil {
 			return c, err
+		}
+		if !a.take {
+			// The card is created either way, so a failed look only loses the note.
+			if v, err := e.Card(ctx, c.ID); err == nil && v.AutoTakeable {
+				return engine.Took{Card: c, Notes: []string{"auto-take is on here: the next tick takes it"}}, nil
+			}
+			return c, nil
 		}
 		took, err := e.Take(ctx, c.ID)
 		if err != nil {
@@ -316,7 +323,8 @@ type tickPass struct {
 	seen  string // the board's fingerprint (only with wantLive); empty after a busy tick, which matches no board
 }
 
-// look reads the board once. live says a card taken here waits on the engine; with
+// look reads the board once. live says a card taken here, or one auto_take would take,
+// waits on the engine; with
 // forever a run still going here counts too, so that a held card is still collected,
 // timed out or killed. seen fingerprints every card's id and last record, and is not
 // empty even for a board with no cards.
@@ -329,7 +337,7 @@ func look(e *engine.Engine, forever bool) (live bool, seen string, err error) {
 	b.WriteString("board\n")
 	for _, v := range views {
 		fmt.Fprintf(&b, "%s %s\n", v.Card.ID, v.Card.Head)
-		live = live || v.Mine && waitsOnEngine(v) || forever && v.RunsHere
+		live = live || v.Mine && waitsOnEngine(v) || v.AutoTakeable || forever && v.RunsHere
 	}
 	return live, b.String(), nil
 }
@@ -596,6 +604,10 @@ func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 	cfg, pages, err := openStore(root)
 	if err != nil {
 		return nil, nil, err
+	}
+	// An agent or a check must not give consent by running tick, as it cannot run take.
+	if os.Getenv("BERIMBAU_CONTRACT") != "" {
+		cfg.AutoTake = false
 	}
 	b, boardErr := board.Load(root)
 	if b != nil && cfg.WIP > 1 && b.Workspace == "" {

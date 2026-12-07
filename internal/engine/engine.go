@@ -101,12 +101,15 @@ type View struct {
 	// ReservedSince is when the card began to hold newer cards back in this checkout.
 	// Only Overview sets it, on at most one card.
 	ReservedSince *time.Time
+	// AutoTakeable is a free card that a tick here takes under auto_take once it fits.
+	AutoTakeable bool
 }
 
 // view is c as Status and Card show it. It reads the run directory and writes nothing.
 func (e *Engine) view(c state.Card, env Env) View {
 	v := View{Card: c, Hold: HoldFor(c, env)}
 	v.Mine, _ = c.ConsentFor(e.d.Actor.Checkout)
+	v.AutoTakeable = e.autoTakes(c, env.Flow) && e.weight(c.Step) <= e.wip()
 	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {
 		v.RunsHere = c.Status == state.Running
 		v.Progress = contract.ReadProgress(filepath.Join(runsDir(e.d.Root), c.ID, r.ID))
