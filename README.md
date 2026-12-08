@@ -66,7 +66,8 @@ moves between them. `berimbau graph` draws it as Mermaid, dot or terminal text,
 and `--card <card>` marks where that card has been.
 
 The design is in `docs/v1-brief.md` (what and why) and
-`docs/v1-engine-core.md` (how). Every user-facing name is listed in
+`docs/v1-engine-core.md` (the engine's invariants; formats and behaviour are in
+the code). Every user-facing name is listed in
 [`docs/vocabulary.md`](docs/vocabulary.md).
 
 `kit/tclock/` is an optional read-only widget that shows the board on the `tclock`

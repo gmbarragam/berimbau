@@ -1,5 +1,4 @@
-// Package notify is what a notifier pass needs besides the events (design §13.7): the
-// checkout's cursor of delivered events, running one notifier, and its failure log.
+// Package notify is what a notifier pass needs besides the events: the checkout's cursor of delivered events, running one notifier, and its failure log.
 // The engine picks the events and applies each notifier's filter.
 package notify
 

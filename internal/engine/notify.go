@@ -21,11 +21,12 @@ import (
 // passBudget is the most one notifier pass spends; what is left waits for the next.
 const passBudget = 20 * time.Second
 
-// Notify is one notifier pass (design §13.7): it hands each event this checkout has
+// Notify is one notifier pass: it hands each event this checkout has
 // not delivered to the notifiers that want it, at most once. Run it after the project
 // lock is released. It skips when another pass holds the notify lock, and the first
 // pass here records every event as delivered and delivers nothing. A notifier that
-// fails is logged and reported as a warning, never retried.
+// fails is logged and reported as a warning, never retried: the same notification
+// twice is worse than one missed, since the inbox still shows the card.
 func (e *Engine) Notify(ctx context.Context) (warnings []string, err error) {
 	dir := notifyDir(e.d.Root)
 	ns := e.d.Config.Notifiers
@@ -138,7 +139,7 @@ func (e *Engine) dueEvents(ctx context.Context, cur notify.Cursor) ([]candidate,
 	return due, nil
 }
 
-// why is the reason n gets the event, or "" when it does not (design §13.7 filter).
+// why is the reason n gets the event, or "" when it does not.
 func (d candidate) why(n config.Notifier, me string) string {
 	if !n.Wants(d.Kind) || !n.Self && mine(d.Record, me) {
 		return ""
@@ -153,7 +154,7 @@ func (d candidate) why(n config.Notifier, me string) string {
 }
 
 // about is how the event concerns me: a board event, a gate I may decide, an
-// assignment to me, or my card (§13.6). "" when it does not.
+// assignment to me, or my card (I own it or consented to it). "" when it does not.
 func (d candidate) about(me string) string {
 	c := d.card
 	switch {

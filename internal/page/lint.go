@@ -11,7 +11,7 @@ import (
 )
 
 // Key suffixes ai-memory's env_secret rules turn into a redaction that eats the value
-// and the closing quote (design §3.2, §9 C2).
+// and the closing quote: `"resume_token": "abc"` would no longer be JSON.
 var bannedKeySuffixes = []string{"_key", "_token", "_secret", "_password", "_passwd", "_credential",
 	"_credentials", "_salt", "_pepper", "_passphrase"}
 

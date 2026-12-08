@@ -17,10 +17,11 @@ type Took struct {
 	Notes []string
 }
 
-// Take records that this checkout runs the card, on the flow that is active now
-// (design §13.4). It also un-stops the card, re-pins a card held flow_changed and
+// Take records that this checkout runs the card, on the flow that is active now. It
+// also un-stops the card, re-pins a card held flow_changed and
 // moves a card from another checkout to this one. A card already taken here, on the
-// active flow, gets no event.
+// active flow, gets no event. There is no owner rule: the owner decides gates, and
+// whoever takes the card runs it.
 func (e *Engine) Take(ctx context.Context, ref string) (Took, error) {
 	var notes []string
 	c, err := e.change(ctx, ref, func(l *eventlog.Log, c state.Card) (event.Event, error) {

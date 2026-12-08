@@ -25,7 +25,7 @@ const (
 	Stopped     Kind = "stopped"
 	Cancelled   Kind = "cancelled"
 
-	// People (design §13.1). FlowVersionSet is a board kind.
+	// People. FlowVersionSet is a board kind.
 	Taken          Kind = "taken"
 	Approved       Kind = "approved"
 	Rejected       Kind = "rejected"

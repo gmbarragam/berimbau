@@ -197,8 +197,8 @@ var peopleScenarios = []scenario{{
 	points: []string{"before signal"},
 }}
 
-// lostLaunch is how a crash between the claim and the supervisor recovers (design
-// §7.3): the claimed run is interrupted as launch_lost and a fresh claim resumes it.
+// lostLaunch is how a crash between the claim and the supervisor recovers: the
+// claimed run is interrupted as launch_lost and a fresh claim resumes it.
 func lostLaunch(uncrashed []event.Kind) []event.Kind {
 	i := slices.Index(uncrashed, event.RunStarted)
 	return slices.Concat(uncrashed[:i], []event.Kind{event.Interrupted, event.Claimed, event.Resumed}, uncrashed[i+1:])

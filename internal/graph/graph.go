@@ -1,5 +1,5 @@
 // Package graph draws a board's flow as Mermaid, Graphviz dot or terminal text, with a
-// card's trail taken from its events (design §19). It is pure: no I/O and no clock.
+// card's trail taken from its events. It is pure: no I/O and no clock.
 // The edges are engine.Transitions; the engine does not import this package.
 package graph
 
@@ -29,7 +29,7 @@ type Trail struct {
 
 // Follow reads the moves of a card out of its history. A record the fold ignores counts
 // nothing. A change to Decide, a person's command or engine.Transitions changes Follow
-// in the same commit (design §19).
+// in the same commit.
 func Follow(h eventlog.History) Trail {
 	t := Trail{Taken: map[Move]int{}, Passed: map[string]bool{}}
 	// pending is the failure that the next claim of this visit retries, "" when none.

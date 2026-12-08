@@ -1,6 +1,6 @@
 package cli
 
-// `inbox -i` (design §13.6): a front end over Approve, Reject, Take and Stop that
+// `inbox -i`: a front end over Approve, Reject, Take and Stop that
 // draws the inbox and reads single keys. It adds no event and no rule.
 
 import (

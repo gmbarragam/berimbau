@@ -48,7 +48,9 @@ func clearWaiting(runs, card string) error {
 }
 
 // reserves reports whether a card waiting since then holds newer cards back, given
-// config reserve_after.
+// config reserve_after. Without this, lighter cards that keep arriving fill the room
+// first and a heavy card never finds enough free at once. It goes by age because
+// anything smarter would need to know how long each card runs.
 func reserves(since stamp.Wall, now time.Time, after *time.Duration) bool {
 	return after != nil && now.Sub(since.WallClock()) >= *after
 }

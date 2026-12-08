@@ -24,15 +24,15 @@ type Config struct {
 	Path       string // absolute path of the file Load read; agents and checks get it as BERIMBAU_CONFIG
 	Identity   string // github:login; the actor id of every command
 	Machine    string
-	Consent    string        // card | step: how long a take holds (design §13.4)
+	Consent    string        // card | step: how long a take holds (state.Card.ConsentFor)
 	KillGrace  time.Duration // TERM → KILL
 	InlineWait time.Duration // per tick, total wait for checks before yielding
 	WIP        int           // capacity of a checkout in step weight units; more than 1 needs a workspace hook
 	// ReserveAfter is how long a card waits for room before it holds newer cards back
-	// (design §7.2, Reservation): nil never (pure backfill), 0 at once (strict FIFO).
+	// (engine.Env.Reserved): nil never (pure backfill), 0 at once (strict FIFO).
 	// Load defaults it to 10 minutes.
 	ReserveAfter *time.Duration
-	// AutoTake lets tick take the free cards that fit (design §13.4). Absent is false.
+	// AutoTake lets tick take the free cards that fit (engine.AutoTake). Absent is false.
 	AutoTake  bool
 	Store     Store
 	Env       map[string][]string // "agent:<name>" | "check:<name>" → variables passed through
@@ -40,7 +40,7 @@ type Config struct {
 }
 
 // Notifier is a program that gets the events about this person, one JSON object on
-// stdin each (design §13.7).
+// stdin each (engine.Notify).
 type Notifier struct {
 	Name    string       // names the log file, runs/notify/<name>.log
 	Argv    []string     // Argv[0] resolved to an absolute path at load
@@ -55,7 +55,7 @@ type Notifier struct {
 func (n Notifier) Wants(k event.Kind) bool { return len(n.Kinds) == 0 || slices.Contains(n.Kinds, k) }
 
 // Store is where the board's events live: a directory (kind file) or a project on an
-// ai-memory server (kind ai-memory, design §14).
+// ai-memory server (kind ai-memory, package store/aimemory).
 type Store struct {
 	Kind               string // file | ai-memory
 	Root               string // file: absolute

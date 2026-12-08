@@ -1,7 +1,9 @@
 // Package ids mints the lowercase ULIDs every event, path and CLI line uses.
 //
 // Lowercase is load-bearing: ai-memory's sanitizer redacts uppercase ULIDs in the
-// 01KEAA window (design §9 C2).
+// 01KEAA window: its Meta-token pattern is EAA plus 20 or more letters and digits.
+// The window opened 2026-01-06 18:44:32 to 19:02:00 UTC and comes back every 397.7
+// days (01MEAA on 2027-02-08).
 package ids
 
 import (

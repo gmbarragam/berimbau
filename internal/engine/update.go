@@ -25,7 +25,7 @@ type UpdateReport struct {
 }
 
 // Update brings this checkout and the board's active flow to the upstream's .berimbau/
-// (design §13.5), under the project lock. confirm sees the plan, its diff and its
+// (flow.PlanUpdate), under the project lock. confirm sees the plan, its diff and its
 // min_engine before anything changes: false declines, an error refuses.
 func (e *Engine) Update(ctx context.Context, confirm func(UpdateReport) (bool, error)) (UpdateReport, error) {
 	unlock, err := e.lock(e.d.LockWait)
@@ -65,6 +65,9 @@ func (e *Engine) Update(ctx context.Context, confirm func(UpdateReport) (bool, e
 		return rep, nil
 	}
 
+	// The fast-forward comes before the publish, so the active version is always a tree
+	// that a clean checkout has reached. A crash between them leaves cards held
+	// flow_outdated, and a rerun plans a publish with no pull.
 	if rep.Plan.FastForward {
 		if err := repo.FastForward(ctx); err != nil {
 			return rep, err

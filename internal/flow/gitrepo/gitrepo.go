@@ -24,7 +24,8 @@ func New(root string) flow.Repo { return repo{root: root} }
 const flowDir = "./.berimbau"
 
 // notFlow are the directories under .berimbau/ that berimbau itself writes: they are
-// never part of the flow, so they never make it dirty.
+// never part of the flow, so they never make it dirty, whether or not the project's
+// .gitignore lists them (else a project without one would hold every card flow_dirty).
 var notFlow = []string{":(exclude).berimbau/runs", ":(exclude).berimbau/store"}
 
 func (r repo) Local(ctx context.Context) (flow.Local, error) {

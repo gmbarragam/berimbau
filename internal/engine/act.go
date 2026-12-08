@@ -97,7 +97,7 @@ func (t *ticker) append(ctx context.Context, ev event.Event) error {
 	return t.log.Append(ctx, ev)
 }
 
-// launch is design §7.3 Launch up to the supervisor. The next turn of the card's loop
+// launch claims the slot and starts the run, up to the supervisor. The next turn of the card's loop
 // sees proc.json and adopts the run, the same way a tick that crashed here would.
 func (t *ticker) launch(ctx context.Context, c state.Card, a Launch) error {
 	argv, _, err := t.e.d.Board.Agent(a.Agent.Name)
@@ -153,7 +153,7 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch) error {
 }
 
 // feedback is the full local output of the check behind c.Feedback, or the stdout the
-// event stored when this checkout has no file for it (design §6.1).
+// event stored when this checkout has no file for it (see recordCheck).
 func (t *ticker) feedback(c state.Card) []byte {
 	if b, err := os.ReadFile(feedbackFile(t.runs, c.ID, c.Feedback.From)); err == nil {
 		return b
@@ -409,7 +409,12 @@ func (t *ticker) waitCheck(ctx context.Context, c state.Card, a WaitCheck) error
 
 // recordCheck writes the job's result as check_result, then drops the job. A result
 // other than pass keeps the job's stdout then stderr in a local feedback file named
-// after the event, written first, and stores only the stdout's tail (design §6.1).
+// after the event, written first, and stores only the stdout's tail.
+//
+// The next agent gets the local file, so it sees the check's full, unredacted output:
+// the stored copy is redacted by the server and would lose the very lines about a
+// secret. Stderr never reaches the store, since it can carry an email or home paths
+// that the server's sanitizer leaves alone (brief §9).
 func (t *ticker) recordCheck(ctx context.Context, c state.Card, a RecordCheck) error {
 	dir := t.jobDir(c.ID, a.Job)
 	failed := a.Result.Outcome != outcomePass

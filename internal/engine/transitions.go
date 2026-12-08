@@ -101,7 +101,7 @@ func (es *edges) add(from, to, on, note string) {
 }
 
 // Transitions is every way a card moves on b, as Decide, `approve`, `reject` and
-// `stop` do it (design §19). It is pure. `move` and `cancel` are a person overriding
+// `stop` do it. It is pure. `move` and `cancel` are a person overriding
 // the flow, and board_changed and workspace_failed are the checkout failing: none of
 // them is an edge. A change to a Decide rule changes this in the same commit; the
 // Decide table tests check it.

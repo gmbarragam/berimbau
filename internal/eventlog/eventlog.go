@@ -102,6 +102,9 @@ func (l *Log) Append(ctx context.Context, e event.Event) error {
 
 // Claim writes the claimed event at claims/<slot>.md. created == false means the slot
 // was taken. created == true is not a win: only a refold that shows the run Active is.
+// A contender whose view is one epoch stale computes a slot nobody else contends for,
+// and its create succeeds. The slot, not the run id, names the page because every
+// contender mints its own run id, so paths by run would let all of them win.
 func (l *Log) Claim(ctx context.Context, e event.Event) (created bool, err error) {
 	if e.Kind != event.Claimed {
 		return false, fmt.Errorf("eventlog: Claim takes a claimed event, not %s", e.Kind)

@@ -44,11 +44,11 @@ func (ct *CardTick) warn(format string, args ...any) {
 	ct.Warnings = append(ct.Warnings, fmt.Sprintf(format, args...))
 }
 
-// maxActs bounds one card's turn in one tick (design §7.1).
+// maxActs bounds one card's turn in one tick.
 const maxActs = 16
 
-// Tick advances every card as far as it goes without waiting for an agent (design
-// §7.1), in three passes: every card settles what ended and uses the slot it holds,
+// Tick advances every card as far as it goes without waiting for an agent, in three
+// passes: every card settles what ended and uses the slot it holds,
 // then free room goes to the waiting cards and, under auto_take, to the free ones, then
 // 75s are asked again. It does not wait for the project lock: when another tick or a command holds
 // it, Tick returns Busy. A store that is unavailable stops the tick with
@@ -459,7 +459,11 @@ func readRun(dir string, sup event.ProcID) (RunFacts, error) {
 
 // checkUsage is what an exited check job spent: its usage.json rows, the first
 // MaxModels kept, each made safe like a run's and marked RoleCheck. The check wrote
-// the file before it exited, so it is whole by the time exit.json is there.
+// the file before it exited, so it is whole by the time exit.json is there, and a
+// tick that crashes before the event reads it again. The rows are recorded on
+// check_result, or on claimed for enter and when checks that passed; a result that
+// writes no event (a 75, a dropped job, the when checks behind no_agent_matched)
+// leaves its spend unrecorded.
 func checkUsage(job string) []event.Usage {
 	rows := contract.ReadUsage(job)
 	var out []event.Usage

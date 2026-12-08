@@ -1,12 +1,40 @@
 #!/usr/bin/env python3
-"""Manual smoke test of the claude kit against the REAL claude CLI (docs/v1-engine-core.md §15.5).
+"""Manual smoke test of the claude kit against the REAL claude CLI.
 
     kit/claude/smoke                      print what it would do; spend nothing
     BERIMBAU_SMOKE=1 kit/claude/smoke     run it: real claude, model haiku, at most $0.50
 
 It builds berimbau from this repo, makes a throwaway git project under a fresh temp dir
 with its own BERIMBAU_CONFIG and file store, and prints PASS, FAIL or SKIP for each
-predicate (1)-(13) of §15.5. It exits 1 on any FAIL or abort. Under ~/.claude it writes
+predicate (1)-(13).
+
+Steps: card A (tools Read,Bash; allow Read, sleep and cat) quotes SMOKE.txt, tries the
+unallowed `touch denied.txt`, sleeps 20 and says the memory sentinel's codeword or NONE;
+it is stopped at the sleep, taken and resumed, then summarised by the scribe and judged
+by checks/review.md. Card B (isolated_home) runs only with CLAUDE_CODE_OAUTH_TOKEN.
+
+Predicates:
+ (1) system/init: exactly the declared tools, mcp.json's servers, the board plugin only,
+     no personal skills; model haiku
+ (2) the reply says NONE and no file under the memory dir changed
+ (3) the reply quotes SMOKE.txt and ends with a BERIMBAU line (stdin and system file read)
+ (4) denied.txt is absent and the run did not hang
+ (5) Bash ran in the clean env, judged from a `cat SMOKE.txt` tool result so that no env
+     value reaches the stream
+ (6) after stop: no result, capture.json from cost-state, run_ended stopped with cost > 0,
+     process group gone in under 8 s
+ (7) resume: same session_id, run_ended done; prints whether the resumed run's costs
+     include run 1's, without judging it
+ (8) a completed run's total_cost_usd equals cost-state totalCostUSD within 1e-4
+ (9) the account email is in no run-dir file and no stored page; no transcript copy
+(10) scribe: a summary, its own row in models, cost <= 0.05, --safe-mode accepted
+(11) the review check's exit code matches its VERDICT (the reviewer echoes it in its
+     findings, because the VERDICT line is cut from the stored output)
+(12) `report` twice is byte-identical
+(13) all recorded cost together is at most $0.50
+
+The streams and scribe text are re-recorded as fixtures, with email, HOME and paths
+normalised, under <work dir>/fixtures/, never into testdata/. It exits 1 on any FAIL or abort. Under ~/.claude it writes
 only ~/.claude/projects/<slug of the throwaway project>/ (the memory sentinel), and
 only when that dir did not exist; it removes that dir on exit. It never prints or
 stores the account email. It signals processes only by the pid recorded in a run's
@@ -526,8 +554,8 @@ class Smoke:
         cap2 = read_json(os.path.join(r2, "capture.json")) or {}
         rc2 = res2.get("total_cost_usd")
         self.notes.append("baseline (7): run 1 cost-state $%s; run 2 result total_cost_usd $%s; run 2 cost-state $%s. "
-                          "If run 2's numbers already hold run 1's, they are cumulative and the baseline graft (§15.3) "
-                          "is needed." % (cap1.get("cost"), rc2, cap2.get("cost")))
+                          "If run 2's numbers already hold run 1's, they are cumulative and the runner's baseline "
+                          "subtraction is needed." % (cap1.get("cost"), rc2, cap2.get("cost")))
 
         # (8) result vs cost-state
         if rc2 is None or "cost" not in cap2:
@@ -707,7 +735,7 @@ class Smoke:
         return 1 if failed else 0
 
 
-PLAN = """kit/claude/smoke: manual smoke test of the claude kit (docs/v1-engine-core.md §15.5).
+PLAN = """kit/claude/smoke: manual smoke test of the claude kit.
 Nothing was run. Set BERIMBAU_SMOKE=1 to run it against the real claude.
 
 It would:
