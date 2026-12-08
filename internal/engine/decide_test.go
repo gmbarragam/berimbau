@@ -371,7 +371,10 @@ func TestRow05Finish(t *testing.T) {
 	steppedForward := contract.Exit{Code: 143, Signal: "term", Stopped: true, DurationMs: ptr(timeout - 1),
 		EndedAt: proc0.Deadline.Add(time.Minute)}
 	onTheDot := contract.Exit{Code: 143, Signal: "term", Stopped: true, DurationMs: ptr(timeout), EndedAt: proc0.Deadline}
+	ownLateExit := contract.Exit{Code: 0, DurationMs: ptr(timeout + 60_000), EndedAt: proc0.Deadline.Add(time.Second)}
 	rows := []row{
+		{"exited on its own after its deadline", at(agentCard(a)).run(runA, exited(ownLateExit)),
+			engine.Finish{Run: a, Outcome: "done", Exit: ownLateExit}},
 		{"backstopped, wall clock stepped back", at(agentCard(a)).run(runA, exited(steppedBack)),
 			engine.Finish{Run: a, Outcome: "timeout", Exit: steppedBack}},
 		{"stopped by hand, wall clock stepped forward", at(agentCard(a)).run(runA, exited(steppedForward)),
@@ -697,8 +700,13 @@ func TestBoardChanged(t *testing.T) {
 	parked := engine.Park{Status: state.AwaitingHuman, Reason: engine.ReasonBoardChanged, Detail: "step fix is not on the board"}
 	renamed := routed
 	renamed.Agents = []board.AgentEntry{routed.Agents[0], {Name: "fixer-v2"}}
+	shortened := routed
+	shortened.Agents = routed.Agents[:1]
 	a := started(run(runA, me))
 	decide(t, []row{
+		{"the interrupted run's entry was removed", at(interruptedCard(run(runA, me), 0)).inStep(shortened),
+			engine.Park{Status: state.AwaitingHuman, Reason: engine.ReasonBoardChanged,
+				Detail: "step fix has no agent fixer at entry 1 to resume run " + runA}},
 		{"idle in a step the board lost", at(idleCard()).inStep(gone), parked},
 		{"exit checks of a step the board lost", at(exitCard(run(runA, me))).inStep(gone), parked},
 		{"interrupted in a step the board lost", at(interruptedCard(run(runA, me), 0)).inStep(gone), parked},

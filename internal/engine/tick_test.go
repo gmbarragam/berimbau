@@ -638,23 +638,11 @@ wait`})
 	b.files.Scrub = page.Scrub
 	c := b.newCard("")
 
-	killSupervisor := func(n int) {
-		b.waitFor(fmt.Sprintf("ready%d", n))
-		r := b.view(c.ID).Card.Active
-		if r == nil || r.Started == nil {
-			t.Fatalf("no started run to interrupt: %+v", b.view(c.ID).Card)
-		}
-		if err := syscall.Kill(r.Started.Supervisor.PID, syscall.SIGKILL); err != nil {
-			t.Fatal(err)
-		}
-		eventually(t, "the supervisor to die", func() bool { return !proc.Alive(sys, r.Started.Supervisor) })
-	}
-
 	b.until(c.ID, "a running agent", agentRunning)
-	killSupervisor(1)
+	b.killSupervisor(c.ID, 1)
 	got := b.until(c.ID, "a resumed run", func(c state.Card) bool { return agentRunning(c) && c.Resumes == 1 })
 	eventually(t, "the first run's sleep to die with its interruption", func() bool { return !pidAlive(t, b, "child1") })
-	killSupervisor(2)
+	b.killSupervisor(c.ID, 2)
 	got = b.until(c.ID, "awaiting_human", is(state.AwaitingHuman))
 	eventually(t, "the resumed run's sleep to die with its interruption", func() bool { return !pidAlive(t, b, "child2") })
 
@@ -668,6 +656,71 @@ wait`})
 		event.Resumed, event.Interrupted, event.Parked}
 	if k := kinds(b.view(c.ID)); !slices.Equal(k, want) {
 		t.Fatalf("events %v, want %v", k, want)
+	}
+}
+
+// killSupervisor kills the supervisor of the card's active run once its agent has
+// left ready<n> in OUT.
+func (b *bench) killSupervisor(card string, n int) {
+	b.t.Helper()
+	b.waitFor(fmt.Sprintf("ready%d", n))
+	r := b.view(card).Card.Active
+	if r == nil || r.Started == nil {
+		b.t.Fatalf("no started run to interrupt: %+v", b.view(card).Card)
+	}
+	if err := syscall.Kill(r.Started.Supervisor.PID, syscall.SIGKILL); err != nil {
+		b.t.Fatal(err)
+	}
+	eventually(b.t, "the supervisor to die", func() bool { return !proc.Alive(sys, r.Started.Supervisor) })
+}
+
+// TestResumeTokenSurvivesARunWithoutMeta: a resumed run that dies before writing
+// meta.json passes on the token and hint of the run it resumed. A run that resumed
+// nothing has none to pass on, whatever the card's last run was.
+func TestResumeTokenSurvivesARunWithoutMeta(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"flaky\" }]\nmax_resumes = 3\n", map[string]string{"agents/flaky": `
+n=$(( $(cat "$OUT/n" 2>/dev/null || echo 0) + 1 )); echo $n > "$OUT/n"
+printf '%s|%s\n' "$BERIMBAU_ATTEMPT" "$BERIMBAU_RESUME" >> "$OUT/seen"
+case $n in
+1) exit 1 ;;
+3) printf '{"resume_token":"tok-1","resume":"agent --resume tok-1"}' > "$BERIMBAU_RUN_DIR/meta.json" ;;
+5) exit 0 ;;
+esac
+sleep 30 &
+echo ready > "$OUT/ready$n"
+wait`})
+	c := b.newCard("")
+
+	for n, resumes := range []int{0, 1, 2} {
+		b.until(c.ID, fmt.Sprintf("attempt 2 running after %d resumes", resumes), func(c state.Card) bool {
+			return agentRunning(c) && c.Attempts == 1 && c.Resumes == resumes
+		})
+		b.killSupervisor(c.ID, n+2) // run 1 ends by itself
+	}
+	b.until(c.ID, "done", is(state.Done))
+
+	if seen, want := b.read("seen"), "1|\n2|\n2|\n2|tok-1\n2|tok-1\n"; seen != want {
+		t.Errorf("attempt|resume per run:\n%swant:\n%s", seen, want)
+	}
+	var got [][2]string // token, hint
+	for _, r := range b.view(c.ID).Records {
+		if r.Kind != event.Interrupted {
+			continue
+		}
+		var d event.InterruptedData
+		if err := json.Unmarshal(r.Data, &d); err != nil {
+			t.Fatal(err)
+		}
+		token, err := event.FromHex(d.ResumeHex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, [2]string{string(token), r.Text["resume"]})
+	}
+	left := [2]string{"tok-1", "agent --resume tok-1"}
+	if want := [][2]string{{}, left, left}; !slices.Equal(got, want) {
+		t.Errorf("token and hint per interrupted record %q, want %q", got, want)
 	}
 }
 
