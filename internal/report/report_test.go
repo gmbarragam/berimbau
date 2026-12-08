@@ -16,6 +16,7 @@ import (
 	"berimbau/internal/eventlog"
 	"berimbau/internal/ids"
 	"berimbau/internal/report"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
 
@@ -77,7 +78,7 @@ func (s *story) launch(agent string, resumeOf *string, enter ...event.CheckRun) 
 	if resumeOf != nil {
 		k = event.Resumed
 	}
-	now := s.log.Clock.Now().UTC()
+	now := stamp.Of(s.log.Clock.Now().UTC())
 	s.event(engineActor, k, &run, event.RunStartedData{Agent: agent, AgentSHA256: strings.Repeat("0123456789abcdef", 4),
 		Attempt: attempt, ResumeOf: resumeOf, StartedAt: now, Deadline: now.Add(time.Hour)}, nil)
 	return &run
@@ -365,12 +366,12 @@ func inZone(h eventlog.History, loc *time.Location) eventlog.History {
 	out.Records = slices.Clone(h.Records)
 	for i := range out.Records {
 		r := &out.Records[i]
-		r.TS = r.TS.In(loc)
+		r.TS = stamp.Of(r.TS.WallClock().In(loc))
 		switch r.Kind {
 		case event.RunEnded:
 			var d event.RunEndedData
 			_ = json.Unmarshal(r.Data, &d)
-			d.StartedAt, d.EndedAt = d.StartedAt.In(loc), d.EndedAt.In(loc)
+			d.StartedAt, d.EndedAt = stamp.Of(d.StartedAt.WallClock().In(loc)), stamp.Of(d.EndedAt.WallClock().In(loc))
 			r.Data, _ = json.Marshal(d)
 		}
 	}

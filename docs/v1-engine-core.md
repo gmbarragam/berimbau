@@ -32,6 +32,7 @@ store.Pages (ai-memory's page calls; file store, later ai-memory)
 ```
 cmd/berimbau          main; wires Deps; hidden `__run <dir>` → supervise.Main
 internal/ids          Clock, IDGen (lowercase ULID strictly > a given id), fakes
+internal/stamp        Wall, the type of stored wall-clock times: no ordering or subtraction (§12). Imports only stdlib
 internal/event        Event, Kind, Actor, per-kind data, validation. No I/O
 internal/page         page shapes, paths, event⇄page codec, envelope lint, scrub port (§3.3). No I/O
 internal/store        Pages interface + errors; store/filestore; store/storetest (conformance); store/cached (decorator)
@@ -84,7 +85,7 @@ type Actor struct {
 
 type Event struct {
     ID     string            `json:"id"`     // lowercase ULID, > every id the writer saw for this card
-    TS     time.Time         `json:"ts"`     // write time; factual times live in data
+    TS     stamp.Wall        `json:"ts"`     // write time; factual times live in data
     Card   string            `json:"card"`   // = ID of the card_created event
     Kind   Kind              `json:"kind"`
     Step   string            `json:"step"`
@@ -157,8 +158,8 @@ type RunStartedData struct {        // also the data of `resumed`
     ResumeOf    *string   `json:"resume_of"`
     Supervisor  ProcID    `json:"supervisor"` // liveness target
     PGID        int       `json:"pgid"`       // agent's group (agent pid)
-    StartedAt   time.Time `json:"started_at"`
-    Deadline    time.Time `json:"deadline"`   // enforced by the supervisor; tick is the backstop
+    StartedAt   stamp.Wall `json:"started_at"`
+    Deadline    stamp.Wall `json:"deadline"`   // enforced by the supervisor; tick is the backstop
 }
 
 type Usage struct {
@@ -177,8 +178,8 @@ type RunEndedData struct {          // the run record (brief §9)
     Agent       string    `json:"agent"`
     AgentSHA256 string    `json:"agent_sha256"`
     Attempt     int       `json:"attempt"`
-    StartedAt   time.Time `json:"started_at"`
-    EndedAt     time.Time `json:"ended_at"`
+    StartedAt   stamp.Wall `json:"started_at"`
+    EndedAt     stamp.Wall `json:"ended_at"`
     DurationMs  int64     `json:"duration_ms"` // exit.json duration_ms (§6.2); never negative
     Usage       *Usage    `json:"usage"`     // meta.json usage, stored, not interpreted
     Models      []Usage   `json:"models"`    // step 5: meta.json models, first 8 kept, each Model checked as Usage's; absent (null) on older pages
@@ -375,7 +376,7 @@ type Record struct {
     Path     string
     Author   string    // from the store's first version, never from the body
     Tampered bool      // the page had more than one version; Event is decoded from the first one
-    StoredAt time.Time // first version's created_at (slot: backdating check in shared mode)
+    StoredAt stamp.Wall // first version's created_at (slot: backdating check in shared mode)
 }
 type Skip struct{ Path, Why string } // undecodable | path_mismatch | unknown_layout
 type History struct { Card string; Records []Record; Skipped []Skip } // events and claims merged, sorted by ID
@@ -430,7 +431,7 @@ type Run struct {
     Checkout                 string // the claimant's (§2.1)
     Entry, Attempt           int
     ResumeOf                 *string
-    ClaimedAt                time.Time
+    ClaimedAt                stamp.Wall
     Started                  *event.RunStartedData // nil while only claimed
     Ended                    *event.RunEndedData
     ResumeToken              string                 // hex-decoded resume_hex of interrupted / run_ended
@@ -634,15 +635,15 @@ package contract
 type Spec struct {
     Argv []string; Dir string; Env []string        // Env is complete and already clean
     Timeout, Grace time.Duration
-    LaunchBy time.Time                              // for humans; the fallback when LaunchByMono is zero (wall clock)
+    LaunchBy stamp.Wall                             // for humans; the fallback when LaunchByMono is zero (wall clock)
     LaunchByMono proc.Instant `json:"launch_by_mono,omitzero"` // refuse to start once this has passed (§12)
     Stdout, Stderr string                           // stdout.log, stderr.log for agents and checks
 }
-type Proc struct { Supervisor, Agent ProcID; StartedAt, Deadline time.Time } // PGID() = Agent.PID (§12)
+type Proc struct { Supervisor, Agent ProcID; StartedAt, Deadline stamp.Wall } // PGID() = Agent.PID (§12)
 type Exit struct {
     Code int; Signal string; Err string             // 127 + Err when exec failed
     TimedOut, Stopped, Killed bool
-    EndedAt time.Time
+    EndedAt stamp.Wall
     DurationMs *int64 `json:"duration_ms,omitempty"` // StartedAt to EndedAt, monotonic; nil in older files
     EndedMono proc.Instant `json:"ended_mono,omitzero"` // monotonic reading at the end; zero in older files
 }
@@ -1117,7 +1118,8 @@ Each item is in the code with a test; the code is the reference where this list 
 - **Decide (§7.2).**
   - A launch counts as lost only after `LaunchBy + 5s`.
   - A live orphan (stopped, moved or cancelled elsewhere) is backstopped.
-  - A `Stopped` exit after the deadline is a `timeout`.
+  - A `Stopped` exit after the deadline is a `timeout`. "After the deadline" is judged by `duration_ms`, and by the
+    wall clock only without it (see Durations).
   - A check's 75 yields within the tick; a stale 75 reruns.
   - A step missing from the board parks the card with `board_changed`.
   - A failing `when` only skips the entry; only a 76 is recorded.
@@ -1146,6 +1148,9 @@ Each item is in the code with a test; the code is the reference where this list 
   steps its wall clock back 1–2 s under load, and `ms` and `duration_ms` were `EndedAt − StartedAt` across two wall
   reads. The supervisor now writes its monotonic `duration_ms` to `exit.json` and the engine records that. An
   `exit.json` without it, or a run with no `exit.json`, falls back to the wall-clock difference clamped at 0.
+  A `Stopped` run was likewise called a `timeout` by `ended_at` after `deadline`, so a step back during the run
+  recorded a backstopped run as `stopped`. It now timed out when `duration_ms` reaches `deadline − started_at`, which is
+  the timeout exactly; only an `exit.json` without `duration_ms` compares the wall reads.
 - **Stale 75 (§7.2; as built in step 6).** A 75 from a check job this tick started yields, and a 75 from a job an
   earlier tick started runs the check again, even when it ended while this tick waited on it. The tick remembers the
   jobs it started, so no clock takes part and a tick runs each job at most once. The engine used to compare
@@ -1214,6 +1219,16 @@ Each item is in the code with a test; the code is the reference where this list 
   event ids are ordered by each machine's clock, not by who appended first. The claim winner could be the checkout whose
   `taken` lost in fold order: it would run the agent, then hold `taken_elsewhere` at its exit checks with the card
   stuck. So an accepted claim moves an auto consent to the claimer. A person's take never moves.
+- **Stored wall-clock stamps have their own type.** Four fixes repaired one mistake, ordering or comparing times read
+  from records, which a wall clock that steps back gets wrong: 18b8203 (the inbox order), efcd2cb (the stale 75),
+  9972a7d (the order of 75 reruns) and ab7dccb (the launch fence). Every time in an event, a run file or the fold is now
+  a `stamp.Wall`, whose JSON is `time.Time`'s. It has no way to order or subtract but `WallClock()`: `Compare`,
+  `Before`, `After` and `Sub` are zero-size fields, so a call does not compile and the error names
+  `orderByEventIDOrProcInstant`. Order by event id, or by `proc.Instant`; display with `Format`, after `UTC` or `Local`.
+  `internal/stamp/guard_test.go` lists each `WallClock()` use with its reason and fails on any other
+  (`TestWallClockUsesAreListed`), and on a `time.Time` field in `event`, `contract`, `state` or `eventlog`
+  (`TestStoredStampsAreWall`). The limit: store page times (`store.Summary` and `Version` `CreatedAt`/`UpdatedAt`) are
+  not covered, because `Pages.Changed` is a time query by contract.
 
 ## 13. People (build step 3)
 
@@ -1316,7 +1331,7 @@ package state
 type Consent  struct{ Event, By, Machine, Checkout, Scope, Epoch string }
 type Approval struct {
     Event, Step, By, Epoch string
-    At                     time.Time
+    At                     stamp.Wall
     Run                    *string
     FingerprintHex         string
 }
@@ -1377,7 +1392,7 @@ that did not pass. It sets `StepOwner`. It clears `StepAssignee`, `GateApproved`
 **Board fold.** A second stream, board-free like the card fold.
 
 ```go
-type FlowVersion struct{ Event, Tree, Commit, Prev, MinEngine, By string; At time.Time }
+type FlowVersion struct{ Event, Tree, Commit, Prev, MinEngine, By string; At stamp.Wall }
 type BoardState  struct{ Flow *FlowVersion; Warnings []string }
 func FoldBoard(h eventlog.History) BoardState // h from Log.LoadBoard, sorted by id
 ```
@@ -1680,7 +1695,7 @@ type InboxItem struct {
     Detail string    `json:"detail"`
     Owner  string    `json:"owner"`  // effective owner
     Since  string    `json:"since"`  // id of the event that put it here
-    At     time.Time `json:"at"`
+    At     stamp.Wall `json:"at"`
 }
 ```
 

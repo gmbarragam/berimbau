@@ -16,6 +16,7 @@ import (
 
 	"berimbau/internal/event"
 	"berimbau/internal/proc"
+	"berimbau/internal/stamp"
 )
 
 // Files of a run or job directory.
@@ -47,7 +48,7 @@ type Spec struct {
 	Env      []string      `json:"env"` // complete and already clean
 	Timeout  time.Duration `json:"timeout_ns"`
 	Grace    time.Duration `json:"grace_ns"`
-	LaunchBy time.Time     `json:"launch_by"` // for humans, and the fallback when LaunchByMono is absent
+	LaunchBy stamp.Wall    `json:"launch_by"` // for humans, and the fallback when LaunchByMono is absent
 	// LaunchByMono is what the supervisor and the tick compare: the wall clock can step
 	// backwards, this cannot. Zero in a spec.json written before it existed.
 	LaunchByMono proc.Instant `json:"launch_by_mono,omitzero"`
@@ -60,8 +61,8 @@ type Spec struct {
 type Proc struct {
 	Supervisor event.ProcID `json:"supervisor"`
 	Agent      event.ProcID `json:"agent"`
-	StartedAt  time.Time    `json:"started_at"`
-	Deadline   time.Time    `json:"deadline"` // zero without a timeout
+	StartedAt  stamp.Wall   `json:"started_at"`
+	Deadline   stamp.Wall   `json:"deadline"` // zero without a timeout
 }
 
 // PGID is the agent's process group: the agent leads its own group.
@@ -69,13 +70,13 @@ func (p Proc) PGID() int { return p.Agent.PID }
 
 // Exit is how a run ended.
 type Exit struct {
-	Code     int       `json:"code"`
-	Signal   string    `json:"signal"` // lowercase name ("term", "kill") when a signal ended the agent
-	Err      string    `json:"err"`    // set with CodeExecFailed
-	TimedOut bool      `json:"timed_out"`
-	Stopped  bool      `json:"stopped"`
-	Killed   bool      `json:"killed"` // TERM was not enough within Grace
-	EndedAt  time.Time `json:"ended_at"`
+	Code     int        `json:"code"`
+	Signal   string     `json:"signal"` // lowercase name ("term", "kill") when a signal ended the agent
+	Err      string     `json:"err"`    // set with CodeExecFailed
+	TimedOut bool       `json:"timed_out"`
+	Stopped  bool       `json:"stopped"`
+	Killed   bool       `json:"killed"` // TERM was not enough within Grace
+	EndedAt  stamp.Wall `json:"ended_at"`
 	// DurationMs is from Proc.StartedAt to EndedAt on the supervisor's monotonic
 	// clock. It is nil in an exit.json written before the field existed.
 	DurationMs *int64 `json:"duration_ms,omitempty"`
@@ -87,7 +88,7 @@ type Exit struct {
 
 // Ms is how long the run took: DurationMs, or without it the wall-clock time from
 // started to EndedAt.
-func (e Exit) Ms(started time.Time) int64 {
+func (e Exit) Ms(started stamp.Wall) int64 {
 	if e.DurationMs != nil {
 		return *e.DurationMs
 	}
@@ -96,11 +97,11 @@ func (e Exit) Ms(started time.Time) int64 {
 
 // WallMs is the wall-clock time from one read to another, 0 when from is unknown or
 // after to: the wall clock can step back between two reads.
-func WallMs(from, to time.Time) int64 {
+func WallMs(from, to stamp.Wall) int64 {
 	if from.IsZero() {
 		return 0
 	}
-	return max(0, to.Sub(from).Milliseconds())
+	return max(0, to.WallClock().Sub(from.WallClock()).Milliseconds())
 }
 
 // Meta is the optional meta.json an agent writes. The engine stores it, never runs it.
@@ -126,12 +127,12 @@ type MetaText struct {
 // Approval is one entry of approvals.json (BERIMBAU_APPROVALS): a person passed the
 // gate of Step, judging Run, whose meta.json fingerprint was Fingerprint, raw.
 type Approval struct {
-	Event       string    `json:"event"`
-	Step        string    `json:"step"`
-	By          string    `json:"by"`
-	At          time.Time `json:"at"`
-	Run         *string   `json:"run"`
-	Fingerprint string    `json:"fingerprint"`
+	Event       string     `json:"event"`
+	Step        string     `json:"step"`
+	By          string     `json:"by"`
+	At          stamp.Wall `json:"at"`
+	Run         *string    `json:"run"`
+	Fingerprint string     `json:"fingerprint"`
 }
 
 // WriteSpec writes spec.json atomically.

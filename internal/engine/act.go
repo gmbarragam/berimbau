@@ -22,6 +22,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/page"
 	"berimbau/internal/proc"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 	"berimbau/internal/supervise"
 )
@@ -189,7 +190,7 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 	}
 	return contract.Spec{
 		Argv: argv, Dir: cmp.Or(in.Workspace, t.e.d.Root), Env: contract.Env(in, os.LookupEnv),
-		Timeout: timeout, Grace: t.e.d.Config.KillGrace, LaunchBy: t.now().Add(launchWindow), LaunchByMono: mono.Add(launchWindow),
+		Timeout: timeout, Grace: t.e.d.Config.KillGrace, LaunchBy: stamp.Of(t.now().Add(launchWindow)), LaunchByMono: mono.Add(launchWindow),
 		Stdout: stdoutLog, Stderr: stderrLog,
 	}, nil
 }
@@ -248,7 +249,7 @@ func resumedFrom(c state.Card, r state.Run) (token, hint string) {
 // runEnded is the run record of r, from its exit (nil when it left none) and meta.json.
 func (t *ticker) runEnded(card string, r state.Run, outcome string, ex *contract.Exit, ct *CardTick) (event.RunEndedData, map[string]string) {
 	meta := t.meta(card, r, ct)
-	d := event.RunEndedData{Outcome: outcome, Agent: r.Agent, Attempt: r.Attempt, EndedAt: t.now()}
+	d := event.RunEndedData{Outcome: outcome, Agent: r.Agent, Attempt: r.Attempt, EndedAt: stamp.Of(t.now())}
 	if s := r.Started; s != nil {
 		d.AgentSHA256, d.StartedAt = s.AgentSHA256, s.StartedAt
 	}

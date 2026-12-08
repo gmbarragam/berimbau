@@ -11,11 +11,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"berimbau/internal/event"
 	"berimbau/internal/ids"
 	"berimbau/internal/page"
+	"berimbau/internal/stamp"
 	"berimbau/internal/store"
 )
 
@@ -26,7 +26,7 @@ type Record struct {
 	Path     string
 	Author   string
 	Tampered bool // the page had more than one version; Event is decoded from the first
-	StoredAt time.Time
+	StoredAt stamp.Wall
 }
 
 // Why a page was skipped.
@@ -73,7 +73,7 @@ func (l *Log) NewEvent(card, after string, k event.Kind, step string, run *strin
 		card = id
 	}
 	return event.Event{
-		ID: id, TS: l.Clock.Now().UTC(), Card: card, Kind: k, Step: step, Run: run,
+		ID: id, TS: stamp.Of(l.Clock.Now().UTC()), Card: card, Kind: k, Step: step, Run: run,
 		Actor: l.Actor, Engine: l.Engine, Flow: l.Flow, Data: raw, Text: text,
 	}
 }
@@ -262,7 +262,7 @@ func (l *Log) history(ctx context.Context, card string, paths []string) (History
 			h.Skipped = append(h.Skipped, Skip{path, Undecodable})
 			continue
 		}
-		h.Records = append(h.Records, Record{Event: e, Path: path, Author: v.Author, Tampered: tampered, StoredAt: v.CreatedAt})
+		h.Records = append(h.Records, Record{Event: e, Path: path, Author: v.Author, Tampered: tampered, StoredAt: stamp.Of(v.CreatedAt)})
 	}
 	slices.SortStableFunc(h.Records, func(a, b Record) int { return strings.Compare(a.ID, b.ID) })
 	return h, nil

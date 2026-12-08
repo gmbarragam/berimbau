@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"berimbau/internal/event"
+	"berimbau/internal/stamp"
 )
 
 const (
@@ -17,7 +18,7 @@ const (
 )
 
 var (
-	ts    = time.Date(2026, 12, 3, 14, 2, 11, 123456789, time.UTC)
+	ts    = stamp.Of(time.Date(2026, 12, 3, 14, 2, 11, 123456789, time.UTC))
 	runID = run
 	// A SHA-256 repository's tree and a SHA-1 commit: the two lengths git ids take.
 	tree   = "4b825dc642cb6eb9a060e54bf8d69288fbee49044b825dc642cb6eb9a060e54b"

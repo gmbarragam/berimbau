@@ -137,7 +137,7 @@ func TestInboxOrdersByEventIDAcrossAClockStep(t *testing.T) {
 	if !slices.Equal(kinds, []string{"assigned", "needs_take"}) {
 		t.Fatalf("inbox kinds = %v, want [assigned needs_take]; items %+v", kinds, items)
 	}
-	if !items[0].At.Before(items[1].At) {
+	if !items[0].At.WallClock().Before(items[1].At.WallClock()) {
 		t.Fatalf("the clock did not step back: assigned at %s, needs_take at %s", items[0].At, items[1].At)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/ids"
 	"berimbau/internal/page"
+	"berimbau/internal/stamp"
 	"berimbau/internal/store"
 )
 
@@ -381,7 +382,7 @@ func sampleEvent(t *testing.T, gen *ids.Gen, k event.Kind, run, text string) eve
 	}
 	id := gen.New("")
 	e := event.Event{
-		ID: id, TS: time.Now().UTC(), Card: id, Kind: k, Step: "fix", Run: &run,
+		ID: id, TS: stamp.Of(time.Now().UTC()), Card: id, Kind: k, Step: "fix", Run: &run,
 		Actor:  event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: "laptop"},
 		Engine: "0.1.0", Flow: "9f2c1e0d", Data: raw, Text: map[string]string{},
 	}

@@ -86,7 +86,7 @@ func (b *bench) waitingSince(card string) string {
 	return strings.TrimSpace(string(data))
 }
 
-func stamp(at time.Time) string { return at.UTC().Format(time.RFC3339Nano) }
+func stampText(at time.Time) string { return at.UTC().Format(time.RFC3339Nano) }
 
 // reservation is the cards Overview marks as reserving, and since when.
 func (b *bench) reservation() map[string]time.Time {
@@ -98,7 +98,7 @@ func (b *bench) reservation() map[string]time.Time {
 	out := map[string]time.Time{}
 	for _, v := range o.Cards {
 		if v.ReservedSince != nil {
-			out[v.Card.ID] = *v.ReservedSince
+			out[v.Card.ID] = v.ReservedSince.WallClock()
 		}
 	}
 	return out
@@ -114,8 +114,8 @@ func TestHeavyCardLaunchesAfterReserveAfter(t *testing.T) {
 	start := clk.Now()
 	b.tick()
 	b.want("running idle running", first, heavy, second)
-	if got := b.waitingSince(heavy); got != stamp(start) {
-		t.Fatalf("waiting-since = %q, want %q", got, stamp(start))
+	if got := b.waitingSince(heavy); got != stampText(start) {
+		t.Fatalf("waiting-since = %q, want %q", got, stampText(start))
 	}
 	before := kinds(b.view(heavy))
 
@@ -203,8 +203,8 @@ func TestOnlyOneCardReserves(t *testing.T) {
 	b.finish(light)
 	b.tick()
 	b.want("running idle", one, two)
-	if got := b.waitingSince(two); got != stamp(start) {
-		t.Fatalf("waiting-since of the second = %q, want %q", got, stamp(start))
+	if got := b.waitingSince(two); got != stampText(start) {
+		t.Fatalf("waiting-since of the second = %q, want %q", got, stampText(start))
 	}
 	if r := b.reservation(); len(r) != 1 || !r[two].Equal(start.Add(10*time.Minute)) {
 		t.Fatalf("reservation = %v, want %s", r, two)
@@ -385,15 +385,15 @@ func TestWaitingSinceSurvivesRestartAndBadFile(t *testing.T) {
 	b.tick()
 	clk.Advance(time.Minute)
 	b.tick() // every tick of the bench is a new engine
-	if got := b.waitingSince(heavy); got != stamp(start) {
-		t.Fatalf("waiting-since = %q, want the first %q", got, stamp(start))
+	if got := b.waitingSince(heavy); got != stampText(start) {
+		t.Fatalf("waiting-since = %q, want the first %q", got, stampText(start))
 	}
-	for _, bad := range []string{"", "yesterday", stamp(clk.Now().Add(time.Hour))} {
+	for _, bad := range []string{"", "yesterday", stampText(clk.Now().Add(time.Hour))} {
 		write(t, b.waitingFile(heavy), bad)
 		clk.Advance(time.Second)
 		b.tick()
-		if got := b.waitingSince(heavy); got != stamp(clk.Now()) {
-			t.Fatalf("over %q: waiting-since = %q, want %q", bad, got, stamp(clk.Now()))
+		if got := b.waitingSince(heavy); got != stampText(clk.Now()) {
+			t.Fatalf("over %q: waiting-since = %q, want %q", bad, got, stampText(clk.Now()))
 		}
 	}
 	b.finish(light, heavy)

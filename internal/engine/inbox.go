@@ -5,23 +5,23 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"time"
 
 	"berimbau/internal/eventlog"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
 
 // InboxItem is one thing that waits for me (design §13.6).
 type InboxItem struct {
-	Kind   string    `json:"kind"` // gate | assigned | held | failed | stopped | needs_take | blocked
-	Card   string    `json:"card"`
-	Title  string    `json:"title"`
-	Step   string    `json:"step"`
-	Reason string    `json:"reason"`
-	Detail string    `json:"detail"`
-	Owner  string    `json:"owner"` // effective owner
-	Since  string    `json:"since"` // id of the event that put it here
-	At     time.Time `json:"at"`
+	Kind   string     `json:"kind"` // gate | assigned | held | failed | stopped | needs_take | blocked
+	Card   string     `json:"card"`
+	Title  string     `json:"title"`
+	Step   string     `json:"step"`
+	Reason string     `json:"reason"`
+	Detail string     `json:"detail"`
+	Owner  string     `json:"owner"` // effective owner
+	Since  string     `json:"since"` // id of the event that put it here
+	At     stamp.Wall `json:"at"`
 }
 
 // Inbox is what waits for me, config.identity, newest first by the id of the event that

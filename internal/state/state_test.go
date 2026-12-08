@@ -11,6 +11,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/ids"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
 
@@ -75,7 +76,7 @@ func (b *hist) add(e ev) eventlog.Record {
 		run = &e.run
 	}
 	r := eventlog.Record{Event: event.Event{
-		ID: id, TS: t0, Card: card, Kind: e.kind, Step: e.step, Run: run, Actor: e.actor,
+		ID: id, TS: stamp.Of(t0), Card: card, Kind: e.kind, Step: e.step, Run: run, Actor: e.actor,
 		Engine: "0.1.0", Flow: "f0", Data: raw, Text: e.text,
 	}, Path: "cards/" + card + "/events/" + id + ".md", Author: e.author}
 	b.h.Records = append(b.h.Records, r)
@@ -225,7 +226,7 @@ var rows = []row{
 		func(t *testing.T, _ *hist, _, c state.Card) {
 			is(t, c, state.Running, state.Claimed)
 			want := state.Run{ID: "01kbz8bbbbbbbbbbbbbbbbbbbb", Agent: "coder", Machine: "box", Slot: card + "-1",
-				Entry: 1, Attempt: 1, ClaimedAt: t0}
+				Entry: 1, Attempt: 1, ClaimedAt: stamp.Of(t0)}
 			if c.Launches != 1 || c.Active == nil || !reflect.DeepEqual(*c.Active, want) || !reflect.DeepEqual(c.Open, []state.Run{want}) {
 				t.Errorf("Launches %d, Active %+v, Open %+v", c.Launches, c.Active, c.Open)
 			}

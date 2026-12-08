@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"berimbau/internal/event"
+	"berimbau/internal/stamp"
 )
 
 // Key suffixes ai-memory's env_secret rules turn into a redaction that eats the value
@@ -33,7 +34,10 @@ func Lint(v any) error {
 	return lintValue(reflect.ValueOf(v), "data", "")
 }
 
-var timeType = reflect.TypeFor[time.Time]()
+// isTime reports a type whose JSON is a time string, so its fields are not walked.
+func isTime(t reflect.Type) bool {
+	return t == reflect.TypeFor[time.Time]() || t == reflect.TypeFor[stamp.Wall]()
+}
 
 type jsonField struct {
 	name  string
@@ -63,7 +67,7 @@ func jsonFields(t reflect.Type) []jsonField {
 }
 
 func lintType(t reflect.Type, at string, seen map[reflect.Type]bool) error {
-	if t == timeType || seen[t] {
+	if isTime(t) || seen[t] {
 		return nil
 	}
 	seen[t] = true
@@ -104,7 +108,7 @@ func lintValue(v reflect.Value, at, key string) error {
 			}
 		}
 	case reflect.Struct:
-		if v.Type() == timeType {
+		if isTime(v.Type()) {
 			return nil
 		}
 		for _, f := range jsonFields(v.Type()) {

@@ -8,6 +8,7 @@ import (
 	"berimbau/internal/contract"
 	"berimbau/internal/engine"
 	"berimbau/internal/flow"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
 
@@ -91,7 +92,7 @@ func TestRowHGuardsEveryBoardRead(t *testing.T) {
 // finished whatever holds the card.
 func TestRowsZeroToEightActUnderEveryHold(t *testing.T) {
 	a := started(run(runA, me))
-	stopped := contract.Exit{Code: 143, Signal: "term", Stopped: true, EndedAt: now.Add(-time.Second)}
+	stopped := contract.Exit{Code: 143, Signal: "term", Stopped: true, EndedAt: stamp.Of(now.Add(-time.Second))}
 	cases := []row{
 		{"row 0 drops a stale job", at(idleCard()).job(exitJob(runB, 0), alive()), engine.DropJob{Job: exitJob(runB, 0), Proc: proc0}},
 		{"row 1 closes an orphan", at(withOrphan(idleCard(), a)).run(runA, exited(stopped)),

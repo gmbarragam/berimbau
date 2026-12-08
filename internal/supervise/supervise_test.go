@@ -18,6 +18,7 @@ import (
 
 	"berimbau/internal/contract"
 	"berimbau/internal/proc"
+	"berimbau/internal/stamp"
 	"berimbau/internal/supervise"
 )
 
@@ -80,7 +81,7 @@ func newRun(t *testing.T, argv ...string) (string, contract.Spec) {
 	return t.TempDir(), contract.Spec{
 		LaunchByMono: mono.Add(30 * time.Second),
 		Argv:         argv, Dir: work, Env: agentEnv(work),
-		Timeout: 30 * time.Second, Grace: 2 * time.Second, LaunchBy: time.Now().Add(30 * time.Second),
+		Timeout: 30 * time.Second, Grace: 2 * time.Second, LaunchBy: stamp.Of(time.Now().Add(30 * time.Second)),
 		Stdout: "stdout.log", Stderr: "stderr.log",
 	}
 }
@@ -435,7 +436,7 @@ func refused(t *testing.T, dir string, s contract.Spec) {
 func TestNoStartAfterLaunchByMono(t *testing.T) {
 	t.Parallel()
 	dir, s := newRun(t, sh("touch started")...)
-	s.LaunchBy = time.Now().Add(time.Hour) // the wall clock reads far before the deadline
+	s.LaunchBy = stamp.Of(time.Now().Add(time.Hour)) // the wall clock reads far before the deadline
 	s.LaunchByMono = s.LaunchByMono.Add(-time.Hour)
 	refused(t, dir, s)
 }
@@ -451,7 +452,7 @@ func TestNoStartAfterLaunchByWithoutMono(t *testing.T) {
 	t.Parallel()
 	dir, s := newRun(t, sh("touch started")...)
 	s.LaunchByMono = proc.Instant{} // a spec.json written before launch_by_mono
-	s.LaunchBy = time.Now().Add(-time.Hour)
+	s.LaunchBy = stamp.Of(time.Now().Add(-time.Hour))
 	refused(t, dir, s)
 }
 
