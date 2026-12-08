@@ -1,4 +1,4 @@
-usage: berimbau init [--flow simples|completo] [--runner claude|none]
+usage: berimbau init [--platform local|github] [--runner claude|none]
          [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>]
 
 Starts a board in the current directory, which must be inside a git
@@ -9,22 +9,22 @@ never overwrites: it refuses when this directory or one above it already has a
 
 THE TWO TEMPLATES
 
-  flow      steps                                      needs         ends with
-  simples   plan, build, review                        git           a branch
-  completo  plan, build, pr, review, validate          git, gh,      a green PR
+  platform  steps                                      needs         ends with
+  local     plan, build, review                        git           a branch
+  github    plan, build, pr, review, validate          git, gh,      a green PR
                                                        GitHub
 
-init picks completo when origin's host is github.com and gh repo view works,
-else simples, and prints which and why. Neither template has a human gate.
-In both, you merge: no agent does.
+The platform is where the repository is hosted. init picks github when origin's
+host is github.com and gh repo view works, else local, and prints which and
+why. Neither template has a human gate. In both, you merge: no agent does.
 
 steps:
   plan      the planner writes the task into the card
   build     the builder implements it on branch card/<id8>; exit tests
-  pr        completo: the shipper opens the PR; enter tests, exit pr-synced
-  review    the fixer works only when a check fails; exit tests (completo:
-            merged-tests), review and (completo) pr-synced; 3 attempts
-  validate  completo: no agent; exit merged-tests, pr-synced
+  pr        github: the shipper opens the PR; enter tests, exit pr-synced
+  review    the fixer works only when a check fails; exit tests (github:
+            merged-tests), review and (github) pr-synced; 3 attempts
+  validate  github: no agent; exit merged-tests, pr-synced
 
 checks:
   tests         runs the project's test command in the card's worktree
@@ -42,8 +42,8 @@ Each card runs in its own git worktree, made by .berimbau/workspace under
 $BERIMBAU_TREES or <repository>-cards. Install dependencies there.
 
 flags:
-  --flow simples|completo
-          force a template. completo without a usable GitHub origin is written
+  --platform local|github
+          force a template. github without a usable GitHub origin is written
           anyway, with a warning.
   --runner claude|none
           claude (default): the agents are Markdown files run by the Claude

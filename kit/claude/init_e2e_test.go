@@ -46,8 +46,8 @@ func initProject(t *testing.T, args ...string) (*board, string) {
 
 // Each template init writes takes a card to done with no model, network or gh.
 func TestInitNoneBoardsReachDone(t *testing.T) {
-	simples := []string{"plan run", "build run", "build exit tests", "review run", "review exit tests", "review exit review"}
-	completo := []string{"plan run", "build run", "build exit tests", "pr enter tests", "pr run", "pr exit pr-synced",
+	local := []string{"plan run", "build run", "build exit tests", "review run", "review exit tests", "review exit review"}
+	github := []string{"plan run", "build run", "build exit tests", "pr enter tests", "pr run", "pr exit pr-synced",
 		"review run", "review exit merged-tests", "review exit review", "review exit pr-synced",
 		"validate exit merged-tests", "validate exit pr-synced"}
 	evidence := []string{"--evidence", "true", "--evidence-paths", "src"}
@@ -57,10 +57,10 @@ func TestInitNoneBoardsReachDone(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"simples", []string{"--flow", "simples"}, simples},
-		{"completo", []string{"--flow", "completo"}, completo},
-		{"simples with evidence", append([]string{"--flow", "simples"}, evidence...), append(slices.Clone(simples), wired...)},
-		{"completo with evidence", append([]string{"--flow", "completo"}, evidence...), append(slices.Clone(completo), wired...)},
+		{"local", []string{"--platform", "local"}, local},
+		{"github", []string{"--platform", "github"}, github},
+		{"local with evidence", append([]string{"--platform", "local"}, evidence...), append(slices.Clone(local), wired...)},
+		{"github with evidence", append([]string{"--platform", "github"}, evidence...), append(slices.Clone(github), wired...)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b, ghRan := initProject(t, c.args...)
@@ -101,7 +101,7 @@ func TestInitNoneBoardsReachDone(t *testing.T) {
 			if out := b.sh("git status --porcelain"); out != "" {
 				t.Errorf("running the board dirtied the checkout:\n%s", out)
 			}
-			// A forced completo asks gh once, at init, only for a GitHub origin: there is none.
+			// A forced github asks gh once, at init, only for a GitHub origin: there is none.
 			if ran, err := os.ReadFile(ghRan); err == nil {
 				t.Errorf("gh ran: %s", ran)
 			}

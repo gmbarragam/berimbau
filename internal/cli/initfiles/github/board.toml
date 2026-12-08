@@ -1,7 +1,7 @@
 # The board: the steps a card walks through. It is code: change it, commit it, push it, then
 # run `berimbau update --yes` so every machine runs the new version. Reference: berimbau help flow
 #
-# Flow "completo": plan -> build -> pr -> review (with fixes) -> validate -> done, on a GitHub
+# Platform "github": plan -> build -> pr -> review (with fixes) -> validate -> done, on a GitHub
 # pull request (it needs gh). A card ends with a green PR; you merge it.
 @RUNNER@
 # One git worktree per card, so a card's branch never starts on another card's.

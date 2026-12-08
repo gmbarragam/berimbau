@@ -159,23 +159,23 @@ func fakeGH(t *testing.T, script string) {
 	t.Setenv("PATH", bin)
 }
 
-func TestInitPicksFlow(t *testing.T) {
+func TestInitPicksPlatform(t *testing.T) {
 	const works = "echo \"$@\" >> \"$GH_LOG\"\necho '{\"name\":\"r\"}'\n"
 	const fails = "echo \"$@\" >> \"$GH_LOG\"\necho 'not logged in' >&2\necho second >&2\nexit 1\n"
 	for _, c := range []struct {
-		name, origin, gh, flow, why string
-		asked                       bool
+		name, origin, gh, platform, why string
+		asked                           bool
 	}{
-		{"no origin", "", works, "simples", "there is no origin remote", false},
-		{"not github", "https://gitlab.com/o/r.git", works, "simples", "origin is not on GitHub", false},
-		{"a local path", "/srv/github.com/r.git", works, "simples", "origin is not on GitHub", false},
-		{"lookalike", "https://github.com.evil.example/o/r.git", works, "simples", "origin is not on GitHub", false},
-		{"lookalike scp", "git@github.com.evil.example:o/r.git", works, "simples", "origin is not on GitHub", false},
-		{"https", "https://github.com/o/r.git", works, "completo", "origin is on GitHub and gh works", true},
-		{"scp", "git@github.com:o/r.git", works, "completo", "origin is on GitHub and gh works", true},
-		{"ssh", "ssh://git@github.com/o/r", works, "completo", "origin is on GitHub and gh works", true},
-		{"gh fails", "https://github.com/o/r.git", fails, "simples", "gh repo view failed: not logged in\n", true},
-		{"no gh", "https://github.com/o/r.git", "", "simples", "gh is not on PATH", false},
+		{"no origin", "", works, "local", "there is no origin remote", false},
+		{"not github", "https://gitlab.com/o/r.git", works, "local", "origin is not on GitHub", false},
+		{"a local path", "/srv/github.com/r.git", works, "local", "origin is not on GitHub", false},
+		{"lookalike", "https://github.com.evil.example/o/r.git", works, "local", "origin is not on GitHub", false},
+		{"lookalike scp", "git@github.com.evil.example:o/r.git", works, "local", "origin is not on GitHub", false},
+		{"https", "https://github.com/o/r.git", works, "github", "origin is on GitHub and gh works", true},
+		{"scp", "git@github.com:o/r.git", works, "github", "origin is on GitHub and gh works", true},
+		{"ssh", "ssh://git@github.com/o/r", works, "github", "origin is on GitHub and gh works", true},
+		{"gh fails", "https://github.com/o/r.git", fails, "local", "gh repo view failed: not logged in\n", true},
+		{"no gh", "https://github.com/o/r.git", "", "local", "gh is not on PATH", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRepo(t)
@@ -186,13 +186,13 @@ func TestInitPicksFlow(t *testing.T) {
 			t.Setenv("GH_LOG", log)
 			fakeGH(t, c.gh)
 			out := r.ok("init", "--test", "true")
-			if !strings.HasPrefix(out, "flow "+c.flow+": ") || !strings.Contains(out, c.why) {
-				t.Errorf("want flow %s because %q:\n%s", c.flow, c.why, out)
+			if !strings.HasPrefix(out, "platform "+c.platform+": ") || !strings.Contains(out, c.why) {
+				t.Errorf("want platform %s because %q:\n%s", c.platform, c.why, out)
 			}
 			if strings.Contains(out, "berimbau approve") {
 				t.Errorf("neither template has a gate:\n%s", out)
 			}
-			next := map[string]string{"simples": "git merge card/<id8>", "completo": "git commit -m \"add berimbau board\" && git push"}[c.flow]
+			next := map[string]string{"local": "git merge card/<id8>", "github": "git commit -m \"add berimbau board\" && git push"}[c.platform]
 			if !strings.Contains(out, next) {
 				t.Errorf("next steps lack %q:\n%s", next, out)
 			}
@@ -204,41 +204,41 @@ func TestInitPicksFlow(t *testing.T) {
 	}
 }
 
-func TestInitFlowFlag(t *testing.T) {
-	t.Run("completo without origin", func(t *testing.T) {
+func TestInitPlatformFlag(t *testing.T) {
+	t.Run("github without origin", func(t *testing.T) {
 		r := newRepo(t)
-		out := r.ok("init", "--flow", "completo", "--test", "true")
-		for _, want := range []string{"flow completo: forced by --flow", "warning: the pr, review and validate steps need", "gh auth login", "no origin remote"} {
+		out := r.ok("init", "--platform", "github", "--test", "true")
+		for _, want := range []string{"platform github: forced by --platform", "warning: the pr, review and validate steps need", "gh auth login", "no origin remote"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("output lacks %q:\n%s", want, out)
 			}
 		}
 		if !strings.Contains(r.read(".berimbau/board.toml"), `id = "validate"`) {
-			t.Error("the board is not completo")
+			t.Error("the board is not github's")
 		}
 	})
-	t.Run("simples with a GitHub origin", func(t *testing.T) {
+	t.Run("local with a GitHub origin", func(t *testing.T) {
 		r := newRepo(t)
 		r.git("remote", "add", "origin", "git@github.com:o/r.git")
 		fakeGH(t, "echo '{}'\n")
-		out := r.ok("init", "--flow", "simples", "--test", "true")
-		if !strings.Contains(out, "flow simples: forced by --flow") || strings.Contains(r.read(".berimbau/board.toml"), `id = "pr"`) {
-			t.Errorf("want simples:\n%s", out)
+		out := r.ok("init", "--platform", "local", "--test", "true")
+		if !strings.HasPrefix(out, "platform local: forced by --platform") || strings.Contains(r.read(".berimbau/board.toml"), `id = "pr"`) {
+			t.Errorf("want local:\n%s", out)
 		}
 	})
 }
 
 func TestInitBoardsLoad(t *testing.T) {
 	want := map[string]string{
-		"simples": "plan [planner] [] []; build [builder] [] [tests]; review [fixer] [] [tests review]",
-		"completo": "plan [planner] [] []; build [builder] [] [tests]; pr [shipper] [tests] [pr-synced]; " +
+		"local": "plan [planner] [] []; build [builder] [] [tests]; review [fixer] [] [tests review]",
+		"github": "plan [planner] [] []; build [builder] [] [tests]; pr [shipper] [tests] [pr-synced]; " +
 			"review [fixer] [] [merged-tests review pr-synced]; validate [] [] [merged-tests pr-synced]",
 	}
 	for flow, steps := range want {
 		for _, runner := range []string{"claude", "none"} {
 			t.Run(flow+" "+runner, func(t *testing.T) {
 				r := newRepo(t)
-				r.ok("init", "--flow", flow, "--runner", runner)
+				r.ok("init", "--platform", flow, "--runner", runner)
 				b, err := board.Load(r.root)
 				if err != nil {
 					t.Fatalf("the board init wrote does not load: %v", err)
@@ -288,10 +288,10 @@ func TestInitClaudeBoardLoads(t *testing.T) {
 		t.Fatal("kit/claude/runner has no KEYS")
 	}
 	placeholder := regexp.MustCompile(`@[A-Z_]+@`)
-	for _, flow := range []string{"simples", "completo"} {
+	for _, flow := range []string{"local", "github"} {
 		t.Run(flow, func(t *testing.T) {
 			r := newRepo(t)
-			r.ok("init", "--flow", flow, "--test", "true")
+			r.ok("init", "--platform", flow, "--test", "true")
 			if _, err := board.Load(r.root); err != nil {
 				t.Fatalf("the board init wrote does not load: %v", err)
 			}
@@ -346,7 +346,7 @@ func TestInitClaudeBoardLoads(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := map[string]int{"simples": 4, "completo": 5}[flow]; mds != want {
+			if want := map[string]int{"local": 4, "github": 5}[flow]; mds != want {
 				t.Errorf("%d .md files, want %d", mds, want)
 			}
 			for _, agent := range []string{"builder.md", "fixer.md"} {
@@ -357,7 +357,7 @@ func TestInitClaudeBoardLoads(t *testing.T) {
 					}
 				}
 			}
-			if flow == "completo" && !strings.Contains(r.read(".berimbau/agents/shipper.md"), "berimbau report {{card_id}}") {
+			if flow == "github" && !strings.Contains(r.read(".berimbau/agents/shipper.md"), "berimbau report {{card_id}}") {
 				t.Error("the shipper lost {{card_id}}")
 			}
 		})
@@ -376,7 +376,7 @@ func TestInitBaseBranch(t *testing.T) {
 		t.Run(c.base, func(t *testing.T) {
 			r := newRepo(t)
 			c.setup(r)
-			r.ok("init", "--flow", "completo", "--test", "true")
+			r.ok("init", "--platform", "github", "--test", "true")
 			for file, want := range map[string]string{
 				"workspace":           "base='" + c.base + "'",
 				"checks/evidence":     "base='" + c.base + "'",
@@ -482,10 +482,10 @@ func TestInitEvidenceOptional(t *testing.T) {
 		}
 		return got
 	}
-	for _, flow := range []string{"simples", "completo"} {
+	for _, flow := range []string{"local", "github"} {
 		t.Run(flow, func(t *testing.T) {
 			r := newRepo(t)
-			r.ok("init", "--flow", flow)
+			r.ok("init", "--platform", flow)
 			if got := evidence(r); len(got) != 0 {
 				t.Errorf("evidence without the flags: %v", got)
 			}
@@ -500,7 +500,7 @@ func TestInitEvidenceOptional(t *testing.T) {
 
 			r = newRepo(t)
 			command := `sh e2e "a b" 'c' \d`
-			r.ok("init", "--flow", flow, "--evidence", command, "--evidence-paths", "src web")
+			r.ok("init", "--platform", flow, "--evidence", command, "--evidence-paths", "src web")
 			got := evidence(r)
 			if len(got) != 2 {
 				t.Fatalf("evidence in %v, want build and review", got)
@@ -516,7 +516,7 @@ func TestInitEvidenceOptional(t *testing.T) {
 
 func TestInitEvidenceCheck(t *testing.T) {
 	r := newRepo(t)
-	r.ok("init", "--flow", "simples", "--test", "true")
+	r.ok("init", "--platform", "local", "--test", "true")
 	r.put("src/old", "old")
 	r.commit("board")
 	r.git("switch", "-q", "-c", "card/x")
@@ -602,7 +602,7 @@ func (r *repo) bareOrigin() string {
 
 func TestInitCheckMessages(t *testing.T) {
 	r := newRepo(t)
-	r.ok("init", "--flow", "completo", "--test", "test ! -f bad")
+	r.ok("init", "--platform", "github", "--test", "test ! -f bad")
 	r.put("x", "0\n")
 	r.commit("board")
 	bare := r.bareOrigin()
@@ -674,13 +674,13 @@ esac
 }
 
 func TestInitWorkspaceHook(t *testing.T) {
-	for _, flow := range []string{"simples", "completo"} {
+	for _, flow := range []string{"local", "github"} {
 		t.Run(flow, func(t *testing.T) {
 			r := newRepo(t)
-			r.ok("init", "--flow", flow, "--runner", "none")
+			r.ok("init", "--platform", flow, "--runner", "none")
 			r.commit("board")
 			r.bareOrigin()
-			// origin moves ahead of the local base: only completo starts there.
+			// origin moves ahead of the local base: only the github board starts there.
 			r.git("switch", "-q", "-c", "other")
 			r.put("sibling", "s")
 			r.commit("sibling")
@@ -694,7 +694,7 @@ func TestInitWorkspaceHook(t *testing.T) {
 			if code != 0 || dir != filepath.Join(trees, "01abc") {
 				t.Fatalf("prepare: %d %q", code, first)
 			}
-			if _, err := os.Stat(filepath.Join(dir, "sibling")); (err == nil) != (flow == "completo") {
+			if _, err := os.Stat(filepath.Join(dir, "sibling")); (err == nil) != (flow == "github") {
 				t.Errorf("%s: the worktree has origin's commit: %v", flow, err == nil)
 			}
 			if again, code := hook("prepare", "01abc"); code != 0 || again != first {
@@ -727,7 +727,7 @@ func TestInitRefuses(t *testing.T) {
 	}
 	for _, dir := range []string{r.root, filepath.Join(r.root, "src")} {
 		t.Chdir(dir)
-		for _, args := range [][]string{{"init"}, {"init", "--flow", "completo"}} {
+		for _, args := range [][]string{{"init"}, {"init", "--platform", "github"}} {
 			if out, errOut, code := r.run(args...); code != 1 || out != "" || !strings.Contains(errOut, "already has a .berimbau/") {
 				t.Errorf("%v in %s: exit %d, %q, %q", args, dir, code, out, errOut)
 			}
@@ -760,17 +760,21 @@ func TestInitRefusesOutsideGitAndBadRunner(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"init", "--runner", "gpt"}, {"init", "extra"}, {"init", "--json"},
-		{"init", "--flow", "minimal"}, {"init", "--flow", "x"},
+		{"init", "--platform", "minimal"}, {"init", "--platform", "x"}, {"init", "--platform", "GitHub"},
+		{"init", "--platform", "simples"}, {"init", "--platform", "completo"},
+		{"init", "--flow", "local"}, {"init", "--flow=github"}, {"init", "--runner", "x"},
 		{"init", "--evidence", "true"}, {"init", "--evidence-paths", "src"},
 		{"init", "--test", "a\nb"}, {"init", "--evidence", "a\nb", "--evidence-paths", "src"},
 		{"init", "--evidence", "true", "--evidence-paths", "a\nb"},
 	} {
-		if code := run(args...); code != 1 || !strings.Contains(errb.String(), "usage: berimbau init [--flow simples|completo]") {
+		if code := run(args...); code != 1 || !strings.Contains(errb.String(), "usage: berimbau init [--platform local|github]") {
 			t.Errorf("%q: exit %d, %q", args, code, errb.String())
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".berimbau")); err == nil {
-		t.Error("a refused init wrote .berimbau/")
+	for _, p := range []string{filepath.Join(dir, ".berimbau"), filepath.Join(dir, ".gitignore"), os.Getenv("BERIMBAU_CONFIG")} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("a refused init wrote %s", p)
+		}
 	}
 }
 
