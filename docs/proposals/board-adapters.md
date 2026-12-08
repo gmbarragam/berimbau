@@ -211,11 +211,12 @@ fecha o resto: sem ela, qualquer pessoa com push pode apagar um claim.
 **Recomendação:** o ai-memory é a verdade do modo compartilhado, como já foi desenhado, e o board do
 GitHub é a tela, por meio do `Tracker`. O store em git fica como alternativa para quem não quer manter
 um servidor. Para o ai-memory estar pronto para um time:
-1. um servidor que todos alcancem, com uma chave `aim_` por pessoa (§14.4);
+1. um servidor que todos alcancem, com uma chave `aim_` por pessoa (§8 de `docs/v1-engine-core.md`);
 2. um teste de carga com o volume de um projeto como o webshop, porque cada `tick` ainda lê o board
-   inteiro (§14.7);
-3. a passada de notificação usando `Changed` em vez de `List` (§14.7);
-4. contra a exclusão por chave pessoal (C7): pedir ao ai-memory um grant só de criação; até lá, o
+   inteiro;
+3. a passada de notificação usando `Changed` em vez de `List`: o store já tem `Changed`, mas a passada
+   ainda varre a lista toda;
+4. contra a exclusão por chave pessoal: pedir ao ai-memory um grant só de criação; até lá, o
    cache local de cada máquina é a testemunha.
 
 ## Outros boards pelo mesmo contrato
