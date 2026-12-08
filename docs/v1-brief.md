@@ -1,6 +1,6 @@
 # berimbau — v1 brief
 
-Status: design agreed on 2026-12-03, nothing built. This file is the only input for the new repository. Use it to plan the definitions with `/pstack:architect`. The decisions that led here, with their evidence, are in `.audit/card-history.tsv`, next to this file in the old design folder.
+Status: design agreed on 2026-12-03. This file is the only input for the new repository. Use it to plan the definitions with `/pstack:architect`.
 
 The name comes from capoeira: in the roda, the berimbau sets the rhythm, calls players in and stops the game, but never plays.
 
@@ -28,7 +28,6 @@ People step in only at the gates they configured. Merge and deploy stay with a p
 
 **Out of v1, but the design must not block it:**
 - Shared ai-memory server and team boards.
-- Several cards at once (a workspace per card, WIP limits).
 - Several tasks per card and epics.
 - Live push notifications.
 - Native Windows.
@@ -123,15 +122,6 @@ The contract belongs to the engine. Agents and checks only implement it.
 
 Also set: `BERIMBAU_TIMEOUT` (whole seconds), `BERIMBAU_CONFIG` (the engine's `config.toml`) and, for a check, `BERIMBAU_JOB_DIR`, where it may leave its spend in `usage.json`. `meta.json` also takes `models` (usage per model) and `text` (summary, decisions, changes, card).
 
-**Exit codes:**
-
-| Code | From an agent | From a check |
-|---|---|---|
-| 0 | done; run the exit checks | passed |
-| 75 | not yet; run again next tick without using an attempt | not yet (for example CI pending); check again next tick |
-| 76 | needs a human; the card goes to `awaiting_human` | needs a human |
-| other | failed; uses up one attempt | failed; its stdout and stderr become `BERIMBAU_FEEDBACK` |
-
 **`$BERIMBAU_RUN_DIR/meta.json`** is optional. The engine stores these fields but never interprets them or runs them:
 - `resume`: text for a person to copy, such as `claude --resume <id>`.
 - `resume_token`: opaque text, passed back as `BERIMBAU_RESUME` when the run is resumed.
@@ -176,14 +166,6 @@ Also set: `BERIMBAU_TIMEOUT` (whole seconds), `BERIMBAU_CONFIG` (the engine's `c
 
 Statuses: `idle`, `running`, `awaiting_human`, `interrupted`, `stopped`, `failed`, `cancelled`, `done` (shipping, ready for a person to merge).
 
-**`berimbau tick`** goes through the board once and doesn't block:
-- A card `running` with a dead pid (checked by pid **and** start time) becomes `interrupted`. It is resumed with `BERIMBAU_RESUME`, without using an attempt, up to `max_resumes`. After that it waits for a human.
-- A run past its timeout gets TERM, then KILL, sent to its process group, and counts as a failed attempt.
-- A card `idle` in a step with agents goes through the consent and flow checks (§10), then the enter checks. Then it picks the first agent whose `when` checks pass, claims the card and starts the run detached.
-- A finished run gets its exit checks, then the exit code rules apply. A pass leads to the gate, or straight to `next`.
-- When attempts run out, the card goes to `awaiting_human` (or `failed` if configured), with the reason.
-- `reject` and `move` reset attempts and remove the approvals for that step.
-
 ## 9. Runs and what is kept
 
 **Launch:** a detached per-run supervisor (`berimbau __run`) starts the agent in its own process group and leaves `exit.json`. No long-running service is needed. Survival comes from **resume**, not from keeping the process alive. The engine records the pid and start time.
@@ -191,7 +173,7 @@ Statuses: `idle`, `running`, `awaiting_human`, `interrupted`, `stopped`, `failed
 **Commands:**
 - `stop`: kills the group; the card stays in its step, paused.
 - `cancel`: kills the group and closes the card.
-- `attach`: pauses the headless run and opens `claude --resume` interactively, so a person can take over.
+- `attach`: pauses the headless run and opens `claude --resume` interactively, so a person can take over. Not built yet.
 
 **Claude runner** (shared executable, copied into `.berimbau/`). It runs:
 
@@ -231,8 +213,8 @@ claude -p --model … --output-format stream-json --verbose       # prompt (card
   - if the hash doesn't match, the engine refuses and the card waits for a human: "flow outdated: run `berimbau update`".
 - **The engine never pulls by itself.**
   - `berimbau update` (run by a person) fetches, shows the `.berimbau/` diff between the local and active versions, asks for confirmation, fast-forwards (or refuses if the branch has diverged) and checks the hash again.
-  - `berimbau upgrade` updates the engine itself. A machine below the board's `min_engine` doesn't claim cards.
-- **Board behavior changes only through a PR.** There is no lookup in personal folders. Reusing an agent or skill across projects means copying it in with a PR (`berimbau vendor` opens one).
+  - `berimbau upgrade` (not built yet) updates the engine itself. A machine below the board's `min_engine` doesn't claim cards.
+- **Board behavior changes only through a PR.** There is no lookup in personal folders. Reusing an agent or skill across projects means copying it in with a PR (`berimbau vendor` opens one; not built yet).
 - **Agents may push a branch and open the PR.** Merge and deploy are human in v1.
 - **Never put a check and a push in the same call.** Pushing is an agent behind an enter check.
 - **No `--dangerously-skip-permissions`** outside a sandbox.
@@ -269,7 +251,7 @@ When a card is done, an agent writes one **knowledge page** to ai-memory: reques
 
 ## 13. CLI (v1)
 
-`tick`, `status [--json] [--mine]`, `inbox [-i] [--json]`, `card <id> [--json]`, `report <id>`, `new`, `take`, `approve`, `reject <id> "<reason>"`, `move <id> <step>`, `assign <id> <login>`, `stop`, `cancel`, `attach`, `update`, `upgrade`, `vendor`, `doctor`. Of these, `attach`, `upgrade`, `vendor` and `doctor` are not built.
+`tick`, `status [--json] [--mine]`, `inbox [-i] [--json]`, `card <id> [--json]`, `report <id>`, `new`, `take`, `approve`, `reject <id> "<reason>"`, `move <id> <step>`, `assign <id> <login>`, `stop`, `cancel`, `attach`, `update`, `upgrade`, `vendor`, `doctor`. Not built yet: `attach`, `upgrade`, `vendor`, `doctor`.
 
 ## 14. Proven by probes (2026-12-02/03)
 
@@ -293,7 +275,6 @@ The probes were run in a session scratchpad.
 
 ## 15. Open questions
 
-- How to turn off Claude's auto-memory in board runs. It is on today (`~/.claude/projects/<cwd>/memory`), which would let behavior differ between machines.
 - The scribe's prompt and quality: not tested yet.
 - Load on the ai-memory server: every write is also a git commit, and `/pages` has no pagination. Requests worth making to ai-memory: listing by path prefix with a cursor, push to clients, and messages addressed to a person.
 - Whether the WSL VM keeps detached runs alive after every terminal closes. This doesn't block anything, since resume covers it.

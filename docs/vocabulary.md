@@ -1,6 +1,9 @@
 # Vocabulary
 
-Every name a person types or reads, once, in English. `TestVocabularyListsEveryName`
+The commands, flags, flag values, `initfiles/` entries, TOML keys, and some files and
+concepts of berimbau, each once, in English. Card statuses, holds and reasons (`berimbau help
+cards`) and the keys of agent `.md` files (`berimbau help agents`) have no rows of their
+own here. `TestVocabularyListsEveryName`
 (`internal/cli/vocabulary_test.go`) reads the commands, flags, flag values, `initfiles/`
 entries and TOML keys from the code and fails on one that has no row here.
 
