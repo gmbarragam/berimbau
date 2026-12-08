@@ -108,6 +108,10 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch) error {
 	claim := t.event(c, event.Claimed, &run, event.ClaimedData{Slot: a.Slot, Agent: a.Agent.Name, Entry: a.Entry,
 		Attempt: a.Attempt, ResumeOf: a.ResumeOf, Enter: a.Enter, When: a.When}, nil)
 	t.at("before claimed")
+	// Counted before the claim, so a launch that fails from here on keeps its units: the
+	// claim may be in the log. Only a stale claim gives them back.
+	prev := t.slots[c.ID]
+	t.slots[c.ID] = slot{runningSlot, t.e.weight(c.Step)}
 	if _, err := t.log.Claim(ctx, claim); err != nil {
 		return err
 	}
@@ -117,6 +121,7 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch) error {
 		return err
 	}
 	if after.Active == nil || after.Active.ID != run {
+		t.slots[c.ID] = prev
 		return errStaleClaim
 	}
 	if err := os.RemoveAll(t.jobsDir(c.ID, a.Slot)); err != nil {
@@ -368,6 +373,11 @@ func (t *ticker) runCheck(c state.Card, a RunCheck) error {
 	spec, err := t.prepare(c, dir, a.Check.Params, in, argv, a.Timeout)
 	if err != nil {
 		return err
+	}
+	// Counted before the job starts: Launch writes spec.json first, so a supervisor that
+	// fails leaves a job that holds the card's units. A running card holds them already.
+	if c.Status == state.Idle {
+		t.slots[c.ID] = slot{checkingSlot, t.e.weight(c.Step)}
 	}
 	if _, err := supervise.Launch(t.e.d.Supervisor, dir, spec); err != nil {
 		return err
