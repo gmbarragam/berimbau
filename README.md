@@ -93,6 +93,14 @@ is known to be missing:
 go vet ./... && GOOS=darwin go vet ./... && go test -race ./...
 ```
 
+The tests ignore the caller's `BERIMBAU_*` variables, so they give the same result
+in a shell, inside an agent and inside a check. This runs the whole suite under the
+variables of a real run to prove it:
+
+```sh
+go test -count=1 -v ./internal/testenv -args -hermetic
+```
+
 Every change also shows itself with the real binary:
 
 ```sh

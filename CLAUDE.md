@@ -9,3 +9,4 @@ Stored wall-clock stamps are `stamp.Wall`; never order or compare them: use even
 | Every user-facing name is listed in `docs/vocabulary.md` | `TestVocabularyListsEveryName` |
 | No Portuguese word copied from a card into a name | `TestVocabularyListsEveryName` and review |
 | No ordering or comparing of stored wall-clock stamps | the compiler (`internal/stamp`), `TestWallClockUsesAreListed`, `TestStoredStampsAreWall` |
+| Tests see no `BERIMBAU_*` variable they did not set: every directory with tests has a `testenv_test.go` importing `internal/testenv` | `TestEveryTestDirectoryImportsTestenv` |
