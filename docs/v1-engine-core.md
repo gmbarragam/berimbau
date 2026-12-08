@@ -1176,15 +1176,14 @@ Each item is in the code with a test; the code is the reference where this list 
   `BERIMBAU_CONFIG`.
 - **Weight and capacity (§7.2 rows 13b, 14, §10).** `wip` counted cards, so a review and a build that runs every test
   weighed the same. A step now has a `weight` (default 1) and `wip` is the checkout's capacity in those units; with no
-  weights nothing changes. One number, not CPU and memory: "light or heavy" is what a board author knows
-  (`docs/proposals/capacity-and-auto-take.md`, decision 1). A step heavier than `wip` parks `too_heavy` instead of
-  waiting forever. Cards that do not fit are skipped and lighter ones run. A checking card takes its step's weight, as
-  it takes a slot (below).
+  weights nothing changes. One number, not CPU and memory: "light or heavy" is what a board author knows. A step
+  heavier than `wip` parks `too_heavy` instead of waiting forever. Cards that do not fit are skipped and lighter ones
+  run. A checking card takes its step's weight, as it takes a slot (below).
 - **Reservation by age (§7.2 row 14).** Backfill could starve a heavy card: lighter ones kept arriving and the room it
-  needed was never free at once. After `reserve_after` the card now holds newer ones back (decision 2 of the same
-  proposal), so it waits at most that long plus the time the work under way takes. Age, not Slurm's backfill, which
-  needs to know how long each card runs. A checking card is exempt: it is work under way, and held before its next
-  check or its agent it would keep its units for ever, so the reserver would never fit: a deadlock.
+  needed was never free at once. After `reserve_after` the card now holds newer ones back, so it waits at most that
+  long plus the time the work under way takes. Age, not Slurm's backfill, which needs to know how long each card runs.
+  A checking card is exempt: it is work under way, and held before its next check or its agent it would keep its units
+  for ever, so the reserver would never fit: a deadlock.
 - **A checking card keeps its slot (§7.2 row 14).** Row 14 returned `Nothing` before it read any check job, and only
   `running` cards counted. A card whose enter check outlived `inline_wait` held no slot, so the next card by id launched,
   and then the gate kept the first card from reading its own passed check: seen on this board with `wip = 1`, a code 0
@@ -1515,7 +1514,7 @@ Event: `taken{scope: config.consent, flow: Active.Tree, epoch: c.Epoch}`.
   the card stays created and the command exits 1 naming it.
 
 **Auto-take (`auto_take = true`).** A tick writes the same `taken`, with `auto: true` and the person as actor, so
-nobody runs `take` card by card. It is decision 3 of `docs/proposals/capacity-and-auto-take.md`.
+nobody runs `take` card by card.
 
 - **Eligible:** the card is `idle` with no active run; its hold is exactly `needs_take`; the checkout has no hold of its
   own (`engine_too_old` to `flow_outdated`, asked separately because `needs_take` is reported first); and its
@@ -2822,8 +2821,7 @@ while idle, a card created and taken while idle, a signal while idle, and a held
 
 `engine.Transitions(*board.Board) []Edge` (`internal/engine/transitions.go`) is every way a card moves on a board:
 failure, retry, gate and `reject` included. It is pure and reads only the board (`b.Limits(id)` for the limits).
-`engine.Map(b, flow.Local)` adds the steps and the flow version, and `berimbau flow --json` prints it
-(proposal `docs/proposals/flow-graph.md`, part 1).
+`engine.Map(b, flow.Local)` adds the steps and the flow version, and `berimbau flow --json` prints it.
 
 **The rule:** a change to a `Decide` row (§7.2, §13.3) that moves a card differently changes `Transitions` in the same
 commit. A test enforces it: the `decide(t, rows)` helper of the table tests passes every row's action to `checkEdge`
@@ -2888,10 +2886,10 @@ an agent. `--json` is required. `berimbau help flow` stays the board.toml topic;
 
 ### `berimbau graph`
 
-`berimbau graph [--card <card>] [--format mermaid|dot|text]` draws the same map (proposal part 2). `internal/graph` is
-pure (no I/O, no clock; the engine does not import it): `Follow(history) Trail` and `Mermaid`, `Dot` and `Text` of
-`(board, *Trail)`. Edges come in `Transitions` order. `--json`, a positional argument, an unknown format and an empty
-`--card` are usage errors.
+`berimbau graph [--card <card>] [--format mermaid|dot|text]` draws the same map. `internal/graph` is pure (no I/O, no
+clock; the engine does not import it): `Follow(history) Trail` and `Mermaid`, `Dot` and `Text` of `(board, *Trail)`.
+Edges come in `Transitions` order. `--json`, a positional argument, an unknown format and an empty `--card` are usage
+errors.
 
 **What the command reads:** `board.toml` as `flow` does, without git. Only with `--card` also config.toml and the
 store, as `report` does (uncached; exit 3 when unavailable). No lock, write, page cache or notifier; it runs inside an
