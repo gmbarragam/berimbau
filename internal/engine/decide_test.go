@@ -19,6 +19,7 @@ import (
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/flow"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
 
@@ -55,8 +56,8 @@ var (
 
 	supervisor = event.ProcID{PID: 4100, Start: "boot:100"}
 	agentProc  = event.ProcID{PID: 4101, Start: "boot:101"}
-	proc0      = contract.Proc{Supervisor: supervisor, Agent: agentProc, StartedAt: now.Add(-2 * time.Minute),
-		Deadline: now.Add(28 * time.Minute)}
+	proc0      = contract.Proc{Supervisor: supervisor, Agent: agentProc, StartedAt: stamp.Of(now.Add(-2 * time.Minute)),
+		Deadline: stamp.Of(now.Add(28 * time.Minute))}
 )
 
 func slot(n int) string { return fmt.Sprintf("%s-%d", epoch, n) }
@@ -69,7 +70,7 @@ func card(s state.Status, p state.Phase) state.Card {
 }
 
 func run(id, checkout string) state.Run {
-	return state.Run{ID: id, Agent: "fixer", Machine: "laptop", Checkout: checkout, Slot: slot(1), Entry: 1, Attempt: 1, ClaimedAt: now.Add(-3 * time.Minute)}
+	return state.Run{ID: id, Agent: "fixer", Machine: "laptop", Checkout: checkout, Slot: slot(1), Entry: 1, Attempt: 1, ClaimedAt: stamp.Of(now.Add(-3 * time.Minute))}
 }
 
 func started(r state.Run) state.Run {
@@ -86,7 +87,7 @@ func ended(r state.Run, outcome string) state.Run {
 
 func deadline(r state.Run, d time.Time) state.Run {
 	s := *r.Started
-	s.Deadline = d
+	s.Deadline = stamp.Of(d)
 	r.Started = &s
 	return r
 }
@@ -135,25 +136,25 @@ func afterFailures(n int) state.Card {
 }
 
 func exitWith(code int) contract.Exit {
-	return contract.Exit{Code: code, EndedAt: now.Add(-time.Second)}
+	return contract.Exit{Code: code, EndedAt: stamp.Of(now.Add(-time.Second))}
 }
 
 func exited(ex contract.Exit) engine.RunFacts {
 	p := proc0
-	return engine.RunFacts{LaunchBy: now.Add(-150 * time.Second), Proc: &p, Exit: &ex}
+	return engine.RunFacts{LaunchBy: stamp.Of(now.Add(-150 * time.Second)), Proc: &p, Exit: &ex}
 }
 
 func alive() engine.RunFacts {
 	p := proc0
-	return engine.RunFacts{LaunchBy: now.Add(-150 * time.Second), Proc: &p, SupervisorAlive: true}
+	return engine.RunFacts{LaunchBy: stamp.Of(now.Add(-150 * time.Second)), Proc: &p, SupervisorAlive: true}
 }
 
 func dead() engine.RunFacts {
 	p := proc0
-	return engine.RunFacts{LaunchBy: now.Add(-150 * time.Second), Proc: &p}
+	return engine.RunFacts{LaunchBy: stamp.Of(now.Add(-150 * time.Second)), Proc: &p}
 }
 
-func launchBy(t time.Time) engine.RunFacts { return engine.RunFacts{LaunchBy: t} }
+func launchBy(t time.Time) engine.RunFacts { return engine.RunFacts{LaunchBy: stamp.Of(t)} }
 
 func enterJob(n, i int) engine.JobID {
 	return engine.JobID{Key: slot(n), Phase: engine.EnterCheck, Index: i}
@@ -287,7 +288,7 @@ func TestRow00StaleJobs(t *testing.T) {
 func TestRow01CloseOrphan(t *testing.T) {
 	a := started(run(runA, me))
 	claimedOnly := run(runA, me)
-	stoppedExit := contract.Exit{Code: 143, Signal: "term", Stopped: true, EndedAt: now.Add(-time.Second)}
+	stoppedExit := contract.Exit{Code: 143, Signal: "term", Stopped: true, EndedAt: stamp.Of(now.Add(-time.Second))}
 	moved := withOrphan(idleCard(), claimedOnly)
 	decide(t, []row{
 		{"a stopped run left exit.json", at(withOrphan(card(state.Stopped, state.Held), a)).run(runA, exited(stoppedExit)),
@@ -361,9 +362,9 @@ func TestRow04LoseLaunch(t *testing.T) {
 func TestRow05Finish(t *testing.T) {
 	a := started(run(runA, me))
 	timedOut := contract.Exit{Code: 143, Signal: "term", TimedOut: true, EndedAt: proc0.Deadline.Add(time.Second)}
-	stoppedEarly := contract.Exit{Code: 143, Signal: "term", Stopped: true, EndedAt: now.Add(-time.Second)}
+	stoppedEarly := contract.Exit{Code: 143, Signal: "term", Stopped: true, EndedAt: stamp.Of(now.Add(-time.Second))}
 	overdue := deadline(a, now.Add(-5*time.Minute))
-	timeout := proc0.Deadline.Sub(proc0.StartedAt).Milliseconds()
+	timeout := proc0.Deadline.WallClock().Sub(proc0.StartedAt.WallClock()).Milliseconds()
 	// The supervisor's two wall reads disagree with its monotonic duration.
 	steppedBack := contract.Exit{Code: 143, Signal: "term", Stopped: true, DurationMs: ptr(timeout + 60_000),
 		EndedAt: proc0.Deadline.Add(-time.Minute)}
@@ -436,7 +437,7 @@ func TestRow09ExitChecks(t *testing.T) {
 	record := func(res event.CheckRun) engine.RecordCheck {
 		return engine.RecordCheck{Job: exitJob(runA, 0), ForRun: ptr(runA), Result: res}
 	}
-	timedOut := contract.Exit{Code: 143, Signal: "term", TimedOut: true, EndedAt: now.Add(-time.Second)}
+	timedOut := contract.Exit{Code: 143, Signal: "term", TimedOut: true, EndedAt: stamp.Of(now.Add(-time.Second))}
 	staleRun := withStale(start(0), proc0)
 	decide(t, []row{
 		{"no job yet", at(exitCard(a)), start(0)},

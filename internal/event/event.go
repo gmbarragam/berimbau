@@ -4,7 +4,8 @@ package event
 
 import (
 	"encoding/json"
-	"time"
+
+	"berimbau/internal/stamp"
 )
 
 type Kind string
@@ -56,7 +57,7 @@ type Actor struct {
 
 type Event struct {
 	ID     string            `json:"id"`
-	TS     time.Time         `json:"ts"`
+	TS     stamp.Wall        `json:"ts"`
 	Card   string            `json:"card"`
 	Kind   Kind              `json:"kind"`
 	Step   string            `json:"step"`
@@ -125,14 +126,14 @@ type ProcID struct {
 
 // RunStartedData is also the data of Resumed.
 type RunStartedData struct {
-	Agent       string    `json:"agent"`
-	AgentSHA256 string    `json:"agent_sha256"`
-	Attempt     int       `json:"attempt"`
-	ResumeOf    *string   `json:"resume_of"`
-	Supervisor  ProcID    `json:"supervisor"`
-	PGID        int       `json:"pgid"`
-	StartedAt   time.Time `json:"started_at"`
-	Deadline    time.Time `json:"deadline"`
+	Agent       string     `json:"agent"`
+	AgentSHA256 string     `json:"agent_sha256"`
+	Attempt     int        `json:"attempt"`
+	ResumeOf    *string    `json:"resume_of"`
+	Supervisor  ProcID     `json:"supervisor"`
+	PGID        int        `json:"pgid"`
+	StartedAt   stamp.Wall `json:"started_at"`
+	Deadline    stamp.Wall `json:"deadline"`
 }
 
 type Usage struct {
@@ -155,19 +156,19 @@ const (
 const MaxModels = 8
 
 type RunEndedData struct {
-	Outcome        string    `json:"outcome"`
-	ExitCode       int       `json:"exit_code"`
-	Signal         string    `json:"signal"`
-	Agent          string    `json:"agent"`
-	AgentSHA256    string    `json:"agent_sha256"`
-	Attempt        int       `json:"attempt"`
-	StartedAt      time.Time `json:"started_at"`
-	EndedAt        time.Time `json:"ended_at"`
-	DurationMs     int64     `json:"duration_ms"`
-	Usage          *Usage    `json:"usage"`
-	Models         []Usage   `json:"models"` // meta.json models, at most MaxModels; absent on old pages
-	ResumeHex      string    `json:"resume_hex"`
-	FingerprintHex string    `json:"fingerprint_hex"`
+	Outcome        string     `json:"outcome"`
+	ExitCode       int        `json:"exit_code"`
+	Signal         string     `json:"signal"`
+	Agent          string     `json:"agent"`
+	AgentSHA256    string     `json:"agent_sha256"`
+	Attempt        int        `json:"attempt"`
+	StartedAt      stamp.Wall `json:"started_at"`
+	EndedAt        stamp.Wall `json:"ended_at"`
+	DurationMs     int64      `json:"duration_ms"`
+	Usage          *Usage     `json:"usage"`
+	Models         []Usage    `json:"models"` // meta.json models, at most MaxModels; absent on old pages
+	ResumeHex      string     `json:"resume_hex"`
+	FingerprintHex string     `json:"fingerprint_hex"`
 }
 
 type CheckResultData struct {

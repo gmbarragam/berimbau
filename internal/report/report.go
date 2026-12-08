@@ -9,10 +9,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
 
@@ -77,7 +77,7 @@ type Decision struct {
 	Kind  event.Kind
 	Step  string
 	Who   string
-	At    time.Time
+	At    stamp.Wall
 	What  string // the kind's facts, one line
 	Label string // the name of Text
 	Text  string
@@ -191,13 +191,13 @@ func (b *builder) add(r eventlog.Record) {
 		run := b.run(r)
 		run.Agent, run.SHA, run.Attempt = cmp.Or(d.Agent, run.Agent), d.AgentSHA256, d.Attempt
 		if r.Kind == event.Resumed {
-			run.Lines = append(run.Lines, fmt.Sprintf("resumed run %s at %s", deref(d.ResumeOf), stamp(r.TS)))
+			run.Lines = append(run.Lines, fmt.Sprintf("resumed run %s at %s", deref(d.ResumeOf), stampText(r.TS)))
 		}
 	case event.Interrupted:
 		var d event.InterruptedData
 		_ = json.Unmarshal(r.Data, &d)
 		run := b.run(r)
-		run.Lines = append(run.Lines, fmt.Sprintf("interrupted (%s) at %s", d.Reason, stamp(r.TS)))
+		run.Lines = append(run.Lines, fmt.Sprintf("interrupted (%s) at %s", d.Reason, stampText(r.TS)))
 	case event.RunEnded:
 		d := new(event.RunEndedData)
 		_ = json.Unmarshal(r.Data, d)

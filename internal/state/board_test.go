@@ -8,6 +8,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/ids"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
 
@@ -29,7 +30,7 @@ func newBoardLog() *boardLog { return &boardLog{gen: ids.NewSeeded(ids.NewFakeCl
 func (b *boardLog) set(tree, prev string, actor event.Actor, author string) string {
 	b.head = b.gen.New(b.head)
 	raw, _ := json.Marshal(event.FlowVersionSetData{Tree: tree, Commit: t1, Prev: prev, MinEngine: "0.2.0"})
-	b.h.Records = append(b.h.Records, eventlog.Record{Event: event.Event{ID: b.head, TS: t0, Kind: event.FlowVersionSet,
+	b.h.Records = append(b.h.Records, eventlog.Record{Event: event.Event{ID: b.head, TS: stamp.Of(t0), Kind: event.FlowVersionSet,
 		Actor: actor, Engine: "0.1.0", Flow: "f0", Data: raw}, Path: "board/events/" + b.head + ".md", Author: author})
 	return b.head
 }
@@ -54,7 +55,7 @@ func TestFoldBoardFirstSetNeedsNoPrev(t *testing.T) {
 	id := b.set(t1, "", ana, "ana")
 	s := b.fold()
 	active(t, s, t1, 1)
-	want := state.FlowVersion{Event: id, Tree: t1, Commit: t1, MinEngine: "0.2.0", By: "github:ana", At: t0}
+	want := state.FlowVersion{Event: id, Tree: t1, Commit: t1, MinEngine: "0.2.0", By: "github:ana", At: stamp.Of(t0)}
 	if *s.Flow != want {
 		t.Errorf("Flow = %+v, want %+v", *s.Flow, want)
 	}

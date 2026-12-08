@@ -15,6 +15,7 @@ import (
 	"berimbau/internal/contract"
 	"berimbau/internal/event"
 	"berimbau/internal/proc"
+	"berimbau/internal/stamp"
 )
 
 func lookupFrom(m map[string]string) func(string) (string, bool) {
@@ -111,7 +112,7 @@ func TestRunFiles(t *testing.T) {
 	if _, err := contract.ReadExit(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("ReadExit on an empty dir = %v, want ErrNotExist", err)
 	}
-	now := time.Now().UTC().Round(0)
+	now := stamp.Of(time.Now().UTC())
 	p := contract.Proc{Supervisor: event.ProcID{PID: 7, Start: "b:1"}, Agent: event.ProcID{PID: 8, Start: "b:2"}, StartedAt: now}
 	if err := contract.CreateProc(dir, p); err != nil {
 		t.Fatal(err)

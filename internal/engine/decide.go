@@ -11,6 +11,7 @@ import (
 	"berimbau/internal/contract"
 	"berimbau/internal/event"
 	"berimbau/internal/proc"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
 
@@ -29,7 +30,7 @@ type Facts struct {
 // RunFacts describe one run or check-job directory. A directory that does not exist
 // reads as the zero RunFacts.
 type RunFacts struct {
-	LaunchBy        time.Time      // spec.json's; zero without spec.json, so no supervisor can start
+	LaunchBy        stamp.Wall     // spec.json's; zero without spec.json, so no supervisor can start
 	LaunchByMono    proc.Instant   // spec.json's; zero in a spec.json that predates it, then LaunchBy and Facts.Now decide
 	Proc            *contract.Proc // proc.json
 	Exit            *contract.Exit // exit.json
@@ -312,7 +313,7 @@ func lifeOf(rf RunFacts, f Facts) life {
 	case rf.Proc != nil:
 		return died
 	case rf.LaunchByMono.IsZero():
-		if f.Now.After(rf.LaunchBy.Add(launchSlack)) {
+		if f.Now.After(rf.LaunchBy.WallClock().Add(launchSlack)) {
 			return lost
 		}
 	case rf.LaunchByMono.Add(launchSlack).Reached(f.Mono):
@@ -481,7 +482,7 @@ func agentRun(r state.Run, rf RunFacts, f Facts, env Env) Action {
 	case died, lost:
 		return Interrupt{Run: r, Proc: procOf(r, rf)}
 	case alive:
-		if s := r.Started; s != nil && !s.Deadline.IsZero() && f.Now.After(s.Deadline.Add(env.KillGrace+backstopAfter)) {
+		if s := r.Started; s != nil && !s.Deadline.IsZero() && f.Now.After(s.Deadline.WallClock().Add(env.KillGrace+backstopAfter)) {
 			return Backstop{Run: r, Proc: procOf(r, rf)}
 		}
 	}
@@ -489,22 +490,23 @@ func agentRun(r state.Run, rf RunFacts, f Facts, env Env) Action {
 }
 
 // finishOutcome counts a stop that came after the run's deadline (the backstop's
-// signal) as the timeout it is.
+// signal) as the timeout it is. It judges by duration_ms, which the supervisor
+// measures on the monotonic clock, against the timeout (Deadline is StartedAt plus
+// it). Only an exit.json without it leaves two wall-clock reads to compare, which a
+// step back misorders.
 func finishOutcome(r state.Run, ex contract.Exit) string {
-	if ex.Stopped && r.Started != nil && !r.Started.Deadline.IsZero() && pastDeadline(*r.Started, ex) {
-		return string(contract.ClassTimeout)
+	if s := r.Started; ex.Stopped && s != nil && !s.Deadline.IsZero() {
+		var late bool
+		if ex.DurationMs != nil {
+			late = *ex.DurationMs >= contract.WallMs(s.StartedAt, s.Deadline)
+		} else {
+			late = ex.EndedAt.WallClock().After(s.Deadline.WallClock())
+		}
+		if late {
+			return string(contract.ClassTimeout)
+		}
 	}
 	return string(ex.Class())
-}
-
-// pastDeadline judges by duration_ms, which the supervisor measures on the
-// monotonic clock, against the timeout (Deadline is StartedAt plus it). Only an
-// exit.json without it leaves two wall-clock reads, which a step back misorders.
-func pastDeadline(s event.RunStartedData,ex contract.Exit) bool {
-	if ex.DurationMs != nil {
-		return *ex.DurationMs >= contract.WallMs(s.StartedAt, s.Deadline)
-	}
-	return ex.EndedAt.After(s.Deadline)
 }
 
 // held is row H: it guards every row that reads the board.

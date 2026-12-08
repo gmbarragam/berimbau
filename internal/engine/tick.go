@@ -17,6 +17,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/proc"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 	"berimbau/internal/store"
 )
@@ -304,7 +305,7 @@ func (t *ticker) wait(card string) error {
 
 // reserve makes card, waiting since then, the reserver when it has waited long enough
 // and no older card reserves.
-func (t *ticker) reserve(card string, since time.Time) {
+func (t *ticker) reserve(card string, since stamp.Wall) {
 	if reserves(since, t.now(), t.e.d.Config.ReserveAfter) && (t.reserver == "" || card < t.reserver) {
 		t.reserver = card
 	}

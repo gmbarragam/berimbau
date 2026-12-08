@@ -2,7 +2,10 @@
 
 Every user-facing name is English and listed in docs/vocabulary.md; the vocabulary test enforces it. Card text may quote the owner in Portuguese; never copy Portuguese words into names.
 
+Stored wall-clock stamps are `stamp.Wall`; never order or compare them: use event ids or `proc.Instant`.
+
 | rule | enforced by |
 |---|---|
 | Every user-facing name is listed in `docs/vocabulary.md` | `TestVocabularyListsEveryName` |
 | No Portuguese word copied from a card into a name | `TestVocabularyListsEveryName` and review |
+| No ordering or comparing of stored wall-clock stamps | the compiler (`internal/stamp`), `TestWallClockUsesAreListed`, `TestStoredStampsAreWall` |

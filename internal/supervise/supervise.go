@@ -20,6 +20,7 @@ import (
 	"berimbau/internal/contract"
 	"berimbau/internal/event"
 	"berimbau/internal/proc"
+	"berimbau/internal/stamp"
 )
 
 // readyEnv names the fd on which Launch waits for EOF. Main closes it once
@@ -87,7 +88,7 @@ func Main(dir string) int {
 		return 1
 	}
 	if s.LaunchByMono.IsZero() { // a spec.json from a binary before launch_by_mono: the wall clock decides
-		if !time.Now().Before(s.LaunchBy) {
+		if !time.Now().Before(s.LaunchBy.WallClock()) {
 			logf("launch_by %s has passed; starting nothing", s.LaunchBy.Format(time.RFC3339Nano))
 			return 1
 		}
@@ -113,10 +114,10 @@ func Main(dir string) int {
 	cmd, err := start(dir, s)
 	if err != nil {
 		logf("%v", err)
-		werr := contract.WriteExit(dir, contract.Exit{Code: contract.CodeExecFailed, Err: err.Error(), EndedAt: started,
+		werr := contract.WriteExit(dir, contract.Exit{Code: contract.CodeExecFailed, Err: err.Error(), EndedAt: stamp.Of(started),
 			DurationMs: new(int64), EndedMono: endedMono(logf)})
 		if werr == nil {
-			werr = contract.CreateProc(dir, contract.Proc{Supervisor: self, StartedAt: started})
+			werr = contract.CreateProc(dir, contract.Proc{Supervisor: self, StartedAt: stamp.Of(started)})
 		}
 		if werr != nil {
 			logf("%v", werr)
@@ -126,9 +127,9 @@ func Main(dir string) int {
 	}
 	pgid := cmd.Process.Pid
 	tok, _ := proc.OS{}.Token(pgid)
-	p := contract.Proc{Supervisor: self, Agent: event.ProcID{PID: pgid, Start: tok}, StartedAt: started}
+	p := contract.Proc{Supervisor: self, Agent: event.ProcID{PID: pgid, Start: tok}, StartedAt: stamp.Of(started)}
 	if s.Timeout > 0 {
-		p.Deadline = started.Add(s.Timeout)
+		p.Deadline = stamp.Of(started.Add(s.Timeout))
 	}
 	if err := contract.CreateProc(dir, p); err != nil {
 		logf("%v", err)
@@ -143,8 +144,9 @@ func Main(dir string) int {
 	ex := wait(cmd, s, stop)
 	// Both reads carry a monotonic reading, so Sub uses it: a wall-clock step
 	// between them changes EndedAt but not the duration.
-	ex.EndedAt = time.Now()
-	ex.DurationMs = new(ex.EndedAt.Sub(started).Milliseconds())
+	ended := time.Now()
+	ex.EndedAt = stamp.Of(ended)
+	ex.DurationMs = new(ended.Sub(started).Milliseconds())
 	ex.EndedMono = endedMono(logf)
 	if err := contract.WriteExit(dir, ex); err != nil {
 		logf("%v", err)

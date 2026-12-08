@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"berimbau/internal/event"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
 
@@ -242,7 +243,7 @@ var peopleRows = []row{
 	{"approved at ana's gate by ana", func() *hist { return ownedBy("github:ana").atGate() }, approve(ana, "ana"),
 		func(t *testing.T, b *hist, _, c state.Card) {
 			is(t, c, state.Running, state.Exit)
-			want := []state.Approval{{Event: b.head, Step: "plan", By: "github:ana", Epoch: card, At: t0, Run: strp(b.run),
+			want := []state.Approval{{Event: b.head, Step: "plan", By: "github:ana", Epoch: card, At: stamp.Of(t0), Run: strp(b.run),
 				FingerprintHex: "6670"}}
 			if !c.GateApproved || !reflect.DeepEqual(c.Approvals, want) {
 				t.Errorf("GateApproved %v, Approvals %+v", c.GateApproved, c.Approvals)

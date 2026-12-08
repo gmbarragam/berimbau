@@ -22,6 +22,7 @@ import (
 	"berimbau/internal/flow"
 	"berimbau/internal/ids"
 	"berimbau/internal/proc"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 	"berimbau/internal/store"
 )
@@ -100,7 +101,7 @@ type View struct {
 	Skipped  []eventlog.Skip
 	// ReservedSince is when the card began to hold newer cards back in this checkout.
 	// Only Overview sets it, on at most one card.
-	ReservedSince *time.Time
+	ReservedSince *stamp.Wall
 	// AutoTakeable is a free card that a tick here takes under auto_take once it fits.
 	AutoTakeable bool
 }

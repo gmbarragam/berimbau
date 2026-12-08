@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
+	"berimbau/internal/stamp"
 )
 
 type Status string
@@ -49,7 +49,7 @@ type Run struct {
 	Checkout                 string // the claimant's: the run is acted on only from there
 	Entry, Attempt           int
 	ResumeOf                 *string
-	ClaimedAt                time.Time
+	ClaimedAt                stamp.Wall
 	Started                  *event.RunStartedData // nil while only claimed
 	Ended                    *event.RunEndedData
 	ResumeToken              string // hex-decoded resume_hex of interrupted or run_ended
@@ -96,7 +96,7 @@ type Card struct {
 // Stamp names a record: its id, its time and the store's author.
 type Stamp struct {
 	Event, Author string
-	At            time.Time
+	At            stamp.Wall
 }
 
 func stampOf(r eventlog.Record) Stamp { return Stamp{Event: r.ID, Author: r.Author, At: r.TS} }
@@ -111,7 +111,7 @@ type Consent struct {
 // Approval is one accepted approved.
 type Approval struct {
 	Event, Step, By, Epoch string
-	At                     time.Time
+	At                     stamp.Wall
 	Run                    *string
 	FingerprintHex         string
 }

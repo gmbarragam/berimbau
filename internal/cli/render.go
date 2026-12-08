@@ -12,6 +12,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/flow"
 	"berimbau/internal/graph"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
 
@@ -35,13 +36,13 @@ type cardJSON struct {
 }
 
 type approvalJSON struct {
-	Event          string    `json:"event"`
-	Step           string    `json:"step"`
-	By             string    `json:"by"`
-	Epoch          string    `json:"epoch"`
-	At             time.Time `json:"at"`
-	Run            *string   `json:"run"`
-	FingerprintHex string    `json:"fingerprint_hex"`
+	Event          string     `json:"event"`
+	Step           string     `json:"step"`
+	By             string     `json:"by"`
+	Epoch          string     `json:"epoch"`
+	At             stamp.Wall `json:"at"`
+	Run            *string    `json:"run"`
+	FingerprintHex string     `json:"fingerprint_hex"`
 }
 
 type consentJSON struct {

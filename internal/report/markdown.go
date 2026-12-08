@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"berimbau/internal/event"
+	"berimbau/internal/stamp"
 )
 
 const none = "(none)"
@@ -20,7 +21,7 @@ func (r Report) Markdown() []byte {
 
 	w.f("## 1. Request\n\n")
 	if c := r.Created; c != nil {
-		w.f("- by %s at %s\n\n", who(*c), stamp(c.TS))
+		w.f("- by %s at %s\n\n", who(*c), stampText(c.TS))
 		w.text("Title", c.Text["title"])
 		w.text("Body", c.Text["body"])
 	} else {
@@ -122,7 +123,7 @@ func (r Report) visits(role string) []*Visit {
 }
 
 func (d Decision) line() string {
-	return fmt.Sprintf("%s · %s · step %s · by %s · %s", stamp(d.At), d.Kind, cmp.Or(d.Step, none), d.Who, cmp.Or(d.What, none))
+	return fmt.Sprintf("%s · %s · step %s · by %s · %s", stampText(d.At), d.Kind, cmp.Or(d.Step, none), d.Who, cmp.Or(d.What, none))
 }
 
 type writer struct{ strings.Builder }
@@ -179,7 +180,7 @@ func (w *writer) full(run *Run) {
 	}
 	w.f("- agent: %s (sha %s)\n- outcome: %s\n", cmp.Or(run.Agent, none), sha, outcome(run))
 	if e := run.Ended; e != nil {
-		w.f("- started: %s · duration %s\n", stamp(e.StartedAt), duration(e.DurationMs))
+		w.f("- started: %s · duration %s\n", stampText(e.StartedAt), duration(e.DurationMs))
 		for _, u := range rows(e) {
 			w.f("- model %s: %s\n", model(u), usage(u))
 		}
@@ -272,7 +273,7 @@ func duration(ms int64) string {
 	return fmt.Sprintf("%ds", s)
 }
 
-func stamp(t time.Time) string {
+func stampText(t stamp.Wall) string {
 	if t.IsZero() {
 		return none
 	}

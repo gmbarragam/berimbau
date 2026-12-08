@@ -3,16 +3,16 @@ package state
 import (
 	"encoding/json"
 	"fmt"
-	"time"
 
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
+	"berimbau/internal/stamp"
 )
 
 // FlowVersion is the board's active flow: the .berimbau/ tree every card runs on.
 type FlowVersion struct {
 	Event, Tree, Commit, Prev, MinEngine, By string
-	At                                       time.Time
+	At                                       stamp.Wall
 }
 
 // BoardState is the fold of the board's own events.

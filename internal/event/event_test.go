@@ -5,12 +5,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"berimbau/internal/stamp"
 )
 
 func valid() Event {
 	id := "01kbz7aaaaaaaaaaaaaaaaaaaa"
 	return Event{
-		ID: id, TS: time.Date(2026, 12, 3, 14, 2, 11, 0, time.UTC), Card: id, Kind: CardCreated, Step: "fix",
+		ID: id, TS: stamp.Of(time.Date(2026, 12, 3, 14, 2, 11, 0, time.UTC)), Card: id, Kind: CardCreated, Step: "fix",
 		Actor:  Actor{Kind: ActorHuman, ID: "github:octo", Machine: "laptop"},
 		Engine: "0.1.0", Flow: "9f2c", Data: json.RawMessage(`{"step":"fix"}`),
 		Text: map[string]string{"title": "T", "body": "B"},
@@ -61,7 +63,7 @@ func TestEveryWritableKindHasDataAndOnlyReservedOnesDoNot(t *testing.T) {
 
 func boardEvent() Event {
 	return Event{
-		ID: "01kbz7aaaaaaaaaaaaaaaaaaaa", TS: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC), Kind: FlowVersionSet,
+		ID: "01kbz7aaaaaaaaaaaaaaaaaaaa", TS: stamp.Of(time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)), Kind: FlowVersionSet,
 		Actor:  Actor{Kind: ActorHuman, ID: "github:octo", Machine: "laptop"},
 		Engine: "0.1.0", Flow: "9f2c", Data: json.RawMessage(`{"tree":"ab","commit":"cd","prev":"","min_engine":""}`),
 	}

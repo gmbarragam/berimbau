@@ -11,6 +11,7 @@ import (
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/proc"
+	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
 
@@ -114,7 +115,7 @@ func claimedAt(t *testing.T, v engine.View) time.Time {
 	t.Helper()
 	for _, r := range v.Records {
 		if r.Kind == event.Claimed {
-			return r.TS
+			return r.TS.WallClock()
 		}
 	}
 	t.Fatalf("card was never claimed: %v", kinds(v))
@@ -278,7 +279,7 @@ func TestCardsSaying75TakeTurnsWhenTheClockStepsBack(t *testing.T) {
 	for _, card := range []string{a, newer, a, newer} {
 		b.round75(card)
 		at = at.Add(-time.Hour)
-		b.rewriteExit(card, func(e *contract.Exit) { e.EndedAt = at })
+		b.rewriteExit(card, func(e *contract.Exit) { e.EndedAt = stamp.Of(at) })
 	}
 	b.wantChecksRan(a, newer, a, newer)
 }
