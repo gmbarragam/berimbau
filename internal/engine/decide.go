@@ -491,10 +491,20 @@ func agentRun(r state.Run, rf RunFacts, f Facts, env Env) Action {
 // finishOutcome counts a stop that came after the run's deadline (the backstop's
 // signal) as the timeout it is.
 func finishOutcome(r state.Run, ex contract.Exit) string {
-	if ex.Stopped && r.Started != nil && !r.Started.Deadline.IsZero() && ex.EndedAt.After(r.Started.Deadline) {
+	if ex.Stopped && r.Started != nil && !r.Started.Deadline.IsZero() && pastDeadline(*r.Started, ex) {
 		return string(contract.ClassTimeout)
 	}
 	return string(ex.Class())
+}
+
+// pastDeadline judges by duration_ms, which the supervisor measures on the
+// monotonic clock, against the timeout (Deadline is StartedAt plus it). Only an
+// exit.json without it leaves two wall-clock reads, which a step back misorders.
+func pastDeadline(s event.RunStartedData,ex contract.Exit) bool {
+	if ex.DurationMs != nil {
+		return *ex.DurationMs >= contract.WallMs(s.StartedAt, s.Deadline)
+	}
+	return ex.EndedAt.After(s.Deadline)
 }
 
 // held is row H: it guards every row that reads the board.

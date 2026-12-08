@@ -363,7 +363,20 @@ func TestRow05Finish(t *testing.T) {
 	timedOut := contract.Exit{Code: 143, Signal: "term", TimedOut: true, EndedAt: proc0.Deadline.Add(time.Second)}
 	stoppedEarly := contract.Exit{Code: 143, Signal: "term", Stopped: true, EndedAt: now.Add(-time.Second)}
 	overdue := deadline(a, now.Add(-5*time.Minute))
+	timeout := proc0.Deadline.Sub(proc0.StartedAt).Milliseconds()
+	// The supervisor's two wall reads disagree with its monotonic duration.
+	steppedBack := contract.Exit{Code: 143, Signal: "term", Stopped: true, DurationMs: ptr(timeout + 60_000),
+		EndedAt: proc0.Deadline.Add(-time.Minute)}
+	steppedForward := contract.Exit{Code: 143, Signal: "term", Stopped: true, DurationMs: ptr(timeout - 1),
+		EndedAt: proc0.Deadline.Add(time.Minute)}
+	onTheDot := contract.Exit{Code: 143, Signal: "term", Stopped: true, DurationMs: ptr(timeout), EndedAt: proc0.Deadline}
 	rows := []row{
+		{"backstopped, wall clock stepped back", at(agentCard(a)).run(runA, exited(steppedBack)),
+			engine.Finish{Run: a, Outcome: "timeout", Exit: steppedBack}},
+		{"stopped by hand, wall clock stepped forward", at(agentCard(a)).run(runA, exited(steppedForward)),
+			engine.Finish{Run: a, Outcome: "stopped", Exit: steppedForward}},
+		{"stopped exactly at the timeout", at(agentCard(a)).run(runA, exited(onTheDot)),
+			engine.Finish{Run: a, Outcome: "timeout", Exit: onTheDot}},
 		{"timed out", at(agentCard(a)).run(runA, exited(timedOut)), engine.Finish{Run: a, Outcome: "timeout", Exit: timedOut}},
 		{"stopped by hand before its deadline", at(agentCard(a)).run(runA, exited(stoppedEarly)),
 			engine.Finish{Run: a, Outcome: "stopped", Exit: stoppedEarly}},

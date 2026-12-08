@@ -1112,7 +1112,8 @@ Each item is in the code with a test; the code is the reference where this list 
 - **Decide (§7.2).**
   - A launch counts as lost only after `LaunchBy + 5s`.
   - A live orphan (stopped, moved or cancelled elsewhere) is backstopped.
-  - A `Stopped` exit after the deadline is a `timeout`.
+  - A `Stopped` exit after the deadline is a `timeout`. "After the deadline" is judged by `duration_ms`, and by the
+    wall clock only without it (see Durations).
   - A check's 75 yields within the tick; a stale 75 reruns.
   - A step missing from the board parks the card with `board_changed`.
   - A failing `when` only skips the entry; only a 76 is recorded.
@@ -1141,6 +1142,9 @@ Each item is in the code with a test; the code is the reference where this list 
   steps its wall clock back 1–2 s under load, and `ms` and `duration_ms` were `EndedAt − StartedAt` across two wall
   reads. The supervisor now writes its monotonic `duration_ms` to `exit.json` and the engine records that. An
   `exit.json` without it, or a run with no `exit.json`, falls back to the wall-clock difference clamped at 0.
+  A `Stopped` run was likewise called a `timeout` by `ended_at` after `deadline`, so a step back during the run
+  recorded a backstopped run as `stopped`. It now timed out when `duration_ms` reaches `deadline − started_at`, which is
+  the timeout exactly; only an `exit.json` without `duration_ms` compares the wall reads.
 - **Stale 75 (§7.2; as built in step 6).** A 75 from a check job this tick started yields, and a 75 from a job an
   earlier tick started runs the check again, even when it ended while this tick waited on it. The tick remembers the
   jobs it started, so no clock takes part and a tick runs each job at most once. The engine used to compare
