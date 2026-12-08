@@ -2640,9 +2640,15 @@ a shell loop.
 
 ### 18.1 `berimbau init`
 
-`berimbau init [--flow simples|completo] [--runner claude|none] [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>]`
+`berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>]`
 
-Usage errors (exit 1, nothing written): an unknown `--flow` or `--runner`, `--evidence` without `--evidence-paths` or
+A **platform** is where the repository is hosted, and it picks the template. It is not the **flow**, which stays the
+active `.berimbau/` definition. User-facing names (commands, flags, flag values, `initfiles/` entries, TOML keys,
+concepts) are listed in `docs/vocabulary.md`; `TestVocabularyListsEveryName` reads them from the tables the program
+runs on (`commands`, `ownCommands`, `flagDefs`, `platforms`, `runners`, `graphFormats`, the config and board shapes)
+and fails on a missing one.
+
+Usage errors (exit 1, nothing written): an unknown `--platform` or `--runner`, `--evidence` without `--evidence-paths` or
 the reverse, a newline in `--test`, `--evidence` or `--evidence-paths`.
 
 `init` runs in the working directory, which must be inside a git work tree (it asks `flow.Repo.Local`, so git stays in
@@ -2654,32 +2660,32 @@ spends tokens, and a commented `identity` line; it prints the path and how to tu
 edited: `init` says whether auto-take is on there and how to change it. Either way, while the file has no identity,
 `init` prints the line to add.
 
-The files are embedded from `internal/cli/initfiles/` (`shared/` for both templates, `simples/` and `completo/` for
+The files are embedded from `internal/cli/initfiles/` (`shared/` for both templates, `local/` and `github/` for
 each) and written under `.berimbau/`; a failed write removes the `.berimbau/` it started. Placeholders such as
 `@BASE@` and `@TEST@` are replaced as plain text, so agent files keep `{{card_id}}` for the kit. The base branch comes
 from `flow.Repo.Origin`: `origin/HEAD`'s branch, else the current branch, else `main`.
 
-**Picking the flow.** `completo` when origin's host is exactly `github.com` (`https://`, `ssh://` and
+**Picking the platform.** `github` when origin's host is exactly `github.com` (`https://`, `ssh://` and
 `git@github.com:` forms) and `gh repo view --json name`, run in the directory with a 10 s limit, exits 0; else
-`simples`. `gh` is not run for a remote that is not on GitHub. `init` prints which and why. `--flow` forces either; a
-forced `completo` without a usable GitHub origin is written with a warning naming what the PR steps need.
+`local`. `gh` is not run for a remote that is not on GitHub. `init` prints which and why. `--platform` forces either; a
+forced `github` without a usable GitHub origin is written with a warning naming what the PR steps need.
 
 **The two templates** are the loop that real projects ran (§16), not a demo. Both have the `[defaults]` of §16 plus
 `max_resumes = 1`, the workspace hook, and no human gate. No agent merges.
 
-| flow | steps: agent, checks | for |
+| platform | steps: agent, checks | for |
 |---|---|---|
-| `simples` | `plan` (planner) → `build` (builder; exit `tests`) → `review` (fixer; exit `tests`, `review`; 3 attempts) → done | only git and the runner: the owner reviews `card/<id8>` and merges it locally |
-| `completo` | `plan` → `build` (exit `tests`) → `pr` (shipper; enter `tests`; exit `pr-synced`) → `review` (fixer; exit `merged-tests`, `review`, `pr-synced`; 3 attempts) → `validate` (no agent; exit `merged-tests`, `pr-synced`) → done | a GitHub repository: the card ends with a green PR that the owner merges |
+| `local` | `plan` (planner) → `build` (builder; exit `tests`) → `review` (fixer; exit `tests`, `review`; 3 attempts) → done | only git and the runner: the owner reviews `card/<id8>` and merges it locally |
+| `github` | `plan` → `build` (exit `tests`) → `pr` (shipper; enter `tests`; exit `pr-synced`) → `review` (fixer; exit `merged-tests`, `review`, `pr-synced`; 3 attempts) → `validate` (no agent; exit `merged-tests`, `pr-synced`) → done | a GitHub repository: the card ends with a green PR that the owner merges |
 
 The fixer ends at once when it has no `feedback`. Checks get no feedback of their own, so the reviewer reads earlier
-rounds from the PR comments (`completo`) or from the `Review round:` sections of the branch's commits (`simples`).
+rounds from the PR comments (`github`) or from the `Review round:` sections of the branch's commits (`local`).
 
 | files | `claude` (default) | `none` |
 |---|---|---|
 | `board.toml` | `runner = "claude"` | no `runner` key |
-| `agents/` | `planner.md` (`writes_card`), `builder.md`, `fixer.md`; `completo` adds `shipper.md` | the same names, shell scripts that echo |
-| `checks/` | `tests`, `review.md`, `evidence`; `completo` adds `merged-tests`, `pr-synced` | the same names, echo and pass |
+| `agents/` | `planner.md` (`writes_card`), `builder.md`, `fixer.md`; `github` adds `shipper.md` | the same names, shell scripts that echo |
+| `checks/` | `tests`, `review.md`, `evidence`; `github` adds `merged-tests`, `pr-synced` | the same names, echo and pass |
 | `workspace`, `bin/evidence` | written | written |
 | `runners/claude` | a copy of `kit/claude/runner` | none |
 
@@ -2693,13 +2699,13 @@ passes, and `init` warns.
 
 **Workspace hook** (`workspace = ".berimbau/workspace"`): `prepare|release <card>`, one worktree per card under
 `${BERIMBAU_TREES:-<repository>-cards}`, so a card's branch never starts on another's in the shared checkout.
-`simples` starts from the local base branch; `completo` fetches and starts from `origin/<base>`, falling back to the
+`local` starts from the local base branch; `github` fetches and starts from `origin/<base>`, falling back to the
 local one without an origin (a failed fetch warns and uses what the clone has). `release` keeps the branch.
 
 **Evidence contract.** `sh .berimbau/bin/evidence '<command>'`, run in the work tree, touches a start marker, runs the
 command and writes `.berimbau/runs/evidence/report.txt` (`OK evidence` or `FAILED evidence`, `command: <command>`, the
 output), exiting with the command's status. `checks/evidence` reads the `command` and `paths` params. It passes when
-no covered path differs from the merge base with the base branch (`origin/<base>` in `completo`), counting committed,
+no covered path differs from the merge base with the base branch (`origin/<base>` in `github`), counting committed,
 unstaged and untracked files. Otherwise it fails when there is no report, the report is not OK, its command is another,
 or a changed file is newer than the start marker (a deletion has no time of its own and is not caught by this last
 rule). It runs only when `board.toml` references it: with the two flags it is in the `build` and `review` exits, else

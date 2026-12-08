@@ -1,7 +1,7 @@
 # The board: the steps a card walks through. It is code: change it, commit it, then run
 # `berimbau update --yes` so every machine runs the new version. Reference: berimbau help flow
 #
-# Flow "simples": plan -> build -> review (with fixes) -> done. It needs only git and the
+# Platform "local": plan -> build -> review (with fixes) -> done. It needs only git and the
 # runner. When a card is done, you review its branch card/<id8> and merge it.
 @RUNNER@
 # One git worktree per card, so a card's branch never starts on another card's.
