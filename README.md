@@ -67,7 +67,7 @@ and `--card <card>` marks where that card has been.
 
 The design is in `docs/v1-brief.md` (what and why) and
 `docs/v1-engine-core.md` (the engine's invariants; formats and behaviour are in
-the code). Every user-facing name is listed in
+the code). The names of commands, flags and TOML keys are listed in
 [`docs/vocabulary.md`](docs/vocabulary.md).
 
 `kit/tclock/` is an optional read-only widget that shows the board on the `tclock`
