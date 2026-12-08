@@ -1,5 +1,6 @@
 #!/bin/sh
-# Every test passes: gofmt clean, go vet for linux and darwin, go test -race of the whole repo.
+# Every test passes: gofmt clean, go vet for linux and darwin, go test -race of the whole repo, and
+# scripts/verify (the real binary taking a card to done on both platforms, about 4 s).
 # Output goes to stdout so a failure reaches the next run as feedback.
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1   # the card's worktree when the board has one
 PATH=$HOME/.local/go/bin:$PATH
@@ -12,4 +13,7 @@ if [ -n "$unformatted" ]; then
 fi
 GOOS=linux go vet ./... 2>&1 || exit 1
 GOOS=darwin go vet ./... 2>&1 || exit 1
-exec go test -race -count=1 ./... 2>&1
+go test -race -count=1 ./... 2>&1 || exit 1
+if [ -x scripts/verify ]; then   # branches cut before scripts/verify landed do not have it
+	scripts/verify 2>&1 || exit 1
+fi
