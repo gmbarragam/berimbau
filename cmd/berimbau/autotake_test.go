@@ -61,10 +61,10 @@ func TestInitConfigAutoTakesACard(t *testing.T) {
 	if !strings.Contains(view, "taken automatically by laptop") {
 		t.Errorf("card:\n%s", view)
 	}
-	// Let the card reach its gate, so no agent outlives the test.
-	for end := time.Now().Add(30 * time.Second); !strings.Contains(view, "awaiting_human"); view = show("card", id) {
+	// Let the card finish, so no agent outlives the test.
+	for end := time.Now().Add(30 * time.Second); !strings.Contains(view, "card_done"); view = show("card", id) {
 		if time.Now().After(end) {
-			t.Fatalf("the card never reached the gate:\n%s", view)
+			t.Fatalf("the card never reached done:\n%s", view)
 		}
 		time.Sleep(100 * time.Millisecond)
 		show("tick")

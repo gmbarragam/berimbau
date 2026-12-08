@@ -11,8 +11,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
-	"text/template"
 
 	"github.com/BurntSushi/toml"
 
@@ -20,15 +20,30 @@ import (
 	"berimbau/internal/flow"
 )
 
-// The files `berimbau init` writes. board.toml.tmpl is a template, claude/ and none/
-// hold one tree each, and claude-runner is a copy of kit/claude/runner (a test keeps
-// them equal: go:embed cannot reach outside this package).
+// The files `berimbau init` writes. initfiles/shared/ holds what both templates have
+// (all/ for any runner, claude/ and none/ for one), initfiles/simples/ and completo/
+// hold each template's board.toml and its own files, and claude-runner is a copy of
+// kit/claude/runner (a test keeps them equal: go:embed cannot reach outside this
+// package). Every file but the runner has its @NAME@ placeholders replaced as plain
+// text, so an agent file keeps {{card_id}} for the kit.
 //
 //go:embed initfiles
 var initFiles embed.FS
 
 // ignored are the local data directories of a project: never part of the flow.
 var ignored = []string{".berimbau/runs/", ".berimbau/store/"}
+
+const initUsage = "berimbau init [--flow simples|completo] [--runner claude|none] [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>]"
+
+// initOptions is what the files are filled with.
+type initOptions struct {
+	runner        string // claude | none
+	flow          string // "" (pick) | simples | completo
+	test          string // "" ⇒ detect
+	evidence      string // evidence command; "" ⇒ evidence not wired
+	evidencePaths string // space-separated paths, relative to the root
+	base          string // the base branch, detected
+}
 
 // initFile is one file init writes, relative to the project root.
 type initFile struct {
@@ -37,78 +52,210 @@ type initFile struct {
 	mode os.FileMode
 }
 
-// initPlan is every file `init --runner <runner>` writes under .berimbau/.
-func initPlan(runner string) ([]initFile, error) {
-	var board bytes.Buffer
-	tmpl, err := template.ParseFS(initFiles, "initfiles/board.toml.tmpl")
-	if err != nil {
-		return nil, err
+// initPlan is every file init writes under .berimbau/ for o, whose flow is picked.
+func initPlan(o initOptions) ([]initFile, error) {
+	remote := "no"
+	if o.flow == flowCompleto {
+		remote = "yes"
 	}
-	if err := tmpl.Execute(&board, struct{ Claude bool }{runner == "claude"}); err != nil {
-		return nil, err
+	runnerKey, md := "", ""
+	if o.runner == "claude" {
+		runnerKey = "\n# runner runs the .md agents and checks of this board: .berimbau/runners/claude (the\n" +
+			"# Claude kit; it needs python3 and the claude CLI on PATH). Agent file keys: berimbau help agents\n" +
+			"runner = \"claude\"\n"
+		md = ".md"
 	}
-	files := []initFile{{".berimbau/board.toml", board.Bytes(), 0o644}}
-	err = fs.WalkDir(initFiles, "initfiles/"+runner, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := initFiles.ReadFile(p)
+	fill := strings.NewReplacer(
+		"@BASE@", o.base,
+		"@BASE_SH@", shQuote(o.base),
+		"@REMOTE@", remote,
+		"@TEST@", testLines(o.test),
+		"@RUNNER@", runnerKey,
+		"@MD@", md,
+		"@EVIDENCE@", evidenceEntry(o.evidence, o.evidencePaths),
+	)
+
+	var files []initFile
+	add := func(from, to string) error {
+		data, err := initFiles.ReadFile(from)
 		if err != nil {
 			return err
 		}
 		mode := os.FileMode(0o755)
-		if strings.HasSuffix(p, ".md") {
+		if strings.HasSuffix(to, ".md") || strings.HasSuffix(to, ".toml") {
 			mode = 0o644
 		}
-		rel := strings.TrimPrefix(p, "initfiles/"+runner+"/")
-		files = append(files, initFile{path.Join(".berimbau", rel), data, mode})
+		files = append(files, initFile{path.Join(".berimbau", to), []byte(fill.Replace(string(data))), mode})
 		return nil
-	})
-	if err != nil {
+	}
+	if err := add("initfiles/"+o.flow+"/board.toml", "board.toml"); err != nil {
 		return nil, err
 	}
-	if runner == "claude" {
+	for _, root := range []string{"initfiles/shared/all", "initfiles/shared/" + o.runner, "initfiles/" + o.flow + "/" + o.runner} {
+		err := fs.WalkDir(initFiles, root, func(p string, d fs.DirEntry, err error) error {
+			switch {
+			case p == root && errors.Is(err, fs.ErrNotExist):
+				return nil // this template has nothing of its own for this runner
+			case err != nil || d.IsDir():
+				return err
+			}
+			return add(p, strings.TrimPrefix(p, root+"/"))
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if o.runner == "claude" {
 		data, err := initFiles.ReadFile("initfiles/claude-runner")
 		if err != nil {
 			return nil, err
 		}
 		files = append(files, initFile{".berimbau/runners/claude", data, 0o755})
 	}
+	slices.SortFunc(files, func(a, b initFile) int { return strings.Compare(a.path, b.path) })
 	return files, nil
 }
 
-// initCmd runs `berimbau init [--runner claude|none]` in the working directory.
-func initCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
-	a, err := parse("init", command{max: 0, flags: "runner"}, args)
-	if err == nil && a.json {
+// shQuote is s as one word of a sh script.
+func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// testLines is the part of checks/tests that runs the tests, in a subshell so that the
+// script reads the status whatever the command is.
+func testLines(command string) string {
+	if command != "" {
+		return "(\n" + command + "\n) 2>&1"
+	}
+	return `# init could not tell how this project is tested: put the command that does in place
+# of the lines between the parentheses. Until then this runs scripts/test if it appears.
+(
+if [ -x scripts/test ]; then
+	scripts/test
+else
+	echo "NOT CHECKED: no test command. Put it in .berimbau/checks/tests, or add scripts/test."
+fi
+) 2>&1`
+}
+
+// evidenceEntry is the line of an exit array that wires the evidence check, commented
+// out when init was given no command.
+func evidenceEntry(command, paths string) string {
+	entry := func(command, paths string) string {
+		return fmt.Sprintf(`{ check = "evidence", params = { command = %s, paths = %s } },`, tomlString(command), tomlString(paths))
+	}
+	if command != "" {
+		return "  " + entry(command, paths)
+	}
+	return "  # Evidence: uncomment, and say which command shows the change working and which paths\n" +
+		"  # need it. The agent runs it with: sh .berimbau/bin/evidence '<command>'\n" +
+		"  # " + entry("sh scripts/evidence", "src")
+}
+
+// tomlString is s as a TOML basic string.
+func tomlString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\u%04X`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// initArgs reads init's command line.
+func initArgs(args []string) (initOptions, error) {
+	a, err := parse("init", command{max: 0, flags: "runner flow test evidence evidence-paths"}, args)
+	o := initOptions{runner: a.runner, flow: a.flow, test: a.test, evidence: a.evidence, evidencePaths: a.evidencePaths}
+	switch {
+	case err != nil:
+	case a.json:
 		err = errors.New("init has no --json")
+	case o.runner != "claude" && o.runner != "none":
+		err = fmt.Errorf("--runner %q must be claude or none", o.runner)
+	case o.flow != "" && o.flow != flowSimples && o.flow != flowCompleto:
+		err = fmt.Errorf("--flow %q must be simples or completo", o.flow)
+	case strings.ContainsAny(o.test+o.evidence+o.evidencePaths, "\r\n"):
+		err = errors.New("--test, --evidence and --evidence-paths are one line each")
+	case (strings.TrimSpace(o.evidence) == "") != (strings.TrimSpace(o.evidencePaths) == ""):
+		err = errors.New("--evidence and --evidence-paths go together")
 	}
-	if err == nil && a.runner != "claude" && a.runner != "none" {
-		err = fmt.Errorf("--runner %q must be claude or none", a.runner)
+	if strings.TrimSpace(o.evidence) == "" {
+		o.evidence, o.evidencePaths = "", ""
 	}
+	return o, err
+}
+
+// initCmd runs `berimbau init` in the working directory.
+func initCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
+	o, err := initArgs(args)
 	if err != nil {
-		fmt.Fprintf(stderr, "berimbau init: %v\nusage: berimbau init [--runner claude|none]\n", err)
+		fmt.Fprintf(stderr, "berimbau init: %v\nusage: %s\n", err, initUsage)
 		return exitInvalid
 	}
 	wd, err := os.Getwd()
 	if err == nil {
-		err = initBoard(context.Background(), wd, a.runner, stdout, newRepo)
+		err = initBoard(context.Background(), wd, o, stdout, newRepo)
 	}
 	return exitCode(stderr, "init", err)
 }
 
-func initBoard(ctx context.Context, dir, runner string, stdout io.Writer, newRepo NewRepo) error {
+func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer, newRepo NewRepo) error {
 	if found, err := findProject(dir); err == nil {
 		return fmt.Errorf("%s already has a .berimbau/: init never overwrites a board", found)
 	}
-	local, err := newRepo(dir).Local(ctx)
+	repo := newRepo(dir)
+	local, err := repo.Local(ctx)
 	if err != nil {
 		return err
 	}
 	if local.Problem == flow.NotGit {
 		return fmt.Errorf("%s is not in a git repository: run git init first, a board is versioned with the code", dir)
 	}
-	files, err := initPlan(runner)
+	origin, err := repo.Origin(ctx)
+	if err != nil {
+		return err
+	}
+	o.base = origin.Base
+
+	why, warnings := "forced by --flow", []string(nil)
+	switch o.flow {
+	case "":
+		usable, reason := githubUsable(dir, origin.URL)
+		o.flow, why = flowSimples, reason
+		if usable {
+			o.flow = flowCompleto
+		}
+	case flowCompleto:
+		if usable, reason := githubUsable(dir, origin.URL); !usable {
+			warnings = append(warnings, "the pr, review and validate steps need an origin on github.com and gh installed and\n"+
+				"         logged in (gh auth login): "+reason)
+		}
+	}
+
+	var tests string
+	switch {
+	case o.runner == "none":
+		tests = "not run (runner none: the tests check only echoes)"
+	case o.test != "":
+		tests = o.test + " (from --test)"
+	default:
+		command, from := detectTest(dir)
+		o.test, tests = command, command+" (from "+from+")"
+		if command == "" {
+			tests = "not detected"
+			warnings = append(warnings, "init cannot tell how this project is tested: .berimbau/checks/tests passes without\n"+
+				"         checking until you put the command there (or add scripts/test)")
+		}
+	}
+
+	files, err := initPlan(o)
 	if err != nil {
 		return err
 	}
@@ -119,7 +266,11 @@ func initBoard(ctx context.Context, dir, runner string, stdout io.Writer, newRep
 	if err := ignoreLocalData(filepath.Join(dir, ".gitignore")); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "created .berimbau/ with runner %s:\n", runner)
+	fmt.Fprintf(stdout, "flow %s: %s\ntest command: %s\n", o.flow, why, tests)
+	for _, w := range warnings {
+		fmt.Fprintf(stdout, "warning: %s\n", w)
+	}
+	fmt.Fprintf(stdout, "created .berimbau/ with runner %s:\n", o.runner)
 	for _, f := range files {
 		fmt.Fprintf(stdout, "  %s\n", f.path)
 	}
@@ -127,7 +278,7 @@ func initBoard(ctx context.Context, dir, runner string, stdout io.Writer, newRep
 	if err != nil {
 		return err
 	}
-	fmt.Fprint(stdout, said, nextSteps(runner))
+	fmt.Fprint(stdout, said, nextSteps(o))
 	return nil
 }
 
@@ -217,7 +368,7 @@ func ignoreLocalData(file string) error {
 	return errors.Join(err, f.Close())
 }
 
-func nextSteps(runner string) string {
+func nextSteps(o initOptions) string {
 	var b strings.Builder
 	b.WriteString("\n.gitignore now ignores .berimbau/runs/ and .berimbau/store/.\n")
 	if path, err := config.DefaultPath(); err == nil {
@@ -229,17 +380,24 @@ func nextSteps(runner string) string {
 			fmt.Fprintf(&b, "\nfirst, say who you are: %s needs the line\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
 		}
 	}
-	if runner == "claude" {
+	if o.runner == "claude" {
 		b.WriteString("\nThe agents run the claude CLI, which needs python3 and a login: that costs money. To\n" +
 			"see a card go through for free, run init --runner none in another repository.\n")
 	}
-	b.WriteString(`
+	commit := `git add .berimbau .gitignore && git commit -m "add berimbau board"`
+	after := "When a card is done, review its branch card/<id8> and merge it locally:\n  git merge card/<id8>\n"
+	if o.flow == flowCompleto {
+		commit += " && git push"
+		after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
+			"A card ends at done with a green pull request; you merge it.\n"
+	}
+	fmt.Fprintf(&b, `
 next:
-  git add .berimbau .gitignore && git commit -m "add berimbau board"
+  %s
   berimbau update --yes           make the committed board the active flow
   berimbau new "<title>" --take   create a card and run it from this checkout
-  berimbau tick --watch           keep it moving until it waits for you
-  berimbau approve <card>         pass the gate at the review step
-`)
+  berimbau tick --watch           keep it moving until it is done or waits for you
+
+%s`, commit, after)
 	return b.String()
 }

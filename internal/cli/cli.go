@@ -32,7 +32,8 @@ import (
 )
 
 // commandList is the usage lines, shared by the usage error and the help overview.
-const commandList = `  berimbau init [--runner claude|none]
+const commandList = `  berimbau init [--flow simples|completo] [--runner claude|none] [--test <cmd>]
+                [--evidence <cmd> --evidence-paths <paths>]
   berimbau new <title> [--body <text>] [--take] [--json]
   berimbau take <card> [--json]
   berimbau approve <card> [<note>] [--json]
@@ -110,6 +111,9 @@ type command struct {
 type call struct {
 	pos                   []string
 	body, to, runner      string
+	flow, test            string // init's
+	evidence              string
+	evidencePaths         string
 	take, yes, step, mine bool
 	watch, forever        bool
 	interval              time.Duration // --watch's pause between ticks; 0 until --interval sets it
@@ -562,6 +566,14 @@ func parse(name string, cmd command, args []string) (a call, err error) {
 			})
 		case "runner":
 			fs.StringVar(&a.runner, "runner", "claude", "")
+		case "flow":
+			fs.StringVar(&a.flow, "flow", "", "")
+		case "test":
+			fs.StringVar(&a.test, "test", "", "")
+		case "evidence":
+			fs.StringVar(&a.evidence, "evidence", "", "")
+		case "evidence-paths":
+			fs.StringVar(&a.evidencePaths, "evidence-paths", "", "")
 		case "card":
 			fs.Func("card", "", func(v string) error {
 				a.card, a.cardSet = v, true

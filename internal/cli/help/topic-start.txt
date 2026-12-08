@@ -51,14 +51,17 @@ In a git repository, let berimbau write one:
   berimbau init --runner none     no model, no cost: scripts that only echo
   berimbau init                   the Claude kit (python3 and the claude CLI)
 
-Both write .berimbau/ with three steps, plan, build (with the check "tests")
-and review (a human gate), a comment on every key of board.toml, and the
-.gitignore lines for store/ and runs/. It refuses if .berimbau/ exists.
-Then commit it:
+Both write .berimbau/ with one of two templates, and the .gitignore lines for
+store/ and runs/. "simples" (plan, build, review) needs only git and ends with
+a branch card/<id8> for you to merge. "completo" (plan, build, pr, review,
+validate), picked for a GitHub repository when gh works, ends with a green pull
+request. --flow forces either: see berimbau help init. It refuses if
+.berimbau/ exists. Then commit it (and push it, for completo):
 
   git add .berimbau .gitignore && git commit -m "add berimbau board"
 
-Start with --runner none to see a card move, then edit the agents.
+Start with --runner none to see a card move, then edit the agents. Neither
+template has a human gate.
 
 To write a board by hand, this is the smallest one:
 
@@ -88,23 +91,25 @@ To write a board by hand, this is the smallest one:
       Does a pass every 15 seconds (--interval 5s changes it): it launches the
       step's agent and returns at once; the agent keeps running after the
       pass. Prints only what changes, and stops by itself when nothing waits
-      on berimbau any more: the card is done, or parked for you at the gate.
+      on berimbau any more: the card is done, or parked for you.
       Ctrl-C stops it; agents keep running. With --forever it stays instead and
       picks up your answer, so one watch is enough. One pass, with no waiting,
       is berimbau tick, by hand or from a timer.
 
   berimbau status
-      One line per card: step, status, hold. Here the card ends at
-      "awaiting_human (gate)": the agent is done and a person decides.
+      One line per card: step, status, hold. On a board of init, the card ends
+      at "done".
 
   berimbau card <id>
       The card in full, with every event. Use it to learn why a card waits.
 
   berimbau approve <id>
-      Passes the gate. The next tick moves the card to the step's next, or to
-      done when there is none: run berimbau tick --watch again (a watch started
-      with --forever is still there and does it by itself). berimbau help cards
-      says what to do in every other state.
+      Only on a board with a gate (gate = "human", like the one above), or for
+      a card parked with needs_human. It passes the gate. The next tick moves
+      the card to the step's next, or to done when there is none: run
+      berimbau tick --watch again (a watch started with --forever is still there
+      and does it by itself). berimbau help cards says what to do in every
+      other state.
 
   berimbau report <id>
       The merge-decision record of the card, rebuilt from its events.

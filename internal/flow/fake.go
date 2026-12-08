@@ -166,4 +166,10 @@ func (f *Fake) File(_ context.Context, tree, name string) ([]byte, error) {
 	return nil, fmt.Errorf("flow: no %s in tree %s", name, Short(tree))
 }
 
+// Origin is a repository with no origin remote, on main.
+func (f *Fake) Origin(context.Context) (Origin, error) {
+	defer f.call("Origin")()
+	return Origin{Base: "main"}, nil
+}
+
 var _ Repo = (*Fake)(nil)

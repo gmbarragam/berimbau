@@ -3,6 +3,8 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BurntSushi/toml"
 
 	"berimbau/internal/board"
 	"berimbau/internal/cli"
@@ -39,17 +43,60 @@ func newRepo(t *testing.T) *repo {
 	write(t, cfg, "identity = \"github:ana\"\nmachine = \"laptop\"\n", 0o644)
 	t.Setenv("BERIMBAU_CONFIG", cfg)
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Chdir(root)
 	return r
 }
 
-func (r *repo) git(args ...string) {
+func (r *repo) git(args ...string) string {
 	r.t.Helper()
 	cmd := exec.Command(gitProg, append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)...)
 	cmd.Dir = r.root
-	if out, err := cmd.CombinedOutput(); err != nil {
+	out, err := cmd.CombinedOutput()
+	if err != nil {
 		r.t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
+	return string(out)
+}
+
+// put writes a file of the repository, executable when it is a script.
+func (r *repo) put(name, text string) {
+	r.t.Helper()
+	p := filepath.Join(r.root, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	write(r.t, p, text, 0o755)
+}
+
+func (r *repo) read(name string) string {
+	r.t.Helper()
+	data, err := os.ReadFile(filepath.Join(r.root, name))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return string(data)
+}
+
+func (r *repo) commit(msg string) {
+	r.t.Helper()
+	r.git("add", "-A")
+	r.git("commit", "-q", "--allow-empty", "-m", msg)
+}
+
+// sh runs a script of the project as the engine would, and returns its output and status.
+func (r *repo) sh(env []string, args ...string) (string, int) {
+	r.t.Helper()
+	cmd := exec.Command("sh", args...)
+	cmd.Dir = r.root
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_CONFIG_NOSYSTEM=1", "BERIMBAU_PROJECT=" + r.root}, env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil && cmd.ProcessState == nil {
+		r.t.Fatal(err)
+	}
+	return string(out), cmd.ProcessState.ExitCode()
 }
 
 func (r *repo) run(args ...string) (stdout, stderr string, code int) {
@@ -93,42 +140,141 @@ func (r *repo) tickUntil(id, want string) card {
 	return c
 }
 
-func TestInitNoneBoardTakesACardToDone(t *testing.T) {
-	r := newRepo(t)
-	out := r.ok("init", "--runner", "none")
-	for _, want := range []string{"git add .berimbau", "berimbau update --yes", `berimbau new "<title>" --take`, "berimbau tick --watch", "berimbau approve"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("init output lacks %q:\n%s", want, out)
+// fakeGH puts a PATH that has git and, when script is not empty, that gh and no other.
+func fakeGH(t *testing.T, script string) {
+	t.Helper()
+	bin := t.TempDir()
+	for _, tool := range []string{"git", "sh", "head", "cat"} {
+		p, err := exec.LookPath(tool)
+		if err != nil {
+			t.Skipf("no %s on PATH", tool)
+		}
+		if err := os.Symlink(p, filepath.Join(bin, tool)); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if _, err := board.Load(r.root); err != nil {
-		t.Fatalf("the board init wrote does not load: %v", err)
+	if script != "" {
+		write(t, filepath.Join(bin, "gh"), "#!/bin/sh\n"+script, 0o755)
 	}
-	r.git("add", ".berimbau", ".gitignore")
-	r.git("commit", "-q", "-m", "board")
-	r.ok("update", "--yes")
+	t.Setenv("PATH", bin)
+}
 
-	var created card
-	if err := json.Unmarshal([]byte(r.ok("new", "hello", "--take", "--json")), &created); err != nil {
-		t.Fatal(err)
+func TestInitPicksFlow(t *testing.T) {
+	const works = "echo \"$@\" >> \"$GH_LOG\"\necho '{\"name\":\"r\"}'\n"
+	const fails = "echo \"$@\" >> \"$GH_LOG\"\necho 'not logged in' >&2\necho second >&2\nexit 1\n"
+	for _, c := range []struct {
+		name, origin, gh, flow, why string
+		asked                       bool
+	}{
+		{"no origin", "", works, "simples", "there is no origin remote", false},
+		{"not github", "https://gitlab.com/o/r.git", works, "simples", "origin is not on GitHub", false},
+		{"a local path", "/srv/github.com/r.git", works, "simples", "origin is not on GitHub", false},
+		{"lookalike", "https://github.com.evil.example/o/r.git", works, "simples", "origin is not on GitHub", false},
+		{"lookalike scp", "git@github.com.evil.example:o/r.git", works, "simples", "origin is not on GitHub", false},
+		{"https", "https://github.com/o/r.git", works, "completo", "origin is on GitHub and gh works", true},
+		{"scp", "git@github.com:o/r.git", works, "completo", "origin is on GitHub and gh works", true},
+		{"ssh", "ssh://git@github.com/o/r", works, "completo", "origin is on GitHub and gh works", true},
+		{"gh fails", "https://github.com/o/r.git", fails, "simples", "gh repo view failed: not logged in\n", true},
+		{"no gh", "https://github.com/o/r.git", "", "simples", "gh is not on PATH", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRepo(t)
+			if c.origin != "" {
+				r.git("remote", "add", "origin", c.origin)
+			}
+			log := filepath.Join(t.TempDir(), "gh.log")
+			t.Setenv("GH_LOG", log)
+			fakeGH(t, c.gh)
+			out := r.ok("init", "--test", "true")
+			if !strings.HasPrefix(out, "flow "+c.flow+": ") || !strings.Contains(out, c.why) {
+				t.Errorf("want flow %s because %q:\n%s", c.flow, c.why, out)
+			}
+			if strings.Contains(out, "berimbau approve") {
+				t.Errorf("neither template has a gate:\n%s", out)
+			}
+			next := map[string]string{"simples": "git merge card/<id8>", "completo": "git commit -m \"add berimbau board\" && git push"}[c.flow]
+			if !strings.Contains(out, next) {
+				t.Errorf("next steps lack %q:\n%s", next, out)
+			}
+			asked, _ := os.ReadFile(log)
+			if c.asked != (string(asked) == "repo view --json name\n") || (!c.asked && len(asked) != 0) {
+				t.Errorf("gh was asked %q, want asked=%v", asked, c.asked)
+			}
+		})
 	}
-	parked := r.tickUntil(created.ID, "awaiting_human")
-	if parked.Step != "review" || parked.Hold != nil {
-		t.Fatalf("parked at %+v, want the review gate", parked)
-	}
-	r.ok("approve", created.ID)
-	done := r.tickUntil(created.ID, "done")
-	for _, want := range []string{"run_started", "check_result", "approved", "card_done"} {
-		found := false
-		for _, k := range done.kinds() {
-			found = found || k == want
+}
+
+func TestInitFlowFlag(t *testing.T) {
+	t.Run("completo without origin", func(t *testing.T) {
+		r := newRepo(t)
+		out := r.ok("init", "--flow", "completo", "--test", "true")
+		for _, want := range []string{"flow completo: forced by --flow", "warning: the pr, review and validate steps need", "gh auth login", "no origin remote"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("output lacks %q:\n%s", want, out)
+			}
 		}
-		if !found {
-			t.Errorf("events %v lack %s", done.kinds(), want)
+		if !strings.Contains(r.read(".berimbau/board.toml"), `id = "validate"`) {
+			t.Error("the board is not completo")
 		}
+	})
+	t.Run("simples with a GitHub origin", func(t *testing.T) {
+		r := newRepo(t)
+		r.git("remote", "add", "origin", "git@github.com:o/r.git")
+		fakeGH(t, "echo '{}'\n")
+		out := r.ok("init", "--flow", "simples", "--test", "true")
+		if !strings.Contains(out, "flow simples: forced by --flow") || strings.Contains(r.read(".berimbau/board.toml"), `id = "pr"`) {
+			t.Errorf("want simples:\n%s", out)
+		}
+	})
+}
+
+func TestInitBoardsLoad(t *testing.T) {
+	want := map[string]string{
+		"simples": "plan [planner] [] []; build [builder] [] [tests]; review [fixer] [] [tests review]",
+		"completo": "plan [planner] [] []; build [builder] [] [tests]; pr [shipper] [tests] [pr-synced]; " +
+			"review [fixer] [] [merged-tests review pr-synced]; validate [] [] [merged-tests pr-synced]",
 	}
-	if out, _ := exec.Command(gitProg, "-C", r.root, "status", "--porcelain").Output(); len(out) != 0 {
-		t.Errorf("running the board dirtied the checkout (runs/ and store/ must be ignored):\n%s", out)
+	for flow, steps := range want {
+		for _, runner := range []string{"claude", "none"} {
+			t.Run(flow+" "+runner, func(t *testing.T) {
+				r := newRepo(t)
+				r.ok("init", "--flow", flow, "--runner", runner)
+				b, err := board.Load(r.root)
+				if err != nil {
+					t.Fatalf("the board init wrote does not load: %v", err)
+				}
+				if b.Workspace != ".berimbau/workspace" || (b.Runner == "claude") != (runner == "claude") {
+					t.Errorf("workspace %q, runner %q", b.Workspace, b.Runner)
+				}
+				if l := b.Limits("build"); l.MaxResumes != 1 || l.MaxAttempts != 2 {
+					t.Errorf("limits %+v", l)
+				}
+				if l := b.Limits("review"); l.MaxAttempts != 3 {
+					t.Errorf("review limits %+v", l)
+				}
+				r.commit("board")
+				r.ok("update", "--yes")
+				var m struct {
+					Steps []struct {
+						ID, Gate            string
+						Agents, Enter, Exit []string
+					}
+				}
+				if err := json.Unmarshal([]byte(r.ok("flow", "--json")), &m); err != nil {
+					t.Fatal(err)
+				}
+				var got []string
+				for _, s := range m.Steps {
+					got = append(got, fmt.Sprintf("%s %v %v %v", s.ID, s.Agents, s.Enter, s.Exit))
+					if s.Gate != "" && s.Gate != "none" {
+						t.Errorf("step %s has the gate %q", s.ID, s.Gate)
+					}
+				}
+				if strings.Join(got, "; ") != steps {
+					t.Errorf("steps\n%s\nwant\n%s", strings.Join(got, "; "), steps)
+				}
+			})
+		}
 	}
 }
 
@@ -137,69 +283,457 @@ func TestInitClaudeBoardLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := newRepo(t)
-	out := r.ok("init")
-	if !strings.Contains(out, ".berimbau/runners/claude") {
-		t.Errorf("init output:\n%s", out)
-	}
-	b, err := board.Load(r.root)
-	if err != nil {
-		t.Fatalf("the board init wrote does not load: %v", err)
-	}
-	if b.Runner != "claude" || len(b.Steps) != 3 || b.Steps[2].Gate != "human" || len(b.Steps[1].Exit) != 1 {
-		t.Errorf("board = %+v", b)
-	}
-	runner, err := os.ReadFile(filepath.Join(r.root, ".berimbau", "runners", "claude"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(runner, kit) {
-		t.Error("runners/claude differs from kit/claude/runner: copy the kit over internal/cli/initfiles/claude-runner")
-	}
 	keys := regexp.MustCompile(`(?m)^KEYS = \{(.*)\}`).FindSubmatch(kit)
 	if keys == nil {
 		t.Fatal("kit/claude/runner has no KEYS")
 	}
-	for _, agent := range []string{"planner.md", "builder.md"} {
-		text, err := os.ReadFile(filepath.Join(r.root, ".berimbau", "agents", agent))
-		if err != nil {
+	placeholder := regexp.MustCompile(`@[A-Z_]+@`)
+	for _, flow := range []string{"simples", "completo"} {
+		t.Run(flow, func(t *testing.T) {
+			r := newRepo(t)
+			r.ok("init", "--flow", flow, "--test", "true")
+			if _, err := board.Load(r.root); err != nil {
+				t.Fatalf("the board init wrote does not load: %v", err)
+			}
+			if r.read(".berimbau/runners/claude") != string(kit) {
+				t.Error("runners/claude differs from kit/claude/runner: copy the kit over internal/cli/initfiles/claude-runner")
+			}
+			var mds int
+			err := filepath.WalkDir(filepath.Join(r.root, ".berimbau"), func(p string, d fs.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return err
+				}
+				rel, _ := filepath.Rel(filepath.Join(r.root, ".berimbau"), p)
+				fi, err := d.Info()
+				if err != nil {
+					return err
+				}
+				if plain := strings.HasSuffix(rel, ".md") || rel == "board.toml"; plain == (fi.Mode()&0o111 != 0) {
+					t.Errorf("%s has mode %v", rel, fi.Mode())
+				}
+				if rel == "runners/claude" {
+					return nil
+				}
+				text := r.read(".berimbau/" + rel)
+				if found := placeholder.FindString(text); found != "" {
+					t.Errorf("%s keeps the placeholder %s", rel, found)
+				}
+				for _, banned := range []string{"go test", "ai-memory", "Co-Authored-By", "Mutation", "gh pr merge"} {
+					if strings.Contains(text, banned) {
+						t.Errorf("%s mentions %q", rel, banned)
+					}
+				}
+				if !strings.HasSuffix(rel, ".md") {
+					return nil
+				}
+				mds++
+				head, _, _ := strings.Cut(strings.TrimPrefix(text, "---\n"), "\n---\n")
+				seen := map[string]bool{}
+				for _, line := range strings.Split(head, "\n") {
+					k, _, _ := strings.Cut(line, ":")
+					seen[k] = true
+					if !strings.Contains(string(keys[1]), `"`+k+`"`) {
+						t.Errorf("%s: the kit does not read the key %q", rel, k)
+					}
+				}
+				for _, k := range []string{"model", "tools", "max_budget_usd"} {
+					if !seen[k] {
+						t.Errorf("%s lacks the required key %s", rel, k)
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[string]int{"simples": 4, "completo": 5}[flow]; mds != want {
+				t.Errorf("%d .md files, want %d", mds, want)
+			}
+			for _, agent := range []string{"builder.md", "fixer.md"} {
+				text := r.read(".berimbau/agents/" + agent)
+				for _, allow := range []string{"Bash(sh .berimbau/checks/tests)", "Bash(sh .berimbau/bin/evidence *)"} {
+					if !strings.Contains(text, allow) {
+						t.Errorf("%s does not allow %s", agent, allow)
+					}
+				}
+			}
+			if flow == "completo" && !strings.Contains(r.read(".berimbau/agents/shipper.md"), "berimbau report {{card_id}}") {
+				t.Error("the shipper lost {{card_id}}")
+			}
+		})
+	}
+}
+
+func TestInitBaseBranch(t *testing.T) {
+	for _, c := range []struct {
+		base  string
+		setup func(*repo)
+	}{
+		{"master", func(r *repo) { r.git("symbolic-ref", "HEAD", "refs/heads/master") }},
+		// origin/HEAD wins over the branch checked out.
+		{"trunk", func(r *repo) { r.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk") }},
+	} {
+		t.Run(c.base, func(t *testing.T) {
+			r := newRepo(t)
+			c.setup(r)
+			r.ok("init", "--flow", "completo", "--test", "true")
+			for file, want := range map[string]string{
+				"workspace":           "base='" + c.base + "'",
+				"checks/evidence":     "base='" + c.base + "'",
+				"checks/merged-tests": "base='" + c.base + "'",
+				"checks/pr-synced":    "base='" + c.base + "'",
+				"checks/review.md":    "git diff origin/" + c.base + "...HEAD",
+				"agents/fixer.md":     "git merge --no-edit origin/" + c.base,
+				"agents/shipper.md":   "gh pr create --base " + c.base + " ",
+			} {
+				if !strings.Contains(r.read(".berimbau/"+file), want) {
+					t.Errorf("%s lacks %q", file, want)
+				}
+			}
+		})
+	}
+}
+
+func TestInitDetectsTests(t *testing.T) {
+	npm := `{"scripts":{"test":"jest"}}`
+	for _, c := range []struct {
+		name    string
+		files   map[string]string
+		args    []string
+		command string
+		from    string
+	}{
+		{"scripts/test first", map[string]string{"scripts/test": "", "go.mod": "", "package.json": npm}, nil, "sh scripts/test", "scripts/test"},
+		{"go", map[string]string{"go.mod": "module x", "package.json": npm}, nil, "go test ./...", "go.mod"},
+		{"npm", map[string]string{"package.json": npm, "pytest.ini": ""}, nil, "npm test", "package.json"},
+		{"npm placeholder", map[string]string{"package.json": `{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}`}, nil, "", ""},
+		{"pytest.ini", map[string]string{"pytest.ini": ""}, nil, "pytest", "pytest.ini"},
+		{"conftest", map[string]string{"conftest.py": ""}, nil, "pytest", "conftest.py"},
+		{"pyproject", map[string]string{"pyproject.toml": "[tool.pytest.ini_options]\n"}, nil, "pytest", "pyproject.toml"},
+		{"empty", nil, nil, "", ""},
+		{"--test wins", map[string]string{"scripts/test": ""}, []string{"--test", "make check"}, "make check", "--test"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRepo(t)
+			for name, text := range c.files {
+				r.put(name, text)
+			}
+			out := r.ok(append([]string{"init"}, c.args...)...)
+			check := r.read(".berimbau/checks/tests")
+			if c.command == "" {
+				if !strings.Contains(out, "test command: not detected") || !strings.Contains(out, "warning: init cannot tell") ||
+					!strings.Contains(check, "# init could not tell") {
+					t.Errorf("undetected:\n%s\n%s", out, check)
+				}
+				said, code := r.sh(nil, ".berimbau/checks/tests")
+				if code != 0 || !strings.Contains(said, "NOT CHECKED") {
+					t.Errorf("the check said %q, %d", said, code)
+				}
+				return
+			}
+			if !strings.Contains(out, "test command: "+c.command+" (from "+c.from+")") || !strings.Contains(check, "\n(\n"+c.command+"\n) 2>&1\n") {
+				t.Errorf("want %q:\n%s\n%s", c.command, out, check)
+			}
+		})
+	}
+}
+
+// The tests check init writes runs the card's workspace, not the shared checkout, when the board has a hook.
+func TestInitTestsCheckRunsInTheWorkspace(t *testing.T) {
+	r := newRepo(t)
+	r.ok("init")
+	ws := t.TempDir()
+	for dir, mark := range map[string]string{r.root: "project", ws: "workspace"} {
+		if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		head, _, _ := strings.Cut(strings.TrimPrefix(string(text), "---\n"), "\n---\n")
-		seen := map[string]bool{}
-		for _, line := range strings.Split(head, "\n") {
-			k, _, _ := strings.Cut(line, ":")
-			seen[k] = true
-			if !strings.Contains(string(keys[1]), `"`+k+`"`) {
-				t.Errorf("%s: the kit does not read the key %q", agent, k)
+		write(t, filepath.Join(dir, "scripts", "test"), "#!/bin/sh\necho ran in "+mark+"\n", 0o755)
+	}
+	for _, c := range []struct {
+		env  []string
+		want string
+	}{
+		{[]string{"BERIMBAU_WORKSPACE=" + ws}, "ran in workspace"},
+		{nil, "ran in project"},
+	} {
+		if out, code := r.sh(c.env, ".berimbau/checks/tests"); code != 0 || !strings.Contains(out, c.want) {
+			t.Errorf("env %v: %q, %d; want %q", c.env, out, code, c.want)
+		}
+	}
+	r.put("scripts/test", "#!/bin/sh\necho boom\nexit 3\n")
+	if out, code := r.sh(nil, ".berimbau/checks/tests"); code == 0 || !strings.Contains(out, "boom") || !strings.Contains(out, "run `sh .berimbau/checks/tests`") {
+		t.Errorf("failing tests: %q, %d", out, code)
+	}
+}
+
+func TestInitEvidenceOptional(t *testing.T) {
+	evidence := func(r *repo) map[string]map[string]any {
+		b, err := board.Load(r.root)
+		if err != nil {
+			r.t.Fatalf("the board does not load: %v\n%s", err, r.read(".berimbau/board.toml"))
+		}
+		got := map[string]map[string]any{}
+		for _, s := range b.Steps {
+			for _, c := range s.Exit {
+				if c.Check == "evidence" {
+					got[s.ID] = c.Params
+				}
 			}
 		}
-		for _, k := range []string{"model", "tools", "max_budget_usd"} {
-			if !seen[k] {
-				t.Errorf("%s lacks the required key %s", agent, k)
+		return got
+	}
+	for _, flow := range []string{"simples", "completo"} {
+		t.Run(flow, func(t *testing.T) {
+			r := newRepo(t)
+			r.ok("init", "--flow", flow)
+			if got := evidence(r); len(got) != 0 {
+				t.Errorf("evidence without the flags: %v", got)
+			}
+			text := r.read(".berimbau/board.toml")
+			if n := strings.Count(text, `# { check = "evidence"`); n != 2 {
+				t.Fatalf("%d commented entries, want 2", n)
+			}
+			r.put(".berimbau/board.toml", strings.ReplaceAll(text, `# { check = "evidence"`, `{ check = "evidence"`))
+			if got := evidence(r); len(got) != 2 || got["build"] == nil || got["review"] == nil {
+				t.Errorf("uncommented: %v", got)
+			}
+
+			r = newRepo(t)
+			command := `sh e2e "a b" 'c' \d`
+			r.ok("init", "--flow", flow, "--evidence", command, "--evidence-paths", "src web")
+			got := evidence(r)
+			if len(got) != 2 {
+				t.Fatalf("evidence in %v, want build and review", got)
+			}
+			for _, step := range []string{"build", "review"} {
+				if got[step]["command"] != command || got[step]["paths"] != "src web" {
+					t.Errorf("%s params %v", step, got[step])
+				}
+			}
+		})
+	}
+}
+
+func TestInitEvidenceCheck(t *testing.T) {
+	r := newRepo(t)
+	r.ok("init", "--flow", "simples", "--test", "true")
+	r.put("src/old", "old")
+	r.commit("board")
+	r.git("switch", "-q", "-c", "card/x")
+
+	command := `test "a\\b" != 'x' && grep -q "ok" src/a`
+	quoted := `sh .berimbau/bin/evidence 'test "a\\b" != '\''x'\'' && grep -q "ok" src/a'`
+	params := func(p map[string]any) []string {
+		var b bytes.Buffer
+		if err := toml.NewEncoder(&b).Encode(p); err != nil { // as the engine writes it
+			t.Fatal(err)
+		}
+		file := filepath.Join(t.TempDir(), "params.toml")
+		write(t, file, b.String(), 0o644)
+		return []string{"BERIMBAU_PARAMS=" + file}
+	}
+	env := params(map[string]any{"command": command, "paths": "src lib"})
+	check := func(name string, status int, says ...string) {
+		t.Helper()
+		out, code := r.sh(env, ".berimbau/checks/evidence")
+		if code != status {
+			t.Errorf("%s: exit %d, want %d\n%s", name, code, status, out)
+		}
+		for _, s := range says {
+			if !strings.Contains(out, s) {
+				t.Errorf("%s: output lacks %q:\n%s", name, s, out)
 			}
 		}
 	}
-	if fi, err := os.Stat(filepath.Join(r.root, ".berimbau", "runners", "claude")); err != nil || fi.Mode()&0o111 == 0 {
-		t.Errorf("the runner is not executable: %v", err)
+	mtime := func(name string, at time.Time) {
+		t.Helper()
+		if err := os.Chtimes(filepath.Join(r.root, name), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past, future := time.Now().Add(-time.Hour), time.Now().Add(time.Hour)
+
+	r.put("docs/x", "not covered")
+	check("no covered change", 0)
+	r.put("src/untracked", "u")
+	check("untracked", 1, "src/untracked", quoted)
+	os.Remove(filepath.Join(r.root, "src/untracked"))
+	r.put("src/old", "edited")
+	check("unstaged", 1, "src/old", quoted)
+	r.git("checkout", "--", "src/old")
+
+	r.put("src/a", "bad")
+	r.commit("a")
+	check("committed, no report", 1, "no evidence run", quoted)
+	if _, code := r.sh(nil, ".berimbau/bin/evidence", command); code == 0 {
+		t.Error("bin/evidence did not exit with the command's status")
+	}
+	check("failed run", 1, "the last evidence run failed", quoted)
+
+	r.put("src/a", "ok")
+	mtime("src/a", past)
+	if out, code := r.sh(nil, ".berimbau/bin/evidence", command); code != 0 || !strings.HasPrefix(out, "OK evidence\ncommand: "+command+"\n") {
+		t.Fatalf("bin/evidence: %d %q", code, out)
+	}
+	check("OK run", 0)
+	mtime("src/a", future)
+	check("touched after the run", 1, "changed after the evidence run", "src/a", quoted)
+	mtime("src/a", past)
+	if _, code := r.sh(nil, ".berimbau/bin/evidence", "true"); code != 0 {
+		t.Fatal("bin/evidence true failed")
+	}
+	check("another command", 1, "another command", quoted)
+
+	env = params(map[string]any{"paths": "src"})
+	check("no command", 1, "no `command` param", ".berimbau/board.toml", "berimbau update --yes")
+	env = params(map[string]any{"command": "true"})
+	check("no paths", 1, "no `paths` param", ".berimbau/board.toml")
+}
+
+// bareOrigin gives the repository a local bare origin holding main.
+func (r *repo) bareOrigin() string {
+	r.t.Helper()
+	bare := filepath.Join(r.t.TempDir(), "origin.git")
+	r.git("init", "-q", "--bare", "-b", "main", bare)
+	r.git("remote", "add", "origin", bare)
+	r.git("push", "-q", "origin", "main")
+	return bare
+}
+
+func TestInitCheckMessages(t *testing.T) {
+	r := newRepo(t)
+	r.ok("init", "--flow", "completo", "--test", "test ! -f bad")
+	r.put("x", "0\n")
+	r.commit("board")
+	bare := r.bareOrigin()
+	r.git("switch", "-q", "-c", "card/x")
+	r.put("x", "card\n")
+	r.commit("card")
+	onMain := func(file, text string) {
+		r.git("switch", "-q", "main")
+		r.put(file, text)
+		r.commit("sibling")
+		r.git("push", "-q", "origin", "main")
+		r.git("switch", "-q", "card/x")
+	}
+	merged := func(name string, status int, says ...string) {
+		t.Helper()
+		out, code := r.sh(nil, ".berimbau/checks/merged-tests")
+		if code != status {
+			t.Errorf("%s: exit %d, want %d\n%s", name, code, status, out)
+		}
+		for _, s := range says {
+			if !strings.Contains(out, s) {
+				t.Errorf("%s: output lacks %q:\n%s", name, s, out)
+			}
+		}
+	}
+	fix := []string{"git fetch origin main; git merge --no-edit origin/main", "git push"}
+	merged("main already in", 0)
+	onMain("bad", "")
+	merged("fails merged", 1, append(fix, "tests fail with origin/main merged")...)
+	onMain("x", "sibling\n")
+	merged("conflict", 1, append(fix, "conflicts with main", "x\n")...)
+	r.git("remote", "set-url", "origin", bare+"-gone")
+	merged("no fetch", 1, append(fix, "could not fetch")...)
+	if left := r.git("worktree", "list"); strings.Count(left, "\n") != 1 {
+		t.Errorf("merged-tests left a worktree:\n%s", left)
+	}
+
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "gh"), `#!/bin/sh
+case "$*" in
+*headRefOid*) if [ -z "$STATE" ]; then echo 'no pull requests found' >&2; exit 1; fi; echo "$STATE $OID" ;;
+*body*) echo "$BODY" ;;
+esac
+`, 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	head := strings.TrimSpace(r.git("rev-parse", "HEAD"))
+	create := "gh pr create --base main"
+	for _, c := range []struct {
+		name, state, oid, body string
+		status                 int
+		says                   []string
+	}{
+		{"no PR", "", "", "", 1, []string{"no pull requests found", "git push", "berimbau report c1 | " + create}},
+		{"closed", "CLOSED", head, "# Report", 1, []string{"PR is CLOSED", create}},
+		{"wrong head", "OPEN", "abc", "# Report", 1, []string{"is not local HEAD", "run: git push"}},
+		{"wrong body", "OPEN", head, "hello", 1, []string{"berimbau report c1 | gh pr edit --body-file -"}},
+		{"matching", "OPEN", head, "# Report: x", 0, nil},
+	} {
+		out, code := r.sh([]string{"BERIMBAU_CARD_ID=c1", "STATE=" + c.state, "OID=" + c.oid, "BODY=" + c.body}, ".berimbau/checks/pr-synced")
+		if code != c.status {
+			t.Errorf("%s: exit %d, want %d\n%s", c.name, code, c.status, out)
+		}
+		for _, s := range c.says {
+			if !strings.Contains(out, s) {
+				t.Errorf("%s: output lacks %q:\n%s", c.name, s, out)
+			}
+		}
+	}
+}
+
+func TestInitWorkspaceHook(t *testing.T) {
+	for _, flow := range []string{"simples", "completo"} {
+		t.Run(flow, func(t *testing.T) {
+			r := newRepo(t)
+			r.ok("init", "--flow", flow, "--runner", "none")
+			r.commit("board")
+			r.bareOrigin()
+			// origin moves ahead of the local base: only completo starts there.
+			r.git("switch", "-q", "-c", "other")
+			r.put("sibling", "s")
+			r.commit("sibling")
+			r.git("push", "-q", "origin", "other:main")
+			trees := t.TempDir()
+			hook := func(args ...string) (string, int) {
+				return r.sh([]string{"BERIMBAU_TREES=" + trees}, append([]string{".berimbau/workspace"}, args...)...)
+			}
+			first, code := hook("prepare", "01abc")
+			dir := strings.TrimSpace(first)
+			if code != 0 || dir != filepath.Join(trees, "01abc") {
+				t.Fatalf("prepare: %d %q", code, first)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "sibling")); (err == nil) != (flow == "completo") {
+				t.Errorf("%s: the worktree has origin's commit: %v", flow, err == nil)
+			}
+			if again, code := hook("prepare", "01abc"); code != 0 || again != first {
+				t.Errorf("second prepare: %d %q, want %q", code, again, first)
+			}
+			r.git("-C", dir, "switch", "-q", "-c", "card/01abc")
+			if out, code := hook("release", "01abc"); code != 0 {
+				t.Fatalf("release: %d %s", code, out)
+			}
+			if _, err := os.Stat(dir); err == nil {
+				t.Error("release kept the worktree")
+			}
+			r.git("rev-parse", "--verify", "card/01abc")
+			for _, bad := range []string{"../x", "A", "a b"} {
+				if out, code := hook("prepare", bad); code == 0 || !strings.Contains(out, "bad card id") {
+					t.Errorf("prepare %q: %d %q", bad, code, out)
+				}
+			}
+		})
 	}
 }
 
 func TestInitRefuses(t *testing.T) {
 	r := newRepo(t)
 	r.ok("init", "--runner", "none")
-	before, _ := os.ReadFile(filepath.Join(r.root, ".berimbau", "board.toml"))
-	write(t, filepath.Join(r.root, ".berimbau", "board.toml"), string(before)+"# mine\n", 0o644)
+	before := r.read(".berimbau/board.toml")
+	r.put(".berimbau/board.toml", before+"# mine\n")
 	if err := os.MkdirAll(filepath.Join(r.root, "src"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{r.root, filepath.Join(r.root, "src")} {
 		t.Chdir(dir)
-		if out, errOut, code := r.run("init"); code != 1 || out != "" || !strings.Contains(errOut, "already has a .berimbau/") {
-			t.Errorf("init in %s: exit %d, %q, %q", dir, code, out, errOut)
+		for _, args := range [][]string{{"init"}, {"init", "--flow", "completo"}} {
+			if out, errOut, code := r.run(args...); code != 1 || out != "" || !strings.Contains(errOut, "already has a .berimbau/") {
+				t.Errorf("%v in %s: exit %d, %q, %q", args, dir, code, out, errOut)
+			}
 		}
 	}
-	if got, _ := os.ReadFile(filepath.Join(r.root, ".berimbau", "board.toml")); string(got) != string(before)+"# mine\n" {
+	if r.read(".berimbau/board.toml") != before+"# mine\n" {
 		t.Error("init overwrote the board")
 	}
 	if _, err := os.Stat(filepath.Join(r.root, "src", ".berimbau")); err == nil {
@@ -224,13 +758,19 @@ func TestInitRefusesOutsideGitAndBadRunner(t *testing.T) {
 	if code := run("init"); code != 1 || !strings.Contains(errb.String(), "not in a git repository") {
 		t.Errorf("outside git: exit %d, %q", code, errb.String())
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".berimbau")); err == nil {
-		t.Error("init wrote .berimbau/ outside a git repository")
-	}
-	for _, args := range [][]string{{"init", "--runner", "gpt"}, {"init", "extra"}, {"init", "--json"}} {
-		if code := run(args...); code != 1 || !strings.Contains(errb.String(), "usage: berimbau init") {
-			t.Errorf("%v: exit %d, %q", args, code, errb.String())
+	for _, args := range [][]string{
+		{"init", "--runner", "gpt"}, {"init", "extra"}, {"init", "--json"},
+		{"init", "--flow", "minimal"}, {"init", "--flow", "x"},
+		{"init", "--evidence", "true"}, {"init", "--evidence-paths", "src"},
+		{"init", "--test", "a\nb"}, {"init", "--evidence", "a\nb", "--evidence-paths", "src"},
+		{"init", "--evidence", "true", "--evidence-paths", "a\nb"},
+	} {
+		if code := run(args...); code != 1 || !strings.Contains(errb.String(), "usage: berimbau init [--flow simples|completo]") {
+			t.Errorf("%q: exit %d, %q", args, code, errb.String())
 		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".berimbau")); err == nil {
+		t.Error("a refused init wrote .berimbau/")
 	}
 }
 
@@ -241,33 +781,5 @@ func TestInitGitignore(t *testing.T) {
 	got, _ := os.ReadFile(filepath.Join(r.root, ".gitignore"))
 	if string(got) != "node_modules/\n.berimbau/runs/\n.berimbau/store/\n" {
 		t.Errorf(".gitignore = %q", got)
-	}
-}
-
-// The tests check init writes runs the card's workspace, not the shared checkout, when the board has a hook.
-func TestInitTestsCheckRunsInTheWorkspace(t *testing.T) {
-	r := newRepo(t)
-	r.ok("init")
-	ws := t.TempDir()
-	for dir, mark := range map[string]string{r.root: "project", ws: "workspace"} {
-		if err := os.MkdirAll(filepath.Join(dir, "scripts"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		write(t, filepath.Join(dir, "scripts", "test"), "#!/bin/sh\necho ran in "+mark+"\n", 0o755)
-	}
-	check := filepath.Join(r.root, ".berimbau", "checks", "tests")
-	for _, c := range []struct {
-		env  []string
-		want string
-	}{
-		{[]string{"BERIMBAU_PROJECT=" + r.root, "BERIMBAU_WORKSPACE=" + ws}, "ran in workspace"},
-		{[]string{"BERIMBAU_PROJECT=" + r.root}, "ran in project"},
-	} {
-		cmd := exec.Command("sh", check)
-		cmd.Env = append(c.env, "PATH="+os.Getenv("PATH"))
-		out, err := cmd.CombinedOutput()
-		if err != nil || !strings.Contains(string(out), c.want) {
-			t.Errorf("env %v: %q, %v; want %q", c.env, out, err, c.want)
-		}
 	}
 }

@@ -1,0 +1,4 @@
+#!/bin/sh
+# An exit check that only echoes: the real one reads the pull request with gh.
+echo "pr-synced: no pull request in this example, so it passes"
+exit 0

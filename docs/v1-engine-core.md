@@ -2638,7 +2638,12 @@ commit.
 Added 2026-12-06. Two commands so that a newcomer starts a board and keeps it moving without writing files by hand or
 a shell loop.
 
-### 18.1 `berimbau init [--runner claude|none]`
+### 18.1 `berimbau init`
+
+`berimbau init [--flow simples|completo] [--runner claude|none] [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>]`
+
+Usage errors (exit 1, nothing written): an unknown `--flow` or `--runner`, `--evidence` without `--evidence-paths` or
+the reverse, a newline in `--test`, `--evidence` or `--evidence-paths`.
 
 `init` runs in the working directory, which must be inside a git work tree (it asks `flow.Repo.Local`, so git stays in
 `gitrepo`). It refuses, writing nothing, when the directory or any directory above it has a `.berimbau/` (`findProject`,
@@ -2649,26 +2654,70 @@ spends tokens, and a commented `identity` line; it prints the path and how to tu
 edited: `init` says whether auto-take is on there and how to change it. Either way, while the file has no identity,
 `init` prints the line to add.
 
-The files are embedded from `internal/cli/initfiles/` and written under `.berimbau/`; a failed write removes the
-`.berimbau/` it started. The flow is `plan` (agent `planner`, role plan) → `build` (agent `builder`, exit check `tests`,
-role execution) → `review` (no agent, `gate = "human"`, role validation) → done. It is the smallest shape with an
-agent step, an exit check and a human gate, and it follows §16's board. `board.toml` is a template: only `runner =
-"claude"` and the `.md` suffix in the comments differ.
+The files are embedded from `internal/cli/initfiles/` (`shared/` for both templates, `simples/` and `completo/` for
+each) and written under `.berimbau/`; a failed write removes the `.berimbau/` it started. Placeholders such as
+`@BASE@` and `@TEST@` are replaced as plain text, so agent files keep `{{card_id}}` for the kit. The base branch comes
+from `flow.Repo.Origin`: `origin/HEAD`'s branch, else the current branch, else `main`.
 
-| `--runner` | `agents/` | `checks/tests` | `runners/` |
-|---|---|---|---|
-| `claude` (default) | `planner.md` (`writes_card`, $0.60), `builder.md` ($2.00, git-only Bash allow list) | runs `scripts/test` when it exists, else says nothing was checked and passes | `claude`, a copy of `kit/claude/runner` |
-| `none` | `planner`, `builder`: shell scripts that echo | echoes and passes | none; no `runner` key |
+**Picking the flow.** `completo` when origin's host is exactly `github.com` (`https://`, `ssh://` and
+`git@github.com:` forms) and `gh repo view --json name`, run in the directory with a 10 s limit, exits 0; else
+`simples`. `gh` is not run for a remote that is not on GitHub. `init` prints which and why. `--flow` forces either; a
+forced `completo` without a usable GitHub origin is written with a warning naming what the PR steps need.
+
+**The two templates** are the loop that real projects ran (§16), not a demo. Both have the `[defaults]` of §16 plus
+`max_resumes = 1`, the workspace hook, and no human gate. No agent merges.
+
+| flow | steps: agent, checks | for |
+|---|---|---|
+| `simples` | `plan` (planner) → `build` (builder; exit `tests`) → `review` (fixer; exit `tests`, `review`; 3 attempts) → done | only git and the runner: the owner reviews `card/<id8>` and merges it locally |
+| `completo` | `plan` → `build` (exit `tests`) → `pr` (shipper; enter `tests`; exit `pr-synced`) → `review` (fixer; exit `merged-tests`, `review`, `pr-synced`; 3 attempts) → `validate` (no agent; exit `merged-tests`, `pr-synced`) → done | a GitHub repository: the card ends with a green PR that the owner merges |
+
+The fixer ends at once when it has no `feedback`. Checks get no feedback of their own, so the reviewer reads earlier
+rounds from the PR comments (`completo`) or from the `Review round:` sections of the branch's commits (`simples`).
+
+| files | `claude` (default) | `none` |
+|---|---|---|
+| `board.toml` | `runner = "claude"` | no `runner` key |
+| `agents/` | `planner.md` (`writes_card`), `builder.md`, `fixer.md`; `completo` adds `shipper.md` | the same names, shell scripts that echo |
+| `checks/` | `tests`, `review.md`, `evidence`; `completo` adds `merged-tests`, `pr-synced` | the same names, echo and pass |
+| `workspace`, `bin/evidence` | written | written |
+| `runners/claude` | a copy of `kit/claude/runner` | none |
+
+With `none`, a card reaches done with no model, network or `gh`. Every failure of a shipped check says what to run.
+
+**Test command.** `--test`, else the first that applies: `scripts/test` exists → `sh scripts/test`; `go.mod` →
+`go test ./...`; a `package.json` `scripts.test` that is not npm's "no test specified" → `npm test`; `pytest.ini`,
+`conftest.py` or `[tool.pytest` in `pyproject.toml` → `pytest`. `init` prints the command and its source. When it
+cannot tell, `checks/tests` says so in a comment, runs `scripts/test` if one appears, else prints NOT CHECKED and
+passes, and `init` warns.
+
+**Workspace hook** (`workspace = ".berimbau/workspace"`): `prepare|release <card>`, one worktree per card under
+`${BERIMBAU_TREES:-<repository>-cards}`, so a card's branch never starts on another's in the shared checkout.
+`simples` starts from the local base branch; `completo` fetches and starts from `origin/<base>`, falling back to the
+local one without an origin (a failed fetch warns and uses what the clone has). `release` keeps the branch.
+
+**Evidence contract.** `sh .berimbau/bin/evidence '<command>'`, run in the work tree, touches a start marker, runs the
+command and writes `.berimbau/runs/evidence/report.txt` (`OK evidence` or `FAILED evidence`, `command: <command>`, the
+output), exiting with the command's status. `checks/evidence` reads the `command` and `paths` params. It passes when
+no covered path differs from the merge base with the base branch (`origin/<base>` in `completo`), counting committed,
+unstaged and untracked files. Otherwise it fails when there is no report, the report is not OK, its command is another,
+or a changed file is newer than the start marker (a deletion has no time of its own and is not caught by this last
+rule). It runs only when `board.toml` references it: with the two flags it is in the `build` and `review` exits, else
+the same entry is a comment inside both.
+
+**Two lessons** shape the checks. `merged-tests`: a PR was green, then conflicted or broke after a sibling card merged
+(webshop cards C and E, caught only by the owner). `evidence`: green tests did not show the change working, and a run
+older than the last change proves nothing.
 
 `.gitignore` in the working directory gets `.berimbau/runs/` and `.berimbau/store/` when it lacks them (created if
 missing; an existing file is appended to, never rewritten), as the real board has them. `mcp.json` is not written: the
 runner defaults to no MCP servers.
 
-Tests: `init_test.go` runs `init --runner none` in a temp git repo, commits, then `update`, `new --take`, `tick` until the
-card parks at `review`, `approve`, `tick` until done, and checks the checkout stays clean (runs/ and store/ ignored).
-The claude board is checked to load with the real loader; its runner equals `kit/claude/runner` byte for byte (the copy
-in `initfiles/` cannot be a link, `go:embed` stays inside the package), and each agent file uses only keys the kit
-reads. The claude agents are never run in tests.
+Tests: `kit/claude/init_e2e_test.go` takes a card to done on each template with `--runner none` and the real binary,
+and checks the checkout stays clean (runs/ and store/ ignored). `init_test.go` covers the choice of flow (with a fake
+`gh`), both boards, test detection, the hook and each check's script. The claude boards load with the real loader; the
+runner equals `kit/claude/runner` byte for byte (the copy in `initfiles/` cannot be a link, `go:embed` stays inside
+the package), and each agent and check file uses only keys the kit reads. The claude agents are never run in tests.
 
 ### 18.2 `berimbau tick --watch [--interval <duration>] [--forever]`
 

@@ -1,0 +1,91 @@
+package cli
+
+// What init learns about a repository before it writes: which template fits it and
+// how it is tested.
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	flowSimples  = "simples"
+	flowCompleto = "completo"
+)
+
+// githubHost reports whether a remote URL is on github.com: https://, ssh:// and the
+// scp form git@github.com:owner/repo.
+func githubHost(remote string) bool {
+	if strings.Contains(remote, "://") {
+		u, err := url.Parse(remote)
+		return err == nil && u.Hostname() == "github.com"
+	}
+	host, _, ok := strings.Cut(remote, ":")
+	if !ok || strings.Contains(host, "/") {
+		return false // a path on this machine
+	}
+	return host[strings.LastIndex(host, "@")+1:] == "github.com"
+}
+
+// githubUsable says whether the pull request steps can work in dir, and why. gh runs
+// only for a GitHub origin.
+func githubUsable(dir, origin string) (bool, string) {
+	switch {
+	case origin == "":
+		return false, "there is no origin remote"
+	case !githubHost(origin):
+		return false, "origin is not on GitHub"
+	}
+	if _, err := exec.LookPath("gh"); err != nil {
+		return false, "origin is on GitHub but gh is not on PATH"
+	}
+	if _, err := gh(dir, "repo", "view", "--json", "name"); err != nil {
+		return false, "origin is on GitHub but gh repo view failed: " + err.Error()
+	}
+	return true, "origin is on GitHub and gh works"
+}
+
+// detectTest is the command that tests the project in dir and the file that says so,
+// or "" twice when init cannot tell.
+func detectTest(dir string) (command, from string) {
+	read := func(name string) ([]byte, bool) {
+		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		return data, err == nil
+	}
+	has := func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name)))
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	if has("scripts/test") {
+		return "sh scripts/test", "scripts/test"
+	}
+	if has("go.mod") {
+		return "go test ./...", "go.mod"
+	}
+	if data, ok := read("package.json"); ok {
+		var pkg struct {
+			Scripts struct {
+				Test string `json:"test"`
+			} `json:"scripts"`
+		}
+		if json.Unmarshal(data, &pkg) == nil && pkg.Scripts.Test != "" && !strings.Contains(pkg.Scripts.Test, "no test specified") {
+			return "npm test", "package.json"
+		}
+	}
+	for _, name := range []string{"pytest.ini", "conftest.py"} {
+		if has(name) {
+			return "pytest", name
+		}
+	}
+	if data, ok := read("pyproject.toml"); ok && bytes.Contains(data, []byte("[tool.pytest")) {
+		return "pytest", "pyproject.toml"
+	}
+	return "", ""
+}
