@@ -1013,7 +1013,8 @@ The harness:
 Besides the tests with fake agents, `scripts/verify` drives the real binary on throwaway projects, a card to `done` on
 both platforms `init --runner none` chooses by itself: `local` (git alone) and `github` (a fake `gh` and a local
 remote). `go test ./scripts -args -verify` runs it. Its `store-switch` scenario is a known failure, #34: after
-`[store] root` changes, the cache still serves the old store's cards.
+`[store] root` changes, the cache still serves the old store's cards. The repository's CI
+(`.github/workflows/ci.yml`) runs the tests check, `.berimbau/checks/tests`, which includes `scripts/verify`.
 
 ## 9. Conflicts with the brief
 
