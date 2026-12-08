@@ -22,11 +22,9 @@ func run(args ...string) (code int, stdout, stderr string) {
 	return code, out.String(), errb.String()
 }
 
-// commandNames is every command that has help: the commands map, plus init, tick,
-// report, flow, graph and help, which Main handles itself.
+// commandNames is every command that has help: the two tables Main dispatches from.
 func commandNames() []string {
-	names := slices.Collect(maps.Keys(commands))
-	names = append(names, "init", "tick", "report", "flow", "graph", "help")
+	names := slices.AppendSeq(slices.Collect(maps.Keys(commands)), maps.Keys(ownCommands))
 	slices.Sort(names)
 	return names
 }

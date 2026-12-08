@@ -1,0 +1,114 @@
+# Vocabulary
+
+Every name a person types or reads, once, in English. `TestVocabularyListsEveryName`
+(`internal/cli/vocabulary_test.go`) reads the commands, flags, flag values, `initfiles/`
+entries and TOML keys from the code and fails on one that has no row here.
+
+Flags are written with their dashes (`--platform`, `-i`), so they do not collide with
+concepts. Commands, values, file names and TOML keys are written bare. A term with
+several roles has one row that lists them in `kind`.
+
+| term | kind | meaning |
+|---|---|---|
+| `new` | command | creates a card |
+| `take` | command, concept | a person's consent that this checkout runs a card |
+| `approve` | command | passes the gate a card waits at, or answers an agent that needs a person |
+| `reject` | command | sends a card back with a reason |
+| `assign` | command | sets the owner of a card or of its step |
+| `move` | command | puts a card in a step |
+| `stop` | command | kills a card's run and pauses the card |
+| `cancel` | command | kills a card's run and closes the card |
+| `status` | command | lists the cards of the board |
+| `inbox` | command, concept | what waits for you |
+| `card` | command, concept | one piece of work that walks the steps of the board |
+| `update` | command | brings the active flow to the upstream's |
+| `help` | command | explains the topics and the commands |
+| `init` | command | writes a new board |
+| `tick` | command, concept | one pass over the board that starts, collects and checks runs |
+| `report` | command | a card's merge-decision record, from its events |
+| `flow` | command, concept | the active `.berimbau/` definition; the command prints it as data |
+| `graph` | command | draws the board |
+| `--json` | flag | output as data |
+| `--body` | flag | the text of a new card |
+| `--take` | flag | take the card just created |
+| `--to` | flag | the step a rejected card goes back to |
+| `--step` | flag | assign the owner of the step, not of the card |
+| `--mine` | flag | only the cards taken here |
+| `-i` | flag | short for `--interactive` |
+| `--interactive` | flag | act on inbox items with one key |
+| `--yes` | flag | do not ask for confirmation |
+| `--watch` | flag | keep ticking |
+| `--interval` | flag | the pause between the ticks of `--watch` |
+| `--forever` | flag | keep watching when nothing is left to do |
+| `--platform` | flag | the platform whose template `init` writes |
+| `--runner` | flag | what runs the agents of a new board |
+| `--test` | flag | the test command of a new board |
+| `--evidence` | flag | the command that shows a change working |
+| `--evidence-paths` | flag | the paths whose changes need evidence |
+| `--card` | flag | the card whose trail `graph` marks |
+| `--format` | flag | the kind of drawing `graph` prints |
+| `local` | value of `--platform`, directory of `initfiles/` | a repository used with git alone; you merge the branch |
+| `github` | value of `--platform`, directory of `initfiles/` | a repository hosted on GitHub; a card ends with a pull request |
+| `claude` | value of `--runner`, directory under `initfiles/` | agents are Markdown files run by the Claude kit |
+| `none` | value of `--runner`, directory under `initfiles/`, value of `gate` | no runner: scripts that only echo; no gate |
+| `mermaid` | value of `--format` | a Mermaid diagram |
+| `dot` | value of `--format` | a Graphviz diagram |
+| `text` | value of `--format` | a drawing for the terminal |
+| `shared` | directory of `initfiles/` | the files both templates have |
+| `all` | directory of `initfiles/shared/` | the files every runner has |
+| `claude-runner` | file of `initfiles/` | the copy of the Claude runner `init` writes |
+| `board.toml` | file | the board: its steps, agents, checks and limits |
+| `config.toml` | file | this machine's settings |
+| `min_engine` | `board.toml` key | the oldest engine that may run the board |
+| `runner` | `board.toml` key, concept | the program that runs Markdown agents and checks |
+| `workspace` | `board.toml` key, `config.toml` key, concept | the hook that gives each card its own work tree; in `[store]`, the ai-memory workspace |
+| `defaults` | `board.toml` key | limits for every step |
+| `step` | `board.toml` key, concept | one column of the board |
+| `id` | `board.toml` key | the name of a step |
+| `agents` | `board.toml` key | the agents of a step; the first whose `when` passes runs |
+| `name` | `board.toml` key, `config.toml` key | the name of an agent or of a notifier |
+| `when` | `board.toml` key | the checks that choose an agent |
+| `params` | `board.toml` key | values passed to an agent or a check |
+| `isolated_home` | `board.toml` key | give the agent its own `HOME` |
+| `enter` | `board.toml` key | checks before a step's agent runs |
+| `exit` | `board.toml` key | checks after a step's agent is done |
+| `check` | `board.toml` key, concept | a program that says whether work may move on |
+| `gate` | `board.toml` key, concept | where a card waits for a person's decision |
+| `owner` | `board.toml` key, concept | the person who decides a gate or a card |
+| `role` | `board.toml` key | labels a step in reports |
+| `next` | `board.toml` key | the step after this one |
+| `requires` | `board.toml` key | what a machine needs to run the step |
+| `max_attempts` | `board.toml` key | agent runs per visit to a step |
+| `max_resumes` | `board.toml` key | times a lost run is picked up again |
+| `timeout` | `board.toml` key, `config.toml` key | time limit of an agent run or of a notifier |
+| `check_timeout` | `board.toml` key | time limit of one check |
+| `on_exhausted` | `board.toml` key | what happens when attempts run out |
+| `weight` | `board.toml` key | units of `wip` a card of the step occupies |
+| `identity` | `config.toml` key | who is acting, as `github:<login>` |
+| `machine` | `config.toml` key | the name of this machine |
+| `consent` | `config.toml` key | whether a take covers a card or one step |
+| `kill_grace` | `config.toml` key | time between TERM and KILL |
+| `inline_wait` | `config.toml` key | how long a tick waits for checks |
+| `wip` | `config.toml` key | capacity of a checkout, in step weights |
+| `reserve_after` | `config.toml` key | how long a card waits for room before it holds newer ones back |
+| `auto_take` | `config.toml` key | let `tick` take the free cards that fit |
+| `store` | `config.toml` key, concept | where the board's events live |
+| `kind` | `config.toml` key | the type of the store |
+| `root` | `config.toml` key | the directory of a file store |
+| `url` | `config.toml` key | the ai-memory server |
+| `project` | `config.toml` key | the ai-memory project of the board |
+| `key_file` | `config.toml` key | the file with the ai-memory key |
+| `env` | `config.toml` key | environment variables passed through |
+| `notifier` | `config.toml` key, concept | a program told about the events that concern you |
+| `argv` | `config.toml` key | the command of a notifier |
+| `kinds` | `config.toml` key | the event kinds a notifier wants |
+| `about` | `config.toml` key | whose events a notifier gets |
+| `self` | `config.toml` key | also send the events you wrote |
+| `agent` | concept | a program that does the work of a step |
+| `model` | concept | the language model an agent runs on |
+| `board` | concept | the steps cards walk, defined in `.berimbau/` |
+| `platform` | concept | where the repository is hosted |
+| `template` | concept | the set of files `init` writes for a platform |
+| `run` | concept | one execution of one agent for one card |
+| `attempt` | concept | a run that counts against `max_attempts` |
+| `event` | concept | one recorded fact about a card or the board |

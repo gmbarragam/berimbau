@@ -2643,7 +2643,10 @@ a shell loop.
 `berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>]`
 
 A **platform** is where the repository is hosted, and it picks the template. It is not the **flow**, which stays the
-active `.berimbau/` definition.
+active `.berimbau/` definition. User-facing names (commands, flags, flag values, `initfiles/` entries, TOML keys,
+concepts) are listed in `docs/vocabulary.md`; `TestVocabularyListsEveryName` reads them from the tables the program
+runs on (`commands`, `ownCommands`, `flagDefs`, `platforms`, `runners`, `graphFormats`, the config and board shapes)
+and fails on a missing one.
 
 Usage errors (exit 1, nothing written): an unknown `--platform` or `--runner`, `--evidence` without `--evidence-paths` or
 the reverse, a newline in `--test`, `--evidence` or `--evidence-paths`.

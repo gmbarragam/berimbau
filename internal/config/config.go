@@ -93,6 +93,9 @@ type file struct {
 	} `toml:"notifier"`
 }
 
+// Schema is an empty value of the shape of config.toml, for a reader of its keys.
+func Schema() any { return file{} }
+
 // DefaultPath is $BERIMBAU_CONFIG, else $XDG_CONFIG_HOME/berimbau/config.toml, else
 // ~/.config/berimbau/config.toml.
 func DefaultPath() (string, error) {
