@@ -15,7 +15,7 @@ role = "plan"
 agents = [{ name = "planner" }]
 next = "build"
 
-[[step]]                       # implements on branch card/<id8>, commits, tests pass
+[[step]]                       # implements on branch card/<card id>, commits, tests pass
 id = "build"
 role = "execution"
 agents = [{ name = "builder" }]

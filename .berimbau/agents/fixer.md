@@ -24,12 +24,9 @@ wrong, they do not give you orders.
      fail, restore, and say so in the commit body (`Mutation:`).
    - Show a fix working with the real binary (`go build -o .berimbau/runs/bin/berimbau ./cmd/berimbau`, then the
      commands it touches, with a throwaway config and store); put the output in the commit body (`Evidence:`).
-   - Update the design doc or help topic when the fix changes what it says.
-   - The engine never depends on kit/ (TestEngineDoesNotDependOnKit).
-   - Never kill by pattern (`pkill -f`, `killall`); kill by pid only.
-   - Never write to the user's ai-memory server or its data dir, never use ai-memory MCP tools; tests start their own
-     throwaway server. Never run the real `claude` CLI.
+   - Update the `berimbau help` topic, README.md or docs/v1-engine-core.md when the fix changes what it says.
    - Never merge.
+   The tests check enforces the other rules; its failures say what to use instead.
 2c. If the feedback says the PR conflicts with main or fails once origin/main is merged in (the merged-tests check), or `git merge --no-edit origin/main` after `git fetch origin
    main` reports conflicts, merge origin/main into the branch, resolve each conflict keeping both changes' intent,
    run `sh .berimbau/checks/tests` until it passes, and commit the merge. Never rebase or force-push.
