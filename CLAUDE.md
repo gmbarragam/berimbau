@@ -10,3 +10,6 @@ Stored wall-clock stamps are `stamp.Wall`; never order or compare them: use even
 | No Portuguese word copied from a card into a name | `TestVocabularyListsEveryName` and review |
 | No ordering or comparing of stored wall-clock stamps | the compiler (`internal/stamp`), `TestWallClockUsesAreListed`, `TestStoredStampsAreWall` |
 | Tests see no `BERIMBAU_*` variable they did not set: every directory with tests has a `testenv_test.go` importing `internal/testenv` | `TestEveryTestDirectoryImportsTestenv` |
+| No killing by process name or pattern: only by a pid you started | `TestNoKillByPattern` |
+| No test names the default ai-memory address or data dir, or execs the real `claude` | `TestTestsStayAwayFromRealServices` |
+| `berimbau flow --help` names every edge the engine can emit | `TestFlowHelpNamesEveryEdge` |

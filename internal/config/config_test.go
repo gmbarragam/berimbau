@@ -61,7 +61,7 @@ root = "data/events"
 
 func TestLoadAIMemory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	toml := base + "[store]\nkind = \"ai-memory\"\nurl = \"http://127.0.0.1:49374/\"\nkey_file = \"keys/ana\"\n"
+	toml := base + "[store]\nkind = \"ai-memory\"\nurl = \"http://127.0.0.1:1/\"\nkey_file = \"keys/ana\"\n"
 	if err := os.WriteFile(path, []byte(toml), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestLoadAIMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := config.Store{Kind: "ai-memory", URL: "http://127.0.0.1:49374", Workspace: "berimbau", Project: "my-proj",
+	want := config.Store{Kind: "ai-memory", URL: "http://127.0.0.1:1", Workspace: "berimbau", Project: "my-proj",
 		KeyFile: filepath.Join(filepath.Dir(path), "keys", "ana")}
 	if c.Store != want {
 		t.Fatalf("store = %+v\nwant    %+v", c.Store, want)
@@ -94,7 +94,7 @@ func TestLoadRejects(t *testing.T) {
 		{"no identity", "machine = \"laptop\"\n", "identity is not set"},
 		{"unknown store kind", base + "[store]\nkind = \"redis\"\n", `store kind "redis" must be file or ai-memory`},
 		{"ai-memory without url", base + "[store]\nkind = \"ai-memory\"\nkey_file = \"/k\"\n", "store: url is not set"},
-		{"ai-memory bad url", base + "[store]\nkind = \"ai-memory\"\nurl = \"localhost:49374\"\nkey_file = \"/k\"\n", `store: url "localhost:49374" must be`},
+		{"ai-memory bad url", base + "[store]\nkind = \"ai-memory\"\nurl = \"localhost:1\"\nkey_file = \"/k\"\n", `store: url "localhost:1" must be`},
 		{"ai-memory without key", base + "[store]\nkind = \"ai-memory\"\nurl = \"http://h:1\"\n", "store: key_file is not set"},
 		{"ai-memory with root", base + "[store]\nkind = \"ai-memory\"\nurl = \"http://h:1\"\nkey_file = \"/k\"\nroot = \"r\"\n", `store: root is for kind = "file"`},
 		{"ai-memory bad project", base + "[store]\nkind = \"ai-memory\"\nurl = \"http://h:1\"\nkey_file = \"/k\"\nproject = \"My Board\"\n", `store: project "My Board" must match`},
