@@ -348,6 +348,123 @@ func TestOverviewMineCountsLeftOutCards(t *testing.T) {
 	}
 }
 
+// failFirstSupervisor makes the first supervisor b's ticks start exit having started
+// nothing. The later ones are the real one.
+func (b *bench) failFirstSupervisor() {
+	b.deps.Supervisor = []string{"sh", "-c", `mkdir "$0" 2>/dev/null && exit 1; exec "$1" "$2"`,
+		filepath.Join(b.out, "failed-once"), self}
+}
+
+// tickFailingOnly runs one tick and wants card, and no other, to have failed on its
+// supervisor.
+func (b *bench) tickFailingOnly(card string) {
+	b.t.Helper()
+	res, err := b.engine().Tick(ctx)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	var failed []string
+	for _, c := range res.Cards {
+		if c.Err == nil {
+			continue
+		}
+		failed = append(failed, c.Card)
+		if !strings.Contains(c.Err.Error(), "supervisor started nothing") {
+			b.t.Errorf("card %s failed with %v, want its supervisor to start nothing", c.Card, c.Err)
+		}
+	}
+	if !slices.Equal(failed, []string{card}) {
+		b.t.Errorf("cards %v failed, want only %s", failed, card)
+	}
+}
+
+func TestFailedLaunchKeepsItsSlot(t *testing.T) {
+	t.Parallel()
+	b := weighted(t, 1, 1)
+	cards := []string{b.cardIn("w1"), b.cardIn("w1"), b.cardIn("w1")}
+	b.failFirstSupervisor()
+	b.tickFailingOnly(cards[0])
+	if got := b.statuses(cards...); got != "running idle idle" {
+		t.Errorf("cards are %q, want the failed launch to keep the only unit", got)
+	}
+	if n := b.used(); n != 1 {
+		t.Errorf("used %d, want 1", n)
+	}
+	for _, id := range cards[1:] {
+		if n := b.view(id).Card.Launches; n != 0 {
+			t.Errorf("card %s has %d launches, want 0", id, n)
+		}
+	}
+}
+
+func TestFailedCheckStartKeepsItsSlot(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, "workspace = \".berimbau/ws\"\n[[step]]\nid = \"w1\"\nenter = [{ check = \"ok\" }]\nagents = [{ name = \"wait\" }]\n",
+		map[string]string{"checks/ok": "true", "agents/wait": waiting, "ws": "FAIL=\n" + wsHook})
+	release(t, b)
+	b.deps.Config.WIP = 1
+	cards := []string{b.cardIn("w1"), b.cardIn("w1"), b.cardIn("w1")}
+	b.failFirstSupervisor()
+	b.tickFailingOnly(cards[0])
+	for i, id := range cards {
+		_, err := os.Stat(filepath.Join(b.root, ".berimbau", "runs", id, "jobs"))
+		if has := err == nil; has != (i == 0) {
+			t.Errorf("card %d has a job directory: %v, want only the first to", i+1, has)
+		}
+	}
+	for _, id := range cards[1:] {
+		if n := b.view(id).Card.Launches; n != 0 {
+			t.Errorf("card %s has %d launches, want 0", id, n)
+		}
+	}
+	if n := b.used(); n != 1 {
+		t.Errorf("used %d, want 1", n)
+	}
+}
+
+// TestStaleClaimGivesItsSlotBack: another checkout claims the first card just before
+// this one does, so this one runs nothing for it and its unit is free for the next.
+func TestStaleClaimGivesItsSlotBack(t *testing.T) {
+	t.Parallel()
+	b := weighted(t, 1, 1)
+	other := b.checkout()
+	first, second := b.cardIn("w1"), b.cardIn("w1")
+	claimed := false
+	b.hook = func(point string) {
+		if point != "before claimed" || claimed {
+			return
+		}
+		claimed = true
+		e := engine.Open(other)
+		if _, err := e.Take(ctx, first); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := b.tick()
+	b.hook = nil
+	const stale = "the claim was stale, so nothing was launched"
+	if len(res.Cards) == 0 || res.Cards[0].Card != first || !slices.Contains(res.Cards[0].Acts, stale) {
+		t.Errorf("tick = %+v, want a stale claim for the first card", res.Cards)
+	}
+	if got := b.statuses(first, second); got != "running running" {
+		t.Errorf("cards are %q, want the second launched in the same tick", got)
+	}
+	if n := b.used(); n != 1 {
+		t.Errorf("used %d here, want 1", n)
+	}
+	write(t, filepath.Join(b.out, "go"), "")
+	b.until(second, "done", is(state.Done))
+	eventually(t, "the other checkout to finish the first card", func() bool {
+		if _, err := engine.Open(other).Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return is(state.Done)(b.view(first).Card)
+	})
+}
+
 // TestTooHeavyIsAnEdge: only a step that can outweigh a wip, which is at least 1,
 // has the too_heavy edge.
 func TestTooHeavyIsAnEdge(t *testing.T) {

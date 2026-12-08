@@ -137,7 +137,7 @@ type ticker struct {
 	runs     string
 	flow     FlowFacts                 // read once, at the start
 	waited   time.Duration             // spent in WaitCheck so far
-	slots    map[string]slot           // by card, as last folded and observed
+	slots    map[string]slot           // by card, as last folded and observed, or as an act took it
 	launched map[string]map[JobID]bool // check jobs this tick started, by card
 	// reserver is the lowest card id that this tick found waiting for reserve_after or
 	// longer, short of room or about to ask a 75 again, "" when none: newer cards start
@@ -207,7 +207,8 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 			ct.Err = err
 			return
 		}
-		// Before observe, so a card just launched keeps its slot if observe fails.
+		// Before observe, so a card the log shows running here keeps its slot if observe
+		// fails, also one that started to since the tick read the slots.
 		if runsHere(c, t.e.d.Actor.Checkout) {
 			t.slots[id] = slot{runningSlot, t.e.weight(c.Step)}
 		}

@@ -72,6 +72,8 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
 - A launch has a deadline on the monotonic clock (`contract.Spec.LaunchByMono`). The supervisor refuses to start
   after it, and the engine calls the launch lost only after it, so a lost launch never coexists with a late agent.
 - Capacity (`wip`), waiting and the card's workspace are facts about a checkout: local files, not events.
+- A tick counts a card's units from before the act that takes them (claim or check job), so a start that fails still
+  holds them; only a stale claim gives them back.
 
 ## 4. Write order and crashes
 
