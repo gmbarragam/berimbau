@@ -955,6 +955,10 @@ The harness:
 - A test waits for the event it means (process exit, file written, server ready), not for a duration. Every supervisor
   and agent group it started is gone before it returns. A fixed bound is asserted only where the bound is the contract
   under test.
+- A test sees no `BERIMBAU_*` variable it did not set. Every directory with tests blank-imports `internal/testenv`
+  from `testenv_test.go`, which removes the inherited ones once per test binary, before any test or `TestMain`. A
+  helper the binary re-executes keeps what its parent set. A test that needs one sets it itself.
+  `TestEveryTestDirectoryImportsTestenv` fails when a directory lacks the file.
 
 1. **page**: round-trip every kind; golden bodies; the `Lint` reflection test over every data struct; `Scrub` over every
    encoded body leaves the envelope byte-identical; hostile text (`X_TOKEN=` as the last line, nested fences, ANSI) still
