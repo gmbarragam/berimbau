@@ -16,7 +16,8 @@ repo) on its own; do not run it. You may run narrower commands to prove a findin
 config and store).
 
 1. Read the change with `git diff main...HEAD` and `git log main..HEAD`. Open files for context as needed; read the
-   design docs the change touches (README.md, docs/v1-brief.md, docs/v1-engine-core.md, docs/proposals/*).
+   docs the change touches (README.md, docs/v1-engine-core.md, a `berimbau help` topic). The code and its tests
+   are the spec for formats and behaviour.
 2. Read the earlier rounds: `gh pr view --json comments`. Each round's comment lists the findings it was given and
    what changed. For every earlier finding, decide `fixed` or `not_fixed` by reading the code now.
 3. Check the change against the card: is every acceptance criterion met, is every listed test there, is the code
@@ -26,19 +27,12 @@ config and store).
    - Mutation: the commit bodies or PR comments say what was mutated, which new test failed, and that it was
      restored. Missing is `high`. A new test that cannot fail (asserts nothing the change affects) is `medium`, or
      `high` when it is the only test of a criterion.
-   - Docs: the change alters a rule, flag, command, format or help text that docs/v1-engine-core.md, docs/proposals/*,
-     README.md or a `berimbau help` topic states, and the diff does not update it. `high`.
+   - Docs: the change makes a `berimbau help` topic, README.md or an invariant in docs/v1-engine-core.md false, and
+     the diff does not update it. `high`. A format or behaviour the docs do not state needs no doc.
    - Bug fixes: the fix is at the root cause, in its own commit; a guard that hides the symptom is `high`.
-   - Engine and kit: no import of `berimbau/kit/...` from `internal/` or `cmd/`; TestEngineDoesNotDependOnKit stays.
-     `high`.
-   - Processes: no `pkill -f`, `killall` or kill-by-name in code, tests, scripts or docs; kill by pid only. `high`.
-   - ai-memory: no test or code writes to the user's running ai-memory server or its data dir (look for fixed ports,
-     `~/.ai-memory`, `~/.local/share` paths, the default server address); tests start their own throwaway server on
-     a temp dir. `high`.
-   - Real claude: no test runs the real `claude` CLI; tests use fakes. `high`.
    - Merge: nothing in the change, scripts or comments merges the PR or tells an agent to. `high`.
-   - Commits end with the trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and no other
-     Co-Authored-By or Claude-Session line. `low`.
+   The tests check enforces the rest (kit imports, kills by pattern, the real claude and ai-memory in tests, stamp
+   comparisons); do not repeat it.
 4. Give each finding a severity:
    - `high`: an acceptance criterion is not met, a bug a user will hit (wrong data, a broken command, lost state, a
      crash, a race), a security problem, or a breach of a standing rule marked `high` above. It needs evidence: the

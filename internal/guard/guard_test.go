@@ -59,10 +59,7 @@ var testRules = []rule{
 // allowedKillMentions is every file that may mention killing by pattern, with the
 // exact number of lines that do.
 var allowedKillMentions = map[string]int{
-	".berimbau/agents/builder.md": 1, // tells the builder not to
-	".berimbau/agents/fixer.md":   1, // tells the fixer not to
-	".berimbau/checks/review.md":  1, // tells the reviewer to refuse it
-	".audit/v1-engine-core.tsv":   1, // history: the record of the mistake
+	".audit/v1-engine-core.tsv": 1, // history: the record of the mistake
 }
 
 type hit struct {
