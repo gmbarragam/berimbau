@@ -90,3 +90,22 @@ is known to be missing:
 ```sh
 go vet ./... && GOOS=darwin go vet ./... && go test -race ./...
 ```
+
+Every change also shows itself with the real binary:
+
+```sh
+scripts/verify
+```
+
+It builds berimbau from the checkout and takes a card to done on both `init`
+flows, with `--runner none`, in temporary directories with their own `HOME`,
+config, store and repository, so it also works inside an agent's environment. It
+uses no network and no model, and prints every command it runs. `--scenario
+local|github|store-switch` picks what runs (`store-switch` runs only when named,
+and fails until issue #34 is fixed),
+`--keep` leaves the temporary directory to look at, and `--help` describes
+each. An agent whose allow list has no scripts runs it through `go test`:
+
+```sh
+go test -count=1 -v ./scripts -args -verify
+```

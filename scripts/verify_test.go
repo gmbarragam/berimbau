@@ -1,0 +1,204 @@
+// Package scripts holds the tests of the scripts in this directory.
+package scripts
+
+import (
+	"errors"
+	"flag"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// The scenarios build berimbau and drive it, so go test ./... leaves them out:
+// go test -count=1 -v ./scripts -args -verify
+var scenarios = flag.Bool("verify", false, "run the tests that build berimbau and drive it with scripts/verify")
+
+func needScenarios(t *testing.T) {
+	t.Helper()
+	if !*scenarios {
+		t.Skip("builds and drives the binary: run with -args -verify")
+	}
+}
+
+// verify runs scripts/verify with env added to this process's environment, and returns
+// its output and exit status.
+func verify(t *testing.T, env []string, args ...string) (string, int) {
+	t.Helper()
+	cmd := exec.Command("python3", append([]string{"verify"}, args...)...)
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatalf("python3 verify: %v", err)
+	}
+	t.Logf("scripts/verify %q: exit %d\n%s", args, cmd.ProcessState.ExitCode(), out)
+	return string(out), cmd.ProcessState.ExitCode()
+}
+
+// fakeGo is a PATH entry whose go fails, after leaving a mark that it ran.
+func fakeGo(t *testing.T) (path, mark string) {
+	t.Helper()
+	dir := t.TempDir()
+	mark = filepath.Join(dir, "ran")
+	script := "#!/bin/sh\n: > '" + mark + "'\necho 'fake go: no build today' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return "PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"), mark
+}
+
+func wantEmpty(t *testing.T, dir string) {
+	t.Helper()
+	left, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) > 0 {
+		t.Errorf("%s is not empty: %v", dir, left)
+	}
+}
+
+func TestVerifyHelp(t *testing.T) {
+	out, code := verify(t, nil, "--help")
+	if code != 0 {
+		t.Fatalf("exit %d, want 0", code)
+	}
+	for _, want := range []string{"local", "github", "store-switch", "--keep", "#34"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("--help does not name %q", want)
+		}
+	}
+}
+
+func TestVerifyBadArguments(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		bad  string
+	}{
+		{[]string{"--scenario", "nope"}, "'nope'"},
+		{[]string{"--scenario", ""}, "''"},
+		{[]string{"--bogus"}, "--bogus"},
+	} {
+		path, built := fakeGo(t)
+		tmp := t.TempDir()
+		out, code := verify(t, []string{path, "TMPDIR=" + tmp}, c.args...)
+		if code != 2 || !strings.Contains(out, c.bad) {
+			t.Errorf("%q: exit %d, want 2 and a message naming %s", c.args, code, c.bad)
+		}
+		if _, err := os.Stat(built); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%q: go ran (%v), want nothing built", c.args, err)
+		}
+		wantEmpty(t, tmp)
+	}
+}
+
+func TestVerifyIsExecutable(t *testing.T) {
+	info, err := os.Stat("verify")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&0o111 == 0 {
+		t.Errorf("scripts/verify has mode %v, want an executable bit", info.Mode())
+	}
+}
+
+func TestVerifyIgnoresContractEnv(t *testing.T) {
+	needScenarios(t)
+	sentinel := filepath.Join(t.TempDir(), "config.toml")
+	const content = "# the person's config: scripts/verify must not read or write it\nnot toml\n"
+	if err := os.WriteFile(sentinel, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"BERIMBAU_CONTRACT=1", "BERIMBAU_CARD_ID=bogus", "BERIMBAU_CONFIG=" + sentinel}
+	var bogus []string
+	for _, name := range []string{"BERIMBAU_PROJECT", "BERIMBAU_WORKSPACE", "BERIMBAU_TREES"} {
+		dir := t.TempDir()
+		bogus = append(bogus, dir)
+		env = append(env, name+"="+dir)
+	}
+
+	out, code := verify(t, env)
+	if code != 0 {
+		t.Fatalf("exit %d, want 0", code)
+	}
+	for _, want := range []string{"[local] passed", "[github] passed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the transcript has no %q", want)
+		}
+	}
+	if strings.Contains(out, "[store-switch]") {
+		t.Error("store-switch ran without being named")
+	}
+	if got, err := os.ReadFile(sentinel); err != nil || string(got) != content {
+		t.Errorf("the sentinel config changed: %q, %v", got, err)
+	}
+	for _, dir := range bogus {
+		wantEmpty(t, dir)
+	}
+}
+
+// The card that fixes #34 flips this to exit 0.
+func TestVerifyStoreSwitchShows34(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "store-switch")
+	id := regexp.MustCompile(`"id": "([0-9a-z]{26})"`).FindStringSubmatch(out)
+	if id == nil {
+		t.Fatal("the transcript has no card id")
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	last := lines[len(lines)-1]
+	if code != 1 || !strings.Contains(last, "#34") || !strings.Contains(last, id[1]) {
+		t.Errorf("exit %d, last line %q; want 1 and a line with #34 and %s", code, last, id[1])
+	}
+}
+
+func TestVerifyKeepAndCleanup(t *testing.T) {
+	needScenarios(t)
+	run := func(tmp string, args ...string) string {
+		out, code := verify(t, []string{"TMPDIR=" + tmp}, args...)
+		if code != 0 {
+			t.Fatalf("%q: exit %d, want 0", args, code)
+		}
+		return out
+	}
+
+	tmp := t.TempDir()
+	run(tmp, "--scenario", "local")
+	wantEmpty(t, tmp)
+
+	run(tmp, "--scenario", "local", "--scenario", "local")
+	wantEmpty(t, tmp)
+
+	out := run(tmp, "--scenario", "local", "--keep")
+	kept := regexp.MustCompile(`(?m)^verify: kept (.+)$`).FindStringSubmatch(out)
+	if kept == nil {
+		t.Fatal("--keep printed no directory")
+	}
+	for _, want := range []string{"*/repo/.berimbau/board.toml", "*/repo/.git", "*/store/*"} {
+		if found, err := filepath.Glob(filepath.Join(kept[1], want)); err != nil || len(found) == 0 {
+			t.Errorf("the kept directory %s has no %s (%v)", kept[1], want, err)
+		}
+	}
+}
+
+func TestVerifyFailureIsReported(t *testing.T) {
+	needScenarios(t)
+	path, _ := fakeGo(t)
+	tmp := t.TempDir()
+	out, code := verify(t, []string{path, "TMPDIR=" + tmp})
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	for _, want := range []string{"fake go: no build today", "verify: FAIL build: go build: expected the build to pass"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output has no %q", want)
+		}
+	}
+	if strings.Contains(out, "Traceback") {
+		t.Error("the output has a traceback")
+	}
+	wantEmpty(t, tmp)
+}

@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Build berimbau from this checkout and take a card to done in throwaway directories.
+
+Usage: scripts/verify [--scenario local|github|store-switch]... [--keep]
+`scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
+"""
+import sys
+
+try:
+    import argparse, json, os, shlex, shutil, signal, subprocess, tempfile, time
+except ImportError as e:
+    sys.exit(f"verify: FAIL setup: python modules: expected the standard library, got {e}")
+
+CHECKOUT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+ORIGIN = "https://github.com/example/verify.git"
+BUILD_TIMEOUT = 600  # seconds; a cold build compiles the dependencies
+COMMAND_TIMEOUT = 60
+DONE_TIMEOUT = 60  # for the ticks that take one card to done
+
+DEFAULT = ["local", "github"]
+
+HELP = """\
+Builds berimbau once from this checkout (go build) and runs it in throwaway
+directories: its own HOME, config, file store and git repository per scenario.
+It needs go, git and python3; no network, no claude, no ai-memory.
+
+scenarios:
+  local         a repository with only git: init --runner none picks the flow
+                simples; a card is taken and ticked to done, then read back with
+                status --json and card --json. Runs by default.
+  github        an origin on github.com (a local bare repository stands in for it,
+                and a fake gh answers): init picks the flow completo; the same card
+                walk and checks. Runs by default.
+  store-switch  runs only when named. A done card of one file store must be gone
+                after [store] root changes. It fails until #34 is fixed: the cache
+                under .berimbau/runs/cache still serves the old store's cards.
+
+--keep leaves the temporary directory (repositories, stores, configs, the binary)
+and prints its path, on success and on failure. Without it the directory is removed.
+
+exit status: 0 all passed, 1 a check or command failed, 2 bad command line.
+
+Where a script cannot be run, go test runs this one:
+  go test -count=1 -v ./scripts -args -verify
+"""
+
+
+class Failure(Exception):
+    """One failed command or check: where it was, what was expected and what came."""
+
+    def __init__(self, step, expected, got):
+        super().__init__(f"{step}: expected {expected}, got {got}")
+
+
+def one_line(text, limit=400):
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[:limit] + "..."
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def without(env, prefix):
+    return {k: v for k, v in env.items() if not k.startswith(prefix)}
+
+
+def run(label, argv, cwd, env, timeout=COMMAND_TIMEOUT, want=0):
+    """Run one command and add it to the transcript. want=None accepts any exit status."""
+    shown = shlex.join([os.path.basename(argv[0])] + argv[1:])
+    say(f"[{label}] $ {shown}")
+    program = shutil.which(argv[0], path=env.get("PATH"))
+    if program is None:
+        raise Failure(shown, f"{argv[0]} on PATH", "no such program")
+    try:
+        done = subprocess.run([program] + argv[1:], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, errors="replace", timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise Failure(shown, f"an end within {timeout:.0f}s", "a timeout")
+    except OSError as e:
+        raise Failure(shown, "the command to start", e)
+    for out in (done.stdout, done.stderr):
+        if out:
+            say(out.rstrip("\n"))
+    say(f"[{label}] exit {done.returncode}")
+    if want is not None and done.returncode != want:
+        last = (done.stderr or done.stdout).strip().splitlines()
+        raise Failure(shown, f"exit {want}", f"exit {done.returncode}: {last[-1] if last else 'no output'}")
+    return done
+
+
+def build(tmp):
+    """Build the binary with the caller's environment, which holds Go's caches."""
+    env = dict(os.environ)
+    gobin = os.path.join(env.get("HOME", ""), ".local", "go", "bin")  # as .berimbau/checks/tests
+    env["PATH"] = env.get("PATH", os.defpath) + os.pathsep + gobin
+    binary = os.path.join(tmp, "bin", "berimbau")
+    try:
+        run("build", ["go", "build", "-o", binary, "./cmd/berimbau"], CHECKOUT, env, timeout=BUILD_TIMEOUT)
+    except Failure as e:
+        raise Failure("go build", "the build to pass", f"it failed ({e})")
+    return binary
+
+
+class World:
+    """The throwaway directories of one scenario: home, config, store and repository."""
+
+    def __init__(self, name, path, binary):
+        self.name, self.dir, self.binary = name, path, binary
+        self.home = os.path.join(path, "home")
+        self.xdg = os.path.join(self.home, ".config")
+        self.config = os.path.join(self.xdg, "berimbau", "config.toml")
+        self.repo = os.path.join(path, "repo")
+        self.bin = os.path.join(path, "bin")  # first on PATH: the fake programs
+        self.tmp = os.path.join(path, "tmp")
+        for d in (os.path.dirname(self.config), self.repo, self.bin, self.tmp):
+            os.makedirs(d)
+        # The engine's hooks get only PATH and HOME, so git is set up in HOME. The
+        # protocol lines make git refuse every remote that is not on this machine.
+        write(os.path.join(self.home, ".gitconfig"),
+              "[user]\n\tname = berimbau verify\n\temail = verify@example.invalid\n"
+              "[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n"
+              "[protocol]\n\tallow = never\n[protocol \"file\"]\n\tallow = always\n")
+        self.write_config("store")
+
+    def env(self):
+        """The environment of every child process but the build."""
+        env = dict(os.environ)
+        env = without(env, "BERIMBAU_")  # THE SCRUB: nothing of an agent's contract or the person's setup
+        env = without(env, "GIT_")
+        env["HOME"] = self.home
+        env["XDG_CONFIG_HOME"] = self.xdg
+        env["BERIMBAU_CONFIG"] = self.config  # after the scrub: the person's config is never touched
+        env["TMPDIR"] = self.tmp
+        env["PATH"] = self.bin + os.pathsep + env.get("PATH", os.defpath)
+        return env
+
+    def write_config(self, store):
+        root = json.dumps(os.path.join(self.dir, store), ensure_ascii=False)  # a TOML string too
+        write(self.config, 'identity = "github:verify"\nmachine = "verify"\n\n'
+                           f'[store]\nkind = "file"\nroot = {root}\n')
+
+    def git(self, *args, cwd=None):
+        return run(self.name, ["git", *args], cwd or self.repo, self.env())
+
+    def berimbau(self, *args, **kw):
+        return run(self.name, [self.binary, *args], self.repo, self.env(), **kw)
+
+    def json(self, *args, **kw):
+        done = self.berimbau(*args, **kw)
+        try:
+            out = json.loads(done.stdout)
+        except ValueError as e:
+            raise Failure(shlex.join(args), "JSON on stdout", f"{e}: {one_line(done.stdout)!r}")
+        if not isinstance(out, dict):
+            raise Failure(shlex.join(args), "a JSON object", one_line(done.stdout))
+        return out
+
+    def cards(self):
+        out = self.json("status", "--json")
+        cards = out.get("cards")
+        if not isinstance(cards, list) or not all(isinstance(c, dict) for c in cards):
+            raise Failure("status --json", "a list of cards", one_line(out))
+        return cards
+
+
+def write(path, text, mode=0o644):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(path, mode)
+
+
+def expect(step, expected, got):
+    if got != expected:
+        raise Failure(step, repr(expected), repr(got))
+
+
+def first_commit(w):
+    w.git("init", "-q", "-b", "main")
+    write(os.path.join(w.repo, "README.md"), "a throwaway project of scripts/verify\n")
+    w.git("add", "README.md")
+    w.git("commit", "-q", "-m", "first commit")
+
+
+def init(w, flow):
+    out = w.berimbau("init", "--runner", "none").stdout
+    if not out.startswith(f"flow {flow}:"):
+        raise Failure("init", f"output starting 'flow {flow}:'", repr(one_line(out.split("\n")[0])))
+
+
+def commit_board(w):
+    w.git("add", ".berimbau", ".gitignore")
+    w.git("commit", "-q", "-m", "add berimbau board")
+
+
+def card_to_done(w, title, last_step):
+    """Create a card, tick until it is done, and read it back. Returns its id."""
+    w.berimbau("update", "--yes")
+    card = w.json("new", title, "--take", "--json").get("id")
+    if not card:
+        raise Failure("new", "the id of the new card", "none")
+
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while True:
+        w.berimbau("tick")
+        now = next((c for c in w.cards() if c.get("id") == card), None)
+        if now is None:
+            raise Failure("tick", f"card {card} in status", "no such card")
+        if now.get("status") == "done":
+            break
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"card {card} done within {DONE_TIMEOUT}s", ", ".join(
+                f"{k} {one_line(now.get(k))!r}" for k in ("status", "step", "reason", "detail")))
+        time.sleep(0.2)
+
+    cards = w.cards()
+    expect("status --json: number of cards", 1, len(cards))
+    for key, value in (("id", card), ("title", title), ("status", "done")):
+        expect(f"status --json: {key}", value, cards[0].get(key))
+    view = w.json("card", card, "--json")
+    for key, value in (("id", card), ("title", title), ("status", "done"), ("hold", None), ("step", last_step)):
+        expect(f"card --json: {key}", value, view.get(key, "(absent)"))
+    return card
+
+
+def local(w):
+    first_commit(w)
+    init(w, "simples")
+    commit_board(w)
+    return card_to_done(w, f"verify {w.name}", "review")
+
+
+def github(w):
+    remote = os.path.join(w.dir, "remote.git")
+    w.git("init", "-q", "--bare", "-b", "main", remote, cwd=w.dir)
+    write(os.path.join(w.bin, "gh"), "#!/bin/sh\necho '{}'\n", 0o755)
+    first_commit(w)
+    w.git("remote", "add", "origin", ORIGIN)
+    init(w, "completo")
+    # Only now: init reads the origin through insteadOf, and would see a local path.
+    w.git("config", f"url.{remote}.insteadOf", ORIGIN)
+    commit_board(w)
+    w.git("push", "-q", "-u", "origin", "main")
+    card_to_done(w, f"verify {w.name}", "validate")
+
+
+def store_switch(w):
+    card = local(w)  # reading the card filled the cache
+    w.write_config("empty-store")
+    still = f"#34: card {card} of the old store is still"
+    where = "after [store] root changed (.berimbau/runs/cache)"
+    listed = [c.get("id") for c in w.cards()]
+    if card in listed:
+        raise Failure(f"{still} listed {where}", "status --json to list no card", listed)
+    expect("status --json on the empty store: cards", [], listed)
+    if w.berimbau("card", card, want=None).returncode == 0:
+        raise Failure(f"{still} served by card {where}", "a non-zero exit", "exit 0")
+
+
+SCENARIOS = {"local": local, "github": github, "store-switch": store_switch}
+
+
+def arguments(argv):
+    p = argparse.ArgumentParser(prog="scripts/verify", description=HELP, allow_abbrev=False,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--scenario", action="append", choices=list(SCENARIOS),
+                   help="run this scenario; repeat for more (default: local and github)")
+    p.add_argument("--keep", action="store_true", help="keep the temporary directory and print its path")
+    return p.parse_args(argv)  # exits 2 on a bad command line
+
+
+def interrupt(signum, frame):
+    raise KeyboardInterrupt
+
+
+def remove(path):
+    # A supervisor that is still ending may write while the tree goes: try again.
+    for _ in range(20):
+        shutil.rmtree(path, ignore_errors=True)
+        if not os.path.exists(path):
+            return
+        time.sleep(0.1)
+    say(f"verify: warning: could not remove {path}")
+
+
+def main(argv):
+    args = arguments(argv)
+    names = args.scenario or DEFAULT
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, interrupt)
+    tmp, where, failed = None, "setup", None
+    try:
+        tmp = os.path.realpath(tempfile.mkdtemp(prefix="berimbau-verify-"))
+        where = "build"
+        binary = build(tmp)
+        for i, name in enumerate(names, 1):
+            where = name
+            SCENARIOS[name](World(name, os.path.join(tmp, f"{i}-{name}"), binary))
+            say(f"[{name}] passed")
+    except Failure as e:
+        failed = f"{where}: {e}"
+    except KeyboardInterrupt:
+        failed = f"{where}: interrupted"
+    except Exception as e:
+        failed = f"{where}: unexpected error: {type(e).__name__}: {e}"
+    finally:
+        if tmp and args.keep:
+            say(f"verify: kept {tmp}")
+        elif tmp:
+            remove(tmp)
+    if failed:
+        say(f"verify: FAIL {one_line(failed, 1000)}")
+        return 1
+    say(f"verify: passed: {', '.join(names)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
