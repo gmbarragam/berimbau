@@ -47,8 +47,12 @@ several roles has one row that lists them in `kind`.
 | `--evidence-paths` | flag | the paths whose changes need evidence |
 | `--card` | flag | the card whose trail `graph` marks |
 | `--format` | flag | the kind of drawing `graph` prints |
-| `local` | value of `--platform`, directory of `initfiles/` | a repository used with git alone; you merge the branch |
-| `github` | value of `--platform`, directory of `initfiles/` | a repository hosted on GitHub; a card ends with a pull request |
+| `local` | value of `--platform` and of `--scenario`, directory of `initfiles/` | a repository used with git alone; you merge the branch |
+| `github` | value of `--platform` and of `--scenario`, directory of `initfiles/` | a repository hosted on GitHub; a card ends with a pull request |
+| `scripts/verify` | file | builds berimbau from the checkout and takes a card to done in throwaway directories |
+| `--scenario` | flag of `scripts/verify` | what it runs |
+| `--keep` | flag of `scripts/verify` | keep its temporary directory |
+| `store-switch` | value of `--scenario` | a card of one store must be gone after `[store] root` changes (#34) |
 | `claude` | value of `--runner`, directory under `initfiles/` | agents are Markdown files run by the Claude kit |
 | `none` | value of `--runner`, directory under `initfiles/`, value of `gate` | no runner: scripts that only echo; no gate |
 | `mermaid` | value of `--format` | a Mermaid diagram |

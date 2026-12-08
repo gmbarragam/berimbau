@@ -25,12 +25,12 @@ directories: its own HOME, config, file store and git repository per scenario.
 It needs go, git and python3; no network, no claude, no ai-memory.
 
 scenarios:
-  local         a repository with only git: init --runner none picks the flow
-                simples; a card is taken and ticked to done, then read back with
-                status --json and card --json. Runs by default.
+  local         a repository with only git: init --platform local --runner none; a
+                card is taken and ticked to done, then read back with status --json
+                and card --json. Runs by default.
   github        an origin on github.com (a local bare repository stands in for it,
-                and a fake gh answers): init picks the flow completo; the same card
-                walk and checks. Runs by default.
+                and a fake gh answers): init --platform github --runner none, with
+                no warning; the same card walk and checks. Runs by default.
   store-switch  runs only when named. A done card of one file store must be gone
                 after [store] root changes. It fails until #34 is fixed: the cache
                 under .berimbau/runs/cache still serves the old store's cards.
@@ -182,10 +182,13 @@ def first_commit(w):
     w.git("commit", "-q", "-m", "first commit")
 
 
-def init(w, flow):
-    out = w.berimbau("init", "--runner", "none").stdout
-    if not out.startswith(f"flow {flow}:"):
-        raise Failure("init", f"output starting 'flow {flow}:'", repr(one_line(out.split("\n")[0])))
+def init(w, platform):
+    out = w.berimbau("init", "--platform", platform, "--runner", "none").stdout
+    if not out.startswith(f"platform {platform}:"):
+        raise Failure("init", f"output starting 'platform {platform}:'", repr(one_line(out.split("\n")[0])))
+    # --platform github only warns about an origin or a gh it cannot use.
+    warned = [line for line in out.splitlines() if line.startswith("warning:")]
+    expect("init: warnings", [], warned)
 
 
 def commit_board(w):
@@ -225,7 +228,7 @@ def card_to_done(w, title, last_step):
 
 def local(w):
     first_commit(w)
-    init(w, "simples")
+    init(w, "local")
     commit_board(w)
     return card_to_done(w, f"verify {w.name}", "review")
 
@@ -236,7 +239,7 @@ def github(w):
     write(os.path.join(w.bin, "gh"), "#!/bin/sh\necho '{}'\n", 0o755)
     first_commit(w)
     w.git("remote", "add", "origin", ORIGIN)
-    init(w, "completo")
+    init(w, "github")
     # Only now: init reads the origin through insteadOf, and would see a local path.
     w.git("config", f"url.{remote}.insteadOf", ORIGIN)
     commit_board(w)

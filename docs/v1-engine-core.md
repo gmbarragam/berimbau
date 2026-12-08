@@ -1006,9 +1006,9 @@ The harness:
 11. **config**: hostname `PC` → machine `pc`; a `machine` that fails §2.2 is a config error.
 
 Besides the tests with fake agents, `scripts/verify` drives the real binary on throwaway projects, a card to `done` in
-both flows of `init` with `--runner none` (git, and a fake `gh` and a local remote for `completo`); `go test
-./scripts -args -verify` runs it. Its `store-switch` scenario is a known failure, #34: after `[store] root` changes, the
-cache still serves the old store's cards.
+`init --platform local` and `--platform github`, with `--runner none` (git alone for `local`; a fake `gh` and a local
+remote for `github`); `go test ./scripts -args -verify` runs it. Its `store-switch` scenario is a known failure, #34:
+after `[store] root` changes, the cache still serves the old store's cards.
 
 ## 9. Conflicts with the brief
 

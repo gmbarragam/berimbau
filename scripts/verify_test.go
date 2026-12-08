@@ -124,7 +124,10 @@ func TestVerifyIgnoresContractEnv(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, want 0", code)
 	}
-	for _, want := range []string{"[local] passed", "[github] passed"} {
+	for _, want := range []string{
+		"init --platform local --runner none", "[local] passed",
+		"init --platform github --runner none", "[github] passed",
+	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the transcript has no %q", want)
 		}
