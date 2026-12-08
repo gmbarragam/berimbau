@@ -10,8 +10,8 @@ import (
 )
 
 // TestTwoCardsSaying75TakeTurns: the built binary, two cards whose enter check records
-// its card and says 75, and four ticks. The cards alternate, by the ended_mono each
-// check's exit.json carries. `go test -v` prints the session.
+// its card and says 75, and four ticks, one check running in each. The cards alternate,
+// by the ended_mono each check's exit.json carries. `go test -v` prints the session.
 func TestTwoCardsSaying75TakeTurns(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("needs git: %v", err)
@@ -23,7 +23,13 @@ func TestTwoCardsSaying75TakeTurns(t *testing.T) {
 	write(t, filepath.Join(root, ".berimbau", ".gitignore"), "runs/\nstore/\n")
 	for name, body := range map[string]string{
 		"agents/never": "exit 0",
-		"checks/ci":    `echo "$BERIMBAU_CARD_ID" >> "$BERIMBAU_PROJECT/ran"; exit 75`,
+		// It stays running until the test releases it, so its tick cannot see the 75 and give
+		// the room to the other card as well. It gives up after about 20 s.
+		"checks/ci": `echo "$BERIMBAU_CARD_ID" >> "$BERIMBAU_PROJECT/ran"
+n=0
+while [ ! -f "$BERIMBAU_PROJECT/release" ] && [ $n -lt 2000 ]; do sleep 0.01; n=$((n+1)); done
+rm -f "$BERIMBAU_PROJECT/release"
+exit 75`,
 	} {
 		path := filepath.Join(root, ".berimbau", name)
 		write(t, path, "#!/bin/sh\n"+body+"\n")
@@ -54,6 +60,7 @@ func TestTwoCardsSaying75TakeTurns(t *testing.T) {
 	var exitJSON string
 	for _, id := range []string{a, b, a, b} {
 		show("tick")
+		write(t, filepath.Join(root, "release"), "")
 		pattern := filepath.Join(root, ".berimbau", "runs", id, "jobs", "*", "*", "exit.json")
 		var exits []string
 		for end := time.Now().Add(20 * time.Second); len(exits) != 1; time.Sleep(10 * time.Millisecond) {

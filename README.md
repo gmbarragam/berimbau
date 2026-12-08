@@ -89,9 +89,17 @@ is known to be missing:
 
 ## Tests
 
+One command runs every check: gofmt, `go vet` for linux and darwin,
+`go test -race` and `scripts/verify`. It is the one the board runs.
+
 ```sh
-go vet ./... && GOOS=darwin go vet ./... && go test -race ./...
+BERIMBAU_WORKSPACE=$PWD sh .berimbau/checks/tests
 ```
+
+`.github/workflows/ci.yml` runs it on every pull request and on every push to
+main, on a clean Linux runner, so darwin is vetted there but not tested. The
+test against an ai-memory server is skipped there, with no `ai-memory` on `PATH`.
+The board does not wait for CI, and each run spends GitHub Actions minutes.
 
 The tests ignore the caller's `BERIMBAU_*` variables, so they give the same result
 in a shell, inside an agent and inside a check. This runs the whole suite under the

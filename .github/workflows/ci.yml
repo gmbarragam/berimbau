@@ -1,0 +1,24 @@
+# The checks live in .berimbau/checks/tests, the script the board runs. Do not repeat them here:
+# a failure from something this runner lacks is fixed in the test or the code.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - env:
+          BERIMBAU_PROJECT: ${{ github.workspace }}
+        run: sh .berimbau/checks/tests

@@ -1,0 +1,114 @@
+package scripts
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The CI workflow is read as text: the module has no YAML dependency.
+const workflow = "../.github/workflows/ci.yml"
+
+// lines returns the lines of a file that are neither blank nor a comment.
+func lines(t *testing.T, path string) []string {
+	t.Helper()
+	text, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, line := range strings.Split(string(text), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			out = append(out, strings.TrimRight(line, " \t\r"))
+		}
+	}
+	return out
+}
+
+// keys returns the lines of the workflow without indentation and list dashes.
+func keys(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	for _, line := range lines(t, workflow) {
+		out = append(out, strings.TrimPrefix(strings.TrimSpace(line), "- "))
+	}
+	return out
+}
+
+func TestCIRunsTheTestsCheck(t *testing.T) {
+	var runs []string
+	for _, line := range keys(t) {
+		if strings.HasPrefix(line, "run:") {
+			runs = append(runs, line)
+		}
+	}
+	if want := []string{"run: sh .berimbau/checks/tests"}; !slices.Equal(runs, want) {
+		t.Errorf("run lines %q, want %q", runs, want)
+	}
+	if want := "BERIMBAU_PROJECT: ${{ github.workspace }}"; !slices.Contains(keys(t), want) {
+		t.Errorf("the workflow has no %q", want)
+	}
+}
+
+func TestCIIsTheOnlyWorkflow(t *testing.T) {
+	entries, err := os.ReadDir("../.github/workflows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if want := []string{"ci.yml"}; !slices.Equal(names, want) {
+		t.Errorf("workflows %q, want %q", names, want)
+	}
+}
+
+// The whole on: block is compared, so a filter or another trigger fails too.
+func TestCITriggers(t *testing.T) {
+	all := lines(t, workflow)
+	start := slices.Index(all, "on:")
+	if start < 0 {
+		t.Fatal("the workflow has no on: block")
+	}
+	var on []string
+	for _, line := range all[start+1:] {
+		if !strings.HasPrefix(line, " ") {
+			break
+		}
+		on = append(on, line)
+	}
+	if want := []string{"  pull_request:", "  push:", "    branches: [main]"}; !slices.Equal(on, want) {
+		t.Errorf("on: has %q, want %q", on, want)
+	}
+}
+
+func TestCIUsesGoFromGoMod(t *testing.T) {
+	all := keys(t)
+	if want := "go-version-file: go.mod"; !slices.Contains(all, want) {
+		t.Errorf("the workflow has no %q", want)
+	}
+	for _, line := range all {
+		if strings.HasPrefix(line, "go-version:") {
+			t.Errorf("the workflow pins %q, want the version of go.mod", line)
+		}
+	}
+}
+
+// CI runs only this script, so a check it loses is lost in CI too.
+func TestTestsCheckCoversBothPlatforms(t *testing.T) {
+	check := lines(t, "../.berimbau/checks/tests")
+	for _, want := range []string{
+		"GOOS=linux go vet ./...",
+		"GOOS=darwin go vet ./...",
+		"go test -race",
+		"scripts/verify",
+	} {
+		if !slices.ContainsFunc(check, func(line string) bool {
+			return strings.HasPrefix(strings.TrimSpace(line), want+" ")
+		}) {
+			t.Errorf(".berimbau/checks/tests has no line that runs %q", want)
+		}
+	}
+}

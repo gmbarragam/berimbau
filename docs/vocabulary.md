@@ -53,6 +53,9 @@ several roles has one row that lists them in `kind`.
 | `--scenario` | flag of `scripts/verify` | what it runs |
 | `--keep` | flag of `scripts/verify` | keep its temporary directory |
 | `store-switch` | value of `--scenario` | a card of one store must be gone after `[store] root` changes (#34) |
+| `.github/workflows/ci.yml` | file | runs the tests check on every pull request and on main |
+| `ci` | GitHub Actions workflow | the workflow of `.github/workflows/ci.yml` |
+| `tests` | job of the `ci` workflow, check of this repository's board | runs `.berimbau/checks/tests` |
 | `claude` | value of `--runner`, directory under `initfiles/` | agents are Markdown files run by the Claude kit |
 | `none` | value of `--runner`, directory under `initfiles/`, value of `gate` | no runner: scripts that only echo; no gate |
 | `mermaid` | value of `--format` | a Mermaid diagram |
