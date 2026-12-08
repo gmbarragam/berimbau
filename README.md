@@ -93,7 +93,7 @@ One command runs every check: gofmt, `go vet` for linux and darwin,
 `go test -race` and `scripts/verify`. It is the one the board runs.
 
 ```sh
-BERIMBAU_PROJECT=$PWD sh .berimbau/checks/tests
+BERIMBAU_WORKSPACE=$PWD sh .berimbau/checks/tests
 ```
 
 `.github/workflows/ci.yml` runs it on every pull request and on every push to
