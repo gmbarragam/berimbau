@@ -18,6 +18,10 @@ type reserveSession struct {
 	status    func(id string) string
 	release   func(name string) // writes that file in the project
 	tickUntil func(id, status string)
+	// comeOfAge dates the waiting card's waiting-since past reserve_after. Sleeping
+	// out a short one is not enough: the binary reads the wall clock, and a host that
+	// steps it back (WSL2) leaves the card younger than the sleep.
+	comeOfAge func(id string)
 }
 
 // newReserveSession adds heavy to the heavy step's table, and scripts to .berimbau.
@@ -26,7 +30,7 @@ func newReserveSession(t *testing.T, heavy string, scripts map[string]string) re
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("needs git: %v", err)
 	}
-	c := newCLI(t, build(t), config+"wip = 3\nreserve_after = \"2s\"\n")
+	c := newCLI(t, build(t), config+"wip = 3\nreserve_after = \"1h\"\n")
 	root := c.root()
 	write(t, filepath.Join(root, ".berimbau", "board.toml"), "workspace = \".berimbau/ws\"\n"+
 		"[[step]]\nid = \"light\"\nagents = [{ name = \"wait\" }]\n"+
@@ -77,6 +81,14 @@ func newReserveSession(t *testing.T, heavy string, scripts map[string]string) re
 		return v.Status
 	}
 	s.release = func(name string) { write(t, filepath.Join(root, name), "") }
+	s.comeOfAge = func(id string) {
+		t.Helper()
+		path := filepath.Join(root, ".berimbau", "runs", id, "waiting-since")
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("card %s is not waiting for room: %v", id, err)
+		}
+		write(t, path, time.Now().Add(-2*time.Hour).UTC().Format(time.RFC3339Nano)+"\n")
+	}
 	// tickUntil ticks quietly until the card has the status.
 	s.tickUntil = func(id, want string) {
 		t.Helper()
@@ -97,15 +109,6 @@ func newReserveSession(t *testing.T, heavy string, scripts map[string]string) re
 	return s
 }
 
-// comeOfAge waits out reserve_after by the wall clock, which is what the binary reads
-// from waiting-since: time.Sleep is monotonic, and a host clock stepped back (WSL2)
-// would leave the card younger than the sleep.
-func comeOfAge() {
-	for start := time.Now().Round(0); time.Now().Round(0).Sub(start) < 2100*time.Millisecond; {
-		time.Sleep(50 * time.Millisecond)
-	}
-}
-
 // TestHeavyCardReservesRoom: light cards around a weight-3 card. status shows the
 // reservation, and the heavy card launches ahead of a newer light one.
 func TestHeavyCardReservesRoom(t *testing.T) {
@@ -120,7 +123,7 @@ func TestHeavyCardReservesRoom(t *testing.T) {
 		t.Fatal("reserved before reserve_after")
 	}
 
-	comeOfAge()
+	s.comeOfAge(heavy)
 	s.release("go-" + first)
 	s.tickUntil(first, "done")
 	third := s.newCard("light three")
@@ -152,7 +155,7 @@ func TestHeavyCardBehindA75ReservesRoom(t *testing.T) {
 	light := s.newCard("light one")
 	s.show("tick")
 
-	comeOfAge()
+	s.comeOfAge(heavy)
 	queued := s.newCard("light two")
 	s.release("ready")
 	s.release("go-" + light)

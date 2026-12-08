@@ -21,8 +21,8 @@ import (
 )
 
 // The files `berimbau init` writes. initfiles/shared/ holds what both templates have
-// (all/ for any runner, claude/ and none/ for one), initfiles/simples/ and completo/
-// hold each template's board.toml and its own files, and claude-runner is a copy of
+// (all/ for any runner, claude/ and none/ for one), initfiles/local/ and github/
+// hold each platform's board.toml and its own files, and claude-runner is a copy of
 // kit/claude/runner (a test keeps them equal: go:embed cannot reach outside this
 // package). Every file but the runner has its @NAME@ placeholders replaced as plain
 // text, so an agent file keeps {{card_id}} for the kit.
@@ -33,12 +33,15 @@ var initFiles embed.FS
 // ignored are the local data directories of a project: never part of the flow.
 var ignored = []string{".berimbau/runs/", ".berimbau/store/"}
 
-const initUsage = "berimbau init [--flow simples|completo] [--runner claude|none] [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>]"
+const initUsage = "berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>]"
+
+// runners are the values of --runner.
+var runners = []string{"claude", "none"}
 
 // initOptions is what the files are filled with.
 type initOptions struct {
 	runner        string // claude | none
-	flow          string // "" (pick) | simples | completo
+	platform      string // "" (pick) | local | github
 	test          string // "" ⇒ detect
 	evidence      string // evidence command; "" ⇒ evidence not wired
 	evidencePaths string // space-separated paths, relative to the root
@@ -52,10 +55,10 @@ type initFile struct {
 	mode os.FileMode
 }
 
-// initPlan is every file init writes under .berimbau/ for o, whose flow is picked.
+// initPlan is every file init writes under .berimbau/ for o, whose platform is picked.
 func initPlan(o initOptions) ([]initFile, error) {
 	remote := "no"
-	if o.flow == flowCompleto {
+	if o.platform == platformGithub {
 		remote = "yes"
 	}
 	runnerKey, md := "", ""
@@ -88,10 +91,10 @@ func initPlan(o initOptions) ([]initFile, error) {
 		files = append(files, initFile{path.Join(".berimbau", to), []byte(fill.Replace(string(data))), mode})
 		return nil
 	}
-	if err := add("initfiles/"+o.flow+"/board.toml", "board.toml"); err != nil {
+	if err := add("initfiles/"+o.platform+"/board.toml", "board.toml"); err != nil {
 		return nil, err
 	}
-	for _, root := range []string{"initfiles/shared/all", "initfiles/shared/" + o.runner, "initfiles/" + o.flow + "/" + o.runner} {
+	for _, root := range []string{"initfiles/shared/all", "initfiles/shared/" + o.runner, "initfiles/" + o.platform + "/" + o.runner} {
 		err := fs.WalkDir(initFiles, root, func(p string, d fs.DirEntry, err error) error {
 			switch {
 			case p == root && errors.Is(err, fs.ErrNotExist):
@@ -171,16 +174,16 @@ func tomlString(s string) string {
 
 // initArgs reads init's command line.
 func initArgs(args []string) (initOptions, error) {
-	a, err := parse("init", command{max: 0, flags: "runner flow test evidence evidence-paths"}, args)
-	o := initOptions{runner: a.runner, flow: a.flow, test: a.test, evidence: a.evidence, evidencePaths: a.evidencePaths}
+	a, err := parse("init", command{max: 0, flags: "runner platform test evidence evidence-paths"}, args)
+	o := initOptions{runner: a.runner, platform: a.platform, test: a.test, evidence: a.evidence, evidencePaths: a.evidencePaths}
 	switch {
 	case err != nil:
 	case a.json:
 		err = errors.New("init has no --json")
-	case o.runner != "claude" && o.runner != "none":
+	case !slices.Contains(runners, o.runner):
 		err = fmt.Errorf("--runner %q must be claude or none", o.runner)
-	case o.flow != "" && o.flow != flowSimples && o.flow != flowCompleto:
-		err = fmt.Errorf("--flow %q must be simples or completo", o.flow)
+	case o.platform != "" && !slices.Contains(platforms, o.platform):
+		err = fmt.Errorf("--platform %q must be local or github", o.platform)
 	case strings.ContainsAny(o.test+o.evidence+o.evidencePaths, "\r\n"):
 		err = errors.New("--test, --evidence and --evidence-paths are one line each")
 	case (strings.TrimSpace(o.evidence) == "") != (strings.TrimSpace(o.evidencePaths) == ""):
@@ -224,15 +227,15 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 	}
 	o.base = origin.Base
 
-	why, warnings := "forced by --flow", []string(nil)
-	switch o.flow {
+	why, warnings := "forced by --platform", []string(nil)
+	switch o.platform {
 	case "":
 		usable, reason := githubUsable(dir, origin.URL)
-		o.flow, why = flowSimples, reason
+		o.platform, why = platformLocal, reason
 		if usable {
-			o.flow = flowCompleto
+			o.platform = platformGithub
 		}
-	case flowCompleto:
+	case platformGithub:
 		if usable, reason := githubUsable(dir, origin.URL); !usable {
 			warnings = append(warnings, "the pr, review and validate steps need an origin on github.com and gh installed and\n"+
 				"         logged in (gh auth login): "+reason)
@@ -266,7 +269,7 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 	if err := ignoreLocalData(filepath.Join(dir, ".gitignore")); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "flow %s: %s\ntest command: %s\n", o.flow, why, tests)
+	fmt.Fprintf(stdout, "platform %s: %s\ntest command: %s\n", o.platform, why, tests)
 	for _, w := range warnings {
 		fmt.Fprintf(stdout, "warning: %s\n", w)
 	}
@@ -386,7 +389,7 @@ func nextSteps(o initOptions) string {
 	}
 	commit := `git add .berimbau .gitignore && git commit -m "add berimbau board"`
 	after := "When a card is done, review its branch card/<id8> and merge it locally:\n  git merge card/<id8>\n"
-	if o.flow == flowCompleto {
+	if o.platform == platformGithub {
 		commit += " && git push"
 		after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
 			"A card ends at done with a green pull request; you merge it.\n"

@@ -15,10 +15,14 @@ import (
 	"strings"
 )
 
+// A platform is where the repository is hosted; it picks the template init writes.
 const (
-	flowSimples  = "simples"
-	flowCompleto = "completo"
+	platformLocal  = "local"
+	platformGithub = "github"
 )
+
+// platforms are the values of --platform, each a directory of initfiles/.
+var platforms = []string{platformLocal, platformGithub}
 
 // githubHost reports whether a remote URL is on github.com: https://, ssh:// and the
 // scp form git@github.com:owner/repo.

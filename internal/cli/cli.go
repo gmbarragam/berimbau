@@ -32,7 +32,7 @@ import (
 )
 
 // commandList is the usage lines, shared by the usage error and the help overview.
-const commandList = `  berimbau init [--flow simples|completo] [--runner claude|none] [--test <cmd>]
+const commandList = `  berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>]
                 [--evidence <cmd> --evidence-paths <paths>]
   berimbau new <title> [--body <text>] [--take] [--json]
   berimbau take <card> [--json]
@@ -111,7 +111,7 @@ type command struct {
 type call struct {
 	pos                   []string
 	body, to, runner      string
-	flow, test            string // init's
+	platform, test        string // init's
 	evidence              string
 	evidencePaths         string
 	take, yes, step, mine bool
@@ -180,6 +180,21 @@ var commands = map[string]command{
 	}},
 }
 
+// ownCommands are the commands that do not run on an opened engine as commands do:
+// each reads its own arguments.
+var ownCommands = map[string]func(args []string, stdout, stderr io.Writer, newRepo NewRepo) int{
+	"help": func(args []string, stdout, stderr io.Writer, _ NewRepo) int { return help(args, stdout, stderr) },
+	"init": initCmd,
+	"tick": tick,
+	"report": func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
+		return printReport(args, stdout, stderr)
+	},
+	"flow": printFlow,
+	"graph": func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
+		return printGraph(args, stdout, stderr)
+	},
+}
+
 // confirm shows the update about to happen and asks for it, unless --yes. With no
 // terminal to ask on, it refuses.
 func (a call) confirm(r engine.UpdateReport) (bool, error) {
@@ -230,8 +245,6 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 		return exitOK
 	}
 	switch name {
-	case "help":
-		return help(args[1:], stdout, stderr)
 	case "-h", "--help":
 		return help(nil, stdout, stderr)
 	case "__run":
@@ -240,16 +253,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 			return exitInvalid
 		}
 		return supervise.Main(args[1])
-	case "init":
-		return initCmd(args[1:], stdout, stderr, newRepo)
-	case "tick":
-		return tick(args[1:], stdout, stderr, newRepo)
-	case "report":
-		return printReport(args[1:], stdout, stderr)
-	case "flow":
-		return printFlow(args[1:], stdout, stderr, newRepo)
-	case "graph":
-		return printGraph(args[1:], stdout, stderr)
+	}
+	if run, ok := ownCommands[name]; ok {
+		return run(args[1:], stdout, stderr, newRepo)
 	}
 	cmd, ok := commands[name]
 	if !ok {
@@ -532,56 +538,49 @@ func exitCode(stderr io.Writer, name string, err error) int {
 	return exitInvalid
 }
 
+// flagDefs is every flag a command can take, by the name command.flags uses; json is
+// every command's. A new flag goes here, so the vocabulary test sees it.
+var flagDefs = map[string]func(*flag.FlagSet, *call){
+	"json":  func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.json, "json", false, "") },
+	"body":  func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.body, "body", "", "") },
+	"take":  func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.take, "take", false, "") },
+	"yes":   func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.yes, "yes", false, "") },
+	"to":    func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.to, "to", "", "") },
+	"step":  func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.step, "step", false, "") },
+	"mine":  func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.mine, "mine", false, "") },
+	"watch": func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.watch, "watch", false, "") },
+	"interactive": func(fs *flag.FlagSet, a *call) {
+		fs.BoolVar(&a.interactive, "i", false, "")
+		fs.BoolVar(&a.interactive, "interactive", false, "")
+	},
+	"forever": func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.forever, "forever", false, "") },
+	"interval": func(fs *flag.FlagSet, a *call) {
+		fs.Func("interval", "", func(v string) (err error) {
+			a.interval, err = time.ParseDuration(v)
+			a.intervalSet = true
+			return err
+		})
+	},
+	"runner":         func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.runner, "runner", "claude", "") },
+	"platform":       func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.platform, "platform", "", "") },
+	"test":           func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.test, "test", "", "") },
+	"evidence":       func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.evidence, "evidence", "", "") },
+	"evidence-paths": func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.evidencePaths, "evidence-paths", "", "") },
+	"card": func(fs *flag.FlagSet, a *call) {
+		fs.Func("card", "", func(v string) error {
+			a.card, a.cardSet = v, true
+			return nil
+		})
+	},
+	"format": func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.format, "format", "mermaid", "") },
+}
+
 // parse reads flags anywhere among the positional arguments; "--" ends the flags.
 func parse(name string, cmd command, args []string) (a call, err error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.BoolVar(&a.json, "json", false, "")
-	for _, f := range strings.Fields(cmd.flags) {
-		switch f {
-		case "body":
-			fs.StringVar(&a.body, "body", "", "")
-		case "take":
-			fs.BoolVar(&a.take, "take", false, "")
-		case "yes":
-			fs.BoolVar(&a.yes, "yes", false, "")
-		case "to":
-			fs.StringVar(&a.to, "to", "", "")
-		case "step":
-			fs.BoolVar(&a.step, "step", false, "")
-		case "mine":
-			fs.BoolVar(&a.mine, "mine", false, "")
-		case "interactive":
-			fs.BoolVar(&a.interactive, "i", false, "")
-			fs.BoolVar(&a.interactive, "interactive", false, "")
-		case "watch":
-			fs.BoolVar(&a.watch, "watch", false, "")
-		case "forever":
-			fs.BoolVar(&a.forever, "forever", false, "")
-		case "interval":
-			fs.Func("interval", "", func(v string) (err error) {
-				a.interval, err = time.ParseDuration(v)
-				a.intervalSet = true
-				return err
-			})
-		case "runner":
-			fs.StringVar(&a.runner, "runner", "claude", "")
-		case "flow":
-			fs.StringVar(&a.flow, "flow", "", "")
-		case "test":
-			fs.StringVar(&a.test, "test", "", "")
-		case "evidence":
-			fs.StringVar(&a.evidence, "evidence", "", "")
-		case "evidence-paths":
-			fs.StringVar(&a.evidencePaths, "evidence-paths", "", "")
-		case "card":
-			fs.Func("card", "", func(v string) error {
-				a.card, a.cardSet = v, true
-				return nil
-			})
-		case "format":
-			fs.StringVar(&a.format, "format", "mermaid", "")
-		}
+	for _, f := range append(strings.Fields(cmd.flags), "json") {
+		flagDefs[f](fs, &a)
 	}
 	for {
 		if err := fs.Parse(args); err != nil {
