@@ -25,7 +25,7 @@ type UpdateReport struct {
 }
 
 // Update brings this checkout and the board's active flow to the upstream's .berimbau/
-// (design §13.5), under the project lock. confirm sees the plan, its diff and its
+// (flow.PlanUpdate), under the project lock. confirm sees the plan, its diff and its
 // min_engine before anything changes: false declines, an error refuses.
 func (e *Engine) Update(ctx context.Context, confirm func(UpdateReport) (bool, error)) (UpdateReport, error) {
 	unlock, err := e.lock(e.d.LockWait)

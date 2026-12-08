@@ -44,11 +44,11 @@ func (ct *CardTick) warn(format string, args ...any) {
 	ct.Warnings = append(ct.Warnings, fmt.Sprintf(format, args...))
 }
 
-// maxActs bounds one card's turn in one tick (design §7.1).
+// maxActs bounds one card's turn in one tick.
 const maxActs = 16
 
-// Tick advances every card as far as it goes without waiting for an agent (design
-// §7.1), in three passes: every card settles what ended and uses the slot it holds,
+// Tick advances every card as far as it goes without waiting for an agent, in three
+// passes: every card settles what ended and uses the slot it holds,
 // then free room goes to the waiting cards and, under auto_take, to the free ones, then
 // 75s are asked again. It does not wait for the project lock: when another tick or a command holds
 // it, Tick returns Busy. A store that is unavailable stops the tick with

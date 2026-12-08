@@ -1,6 +1,6 @@
 // Package aimemory is store.Pages on an ai-memory server (3.2.3): writes are the MCP
 // tool memory_write_page over POST /mcp, reads are the /api/v1 JSON routes, which the
-// server mounts with --enable-api. Design §14 maps each call.
+// server mounts with --enable-api. Each method says which call it makes.
 package aimemory
 
 import (

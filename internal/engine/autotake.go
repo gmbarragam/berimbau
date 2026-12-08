@@ -12,7 +12,7 @@ import (
 	"berimbau/internal/state"
 )
 
-// AutoTake is a card this tick took under auto_take (design §13.4).
+// AutoTake is a card this tick took under auto_take.
 type AutoTake struct {
 	Title string
 	First bool // the first one this checkout ever took, so the cost is said once

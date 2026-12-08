@@ -1,4 +1,4 @@
-// Package flow is the flow version seam (design §13.5): what this checkout's
+// Package flow is the flow version seam: what this checkout's
 // .berimbau/ is in git, the Repo interface that reads it, and the pure plan of
 // `update`. It runs no git; internal/flow/gitrepo does.
 package flow
@@ -70,7 +70,7 @@ type Plan struct {
 	Reason      string // why None or Refuse
 }
 
-// PlanUpdate is the table of design §13.5: the first row that matches.
+// PlanUpdate decides what `update` does: the first rule below that matches.
 func PlanUpdate(f Facts) Plan {
 	switch f.Local.Problem {
 	case Dirty:

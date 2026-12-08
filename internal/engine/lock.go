@@ -11,7 +11,7 @@ import (
 
 var errLockHeld = errors.New("the project lock is held")
 
-// lock takes the project lock (design §6.1), waiting up to wait for whoever holds it.
+// lock takes the project lock, a flock on runs/.lock, waiting up to wait for whoever holds it.
 // The returned func releases it with LOCK_UN before closing: a child forked by
 // another goroutine holds a copy of this fd until its exec, and Close alone would
 // leave the lock held through that copy.

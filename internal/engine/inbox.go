@@ -11,7 +11,7 @@ import (
 	"berimbau/internal/state"
 )
 
-// InboxItem is one thing that waits for me (design §13.6).
+// InboxItem is one thing that waits for me.
 type InboxItem struct {
 	Kind   string     `json:"kind"` // gate | assigned | held | failed | stopped | needs_take | blocked
 	Card   string     `json:"card"`
@@ -49,7 +49,7 @@ func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error) {
 }
 
 // inboxOf is the items one card gives me: at most one of gate, held, failed and
-// stopped, then assigned, needs_take and blocked, each by its rule in §13.6.
+// stopped, then assigned, needs_take and blocked.
 func inboxOf(c state.Card, records []eventlog.Record, env Env, me string) []InboxItem {
 	if c.Phase == state.Closed {
 		return nil

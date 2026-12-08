@@ -30,7 +30,7 @@ import (
 const Version = "0.1.0"
 
 // Signaler stops this checkout's live run once a stop, cancel or move is in the log
-// (design §7.3: the event first, the signal second).
+// (the event first, the signal second).
 type Signaler interface {
 	Signal(card string, run state.Run) error
 }

@@ -18,7 +18,7 @@ import (
 
 // Approve passes the gate the card waits at, or answers an agent that ended with
 // needs_human: the step goes on into its exit checks as if the run had succeeded
-// (design §13.4). It reads no board: the consenting checkout's tick makes the move,
+// (the step's own gate still applies after them). It reads no board: the consenting checkout's tick makes the move,
 // under its holds.
 func (e *Engine) Approve(ctx context.Context, ref, note string) (state.Card, error) {
 	return e.change(ctx, ref, func(l *eventlog.Log, c state.Card) (event.Event, error) {
@@ -43,7 +43,7 @@ func (e *Engine) Approve(ctx context.Context, ref, note string) (state.Card, err
 // Reject sends the card back into a step, its own by default, with reason as the
 // agent's feedback. A done card reopens into the last step it visited that has an
 // agent, since a done card usually sits on a checks-only last step. The feedback file is written before the event, as a failing
-// check's is (design §6.1): a crash between them leaves an unused file.
+// check's is (recordCheck): a crash between them leaves an unused file.
 func (e *Engine) Reject(ctx context.Context, ref, reason, to string) (state.Card, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {

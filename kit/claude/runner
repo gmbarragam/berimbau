@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # berimbau-kit claude 0.1.0
-"""Run a berimbau .md agent with the claude CLI (design: docs/v1-engine-core.md §15).
+"""Run a berimbau .md agent with the claude CLI.
 
     runner agent <agent.md>     run the agent once (berimbau contract v1)
     runner hook <run_dir>       claude's SessionEnd hook
@@ -641,7 +641,7 @@ MARKER_RE = re.compile(r"^BERIMBAU:\s*(done|not_yet|needs_human)\s*(?::\s*(.*))?
 
 
 def verdict(stopping: bool, result: Optional[dict], budget: str) -> Tuple[int, str]:
-    """§15.2.7, first match: (exit code, reason line for the summary)."""
+    """The exit mapping, first match: (exit code, reason line for the summary)."""
     if stopping:
         return EXIT_STOPPED, "(stopped)"
     if result is None:

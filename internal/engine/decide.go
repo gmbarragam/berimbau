@@ -175,7 +175,7 @@ type WaitCheck struct {
 }
 
 // RecordCheck writes a finished job's result as check_result. A result other than
-// pass first gets its feedback file (design §6.1).
+// pass first gets its feedback file (recordCheck).
 type RecordCheck struct {
 	Job    JobID
 	ForRun *string // exit checks of an agent run; nil otherwise
@@ -240,14 +240,17 @@ const launchSlack = 5 * time.Second
 // run before tick signals it.
 const backstopAfter = 60 * time.Second
 
-// Decide is the first row of design §7.2 that matches. It is pure. It panics on a
-// status or running phase it has no rule for. With a workspace hook, a job starts in
-// the card's workspace, and the card's first job prepares it (row W).
+// Decide is the first matching row, numbered in the comments below (0 to 18, with 13b,
+// H and W). It is pure. It panics on a status or running phase it has no rule for. A
+// change to a row that moves a card differently changes Transitions and graph.Follow
+// in the same commit.
 func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
 	a := decide(c, st, lim, f, env)
 	if !env.Workspaces {
 		return a
 	}
+	// Row W: with a workspace hook, a job of any row below starts in the card's
+	// workspace, and the card's first job here prepares it instead.
 	switch a := a.(type) {
 	case RunCheck:
 		if f.Workspace == "" {
@@ -266,13 +269,17 @@ func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) A
 }
 
 func decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
+	// Row 0: drop a check job the card no longer waits on.
 	if stale := staleJobs(c, f); len(stale) > 0 {
 		return stale[0]
 	}
+	// Row 1: close (or backstop) a run of this checkout that is no longer Active.
 	if a := orphan(c, f, env); a != nil {
 		return a
 	}
 	switch c.Status {
+	// Row 2: a closed or parked card does nothing, but an ended one releases its
+	// workspace.
 	case state.Cancelled, state.Done, state.Failed:
 		if f.Workspace != "" {
 			return ReleaseWorkspace{Dir: f.Workspace, Timeout: lim.CheckTimeout}
@@ -466,9 +473,9 @@ func running(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) 
 // claimedRun is rows 3 and 4.
 func claimedRun(r state.Run, rf RunFacts, f Facts) Action {
 	switch {
-	case rf.Proc != nil:
+	case rf.Proc != nil: // row 3: proc.json exists
 		return Adopt{Run: r, Proc: *rf.Proc}
-	case lifeOf(rf, f) == lost:
+	case lifeOf(rf, f) == lost: // row 4: no proc.json and none can come
 		return LoseLaunch{Run: r}
 	}
 	return Nothing{}
@@ -477,16 +484,17 @@ func claimedRun(r state.Run, rf RunFacts, f Facts) Action {
 // agentRun is rows 5 to 8.
 func agentRun(r state.Run, rf RunFacts, f Facts, env Env) Action {
 	switch lifeOf(rf, f) {
-	case exited:
+	case exited: // row 5: exit.json
 		return Finish{Run: r, Outcome: finishOutcome(r, *rf.Exit), Exit: *rf.Exit}
-	case died, lost:
+	case died, lost: // row 6: the supervisor is gone without exit.json
 		return Interrupt{Run: r, Proc: procOf(r, rf)}
 	case alive:
+		// Row 7: alive well past its deadline.
 		if s := r.Started; s != nil && !s.Deadline.IsZero() && f.Now.After(s.Deadline.WallClock().Add(env.KillGrace+backstopAfter)) {
 			return Backstop{Run: r, Proc: procOf(r, rf)}
 		}
 	}
-	return Nothing{}
+	return Nothing{} // row 8: the run goes on
 }
 
 // finishOutcome counts a stop that came after the run's deadline (the backstop's
@@ -529,9 +537,11 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 	if st.ID != c.Step {
 		return stepGone(c)
 	}
+	// Row 12: the resumes are used up. Rows 11 and 12 ignore the WIP.
 	if c.Resumes >= lim.MaxResumes {
 		return Park{Status: state.AwaitingHuman, Reason: ReasonResumesExhausted}
 	}
+	// Row 11: resume the run, in the checkout that ran it.
 	r := c.LastRun
 	if r == nil || r.Checkout != env.Checkout {
 		return Nothing{}
@@ -556,14 +566,18 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 		return stepGone(c)
 	}
 	checksOnly := len(st.Agents) == 0
+	// Row 13: no attempt left. A checks-only step with feedback has none either:
+	// rerunning an unchanged check is pointless.
 	if c.Attempts >= lim.MaxAttempts || checksOnly && c.Feedback != nil {
 		return Park{Status: state.Status(lim.OnExhausted), Reason: ReasonAttemptsExhausted, Detail: lastFailure(c)}
 	}
+	// Row 13b: the card could never run here.
 	if w := lim.Units(); w > env.WIP {
 		return Park{Status: state.AwaitingHuman, Reason: ReasonTooHeavy,
 			Detail: fmt.Sprintf("step %s weighs %d, this machine holds %d (wip in config.toml)", c.Step, w, env.WIP)}
 	}
 	a := enterAndRoute(c, st, lim, f, env)
+	// Row 14: the WIP gate.
 	switch a.(type) {
 	case RunCheck, Launch:
 		if env.SlotsTaken+lim.Units() > env.WIP {
@@ -582,6 +596,7 @@ func enterAndRoute(c state.Card, st board.Step, lim board.Resolved, f Facts, env
 	slot := c.NextSlot()
 	k := checker{f: f, env: env, timeout: lim.CheckTimeout, run: c.LastRun}
 	var enter []event.CheckRun
+	// Row 15: the next enter check that has not passed for this slot.
 	for i, ref := range st.Enter {
 		id := JobID{Key: slot, Phase: EnterCheck, Index: i}
 		res, a := k.result(id, ref)
@@ -593,11 +608,13 @@ func enterAndRoute(c state.Card, st board.Step, lim board.Resolved, f Facts, env
 		}
 		enter = append(enter, res)
 	}
+	// Row 18: a checks-only step goes to its exit checks (rows 9 and 10).
 	if checksOnly {
 		return exitChecks(c, st, lim, f, env, nil)
 	}
 	var when []event.CheckRun
 	var misses []string
+	// Row 16: route by the when checks; no entry left parks.
 	for e, agent := range st.Agents {
 		matched := true
 		for i, ref := range agent.When {
@@ -616,7 +633,7 @@ func enterAndRoute(c state.Card, st board.Step, lim board.Resolved, f Facts, env
 				break
 			}
 		}
-		if matched {
+		if matched { // row 17: routing is decided
 			return Launch{Slot: slot, Entry: e, Agent: agent, Attempt: c.Attempts + 1, Timeout: lim.Timeout,
 				Enter: enter, When: when}
 		}
@@ -633,6 +650,7 @@ func exitChecks(c state.Card, st board.Step, lim board.Resolved, f Facts, env En
 		forRun = &id
 	}
 	k := checker{f: f, env: env, timeout: lim.CheckTimeout, run: c.LastRun}
+	// Row 9: the next exit check that has not passed.
 	for i, ref := range st.Exit {
 		if slices.Contains(c.ExitPassed, i) {
 			continue
@@ -644,6 +662,7 @@ func exitChecks(c state.Card, st board.Step, lim board.Resolved, f Facts, env En
 		}
 		return RecordCheck{Job: id, ForRun: forRun, Result: res}
 	}
+	// Row 10: all passed. The gate, else the next step, else done.
 	switch {
 	case st.Gate == "human" && !c.GateApproved:
 		return Park{Status: state.AwaitingHuman, Reason: ReasonGate}

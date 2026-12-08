@@ -301,7 +301,7 @@ func TestSHA256Repository(t *testing.T) {
 
 // TestOnlyGitrepoRunsGit: in the engine's code (internal/ and cmd/), every
 // exec.Command or exec.CommandContext whose program is "git" is in this package.
-// The walk covers only those two trees: kit/ is not the engine (§15), and other
+// The walk covers only those two trees: kit/ is not the engine, and other
 // checkouts nested in the repo (agent worktrees under .claude/) are not this code.
 // internal/guard's tests are not the engine either: they list the repository's own
 // files with git. Its other files are held to the rule.

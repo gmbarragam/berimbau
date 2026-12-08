@@ -12,7 +12,7 @@ import (
 	"berimbau/internal/state"
 )
 
-// Each puts x on one hold of design §13.3, and only that one.
+// Each puts x on one of HoldFor's holds, and only that one.
 func untaken(x *in) { x.card.Consent = nil }
 
 func takenElsewhere(x *in) {

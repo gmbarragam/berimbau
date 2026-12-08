@@ -18,8 +18,7 @@ type FlowFacts struct {
 	Engine string // Version
 }
 
-// Hold is a fact about this checkout that keeps a card from reading the board (design
-// §13.3). It ends the card's turn like Nothing and writes no event; it clears itself
+// Hold is a fact about this checkout that keeps a card from reading the board. It ends the card's turn like Nothing and writes no event; it clears itself
 // once take, update or upgrade fixes its cause.
 type Hold struct{ Reason, Detail string }
 
@@ -45,8 +44,8 @@ func (h Hold) AboutCheckout() bool {
 	return false
 }
 
-// HoldFor is the first hold of design §13.3 that c has in this checkout, or nil. It is
-// pure; a closed card has none.
+// HoldFor is the first hold, in the order of the Hold constants, that c has in this
+// checkout, or nil. It is pure; a closed card has none.
 func HoldFor(c state.Card, env Env) *Hold {
 	if c.Phase == state.Closed {
 		return nil

@@ -12,8 +12,8 @@ var (
 	c1, c2, c3 = strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
 )
 
-// TestPlanUpdate is one case per row of the table in design §13.5, plus the near
-// misses that tell neighbouring rows apart.
+// TestPlanUpdate is one case per rule of PlanUpdate, plus the near misses that tell
+// neighbouring rules apart.
 func TestPlanUpdate(t *testing.T) {
 	clean := func(tree, commit string) flow.Local { return flow.Local{Tree: tree, Commit: commit} }
 	for _, tc := range []struct {
