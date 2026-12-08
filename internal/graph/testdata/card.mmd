@@ -4,7 +4,7 @@ flowchart LR
   s1["build<br/>builder<br/>exit: tests"]
   s2["pr<br/>shipper<br/>enter: tests<br/>exit: pr-synced"]
   s3["review<br/>fixer<br/>exit: merged-tests · review · pr-synced"]
-  s4["validate<br/>checks only<br/>exit: merged-tests · pr-synced"]
+  s4["validate<br/>checks only<br/>exit: merged-tests · ci-green · pr-synced"]
   ndone(["done"])
   nhuman{{"waits for you<br/>reject: plan · build · pr · review"}}
   nnew -->|"1x"| s0
