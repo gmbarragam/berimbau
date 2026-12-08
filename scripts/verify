@@ -211,7 +211,7 @@ def card_to_done(w, title, last_step):
             break
         if time.monotonic() > deadline:
             raise Failure("tick", f"card {card} done within {DONE_TIMEOUT}s", ", ".join(
-                f"{k} {one_line(now.get(k))!r}" for k in ("status", "step", "reason", "detail")))
+                f"{k} {one_line(now.get(k))!r}" for k in ("status", "step", "reason", "detail", "hold")))
         time.sleep(0.2)
 
     cards = w.cards()

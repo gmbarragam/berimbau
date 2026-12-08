@@ -105,6 +105,34 @@ func TestVerifyIsExecutable(t *testing.T) {
 	}
 }
 
+// A card held here keeps the reason in hold, not in its own reason and detail.
+func TestVerifyDeadlineNamesTheHold(t *testing.T) {
+	const code = `
+import runpy
+v = runpy.run_path("verify")
+walk = v["card_to_done"]
+walk.__globals__["DONE_TIMEOUT"] = -1
+class Held:
+    def berimbau(self, *args): pass
+    def json(self, *args): return {"id": "c1"}
+    def cards(self):
+        return [{"id": "c1", "status": "ready", "hold": {"reason": "held-here", "detail": "why it waits"}}]
+try:
+    walk(Held(), "title", "review")
+except v["Failure"] as e:
+    print(e)
+`
+	out, err := exec.Command("python3", "-c", code).CombinedOutput()
+	if err != nil {
+		t.Fatalf("python3: %v\n%s", err, out)
+	}
+	for _, want := range []string{"held-here", "why it waits"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("the deadline message has no %q: %s", want, out)
+		}
+	}
+}
+
 func TestVerifyIgnoresContractEnv(t *testing.T) {
 	needScenarios(t)
 	sentinel := filepath.Join(t.TempDir(), "config.toml")
