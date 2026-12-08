@@ -65,7 +65,7 @@ People step in only at the gates they configured. Merge and deploy stay with a p
 | Identity, store URL and key, notifiers, consent mode | **the machine**, `~/.config/berimbau/config.toml` | local file |
 | Personal skills (`my-skills`, pstack, rules) | the person | **never reach board runs** |
 
-How to tell the boundary held: the engine's tests run with fake agents only (`true`, `false`, `sleep`, one-line scripts) and a file-based fake store. If a test needs Claude, git, `gh` or a server, the boundary leaked.
+How to tell the boundary held: the engine's tests run with fake agents only (`true`, `false`, `sleep`, one-line scripts) and a file-based fake store. If a test needs Claude, git, `gh` or a server, the boundary leaked. The exceptions are the tests of the adapters themselves (`internal/flow/gitrepo` with git, `internal/store/aimemory` with a server it starts) and of `kit/`, which the engine build never depends on.
 
 ## 5. Flow definition (`.berimbau/`)
 
@@ -73,7 +73,7 @@ How to tell the boundary held: the engine's tests run with fake agents only (`tr
 .berimbau/
   board.toml
   agents/<name>          # executable, or agent.md + shared runner
-  checks/<name>          # executable
+  checks/<name>          # executable, or check.md + shared runner
   plugins/<kit>/         # board skills, loaded with --plugin-dir; copied in by PR, source and version recorded
   mcp.json               # the only MCP servers board runs get
 ```
@@ -106,12 +106,12 @@ The **review ⇄ fix loop**: the reviewer is the exit check of the fix step. If 
 
 The contract belongs to the engine. Agents and checks only implement it.
 
-**Environment:** the engine passes a clean environment: only `PATH`, `HOME`, `BERIMBAU_*`, and the variables `config.toml` allows for that specific agent or check. Stdin is closed. Each run gets its own process group. An agent that reads outside text (issues, the web) gets its own `HOME` with no credentials.
+**Environment:** the engine passes a clean environment: only `PATH`, `HOME`, `BERIMBAU_*`, and the variables `config.toml` allows for that specific agent or check. Stdin is `/dev/null`. Each run gets its own process group. An agent that reads outside text (issues, the web) gets its own `HOME` with no credential files; to run a model it carries one model-only token in its environment, which its own tools can read.
 
 | Variable | Content |
 |---|---|
 | `BERIMBAU_CONTRACT` | `1` |
-| `BERIMBAU_PROJECT` | project root, also the working directory unless a workspace hook gives the card its own (`BERIMBAU_WORKSPACE`, engine-core §7.2 row W) |
+| `BERIMBAU_PROJECT` | project root, also the working directory unless a workspace hook gives the card its own (`BERIMBAU_WORKSPACE`, prepared by the board's `workspace` hook) |
 | `BERIMBAU_CARD_ID`, `BERIMBAU_CARD` | card id and the path of the card text |
 | `BERIMBAU_STEP` | step id |
 | `BERIMBAU_RUN_ID`, `BERIMBAU_RUN_DIR` | current run (for a check, the agent's last run in this step) |
@@ -120,6 +120,8 @@ The contract belongs to the engine. Agents and checks only implement it.
 | `BERIMBAU_RESUME` | the previous run's `resume_token`, when resuming an interrupted run |
 | `BERIMBAU_APPROVALS` | JSON file with the card's valid approvals |
 | `BERIMBAU_PARAMS` | TOML file with this entry's params from `board.toml` |
+
+Also set: `BERIMBAU_TIMEOUT` (whole seconds), `BERIMBAU_CONFIG` (the engine's `config.toml`) and, for a check, `BERIMBAU_JOB_DIR`, where it may leave its spend in `usage.json`. `meta.json` also takes `models` (usage per model) and `text` (summary, decisions, changes, card).
 
 **Exit codes:**
 
@@ -157,9 +159,9 @@ The contract belongs to the engine. Agents and checks only implement it.
 
 **Store in ai-memory**, in its own workspace and project per board:
 - Each event is a page at `cards/<card>/events/<ULID>.md`, written with `create_only: true`, `pinned: true`, tier `semantic` and no `expires_at`. Pages written this way are never removed by the forget sweep.
-- **A claim** is a `create_only` page at `cards/<card>/claims/<run>.md`. The first writer wins.
+- **A claim** is a `create_only` page at `cards/<card>/claims/<epoch>-<n>.md`, a slot every contender computes from the log, with the run id inside. The first writer wins, and launches only if the card, read again, shows its run active.
 - **Authorship comes from the server** (the person's `aim_` key), not from the event body. berimbau must write with a **per-person key**, never the root token, because root writes carry no author.
-- **Tamper rule:** an event page with more than one version is treated as tampered, and its first version counts. A plain write can overwrite a page, but the server keeps the old version along with its author.
+- **Tamper rule:** an event page with more than one version is treated as tampered, and its first version counts. A plain write can overwrite a page, but the server keeps the old version along with its author. It cannot always return the old body (the page is then skipped), and a delete followed by a new write leaves one version, which only a machine that cached the original can catch.
 - **Reading:**
   - `GET /api/v1/workspaces/{w}/projects/{p}/pages` lists everything, sorted by path, with no pagination.
   - `GET .../recent?updated_since=…&cursor=…` is the "changed since" feed.
@@ -184,7 +186,7 @@ Statuses: `idle`, `running`, `awaiting_human`, `interrupted`, `stopped`, `failed
 
 ## 9. Runs and what is kept
 
-**Launch:** a detached process in its own process group. No supervisor is needed. Survival comes from **resume**, not from keeping the process alive. The engine records the pid and start time.
+**Launch:** a detached per-run supervisor (`berimbau __run`) starts the agent in its own process group and leaves `exit.json`. No long-running service is needed. Survival comes from **resume**, not from keeping the process alive. The engine records the pid and start time.
 
 **Commands:**
 - `stop`: kills the group; the card stays in its step, paused.
@@ -194,7 +196,8 @@ Statuses: `idle`, `running`, `awaiting_human`, `interrupted`, `stopped`, `failed
 **Claude runner** (shared executable, copied into `.berimbau/`). It runs:
 
 ```
-claude -p <agent.md intent + card + feedback> --model … --output-format stream-json --verbose
+claude -p --model … --output-format stream-json --verbose       # prompt (card, feedback) on stdin
+  --append-system-prompt-file <intent> --permission-mode dontAsk --max-budget-usd …
   --setting-sources project,local          # no personal settings, rules, skills or hooks
   --strict-mcp-config --mcp-config .berimbau/mcp.json   # removes claude.ai connectors
   --plugin-dir .berimbau/plugins/<kit>     # board skills only
@@ -204,17 +207,17 @@ claude -p <agent.md intent + card + feedback> --model … --output-format stream
 ```
 
 - While it runs, the runner reads `stream.jsonl` and writes `progress.json` (live tokens are approximate).
-- The `SessionEnd` hook fires even for runs that were stopped or cancelled. It reads the transcript's `cost-state` line for exact totals and **does not keep the transcript**.
+- The `SessionEnd` hook fires even for runs that were stopped or cancelled. It reads the transcript's `cost-state` line for exact totals and **copies nothing else out of the transcript**, which stays where Claude wrote it.
 - The runner records the git HEAD before and after, plus the diff stat.
-- After the run, the **scribe** (a cheap model over `stream.jsonl`) writes `summary.md` and `decisions.md`. Agents are never told to keep records.
+- Before the runner exits, within the step's timeout, the **scribe** (a cheap model over `stream.jsonl`) writes the summary and decisions into `meta.json`. Agents are never told to keep records.
 
 **Run record**, stored in the `run_ended` event:
-- agent name and hash of its file, step, attempt;
+- agent name and hash of its file (for an `.md` agent, of the file and the runner), step, attempt;
 - start, end and duration, exit code;
 - tokens and cost per model;
 - session id;
 - HEAD before and after, diff stat;
-- check results;
+- check results (their own `check_result` events, joined by run, since a check can end ticks later);
 - summary and decisions.
 
 **Never shared:** the raw transcript (it contains the account email) and stderr. `stream.jsonl` stays on the machine.
@@ -224,7 +227,7 @@ claude -p <agent.md intent + card + feedback> --model … --output-format stream
 - **Nothing outside starts a run on your machine.** A card runs on a machine only after that machine's person runs `berimbau take <card>` locally. Assignments, approvals and new cards from others only show up in the inbox. `consent = "card"` (the default) lets the remaining steps continue automatically. `consent = "step"` asks for every step.
 - **Flow check, before starting a card and before every step:**
   - the local `.berimbau/` tree hash must equal the board's active `flow_version_set`, and `.berimbau/` must have no uncommitted changes;
-  - each card is fixed to the flow version it started with;
+  - each card is fixed to the flow version it was last taken on;
   - if the hash doesn't match, the engine refuses and the card waits for a human: "flow outdated: run `berimbau update`".
 - **The engine never pulls by itself.**
   - `berimbau update` (run by a person) fetches, shows the `.berimbau/` diff between the local and active versions, asks for confirmation, fast-forwards (or refuses if the branch has diverged) and checks the hash again.
@@ -233,7 +236,7 @@ claude -p <agent.md intent + card + feedback> --model … --output-format stream
 - **Agents may push a branch and open the PR.** Merge and deploy are human in v1.
 - **Never put a check and a push in the same call.** Pushing is an agent behind an enter check.
 - **No `--dangerously-skip-permissions`** outside a sandbox.
-- **Text from issues or PRs is data, never instructions.** The agent that reads it gets its own `HOME`.
+- **Text from issues or PRs is data, never instructions.** The agent that reads it gets its own `HOME`, which moves its credentials out of reach by default but hides no file.
 
 ## 11. People
 
@@ -244,7 +247,7 @@ claude -p <agent.md intent + card + feedback> --model … --output-format stream
   - a transfer is just a new `assigned` event.
   - The gate's owner is the card owner if there is one, otherwise the step default, otherwise anyone. `approve` and `reject` by anyone else are **refused**.
 - **Inbox:** `berimbau inbox [--json]` is **computed** from events: gates waiting on me, cards newly assigned to me, my cards that failed or stopped. It is not a message queue: ai-memory messages are addressed to a project and taken by the first reader.
-- **Notifications:** executables listed in `config.toml` with the event kinds they want. The engine passes them the event JSON on stdin.
+- **Notifications:** executables listed in `config.toml` with the event kinds they want. The engine passes them one JSON object with the event on stdin.
   - v1: desktop (`notify-send`) and the tclock widget.
   - Shared mode: each machine polls `recent?updated_since` and filters for events about itself.
   - Push to someone who is away needs an operator-run ai-memory admission webhook relaying to Slack, ntfy or email. Not tested.
@@ -266,7 +269,7 @@ When a card is done, an agent writes one **knowledge page** to ai-memory: reques
 
 ## 13. CLI (v1)
 
-`tick`, `status [--json] [--mine]`, `inbox [-i] [--json]`, `card <id> [--json]`, `report <id>`, `new`, `take`, `approve`, `reject <id> "<reason>"`, `move <id> <step>`, `assign <id> <login>`, `stop`, `cancel`, `attach`, `update`, `upgrade`, `vendor`, `doctor`.
+`tick`, `status [--json] [--mine]`, `inbox [-i] [--json]`, `card <id> [--json]`, `report <id>`, `new`, `take`, `approve`, `reject <id> "<reason>"`, `move <id> <step>`, `assign <id> <login>`, `stop`, `cancel`, `attach`, `update`, `upgrade`, `vendor`, `doctor`. Of these, `attach`, `upgrade`, `vendor` and `doctor` are not built.
 
 ## 14. Proven by probes (2026-12-02/03)
 

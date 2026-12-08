@@ -192,7 +192,12 @@ def run_context(md: str, env: Dict[str, str]) -> Run:
 
 
 def preflight(spec: Spec, run: Run) -> str:
-    """Return the claude binary, or refuse."""
+    """Return the claude binary, or refuse.
+
+    An isolated agent gets one model credential in its env and no credential file, and
+    its own tools can read that variable, so such an agent should not have Bash.
+    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB is not used to hide it: it forces the permission
+    mode to default, and on Linux it requires bubblewrap (claude 2.1.336)."""
     claude = shutil.which("claude", path=run.env.get("PATH", ""))
     if not claude:
         raise Refusal("claude is not on PATH")
@@ -315,6 +320,8 @@ def user_prompt(run: Run, resuming: bool) -> str:
 
 
 def settings(run: Run) -> dict:
+    # claude -p silently ignores a settings file that fails validation, which would drop
+    # both the hook and the memory switch: keep this shape valid.
     cmd = "%s hook %s" % (shell_quote(run.runner), shell_quote(run.run_dir))
     return {"autoMemoryEnabled": False,
             "hooks": {"SessionEnd": [{"hooks": [{"type": "command", "command": cmd, "timeout": 10}]}]}}
@@ -322,7 +329,16 @@ def settings(run: Run) -> dict:
 
 def isolation_argv(spec: Spec, run: Run) -> List[str]:
     """The options that bound what claude may load, use and spend. Shared by agent and
-    check mode. Variadic options use --opt=value so no value is swallowed."""
+    check mode. Variadic options use --opt=value so no value is swallowed, and the
+    prompt goes on stdin: no positional argument, and one argument holds at most 128 KiB.
+
+    Never pass --dangerously-skip-permissions, --allow-dangerously-skip-permissions,
+    --continue, or --bare (it needs ANTHROPIC_API_KEY and skips the settings hooks).
+    Known gap: project,local settings keep .claude/settings.local.json and the project's
+    CLAUDE.md, which the flow hash does not cover.
+
+    The --max-budget-usd cap is per process, so a resume gets a fresh one: the worst
+    case of a step is max_attempts * (1 + max_resumes) * (cap + the scribe's cap)."""
     mcp = os.path.join(run.board, "mcp.json")
     argv = ["--setting-sources", "project,local", "--strict-mcp-config",
             "--mcp-config=" + (mcp if os.path.isfile(mcp) else NO_MCP)]
@@ -606,6 +622,8 @@ def fingerprint(run: Run) -> str:
 
 
 def changes(run: Run, before: str) -> str:
+    # Known limit: the diff is the work tree against the head before this run, so edits an
+    # earlier run left uncommitted show again. Agents that commit avoid it.
     after = head(run)
     if not before and not after:
         return ""
@@ -641,7 +659,11 @@ MARKER_RE = re.compile(r"^BERIMBAU:\s*(done|not_yet|needs_human)\s*(?::\s*(.*))?
 
 
 def verdict(stopping: bool, result: Optional[dict], budget: str) -> Tuple[int, str]:
-    """The exit mapping, first match: (exit code, reason line for the summary)."""
+    """The exit mapping, first match: (exit code, reason line for the summary).
+
+    A spend cap asks for a person because a retry would spend again. No error text is
+    matched (auth, rate or usage limit): those fail fast at about no cost and the card
+    parks after max_attempts."""
     if stopping:
         return EXIT_STOPPED, "(stopped)"
     if result is None:
@@ -764,7 +786,11 @@ def scribe_argv(claude: str, spec: Spec, run: Run) -> List[str]:
 def scribe(claude: str, spec: Spec, run: Run, fold: Fold, budget: float, stop) -> Tuple[str, str, List[dict]]:
     """(summary, decisions, usage rows) from one scribe call, or the fallback summary when
     it is off, has no time, fails, times out, hits its cap or is stopped. The rows are
-    whatever the call spent, even when its text is not used."""
+    whatever the call spent, even when its text is not used.
+
+    It runs inside the runner, before the final meta.json, so its record lands in the
+    run's one run_ended. It reads a digest of stream.jsonl and never the transcript,
+    which holds the account email."""
     if spec.scribe == "off":
         return fallback_summary("off", fold), "", []
     if not budget:
@@ -832,7 +858,8 @@ class Stop:
 
 def wait_claude(proc: subprocess.Popen, stop: Stop, tick=lambda: None) -> None:
     """Wait for claude, calling tick once a second. After a stop, give claude STOP_WAIT
-    to end by itself, then one TERM and STOP_TERM_WAIT more."""
+    to end by itself, then one TERM and STOP_TERM_WAIT more. These waits and
+    STOP_CAPTURE_WAIT add up to 8 s, under the engine's default kill_grace of 10 s."""
     termed = False
     while True:
         try:
@@ -877,7 +904,7 @@ def agent(md: str) -> int:
     resuming = bool(env.get("BERIMBAU_RESUME"))
     sid = env["BERIMBAU_RESUME"] if resuming else str(uuid.uuid4())
     meta = {"resume": "claude --resume " + sid, "resume_token": sid}
-    write_meta(run, meta)
+    write_meta(run, meta)  # early, so that even a KILL leaves the resume token
 
     write_atomic(run.path("system.md"), system_prompt(spec, run).encode())
     write_atomic(run.path("prompt.md"), user_prompt(run, resuming).encode())

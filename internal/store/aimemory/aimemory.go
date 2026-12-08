@@ -38,6 +38,13 @@ var client = &http.Client{Timeout: 30 * time.Second}
 
 // ReadKey reads a person's key from file. It refuses anything but an aim_ key: the
 // root token writes pages with no author, and the fold needs one (brief §7).
+//
+// The username must be the person's GitHub login, without "github:". On a server,
+// root makes the user with POST /admin/human-users {"username"} and the key with
+// POST /admin/api-credentials {"username", "label"}, which returns the aim_ token
+// once; a server run with --enable-self-service-keys lets people issue their own.
+// Keys need [auth].token_pepper, which `ai-memory init` writes. Projects are open by
+// default, so a new user can write to a new board with no grant.
 func ReadKey(file string) (string, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -88,7 +95,8 @@ func summaries(rows []row) []store.Summary {
 	return out
 }
 
-// List is GET /pages, which the server sorts by path. A board with no page yet has
+// List is GET /pages: the latest versions sorted by path (SQLite byte order, which is
+// strings.Compare's), with no pagination and expired pages hidden. A board with no page yet has
 // no project on the server, and the 404 that says so is an empty list.
 func (s *Store) List(ctx context.Context) ([]store.Summary, error) {
 	var rows []row
@@ -203,8 +211,8 @@ func (d diff) body(id string, chars int) (string, bool) {
 
 // First reads the oldest version from /history: its metadata from the version list,
 // its body from the diff of that version against nothing (the server has no route that
-// returns an old body). A diff the server refuses (status too_large: over 1,000 lines)
-// is store.ErrUnrecoverable. /history carries no kind or pinned per version, so those
+// returns an old body). A diff the server refuses (status too_large: over 1,000 lines
+// or 512 KiB) or cuts (truncated: over 2,000 output lines) is store.ErrUnrecoverable. /history carries no kind or pinned per version, so those
 // are the latest version's; nothing reads them from First.
 //
 // The server orders versions by created_at, which is its wall clock: when the clock
@@ -258,7 +266,7 @@ var epoch = time.Unix(0, 0).UTC()
 // Changed is GET /recent?updated_since=…, then ?cursor=… for the next batches. The
 // cursor is the server's own; it carries since. /recent returns rows strictly after
 // updated_since at microsecond precision, so asking for one nanosecond earlier gives
-// the rows at or after since.
+// the rows at or after since. The server clamps limit to 1–100 and defaults to 10.
 func (s *Store) Changed(ctx context.Context, since time.Time, cursor string) ([]store.Summary, string, error) {
 	q := url.Values{"limit": {strconv.Itoa(cmp.Or(s.PageSize, 100))}}
 	if cursor != "" {

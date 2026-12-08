@@ -274,6 +274,10 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 	if a.json {
 		a.out = stderr
 	}
+	// This stops accidents only. An agent gets the config path (BERIMBAU_CONFIG), and
+	// isolated_home moves HOME without hiding files, so an agent that unsets the variable
+	// can act as the person: the config holds the identity and, for ai-memory, names the
+	// key file.
 	if (cmd.people || a.take) && os.Getenv("BERIMBAU_CONTRACT") != "" {
 		return exitCode(stderr, name, errors.New("people commands cannot run inside an agent or a check"))
 	}

@@ -64,7 +64,10 @@ const (
 	ExitCheck  CheckPhase = "exit"
 )
 
-// JobID names a check job: runs/<card>/jobs/<Key>/<Phase>-<Entry>-<Index>/.
+// JobID names a check job: runs/<card>/jobs/<Key>/<Phase>-<Entry>-<Index>/. The key
+// keeps one launch's result from leaking into another's. The directory goes after a
+// 75 or once the result is an event, so the next attempt runs the check again; a job
+// whose supervisor died runs again too, since checks are idempotent by contract.
 type JobID struct {
 	Key   string // the claim slot for enter and when; the judged run for exit (the slot in a checks-only step)
 	Phase CheckPhase

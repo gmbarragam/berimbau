@@ -65,6 +65,9 @@ func (e *Engine) Update(ctx context.Context, confirm func(UpdateReport) (bool, e
 		return rep, nil
 	}
 
+	// The fast-forward comes before the publish, so the active version is always a tree
+	// that a clean checkout has reached. A crash between them leaves cards held
+	// flow_outdated, and a rerun plans a publish with no pull.
 	if rep.Plan.FastForward {
 		if err := repo.FastForward(ctx); err != nil {
 			return rep, err

@@ -459,7 +459,11 @@ func readRun(dir string, sup event.ProcID) (RunFacts, error) {
 
 // checkUsage is what an exited check job spent: its usage.json rows, the first
 // MaxModels kept, each made safe like a run's and marked RoleCheck. The check wrote
-// the file before it exited, so it is whole by the time exit.json is there.
+// the file before it exited, so it is whole by the time exit.json is there, and a
+// tick that crashes before the event reads it again. The rows are recorded on
+// check_result, or on claimed for enter and when checks that passed; a result that
+// writes no event (a 75, a dropped job, the when checks behind no_agent_matched)
+// leaves its spend unrecorded.
 func checkUsage(job string) []event.Usage {
 	rows := contract.ReadUsage(job)
 	var out []event.Usage

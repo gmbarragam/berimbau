@@ -410,6 +410,11 @@ func (t *ticker) waitCheck(ctx context.Context, c state.Card, a WaitCheck) error
 // recordCheck writes the job's result as check_result, then drops the job. A result
 // other than pass keeps the job's stdout then stderr in a local feedback file named
 // after the event, written first, and stores only the stdout's tail.
+//
+// The next agent gets the local file, so it sees the check's full, unredacted output:
+// the stored copy is redacted by the server and would lose the very lines about a
+// secret. Stderr never reaches the store, since it can carry an email or home paths
+// that the server's sanitizer leaves alone (brief §9).
 func (t *ticker) recordCheck(ctx context.Context, c state.Card, a RecordCheck) error {
 	dir := t.jobDir(c.ID, a.Job)
 	failed := a.Result.Outcome != outcomePass

@@ -25,6 +25,11 @@ const deleted = "deleted"
 // the cached version with Supersedes set to the store's version ID, and First returns
 // the cached version. A page gone from the store stays in List and is served from the
 // cache with Supersedes set. Processes may share dir.
+//
+// It is the only witness of one forgery on ai-memory: a person's key can delete a
+// page (memory_delete_page removes every version; grants are read or write, and write
+// includes delete), and create_only then succeeds on that path with one version. A
+// machine that never saw the original cannot tell.
 func Cached(inner Pages, dir string) Pages {
 	return &cached{inner: inner, dir: dir, listed: map[string]listing{}, fetched: map[string]Version{}}
 }

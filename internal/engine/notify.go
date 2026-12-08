@@ -25,7 +25,8 @@ const passBudget = 20 * time.Second
 // not delivered to the notifiers that want it, at most once. Run it after the project
 // lock is released. It skips when another pass holds the notify lock, and the first
 // pass here records every event as delivered and delivers nothing. A notifier that
-// fails is logged and reported as a warning, never retried.
+// fails is logged and reported as a warning, never retried: the same notification
+// twice is worse than one missed, since the inbox still shows the card.
 func (e *Engine) Notify(ctx context.Context) (warnings []string, err error) {
 	dir := notifyDir(e.d.Root)
 	ns := e.d.Config.Notifiers

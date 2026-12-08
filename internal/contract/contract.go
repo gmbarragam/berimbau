@@ -1,6 +1,11 @@
 // Package contract is the agent and check contract (brief §6): the run directory
 // files the engine and the supervisor exchange, the environment a run gets, and
 // what an exit means.
+//
+// Under .berimbau/runs/ (git-ignored, never shared): .lock; <card>/card.md;
+// <card>/<run>/ for an agent run; <card>/jobs/<key>/<phase>-<entry>-<index>/ for a
+// check job; <card>/feedback/<event id>.txt for a failed check or a reject;
+// <card>/workspace and workspace.log.
 package contract
 
 import (
