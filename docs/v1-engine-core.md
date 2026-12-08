@@ -48,6 +48,7 @@ internal/supervise    Launch (tick side), Main (`__run` side), Signal (stop). Ne
 internal/engine       Tick, New, Move, Stop, Cancel, Status, Card; Decide; project lock; crash points
                       step 3 (§13): Take, Approve, Reject, Assign, Update, Inbox; holds
 internal/flow         step 3: Local, Repo, PlanUpdate (pure), Fake. No exec; flow/gitrepo is the only git caller
+internal/guard        tests only: scans of the repository's own files (they list them with git)
 internal/notify       step 3: notifier cursor, exec and stdin (§13.7)
 internal/cli          flags, text and --json rendering
 internal/testkit      temp project builder, script agents, offset clock, seeded ids
@@ -959,6 +960,11 @@ The harness:
   from `testenv_test.go`, which removes the inherited ones once per test binary, before any test or `TestMain`. A
   helper the binary re-executes keeps what its parent set. A test that needs one sets it itself.
   `TestEveryTestDirectoryImportsTestenv` fails when a directory lacks the file.
+- No code, script or test kills by process name or pattern, only by a pid it started. A test file names no default
+  ai-memory address or data dir and execs no real `claude`. `internal/guard` scans the tracked and new unignored files
+  for both and lists the allowed mentions (`TestNoKillByPattern`, `TestTestsStayAwayFromRealServices`).
+- `internal/cli/help/cmd-flow.txt` names every `On*` edge of `internal/engine/transitions.go`
+  (`TestFlowHelpNamesEveryEdge`).
 
 1. **page**: round-trip every kind; golden bodies; the `Lint` reflection test over every data struct; `Scrub` over every
    encoded body leaves the envelope byte-identical; hostile text (`X_TOKEN=` as the last line, nested fences, ANSI) still
@@ -1628,7 +1634,7 @@ type Repo interface {
 // board.toml and its tree id is FakeTree(board). Push, CommitLocal, ResetUpstream, Clone, SetDirty, Calls.
 type Fake struct{ /* … */ }
 
-package gitrepo // internal/flow/gitrepo: the only package that runs git
+package gitrepo // internal/flow/gitrepo: the only engine package that runs git
 func New(root string) flow.Repo
 ```
 

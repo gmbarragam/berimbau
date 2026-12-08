@@ -237,6 +237,45 @@ func fmtExpr(e ast.Expr) string {
 	return ""
 }
 
+func TestFlowHelpNamesEveryEdge(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "engine", "transitions.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edges := map[string]string{} // constant name to value
+	ast.Inspect(f, func(n ast.Node) bool {
+		vs, ok := n.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		for i, id := range vs.Names {
+			if !strings.HasPrefix(id.Name, "On") || i >= len(vs.Values) {
+				continue
+			}
+			if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				edges[id.Name], _ = strconv.Unquote(lit.Value)
+			}
+		}
+		return true
+	})
+	if len(edges) < 12 {
+		t.Fatalf("read too few edge constants: %v", edges)
+	}
+	// Only the ON section: `done` is also under NODES.
+	_, on, found := strings.Cut(helpText("cmd-flow"), "\nON:")
+	if !found {
+		t.Fatal("internal/cli/help/cmd-flow.txt has no line starting ON:")
+	}
+	on, _, _ = strings.Cut(on, "\n\n")
+	for _, name := range slices.Sorted(maps.Keys(edges)) {
+		v := edges[name]
+		if !regexp.MustCompile(`(?m)^  ` + regexp.QuoteMeta(v) + `\s`).MatchString(on) {
+			t.Errorf("internal/cli/help/cmd-flow.txt does not name the edge of engine.%s: add under ON: a line %q",
+				name, "  "+v+"  <what moves the card>")
+		}
+	}
+}
+
 func TestCardsTopicNamesEveryStatusAndHold(t *testing.T) {
 	statuses, reasons, holds := codeConsts(t)
 	// Reasons made at run time: "<phase>_check_<outcome>" in state.checkResult and the
