@@ -6,7 +6,7 @@ digraph berimbau {
   "build" [label="build\nbuilder\nexit: tests", class="visited", style=filled, fillcolor="#dcfce7"];
   "pr" [label="pr\nshipper\nenter: tests\nexit: pr-synced", class="visited", style=filled, fillcolor="#dcfce7"];
   "review" [label="review\nfixer\nexit: merged-tests · review · pr-synced", class="current", style=filled, fillcolor="#fde68a", penwidth=3];
-  "validate" [label="validate\nchecks only\nexit: merged-tests · pr-synced"];
+  "validate" [label="validate\nchecks only\nexit: merged-tests · ci-green · pr-synced"];
   "@done" [label="done", shape=oval];
   "@human" [label="waits for you\nreject: plan · build · pr · review", shape=hexagon];
   "@new" -> "plan" [label="1x"];
