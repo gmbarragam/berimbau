@@ -1,0 +1,18 @@
+#!/bin/sh
+# The PR's CI job (tests, in .github/workflows/ci.yml) passed at the local HEAD. Branch protection is not
+# available on this plan, so the board is what keeps a red CI from reaching done.
+# Not finished yet: exit 75, the board checks again next tick. Failed: exit 1 with the job's result.
+cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1   # the card's worktree when the board has one
+head=$(git rev-parse HEAD) || { echo "no HEAD"; exit 1; }
+out=$(gh pr view --json headRefOid,statusCheckRollup \
+	--jq '.headRefOid + " " + ([.statusCheckRollup[] | select(.name == "tests") | (if (.conclusion // "") == "" then .status else .conclusion end)] | join(","))' 2>&1) ||
+	{ echo "no PR for this branch: $out" | head -n 1; exit 1; }
+oid=${out%% *}
+result=${out#* }
+[ "$oid" = "$head" ] || { echo "PR head $oid is not local HEAD $head: push first"; exit 1; }
+case "$result" in
+SUCCESS) echo "ci passed at $head"; exit 0 ;;
+*FAILURE* | *CANCELLED* | *TIMED_OUT* | *ACTION_REQUIRED* | *STARTUP_FAILURE*)
+	echo "ci failed at $head ($result): read it with gh pr checks, fix the cause, push"; exit 1 ;;
+*) echo "ci not finished at $head (${result:-no run yet})"; exit 75 ;;
+esac
