@@ -1005,6 +1005,11 @@ The harness:
    `check_result` holds no stderr line.
 11. **config**: hostname `PC` → machine `pc`; a `machine` that fails §2.2 is a config error.
 
+Besides the tests with fake agents, `scripts/verify` drives the real binary on throwaway projects, a card to `done` on
+both platforms `init --runner none` chooses by itself: `local` (git alone) and `github` (a fake `gh` and a local
+remote). `go test ./scripts -args -verify` runs it. Its `store-switch` scenario is a known failure, #34: after
+`[store] root` changes, the cache still serves the old store's cards.
+
 ## 9. Conflicts with the brief
 
 - **C1 (real). `claims/<run>.md` cannot arbitrate.** Each contender mints its own run ULID, so two contenders write two

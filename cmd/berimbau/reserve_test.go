@@ -1,12 +1,15 @@
 package main_test
 
 import (
+	"crypto/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"berimbau/internal/ids"
 )
 
 // reserveSession is the built binary at wip 3 in a throwaway project with the steps
@@ -70,6 +73,11 @@ func newReserveSession(t *testing.T, heavy string, scripts map[string]string) re
 		return out
 	}
 	s.newCard = func(title string) string {
+		t.Helper()
+		// The engine takes id order for age, and these tests mean creation order.
+		if len(cards) > 0 {
+			waitPast(t, ids.System(), cards[len(cards)-1])
+		}
 		id := strings.Fields(s.show("new", title, "--take"))[0]
 		cards = append(cards, id)
 		return id
@@ -107,6 +115,41 @@ func newReserveSession(t *testing.T, heavy string, scripts map[string]string) re
 	})
 	s.show("update", "--yes")
 	return s
+}
+
+// waitPast waits until clock is past id's millisecond, so that the next id sorts above
+// it. An id carries the wall clock, and a host that steps it back (WSL2) would otherwise
+// give a newer card an older id.
+func waitPast(t *testing.T, clock ids.Clock, id string) {
+	t.Helper()
+	minted, err := ids.Time(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for start := time.Now(); !clock.Now().Truncate(time.Millisecond).After(minted); time.Sleep(time.Millisecond) {
+		if time.Since(start) > 30*time.Second {
+			t.Fatalf("the clock is still not past %s, minted at %s", id, minted)
+		}
+	}
+}
+
+// steppedClock reads one second later on each call.
+type steppedClock struct{ *ids.FakeClock }
+
+func (c steppedClock) Now() time.Time {
+	c.Advance(time.Second)
+	return c.FakeClock.Now()
+}
+
+// TestWaitPastOutlastsASteppedBackClock: the clock is behind the last id by three seconds.
+func TestWaitPastOutlastsASteppedBackClock(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	last := ids.NewGen(ids.NewFakeClock(now), rand.Reader).New("")
+	clock := steppedClock{ids.NewFakeClock(now.Add(-3 * time.Second))}
+	waitPast(t, clock, last)
+	if next := ids.NewGen(clock, rand.Reader).New(""); next <= last {
+		t.Fatalf("next id %s does not sort above %s", next, last)
+	}
 }
 
 // TestHeavyCardReservesRoom: light cards around a weight-3 card. status shows the
