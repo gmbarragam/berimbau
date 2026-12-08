@@ -64,26 +64,52 @@ func TestFoldTwoAutoTakensOneConsent(t *testing.T) {
 	}
 }
 
+// claimBy claims b's next slot from checkout, with the store's author.
+func claimBy(b *hist, checkout, author string) {
+	e := claimedAt(b.fold().NextSlot(), b.gen.New(b.head), nil)
+	e.actor.Checkout, e.author = checkout, author
+	b.add(e)
+}
+
 func TestFoldAutoConsentFollowsClaim(t *testing.T) {
-	// bob's auto take folds first, ana's is ignored, and ana wins the claim.
-	b := newHist().created()
-	epoch := b.fold().Epoch
-	b.add(autoTake(bob, epoch))
-	b.add(autoTake(ana, epoch))
-	b.in("aa").claim(nil)
-	c := b.fold()
-	if k := c.Consent; k == nil || !k.Auto || k.Checkout != "aa" || k.Machine != "box" || c.Active == nil {
-		t.Errorf("consent %+v, want it moved to the claimer", k)
-	}
-	if valid, _ := c.ConsentFor("aa"); !valid {
-		t.Error("the claim winner may not run the card")
+	// bob's auto take folds first, ana's is ignored, and the claim comes from aa.
+	for _, tc := range []struct{ name, author, by string }{
+		{"root write", "", "github:bob"},
+		{"same person keeps the take's spelling", "bob", "github:bob"},
+		{"other person", "ana", "ana"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newHist().created()
+			epoch := b.fold().Epoch
+			b.add(autoTake(bob, epoch))
+			b.add(autoTake(ana, epoch))
+			claimBy(b, "aa", tc.author)
+			c := b.fold()
+			if k := c.Consent; k == nil || !k.Auto || k.Checkout != "aa" || k.Machine != "box" || k.By != tc.by || c.Active == nil {
+				t.Errorf("consent %+v, want it moved to the claimer, by %q", k, tc.by)
+			}
+			if valid, _ := c.ConsentFor("aa"); !valid {
+				t.Error("the claim winner may not run the card")
+			}
+		})
 	}
 
-	// A person's take never moves.
-	b = newHist().created()
-	b.add(take(bob, "bob", "card")(b, b.fold()))
-	b.in("aa").claim(nil)
-	if k := b.fold().Consent; k == nil || k.Checkout != "bb" || k.By != "github:bob" {
-		t.Errorf("consent %+v, want bob's manual take unmoved", k)
-	}
+	t.Run("claim from the consent's checkout", func(t *testing.T) {
+		b := newHist().created()
+		b.add(autoTake(bob, b.fold().Epoch))
+		want := *b.fold().Consent
+		claimBy(b, "bb", "ana")
+		if c := b.fold(); c.Active == nil || *c.Consent != want {
+			t.Errorf("consent %+v, want %+v unchanged", c.Consent, want)
+		}
+	})
+
+	t.Run("a person's take never moves", func(t *testing.T) {
+		b := newHist().created()
+		b.add(take(bob, "bob", "card")(b, b.fold()))
+		claimBy(b, "aa", "ana")
+		if c := b.fold(); c.Active == nil || c.Consent == nil || c.Consent.Checkout != "bb" || c.Consent.By != "github:bob" {
+			t.Errorf("consent %+v, want bob's manual take unmoved", c.Consent)
+		}
+	})
 }

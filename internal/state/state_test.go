@@ -554,23 +554,29 @@ func TestTamperedAndForeignAuthorWarn(t *testing.T) {
 
 func TestUnrecoverableSkipParksAnOpenCard(t *testing.T) {
 	skip := eventlog.Skip{Path: "cards/" + card + "/events/x.md", Why: eventlog.TamperedUnrecoverable}
+	unknown := eventlog.Skip{Path: "cards/" + card + "/notes.md", Why: eventlog.UnknownLayout}
+	held := state.Place{Status: state.AwaitingHuman, Phase: state.Held, Reason: state.ReasonLogTampered, Detail: skip.Path}
+	agent := state.Place{Status: state.Running, Phase: state.Agent}
 	for _, tc := range []struct {
-		name string
-		b    *hist
-		want state.Status
+		name  string
+		b     *hist
+		skips []eventlog.Skip
+		want  state.Place
 	}{
-		{"open", newHist().running(), state.AwaitingHuman},
-		{"done", newHist().created().then(done), state.Done},
-		{"cancelled", newHist().created().then(cancelled), state.Cancelled},
+		{"open, tampered", newHist().running(), []eventlog.Skip{skip}, held},
+		{"open, unknown layout", newHist().running(), []eventlog.Skip{unknown}, agent},
+		{"open, both", newHist().running(), []eventlog.Skip{skip, unknown}, held},
+		{"done, tampered", newHist().created().then(done), []eventlog.Skip{skip},
+			state.Place{Status: state.Done, Phase: state.Closed}},
+		{"cancelled, tampered", newHist().created().then(cancelled), []eventlog.Skip{skip},
+			state.Place{Status: state.Cancelled, Phase: state.Closed}},
+		{"no skips", newHist().running(), nil, agent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tc.b.h.Skipped = []eventlog.Skip{skip, {Path: "cards/" + card + "/notes.md", Why: eventlog.UnknownLayout}}
+			tc.b.h.Skipped = tc.skips
 			c := tc.b.fold()
-			if c.Status != tc.want {
-				t.Errorf("Status = %s, want %s", c.Status, tc.want)
-			}
-			if tc.want == state.AwaitingHuman && (c.Phase != state.Held || c.Reason != state.ReasonLogTampered) {
-				t.Errorf("card = %s %q, want held log_tampered", c.Phase, c.Reason)
+			if got := (state.Place{Status: c.Status, Phase: c.Phase, Reason: c.Reason, Detail: c.Detail}); got != tc.want {
+				t.Errorf("card = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
