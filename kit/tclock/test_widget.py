@@ -19,7 +19,7 @@ import unittest
 
 KIT = os.path.dirname(os.path.abspath(__file__))
 WIDGET = os.path.join(KIT, "tclock-berimbau")
-PROPOSAL = os.path.join(KIT, "..", "..", "docs", "proposals", "tclock-widget.md")
+README = os.path.join(KIT, "README.md")
 
 FAKE = """#!/bin/sh
 d="$FAKE_BERIMBAU/$(basename "$PWD")"
@@ -393,14 +393,15 @@ class WidgetTest(unittest.TestCase):
         for out in self.run_widget("--project", p, "--theme", "nerv", env={"NO_COLOR": "1"}):
             self.assertNotIn("\033", out)
 
-    def test_builtin_codes_match_proposal(self):
+    def test_builtin_codes_match_readme(self):
         sys.dont_write_bytecode = True
         loader = importlib.machinery.SourceFileLoader("widget", WIDGET)
         widget = importlib.util.module_from_spec(importlib.util.spec_from_loader("widget", loader))
         sys.modules["widget"] = widget  # dataclass looks its module up
         loader.exec_module(widget)
-        with open(PROPOSAL, encoding="utf-8") as f:
+        with open(README, encoding="utf-8") as f:
             table = re.findall(r"^\| `(\w+)` \|((?: `[0-9;]+` \|){6})$", f.read(), re.M)
+        self.assertEqual(len(table), len(widget.BUILTIN))  # a duplicated row would vanish in the dict
         self.assertEqual({name: re.findall(r"[0-9;]+", codes) for name, codes in table},
                          {name: [t.codes[r] for r in widget.ROLES] for name, t in widget.BUILTIN.items()})
         self.assertEqual({n: "".join(t.glyphs) for n, t in widget.BUILTIN.items()},

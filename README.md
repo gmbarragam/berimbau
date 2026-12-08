@@ -82,7 +82,6 @@ is known to be missing:
 - The ai-memory store works but was not measured under load, and it reads the
   whole board on each pass.
 - The notifier pass still scans every card.
-- The tclock widget (build step 7) is not built.
 - Claude Code itself sometimes refuses a command an agent is allowed to run;
   the agent then ends with `needs_human`, and `berimbau approve` or
   `berimbau reject` moves it on (see `berimbau help cards`).

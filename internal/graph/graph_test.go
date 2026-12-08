@@ -388,7 +388,7 @@ func repoBoard(t *testing.T) *board.Board {
 
 func TestGoldenBoard(t *testing.T) { golden(t, "board", repoBoard(t), nil) }
 
-// TestGoldenWebshop draws a copy of the webshop board, which the proposal shows. Its
+// TestGoldenWebshop draws a copy of the webshop board, a second and real one. Its
 // agents and checks are not here, so it is decoded and not loaded.
 func TestGoldenWebshop(t *testing.T) {
 	b := &board.Board{}

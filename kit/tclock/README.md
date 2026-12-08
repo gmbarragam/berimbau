@@ -84,8 +84,17 @@ and details are cut; `NO_COLOR` turns colour off.
 
 `--theme`, then `TCLOCK_BERIMBAU_THEME`, then `TCLOCK_WIDGET_THEME` (which tclock sets, so `Shift+T`
 changes the widget too), then `default`. `default`, `evangelion` and `nerv` are built in;
-`--list-themes` prints all names. Your own go in `~/.config/berimbau/tclock-themes.toml` and win over
-a built-in of the same name:
+`--list-themes` prints all names.
+
+The built-in codes (SGR), taken from `tclock-system-health` v0.16.0:
+
+| Theme | `G` ok | `Y` warn | `R` error | `D` secondary | `B` title | `LBL` label |
+|---|---|---|---|---|---|---|
+| `default` | `32` | `33` | `31` | `2` | `1` | `1;36` |
+| `evangelion` | `38;5;118` | `38;5;208` | `38;5;196` | `38;5;103` | `1;38;5;171` | `1;38;5;99` |
+| `nerv` | `38;5;48` | `38;5;214` | `38;5;196` | `38;5;242` | `1;38;5;214` | `1;38;5;208` |
+
+Your own go in `~/.config/berimbau/tclock-themes.toml` and win over a built-in of the same name:
 
 ```toml
 [themes.meu]

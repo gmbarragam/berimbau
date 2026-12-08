@@ -9,7 +9,7 @@ Made for the Akita fork of tclock (akitaonrails/clock-tui). Read-only: it runs
 `berimbau status --json` and `berimbau inbox --json` in each project, reads the
 step order from the project's board and writes nothing. It always exits 0, so
 tclock shows whatever it printed. Stdlib only, Python >= 3.11.
-Install and configure: kit/tclock/README.md. Design: docs/proposals/tclock-widget.md.
+Install, configure and palettes: kit/tclock/README.md.
 """
 
 import argparse
