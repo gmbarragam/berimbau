@@ -692,6 +692,23 @@ func TestInitWorkspaceHook(t *testing.T) {
 	}
 }
 
+// With no BERIMBAU_TREES a card's worktree goes under the machine state dir, named after
+// the repository, never beside it: berimbau's own board once filled ~/Documents that way.
+func TestInitWorkspaceTreesDefaultToTheStateDir(t *testing.T) {
+	r := newRepo(t)
+	r.ok("init", "--platform", "local", "--runner", "none")
+	r.commit("board")
+	state := t.TempDir()
+	out, code := r.sh([]string{"BERIMBAU_TREES=", "XDG_STATE_HOME=" + state}, ".berimbau/workspace", "prepare", "01abc")
+	want := filepath.Join(state, "berimbau", "trees", filepath.Base(r.root), "01abc")
+	if code != 0 || strings.TrimSpace(out) != want {
+		t.Fatalf("prepare: exit %d, tree at %q, want %s", code, strings.TrimSpace(out), want)
+	}
+	if _, err := os.Stat(r.root + "-cards"); err == nil {
+		t.Errorf("%s-cards exists beside the repository", r.root)
+	}
+}
+
 func TestInitRefuses(t *testing.T) {
 	r := newRepo(t)
 	r.ok("init", "--runner", "none")

@@ -39,7 +39,8 @@ or break once a sibling card has merged. evidence: green tests do not show a
 change working, and a run older than the last change proves nothing.
 
 Each card runs in its own git worktree, made by .berimbau/workspace under
-$BERIMBAU_TREES or <repository>-cards. Install dependencies there.
+$BERIMBAU_TREES or ~/.local/state/berimbau/trees/<repository>. Install
+dependencies there.
 
 flags:
   --platform local|github

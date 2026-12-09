@@ -146,9 +146,9 @@ berimbau service uninstall
 
 Then remove the binary (`~/.local/bin/berimbau`, or where `BERIMBAU_BIN_DIR`
 put it; `sudo apt remove berimbau` for a package), the config
-(`~/.config/berimbau`) and the machine state (`~/.local/state/berimbau`). Each
-project keeps its `.berimbau/`, and its card worktrees in `<repository>-cards/`
-beside it (or under `BERIMBAU_TREES`); remove those with the project.
+(`~/.config/berimbau`) and the machine state, which holds the launch lock and
+the card worktrees (`~/.local/state/berimbau`). Each project's `.berimbau/`
+stays in its repository.
 
 ## License
 
