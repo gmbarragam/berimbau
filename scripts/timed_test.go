@@ -3,24 +3,48 @@ package scripts
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
-// timed runs `sh timed args...` in dir ("" is the scripts directory) and returns stdout,
-// stderr and the exit code.
+var (
+	timedBuild sync.Once
+	timedBin   string
+	timedErr   error
+)
+
+// timedBinary builds ./timed once per test run and returns its absolute path.
+func timedBinary(t *testing.T) string {
+	t.Helper()
+	timedBuild.Do(func() {
+		dir, err := os.MkdirTemp("", "timed-bin-")
+		if err != nil {
+			timedErr = err
+			return
+		}
+		timedBin = filepath.Join(dir, "timed")
+		if out, err := exec.Command("go", "build", "-o", timedBin, "./timed").CombinedOutput(); err != nil {
+			timedErr = fmt.Errorf("go build: %v\n%s", err, out)
+		}
+	})
+	if timedErr != nil {
+		t.Fatal(timedErr)
+	}
+	return timedBin
+}
+
+// timed runs the timed program with args in dir ("" is the scripts directory) and returns
+// stdout, stderr and the exit code.
 func timed(t *testing.T, dir, tmp string, args ...string) (string, string, int) {
 	t.Helper()
-	script, err := filepath.Abs("timed")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command("sh", append([]string{script}, args...)...)
+	cmd := exec.Command(timedBinary(t), args...)
 	cmd.Dir = dir
 	if tmp != "" {
 		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
