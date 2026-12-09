@@ -17,5 +17,12 @@ archives:
 checksum:
   name_template: checksums.txt
   algorithm: sha256
+# The engine stamps its version on every event, which must be lowercase: a snapshot
+# named 0.0.0-SNAPSHOT-<commit> could not write one.
+snapshot:
+  version_template: "0.0.0-snapshot.{{ .ShortCommit }}"
+release:
+  extra_files:
+    - glob: install.sh
 changelog:
   disable: true

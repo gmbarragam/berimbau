@@ -1,0 +1,31 @@
+#!/bin/sh
+# Installs berimbau the way a stranger does and takes a card to done with it: build the
+# release archives for this machine, serve them on 127.0.0.1, run install.sh, then run
+# scripts/verify's local scenario with the installed binary on a PATH that has no go.
+# CI runs exactly this on Linux and macOS.
+set -eu
+cd "$(dirname "$0")/.."
+work=$(mktemp -d "${TMPDIR:-/tmp}/berimbau-install-check.XXXXXX")
+server=
+cleanup() { [ -n "$server" ] && kill "$server" 2>/dev/null; rm -rf "$work"; }
+trap cleanup EXIT INT TERM
+
+go run github.com/goreleaser/goreleaser/v2@v2.20.5 build --snapshot --clean --single-target --output "$work/berimbau"
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+arch=$(uname -m); case $arch in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+mkdir "$work/release"
+tar -czf "$work/release/berimbau_${os}_${arch}.tar.gz" -C "$work" berimbau
+(cd "$work/release" && { command -v sha256sum >/dev/null && sha256sum ./*.tar.gz || shasum -a 256 ./*.tar.gz; } | sed 's# \./# #' >checksums.txt)
+
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/release" >"$work/http.log" 2>&1 &
+server=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fs "http://127.0.0.1:$port/checksums.txt" >/dev/null && break; sleep 0.5; done
+
+# A go first on PATH that fails: the install and the installed berimbau must need none.
+mkdir "$work/bin" "$work/home" "$work/nogo"
+printf '#!/bin/sh\necho "install-check: go was called: $*" >&2\nexit 127\n' >"$work/nogo/go"
+chmod +x "$work/nogo/go"
+nogo="$work/nogo:$PATH"
+HOME="$work/home" PATH="$nogo" BERIMBAU_BIN_DIR="$work/bin" BERIMBAU_RELEASE_URL="http://127.0.0.1:$port" sh install.sh
+PATH="$work/bin:$nogo" python3 scripts/verify --binary "$work/bin/berimbau" --scenario local
