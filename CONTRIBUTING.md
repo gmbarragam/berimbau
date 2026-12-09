@@ -1,0 +1,118 @@
+# Contributing to berimbau
+
+This file is for people who change the code. To use it, read [README.md](README.md).
+
+## Tests
+
+One command runs every check: gofmt, `go vet` for linux and darwin and
+`go test -race` of the whole repo. It is the one the board runs.
+
+```sh
+BERIMBAU_WORKSPACE=$PWD sh .berimbau/checks/tests
+```
+
+`.github/workflows/ci.yml` runs three jobs on every pull request and on every
+push to main:
+
+- `tests`: that same check, on `ubuntu-24.04`. Darwin is vetted there but the
+  tests do not run on macOS. The test against an ai-memory server is skipped,
+  with no `ai-memory` on `PATH`.
+- `release-check`: `scripts/release-check`, on `ubuntu-24.04`.
+- `install-check`: `scripts/install-check`, on `ubuntu-24.04` and `macos-15`, so
+  the install is tested on darwin.
+
+The validate step waits for CI (`.berimbau/checks/ci-green`), and each run
+spends GitHub Actions minutes.
+
+The tests ignore the caller's `BERIMBAU_*` variables, so they give the same result
+in a shell, inside an agent and inside a check. This runs the whole suite under the
+variables of a real run to prove it:
+
+```sh
+go test -count=1 -v ./internal/testenv -args -hermetic
+```
+
+## Showing a change with the real binary
+
+Every change also shows itself with the real binary:
+
+```sh
+scripts/verify
+```
+
+It builds the binary from the checkout and, with no flag, runs every scenario below
+with `--runner none`, in temporary directories with their own `HOME`, config,
+store and repository, so it also works inside an agent's environment. It uses no
+network and no model, and prints every command it runs. `--scenario <name>` runs
+only that one (repeat it for more), `--keep` leaves the temporary directory to
+look at, and `--help` describes each. The scenarios:
+
+- `local`: a git-only repository, init picks the local platform, a card walks to done.
+- `github`: the same walk with a stand-in origin and a fake `gh`, platform github.
+- `store-switch`: a done card is gone after `[store] root` changes.
+- `serve`: `serve --once` ticks two boards, `service` runs against a fake `systemctl`.
+- `capacity`: two boards share the machine's `wip` (about 40 s, the slowest).
+- `neighbour`: a board with no identity shows as an error and never touches the others.
+- `boards-symlink`: a project listed twice through a symlink counts as one board.
+- `watch-wakes`: `tick --watch --forever` wakes within 2 s of a new card.
+- `lock-during-check`: `new` is not blocked while a tick waits for a check.
+- `workspace-moved`: a card whose workspace was removed is prepared again.
+- `install`: `install.sh` and `upgrade` against a local release, including a bad checksum.
+
+An agent whose allow list has no scripts runs it through `go test`:
+
+```sh
+go test -count=1 -v ./scripts -args -verify
+```
+
+`go run ./scripts/timed [--nice] [--ref <git-ref>] -- <command...>` is the way to
+time a command (the shell of an agent refuses `time`). It prints
+`timed: exit N, S.S s` after the command's output and exits with the command's
+code. `--ref origin/main` runs the command first in a throwaway worktree of that
+ref, so
+`go run ./scripts/timed --ref origin/main -- go test -count=1 ./scripts -run TestVerify -args -verify`
+gives before and after.
+
+## Two-way doors and the trial
+
+`scripts/two-way-door` says whether a change is cheap to revert. It prints each
+path a person should see before merge: stored records, `.berimbau/`, `.github/`,
+the files `init` copies into projects, the brief and `CLAUDE.md`, the gate itself
+(this script, `trial-report`, the release and install checks CI runs, and their tests) and the rule tests `CLAUDE.md` names.
+It exits 0 when there is none, and 1 when there is one. During the rung 6 trial
+(`docs/v1-brief.md` §10), the board's `merge` step runs main's copy of it, so a
+pull request cannot change the verdict on itself. `scripts/trial-report`
+lists the trial's auto-merges and their reverts from git history, and exits 0
+while the stop rule holds and 1 once it is broken; run it on `origin/main` after
+a fetch, because a stale local branch can miss a revert.
+
+```sh
+scripts/two-way-door origin/main HEAD
+git fetch origin && scripts/trial-report origin/main
+```
+
+## Measuring tests
+
+`scripts/test-value` measures which tests of one package earn their place. It
+applies a fixed set of AST mutants (flipped comparisons, operators and boolean
+literals, dropped `if err != nil` returns, zero returns) one at a time and prints,
+per test, its kills and its unique kills (mutants only it fails). A test earns
+its place by a unique kill or by guarding a named past bug; a test with no unique
+kill is a trim candidate; a surviving mutant is a gap. It only measures: it
+runs `go test -overlay` on temporary copies, never edits the checkout and
+deletes no test. Each mutant runs under a memory cap (`--max-mem`, 1 GiB) and
+the TSV rows are written as they finish. Run it niced beside live boards:
+
+```sh
+nice -n 19 env GOMAXPROCS=2 go run ./scripts/test-value --sample 30 ./internal/board
+```
+
+## Release builds
+
+A plain `go build` reports `dev (commit unknown)` as its version. A release
+build sets the version (the `VERSION` file) and the commit:
+
+```sh
+go build -ldflags "-X berimbau/internal/engine.Version=$(cat VERSION) -X berimbau/internal/engine.Commit=$(git rev-parse HEAD)" -o berimbau ./cmd/berimbau
+berimbau version
+```
