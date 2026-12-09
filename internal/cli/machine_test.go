@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -162,6 +163,48 @@ func TestTickBusyWhenServeHoldsTheLock(t *testing.T) {
 	unhold()
 	if out, errOut, code := p.run("tick"); code != 0 || strings.Contains(out, "already running") {
 		t.Fatalf("released: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+// register writes boards.toml with exactly these entries.
+func register(t *testing.T, entries ...boards.Board) {
+	t.Helper()
+	file, err := boards.DefaultPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := &boards.Registry{Path: file, Boards: entries}
+	if err := reg.Save(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestElsewhereIgnoresMissingBoards(t *testing.T) {
+	r := activeBoard(t)
+	broken := t.TempDir()
+	write(t, filepath.Join(broken, ".berimbau", "board.toml"), "", 0o644)
+	register(t, boards.Board{Path: r.root}, boards.Board{Path: filepath.Join(t.TempDir(), "gone")})
+	if out, errOut, code := r.run("tick"); code != 0 || strings.Contains(out+errOut, "warning") {
+		t.Fatalf("a missing board: exit %d\n%s%s", code, out, errOut)
+	}
+	register(t, boards.Board{Path: r.root}, boards.Board{Path: broken, Config: filepath.Join(broken, "no-such.toml")})
+	out, errOut, code := r.run("tick")
+	if !strings.Contains(out+errOut, "could not count the other boards") {
+		t.Fatalf("an unreadable board did not warn: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+func TestElsewhereSkipsThisBoardByRealPath(t *testing.T) {
+	r := activeBoard(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(r.root, link); err != nil {
+		t.Fatal(err)
+	}
+	// Were the board counted against itself through its link, the unreadable config
+	// would make the tick warn.
+	register(t, boards.Board{Path: link, Config: filepath.Join(t.TempDir(), "no-such.toml")})
+	if out, errOut, code := r.run("tick"); strings.Contains(out+errOut, "could not count") {
+		t.Fatalf("the board was counted against itself: exit %d\n%s%s", code, out, errOut)
 	}
 }
 
