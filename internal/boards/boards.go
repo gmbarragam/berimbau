@@ -19,6 +19,7 @@ import (
 type Board struct {
 	Path   string // absolute, clean project root
 	MaxWIP int    // 0 = none; read and kept, nothing uses it yet
+	Config string // absolute, clean path of a config.toml; "" = the machine config
 }
 
 // Registry is the content of one boards.toml, in file order.
@@ -31,6 +32,7 @@ type file struct {
 	Board []struct {
 		Path   string `toml:"path"`
 		MaxWIP *int   `toml:"max_wip"`
+		Config string `toml:"config"`
 	} `toml:"board"`
 }
 
@@ -70,7 +72,10 @@ func Load(path string) (*Registry, error) {
 			add("board %d: path %q is listed twice", i+1, b.Path)
 		}
 		seen[b.Path] = true
-		e := Board{Path: b.Path}
+		if b.Config != "" && (!filepath.IsAbs(b.Config) || filepath.Clean(b.Config) != b.Config) {
+			add("board %q: config %q must be absolute and clean", b.Path, b.Config)
+		}
+		e := Board{Path: b.Path, Config: b.Config}
 		if b.MaxWIP != nil {
 			if *b.MaxWIP < 1 {
 				add("board %q: max_wip %d must be at least 1", b.Path, *b.MaxWIP)
@@ -90,7 +95,7 @@ func clean(root string) (string, error) {
 	return filepath.Abs(root)
 }
 
-// Add registers root, keeping an existing entry (and its max_wip). It reports whether
+// Add registers root, keeping an existing entry (and its config and max_wip). It reports whether
 // the entry is new.
 func (r *Registry) Add(root string) (added bool, err error) {
 	p, err := clean(root)
@@ -116,7 +121,7 @@ func (r *Registry) Remove(root string) (removed bool) {
 }
 
 const header = "# The boards on this machine, one table per project root (berimbau help config).\n" +
-	"# berimbau init adds the project it writes.\n"
+	"# berimbau init adds the project it writes. config = \"<file>\" gives a board its own config.toml.\n"
 
 // Save writes the registry atomically: a temp file in the same directory, then a rename.
 func (r *Registry) Save() error {
@@ -124,6 +129,9 @@ func (r *Registry) Save() error {
 	b.WriteString(header)
 	for _, e := range r.Boards {
 		fmt.Fprintf(&b, "\n[[board]]\npath = %s\n", quote(e.Path))
+		if e.Config != "" {
+			fmt.Fprintf(&b, "config = %s\n", quote(e.Config))
+		}
 		if e.MaxWIP > 0 {
 			fmt.Fprintf(&b, "max_wip = %d\n", e.MaxWIP)
 		}

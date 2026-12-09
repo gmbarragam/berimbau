@@ -160,8 +160,10 @@ func TestVerifyIgnoresContractEnv(t *testing.T) {
 			t.Errorf("the transcript has no %q", want)
 		}
 	}
-	if strings.Contains(out, "[store-switch]") {
-		t.Error("store-switch ran without being named")
+	for _, name := range []string{"[store-switch]", "[serve]"} {
+		if strings.Contains(out, name) {
+			t.Errorf("%s ran without being named", name)
+		}
 	}
 	if got, err := os.ReadFile(sentinel); err != nil || string(got) != content {
 		t.Errorf("the sentinel config changed: %q, %v", got, err)
@@ -176,6 +178,14 @@ func TestVerifyStoreSwitch(t *testing.T) {
 	out, code := verify(t, nil, "--scenario", "store-switch")
 	if code != 0 || !strings.Contains(out, "[store-switch] passed") {
 		t.Errorf("exit %d, want 0 and [store-switch] passed", code)
+	}
+}
+
+func TestVerifyServe(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "serve")
+	if code != 0 || !strings.Contains(out, "[serve] passed") {
+		t.Errorf("exit %d, want 0 and [serve] passed", code)
 	}
 }
 

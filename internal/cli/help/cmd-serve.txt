@@ -1,0 +1,29 @@
+usage: berimbau serve [--interval <duration>] [--once]
+
+Ticks every board in boards.toml (berimbau help config) in turn, forever, so the
+boards run with nobody watching. Each pass reads boards.toml again, so a board
+registered later joins without a restart, and ticks each board in file order
+with the config.toml the board names (config key) or the machine's. A board that
+fails (no .berimbau/ there, a board.toml that does not load, a flow held, a card
+that failed) is written to stderr as 'berimbau serve: <path>: <error>' and
+skipped; the others still tick. A registry that does not load, or is empty, is
+logged and the pass sleeps.
+
+After each board, serve writes .berimbau/runs/serve-tick there: the first line
+is ok or error: <message>, and the file's modification time is when it last
+ticked. At start it writes serve.json next to boards.toml with its pid, version
+and commit, so 'service status' can say what the running binary is.
+
+A signal (Ctrl-C, SIGTERM) ends it after the board in progress; agents are
+detached and keep running. Agents get the PATH and HOME of the serve process,
+which is why 'service install' records the PATH of the shell that installed it.
+
+flags:
+  --interval <duration>  the pause between passes; default 15s, at least 1s
+  --once                 one pass, then exit: 0 when every board ticked, 1 when
+                         any failed (for scripts and tests)
+
+To keep it running across reboots: berimbau service install.
+
+example:
+  berimbau serve --once

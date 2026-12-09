@@ -21,7 +21,7 @@ several roles has one row that lists them in `kind`.
 | `move` | command | puts a card in a step |
 | `stop` | command | kills a card's run and pauses the card |
 | `cancel` | command | kills a card's run and closes the card |
-| `status` | command | lists the cards of the board |
+| `status` | command, `service` subcommand | lists the cards of the board; `service status` says whether the unit runs and how each board last ticked |
 | `inbox` | command, concept | what waits for you |
 | `card` | command, concept | one piece of work that walks the steps of the board |
 | `update` | command | brings the active flow to the upstream's |
@@ -29,6 +29,14 @@ several roles has one row that lists them in `kind`.
 | `upgrade` | command | replaces the installed binary with a build of a clean main checkout |
 | `--from` | flag | the checkout `upgrade` builds from |
 | `upgrade-from` | file | next to `config.toml`: the checkout the first upgrade used |
+| `serve` | command | ticks every registered board in turn, forever |
+| `--once` | flag | `serve`: one pass over the boards, then exit |
+| `serve.json` | file | next to `boards.toml`: the pid, version and commit of the running `serve` |
+| `serve-tick` | file | in a board's `.berimbau/runs/`: how the last tick of `serve` went; its mtime is when |
+| `service` | command | puts `serve` under `systemctl --user` |
+| `install` | `service` subcommand | writes and starts the unit, with the PATH of the installing shell |
+| `uninstall` | `service` subcommand | stops and removes the unit |
+| `berimbau.service` | unit name | the systemd user unit `service install` writes |
 | `VERSION` | file | the release number at the root of the repository |
 | `help` | command | explains the topics and the commands |
 | `init` | command | writes a new board |
@@ -46,6 +54,7 @@ several roles has one row that lists them in `kind`.
 | `boards.toml` | file | next to `config.toml`: the registry of the boards on this machine |
 | `[[board]]` | TOML table | one registered board in `boards.toml` |
 | `path` | TOML key of `boards.toml` | the absolute project root of a registered board |
+| `config` | TOML key of `boards.toml` | optional absolute path of the `config.toml` this board runs with, for `serve` and `--all`; default the machine's |
 | `max_wip` | TOML key of `boards.toml` | optional capacity for the board; read and kept, nothing uses it yet |
 | `-i` | flag | short for `--interactive` |
 | `--interactive` | flag | act on inbox items with one key |

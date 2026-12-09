@@ -77,6 +77,11 @@ berimbau <command> --help
 `berimbau status --all` / `inbox --all` read the boards `init` registered in
 `~/.config/berimbau/boards.toml`.
 
+`berimbau serve` ticks every registered board in turn, forever, and skips a board
+that fails. `berimbau service install` runs it as a systemd user unit: it runs
+every registered board, survives reboot, and installs the PATH of the shell that
+installed it, so agents find go, gh, git and claude.
+
 `berimbau flow --json` prints your board as data: its steps and every way a card
 moves between them. `berimbau graph` draws it as Mermaid, dot or terminal text,
 and `--card <card>` marks where that card has been.
@@ -95,7 +100,9 @@ Version 1 is in use on a real project: more than 30 cards driven end to end
 (plan, build, pull request, review, validate) with the Claude runner kit. What
 is known to be missing:
 
-- `tick --watch` runs in your terminal; there is no daemon or service unit.
+- `tick --watch` runs in your terminal. On Linux, `berimbau service install`
+  puts `berimbau serve` under `systemctl --user`; on macOS, launchd is not
+  supported yet.
 - The ai-memory store works but was not measured under load, and it reads the
   whole board on each pass.
 - The notifier pass still scans every card.
@@ -136,7 +143,9 @@ It builds berimbau from the checkout and takes a card to done on both `init`
 platforms (`local` and `github`), with `--runner none`, in temporary directories with their own `HOME`,
 config, store and repository, so it also works inside an agent's environment. It
 uses no network and no model, and prints every command it runs. `--scenario
-local|github|store-switch` picks what runs (`store-switch` runs only when named),
+local|github|store-switch|serve` picks what runs (`store-switch` and `serve` run
+only when named; `serve` ticks two boards with `serve --once` and runs `service
+install|status|uninstall` against a fake `systemctl`),
 `--keep` leaves the temporary directory to look at, and `--help` describes
 each. An agent whose allow list has no scripts runs it through `go test`:
 

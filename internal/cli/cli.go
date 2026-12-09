@@ -53,6 +53,8 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau update [--yes] [--json]
   berimbau version [--json]
   berimbau upgrade [--from <checkout>]
+  berimbau serve [--interval <duration>] [--once]
+  berimbau service install|uninstall|status [--json]
   berimbau help [<topic>|<command>]
 `
 
@@ -120,6 +122,7 @@ type call struct {
 	take, yes, step, mine bool
 	all                   bool // every registered board (status, inbox)
 	watch, forever        bool
+	once                  bool          // serve's: one pass, then exit
 	from                  string        // upgrade's
 	interval              time.Duration // --watch's pause between ticks; 0 until --interval sets it
 	intervalSet           bool
@@ -197,6 +200,8 @@ var ownCommands = map[string]func(args []string, stdout, stderr io.Writer, newRe
 	"flow":    printFlow,
 	"version": printVersion,
 	"upgrade": upgradeCmd,
+	"serve":   serveCmd,
+	"service": serviceCmd,
 	"graph": func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printGraph(args, stdout, stderr)
 	},
@@ -439,7 +444,7 @@ func printReport(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return err
 		}
-		_, pages, err := openStore(root)
+		_, pages, err := openStore(root, "")
 		if err != nil {
 			return err
 		}
@@ -522,7 +527,7 @@ func printGraph(args []string, stdout, stderr io.Writer) int {
 		}
 		var trail *graph.Trail
 		if a.cardSet {
-			_, pages, err := openStore(root)
+			_, pages, err := openStore(root, "")
 			if err != nil {
 				return err
 			}
@@ -573,6 +578,7 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 		fs.BoolVar(&a.interactive, "interactive", false, "")
 	},
 	"forever": func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.forever, "forever", false, "") },
+	"once":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.once, "once", false, "") },
 	"interval": func(fs *flag.FlagSet, a *call) {
 		fs.Func("interval", "", func(v string) (err error) {
 			a.interval, err = time.ParseDuration(v)
@@ -632,12 +638,13 @@ func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return openAt(root, newRepo)
+	return openAt(root, "", newRepo)
 }
 
-// openAt is open for the project at root.
-func openAt(root string, newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
-	cfg, pages, err := openStore(root)
+// openAt is open for the project at root, with the config.toml at configPath ("" = the
+// machine's, config.DefaultPath).
+func openAt(root, configPath string, newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
+	cfg, pages, err := openStore(root, configPath)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -686,11 +693,14 @@ func ghLogin() (string, error) {
 }
 
 // openStore reads config.toml and opens the store it names, uncached. A config with no
-// identity gets it from gh first.
-func openStore(root string) (*config.Config, store.Pages, error) {
-	path, err := config.DefaultPath()
-	if err != nil {
-		return nil, nil, err
+// identity gets it from gh first. configPath "" is the machine's config.toml.
+func openStore(root, configPath string) (*config.Config, store.Pages, error) {
+	path := configPath
+	if path == "" {
+		var err error
+		if path, err = config.DefaultPath(); err != nil {
+			return nil, nil, err
+		}
 	}
 	if err := config.EnsureIdentity(path, ghLogin); err != nil {
 		return nil, nil, err
