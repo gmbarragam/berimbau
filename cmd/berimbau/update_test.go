@@ -107,4 +107,13 @@ func TestUpdateMovesOpenCards(t *testing.T) {
 		!strings.Contains(text, "card "+stopped+" stays on its flow: it is stopped") {
 		t.Errorf("update:\n%s", text)
 	}
+
+	// A stopped card whose step the next flow drops is told both.
+	write(t, filepath.Join(root, ".berimbau", "board.toml"), "[[step]]\nid = \"other\"\nexit = [{ check = \"tests\" }]\n")
+	git("git commit -qam rename")
+	text = show("update", "--yes")
+	if !strings.Contains(text, "card "+stopped+" stays on its flow: it is stopped") ||
+		!strings.Contains(text, "; also step verify is not on flow ") {
+		t.Errorf("update:\n%s", text)
+	}
 }

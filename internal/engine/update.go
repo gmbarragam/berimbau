@@ -179,15 +179,17 @@ func (e *Engine) repin(ctx context.Context, l *eventlog.Log, local flow.Local, d
 		if c.Phase == state.Closed || c.Consent == nil || c.FlowPin == tree {
 			continue
 		}
-		why, moved := e.mayNotMove(c, ff), false
+		why, gone, moved := e.mayNotMove(c, ff), uncarried(c, b, tree), false
 		switch {
+		case why != "" && gone != "":
+			why += "; also " + gone
 		case why != "":
 		case boardErr != nil:
 			why = fmt.Sprintf("board.toml of flow %s cannot be read (%v): fix it, commit and run `berimbau update`", flow.Short(tree), boardErr)
+		case gone != "":
+			why = gone
 		default:
-			if why = uncarried(c, b, tree); why == "" {
-				moved, why = e.moveTo(ctx, w, c, tree)
-			}
+			moved, why = e.moveTo(ctx, w, c, tree)
 		}
 		switch {
 		case moved:

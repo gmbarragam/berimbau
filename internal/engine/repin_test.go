@@ -323,6 +323,21 @@ func TestUpdateDoesNotOverrideAWriteMadeWhileItRuns(t *testing.T) {
 	}
 }
 
+// A card left for its own reason is also told that the new flow cannot carry it.
+func TestUpdateTellsAStoppedCardItsStepIsGone(t *testing.T) {
+	t.Parallel()
+	b := okBench(t)
+	c := b.newCard("")
+	if _, err := b.engine().Stop(ctx, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.reflow("[[step]]\nid = \"other\"\nagents = [{ name = \"ok\" }]\n")
+	if why := b.activate(b.deps).Why[c.ID]; !strings.Contains(why, "it is stopped") || !strings.Contains(why, "step fix is not on flow") ||
+		!strings.Contains(why, "berimbau move "+c.ID) {
+		t.Fatalf("why %q", why)
+	}
+}
+
 func TestUpdateCrashBeforeRepinIsClearedByTake(t *testing.T) {
 	t.Parallel()
 	b := okBench(t)
