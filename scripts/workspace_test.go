@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// workspaceRepo is a checkout whose origin has one commit on main, with the workspace hook
-// at scripts/berimbau-workspace and card trees under trees.
+// workspaceRepo is a checkout whose origin has one commit on main, with berimbau's workspace
+// hook and deps at .berimbau/ and card trees under trees.
 func workspaceRepo(t *testing.T) (root, trees string, git func(dir string, args ...string) string) {
 	t.Helper()
 	tmp := t.TempDir()
@@ -27,15 +27,17 @@ func workspaceRepo(t *testing.T) (root, trees string, git func(dir string, args 
 	}
 	git(tmp, "init", "-q", "--bare", "-b", "main", origin)
 	git(tmp, "clone", "-q", origin, root)
-	hook, err := os.ReadFile("berimbau-workspace")
-	if err != nil {
+	if err := os.MkdirAll(filepath.Join(root, ".berimbau"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, "scripts"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "scripts", "berimbau-workspace"), hook, 0o755); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"workspace", "deps"} {
+		hook, err := os.ReadFile(filepath.Join("..", ".berimbau", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".berimbau", name), hook, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/x\n\ngo 1.22\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -48,7 +50,7 @@ func workspaceRepo(t *testing.T) (root, trees string, git func(dir string, args 
 
 func prepare(t *testing.T, root, trees, card string) string {
 	t.Helper()
-	cmd := exec.Command("sh", filepath.Join(root, "scripts", "berimbau-workspace"), "prepare", card)
+	cmd := exec.Command("sh", filepath.Join(root, ".berimbau", "workspace"), "prepare", card)
 	cmd.Env = append(os.Environ(), "BERIMBAU_TREES="+trees)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -113,7 +115,7 @@ func TestWorkspaceReuseLeavesTheCardsOwnWorkAlone(t *testing.T) {
 func TestWorkspaceTreesDefaultToTheStateDir(t *testing.T) {
 	root, _, _ := workspaceRepo(t)
 	state := t.TempDir()
-	cmd := exec.Command("sh", filepath.Join(root, "scripts", "berimbau-workspace"), "prepare", "c1")
+	cmd := exec.Command("sh", filepath.Join(root, ".berimbau", "workspace"), "prepare", "c1")
 	cmd.Env = append(os.Environ(), "BERIMBAU_TREES=", "XDG_STATE_HOME="+state)
 	out, err := cmd.Output()
 	if err != nil {
@@ -121,5 +123,19 @@ func TestWorkspaceTreesDefaultToTheStateDir(t *testing.T) {
 	}
 	if got, want := strings.TrimSpace(string(out)), filepath.Join(state, "berimbau", "trees", "repo", "c1"); got != want {
 		t.Fatalf("tree at %s, want %s", got, want)
+	}
+}
+
+// The hook runs .berimbau/deps in the card's tree: berimbau's downloads the Go modules once
+// per go.sum and records it in the tree's git dir, leaving the tree clean.
+func TestWorkspaceRunsDepsInTheTree(t *testing.T) {
+	root, trees, git := workspaceRepo(t)
+	dir := prepare(t, root, trees, "01card")
+	stamp := filepath.Join(git(dir, "rev-parse", "--absolute-git-dir"), "go-sum-hash")
+	if _, err := os.Stat(stamp); err != nil {
+		t.Fatalf("deps did not run in the tree: %v", err)
+	}
+	if out := git(dir, "status", "--porcelain"); out != "" {
+		t.Errorf("deps left the tree dirty:\n%s", out)
 	}
 }

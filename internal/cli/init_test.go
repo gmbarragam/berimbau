@@ -709,6 +709,20 @@ func TestInitWorkspaceTreesDefaultToTheStateDir(t *testing.T) {
 	}
 }
 
+// berimbau's own board runs the workspace hook init gives every project, so a fix to one is
+// a fix to both: twice a fix to berimbau's own copy never reached the template (#87, 9ee828d).
+func TestBerimbausWorkspaceHookIsTheTemplate(t *testing.T) {
+	own, err := os.ReadFile(filepath.Join("..", "..", ".berimbau", "workspace"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRepo(t)
+	r.ok("init", "--platform", "github", "--runner", "none")
+	if got := r.read(".berimbau/workspace"); got != string(own) {
+		t.Fatal(".berimbau/workspace differs from what init writes for a GitHub project on main: change internal/cli/initfiles/shared/all/workspace and copy what init writes, never one alone")
+	}
+}
+
 func TestInitRefuses(t *testing.T) {
 	r := newRepo(t)
 	r.ok("init", "--runner", "none")

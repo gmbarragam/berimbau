@@ -1,6 +1,6 @@
 # berimbau's own board. Same shape as the webshop board; reference: berimbau help flow
 runner = "claude"
-workspace = "scripts/berimbau-workspace"   # one git worktree per card, so cards can run at once
+workspace = ".berimbau/workspace"   # one git worktree per card, so cards can run at once
 
 [defaults]
 max_attempts  = 2
