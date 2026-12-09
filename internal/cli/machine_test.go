@@ -57,8 +57,10 @@ func TestWakeTouchedByEveryWrite(t *testing.T) {
 		if args := c.args(); args != nil {
 			r.ok(args...)
 		}
-		if after := machine.WakeStamp(); after <= before {
-			t.Errorf("%s left the wake at %d (was %d)", c.name, after, before)
+		// != as serve and the watch compare it: the wake's mtime is wall clock, which can
+		// step back (seen 2026-12-09: 2 s back on WSL), so it is never ordered.
+		if after := machine.WakeStamp(); after == before {
+			t.Errorf("%s left the wake at %d", c.name, after)
 		}
 	}
 	before := machine.WakeStamp()
