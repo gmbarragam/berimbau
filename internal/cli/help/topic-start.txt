@@ -37,11 +37,13 @@ checks that .berimbau/ is committed; add them to .gitignore.
 
 Who you are and where the events live are per machine, in config.toml:
 $BERIMBAU_CONFIG if set, else $XDG_CONFIG_HOME/berimbau/config.toml, else
-~/.config/berimbau/config.toml. It needs at least:
+~/.config/berimbau/config.toml. It needs an identity:
 
   identity = "github:your-login"
 
-Without it every command fails and says so. Agents and checks get the path in
+With gh installed and logged in you need not write it: the first command that
+needs it asks `gh api user` and writes the line. Otherwise add it yourself;
+without it every command fails and says so. Agents and checks get the path in
 BERIMBAU_CONFIG. All keys: berimbau help config.
 
 4. A BOARD

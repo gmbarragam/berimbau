@@ -198,6 +198,7 @@ func TestInitWritesAutoTakeConfig(t *testing.T) {
 	r := newRepo(t)
 	path := filepath.Join(t.TempDir(), "sub", "config.toml")
 	t.Setenv("BERIMBAU_CONFIG", path)
+	fakeGH(t, "") // no gh: init then tells the person to add the identity line
 	out := r.ok("init", "--runner", "none")
 	for _, want := range []string{"wrote " + path, "auto_take = true", "auto_take = false", "say who you are"} {
 		if !strings.Contains(out, want) {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -42,8 +43,8 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau move <card> <step> [<reason>] [--json]
   berimbau stop <card> [<reason>] [--json]
   berimbau cancel <card> [<reason>] [--json]
-  berimbau status [--mine] [--json]
-  berimbau inbox [-i] [--json]
+  berimbau status [--mine] [--all] [--json]
+  berimbau inbox [-i] [--all] [--json]
   berimbau card <card> [--json]
   berimbau report <card>
   berimbau flow --json
@@ -117,6 +118,7 @@ type call struct {
 	evidence              string
 	evidencePaths         string
 	take, yes, step, mine bool
+	all                   bool // every registered board (status, inbox)
 	watch, forever        bool
 	from                  string        // upgrade's
 	interval              time.Duration // --watch's pause between ticks; 0 until --interval sets it
@@ -169,10 +171,10 @@ var commands = map[string]command{
 	"cancel": {"<card> [<reason>]", 1, -1, "", false, false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Cancel(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
 	}},
-	"status": {"[--mine]", 0, 0, "mine", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"status": {"[--mine] [--all]", 0, 0, "mine all", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Overview(ctx, a.mine)
 	}},
-	"inbox": {"[-i]", 0, 0, "interactive", false, false, false, func(ctx context.Context, e *engine.Engine, _ call) (any, error) {
+	"inbox": {"[-i] [--all]", 0, 0, "interactive all", false, false, false, func(ctx context.Context, e *engine.Engine, _ call) (any, error) {
 		return e.Inbox(ctx)
 	}},
 	"card": {"<card>", 1, 1, "", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
@@ -271,6 +273,13 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau %s: %v\nusage: berimbau %s %s\n", name, err, name, cmd.args)
 		return exitInvalid
+	}
+	if a.all && a.interactive {
+		fmt.Fprintf(stderr, "berimbau %s: --all has no interactive form yet\nusage: berimbau %s %s\n", name, name, cmd.args)
+		return exitInvalid
+	}
+	if a.all {
+		return allBoards(name, a, stdout, stderr, newRepo)
 	}
 	if a.interactive {
 		return interactiveInbox(a, stdin, stdout, stderr, newRepo)
@@ -557,6 +566,7 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 	"to":    func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.to, "to", "", "") },
 	"step":  func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.step, "step", false, "") },
 	"mine":  func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.mine, "mine", false, "") },
+	"all":   func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.all, "all", false, "") },
 	"watch": func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.watch, "watch", false, "") },
 	"interactive": func(fs *flag.FlagSet, a *call) {
 		fs.BoolVar(&a.interactive, "i", false, "")
@@ -622,6 +632,11 @@ func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	return openAt(root, newRepo)
+}
+
+// openAt is open for the project at root.
+func openAt(root string, newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 	cfg, pages, err := openStore(root)
 	if err != nil {
 		return nil, nil, err
@@ -660,10 +675,24 @@ func projectRoot() (string, error) {
 	return findProject(wd)
 }
 
-// openStore reads config.toml and opens the store it names, uncached.
+// ghLogin asks gh who is logged in.
+func ghLogin() (string, error) {
+	gh, err := exec.LookPath("gh")
+	if err != nil {
+		return "", err
+	}
+	out, err := exec.Command(gh, "api", "user", "--jq", ".login").Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// openStore reads config.toml and opens the store it names, uncached. A config with no
+// identity gets it from gh first.
 func openStore(root string) (*config.Config, store.Pages, error) {
 	path, err := config.DefaultPath()
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := config.EnsureIdentity(path, ghLogin); err != nil {
 		return nil, nil, err
 	}
 	cfg, err := config.Load(path, root)

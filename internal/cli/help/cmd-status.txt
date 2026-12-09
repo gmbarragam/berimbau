@@ -1,4 +1,4 @@
-usage: berimbau status [--mine] [--json]
+usage: berimbau status [--mine] [--all] [--json]
 
 Lists every card, one line each: id, step, status (with the reason in
 parentheses), the hold in this checkout, and the title. Under a running card
@@ -15,8 +15,20 @@ the line is "no cards (wip 0/1)". used counts every card, also with --mine.
 
 flags:
   --mine  only the cards taken in this checkout
+  --all   every board in boards.toml (next to config.toml; init adds the
+          project it writes), not the one above this directory. It prints
+          each board's path, then what status prints for it: "<path>: missing
+          (no .berimbau/ there)" when the directory is gone, "<path>: error:
+          <text>" when the board does not read. One board's failure never hides
+          the others. With none registered it prints "no boards registered".
+          Exit 0 when every board read or is missing, 1 when one has an error,
+          3 when one's store is unavailable (3 wins). It works from any
+          directory and has no interactive form.
   --json  print {"cards": [...], "used": n, "wip": n}; the reserving card also
-          has "reserved_since" (RFC3339), which the others omit
+          has "reserved_since" (RFC3339), which the others omit. With --all:
+          {"boards": [{"path": p, "cards": [...], "used": n, "wip": n}, ...]},
+          one object per board in file order; an entry has "missing": true or
+          "error": text instead of the cards when it applies
 
 Statuses, reasons and holds are explained by: berimbau help cards
 
