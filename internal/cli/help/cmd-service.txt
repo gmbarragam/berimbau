@@ -5,6 +5,10 @@ registered board ticks in the background and after a reboot. Linux only: on
 macOS every subcommand says 'not supported yet' (launchd) and exits 1. A
 person's command: refused inside an agent or a check.
 
+Stopping, restarting or crashing the service leaves runs in flight running (the
+unit sets KillMode=process); the next serve adopts them. Install again to
+rewrite a unit written by an older berimbau.
+
   install    writes berimbau.service in $XDG_CONFIG_HOME/systemd/user (else
              ~/.config/systemd/user), reloads systemd, enables and starts
              it, and restarts it when the file changed under a running

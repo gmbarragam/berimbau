@@ -316,7 +316,7 @@ def serve(w):
     at(repos[0], "service", "install")
     with open(unit, encoding="utf-8") as f:
         text = f.read()
-    for want in (f'Environment="PATH={env["PATH"]}"', "Restart=on-failure"):
+    for want in (f'Environment="PATH={env["PATH"]}"', "Restart=on-failure", "KillMode=process"):
         if want not in text:
             raise Failure("service install", f"the unit to hold {want!r}", one_line(text))
     with open(log, encoding="utf-8") as f:
