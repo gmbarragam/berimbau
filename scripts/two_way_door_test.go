@@ -1,0 +1,50 @@
+package scripts
+
+import (
+	"errors"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+// Each case is the diff of a pull request merged on 2026-12-08, cut to the paths that
+// decide it. Six of those sixteen were two-way doors.
+func TestTwoWayDoorSortsTheMergedPullRequests(t *testing.T) {
+	cases := []struct {
+		pr     string
+		paths  []string
+		oneway []string
+	}{
+		{"#37", []string{"internal/contract/contract.go", "internal/contract/contract_test.go", "internal/event/event.go",
+			"internal/eventlog/eventlog.go", "internal/state/state.go", "internal/store/cached.go", "internal/engine/act.go"},
+			[]string{"internal/contract/contract.go", "internal/event/event.go", "internal/eventlog/eventlog.go",
+				"internal/state/state.go", "internal/store/cached.go"}},
+		{"#38", []string{".berimbau/checks/tests"}, []string{".berimbau/checks/tests"}},
+		{"#40", []string{".github/workflows/ci.yml", "scripts/ci_test.go"}, []string{".github/workflows/ci.yml"}},
+		{"#45", []string{"docs/v1-brief.md", "internal/cli/initfiles/claude-runner", "internal/engine/act.go"},
+			[]string{"docs/v1-brief.md", "internal/cli/initfiles/claude-runner"}},
+		{"#44", []string{"CLAUDE.md", "internal/guard/guard_test.go"}, []string{"CLAUDE.md"}},
+		{"#36", []string{"README.md", "scripts/verify", "docs/vocabulary.md"}, nil},
+		{"#49", []string{"internal/state/fuzz_test.go", "internal/state/testdata/fuzz/FuzzFoldModel/consent-root-claim"}, nil},
+		{"#51", []string{"internal/engine/act.go", "internal/engine/tick.go", "docs/v1-engine-core.md"}, nil},
+	}
+	for _, c := range cases {
+		cmd := exec.Command("sh", "two-way-door", "-")
+		cmd.Stdin = strings.NewReader(strings.Join(c.paths, "\n") + "\n")
+		out, err := cmd.Output()
+		var exit *exec.ExitError
+		switch {
+		case err == nil && c.oneway != nil:
+			t.Errorf("%s: two-way door, want one-way for %v", c.pr, c.oneway)
+		case errors.As(err, &exit) && exit.ExitCode() == 1 && c.oneway == nil:
+			t.Errorf("%s: one-way, want two-way door:\n%s", c.pr, out)
+		case err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1):
+			t.Fatalf("%s: %v", c.pr, err)
+		}
+		for _, p := range c.oneway {
+			if !strings.Contains(string(out), p+": ") {
+				t.Errorf("%s: output does not name %s:\n%s", c.pr, p, out)
+			}
+		}
+	}
+}

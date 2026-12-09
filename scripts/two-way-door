@@ -1,0 +1,37 @@
+#!/bin/sh
+# Says whether a change is a two-way door: cheap to revert, so it may merge on a green
+# gate. A change that touches a one-way path below needs a person at the gate.
+#
+# usage: scripts/two-way-door [<base> [<head>]]   diff of head against its merge base
+#                                                   with base (origin/main, HEAD)
+#        scripts/two-way-door -                    paths on stdin, one per line
+# exit 0: two-way door. exit 1: one-way, each one-way path printed with its reason.
+# exit 2: usage or git error.
+
+reason() {
+	case "$1" in
+	*_test.go | */testdata/*) ;;
+	internal/event/* | internal/eventlog/* | internal/state/* | internal/contract/* | internal/store/*)
+		echo "stored records: data written in a new shape outlives a revert" ;;
+	.berimbau/*) echo "the board's own flow and checks: it can loosen the gate that judges it" ;;
+	.github/*) echo "CI: it can loosen the gate that judges it" ;;
+	internal/cli/initfiles/*) echo "copied into users' projects by init: a revert does not reach them" ;;
+	docs/v1-brief.md | CLAUDE.md) echo "the owner's decisions and rules" ;;
+	esac
+}
+
+if [ "$1" = - ]; then
+	paths=$(cat)
+else
+	paths=$(git diff --no-renames --name-only "${1:-origin/main}...${2:-HEAD}") || exit 2
+fi
+
+oneway=0
+for path in $paths; do
+	why=$(reason "$path")
+	[ -n "$why" ] || continue
+	echo "$path: $why"
+	oneway=1
+done
+[ $oneway = 0 ] && echo "two-way door"
+exit $oneway

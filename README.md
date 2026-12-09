@@ -99,7 +99,8 @@ BERIMBAU_WORKSPACE=$PWD sh .berimbau/checks/tests
 `.github/workflows/ci.yml` runs it on every pull request and on every push to
 main, on a clean Linux runner, so darwin is vetted there but not tested. The
 test against an ai-memory server is skipped there, with no `ai-memory` on `PATH`.
-The board does not wait for CI, and each run spends GitHub Actions minutes.
+The validate step waits for it (`.berimbau/checks/ci-green`), and each run spends
+GitHub Actions minutes.
 
 The tests ignore the caller's `BERIMBAU_*` variables, so they give the same result
 in a shell, inside an agent and inside a check. This runs the whole suite under the
@@ -126,4 +127,14 @@ each. An agent whose allow list has no scripts runs it through `go test`:
 
 ```sh
 go test -count=1 -v ./scripts -args -verify
+```
+
+`scripts/two-way-door` says whether a change is cheap to revert. It prints each
+path a person should see before merge: stored records, `.berimbau/`, `.github/`,
+the files `init` copies into projects, the brief and `CLAUDE.md`. It exits 0
+when there is none, and 1 when there is one. Nothing merges on it yet: it is the
+rule proposed for agents merging their own two-way doors.
+
+```sh
+scripts/two-way-door origin/main HEAD
 ```
