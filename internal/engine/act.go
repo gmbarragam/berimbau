@@ -70,7 +70,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 	case ReleaseWorkspace:
 		return t.releaseWorkspace(c, a, ct)
 	case WaitCheck:
-		return t.timed("waitCheck", func() error { return t.waitCheck(ctx, c, a) })
+		return t.waitCheck(ctx, c, a)
 	case RecordCheck:
 		return t.recordCheck(ctx, c, a)
 	case Advance:
@@ -391,8 +391,25 @@ func (t *ticker) runCheck(c state.Card, a RunCheck) error {
 }
 
 // waitCheck waits for the job to end, up to a.Max, and counts the time against the
-// tick's inline budget.
+// tick's inline budget. It holds neither lock while it waits, since it only reads the
+// job directory, which the check's own supervisor writes: a command can take the
+// project lock meanwhile. It takes both back with no wait. If it cannot, the tick is
+// over (errLockLost); else it recounts the other boards and rebuilds the slots, and the
+// card's next refold sees what commands wrote.
 func (t *ticker) waitCheck(ctx context.Context, c state.Card, a WaitCheck) error {
+	if a.Max <= 0 {
+		return nil
+	}
+	t.locks.release()
+	t.at("check wait")
+	err := t.timed("waitCheck", func() error { return t.pollCheck(ctx, c, a) })
+	if lerr := t.afterWait(ctx); lerr != nil {
+		return lerr
+	}
+	return err
+}
+
+func (t *ticker) pollCheck(ctx context.Context, c state.Card, a WaitCheck) error {
 	dir := t.jobDir(c.ID, a.Job)
 	began := time.Now()
 	defer func() { t.waited += time.Since(began) }()

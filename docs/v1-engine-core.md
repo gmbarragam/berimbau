@@ -66,7 +66,9 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
   The machine name plays no part. Its files live under `.berimbau/runs/`, which is git-ignored and never shared
   (layout: package `contract`). A transcript and stderr never reach the store.
 - The project lock (`runs/.lock`, a flock) serialises one checkout's tick and commands. It says nothing about other
-  checkouts; the log arbitrates between them.
+  checkouts; the log arbitrates between them. A tick drops both locks (project and machine) while it waits for a check
+  (`inline_wait`) and takes them again with no wait, stopping as Busy if it cannot; it then recounts the other
+  boards and rebuilds its slots. A command waits at most one non-waiting phase of a tick.
 - Each run and check job has one supervisor, in its own session, and the agent leads its own process group, so a
   group signal never reaches the supervisor and `exit.json` gets written.
 - `supervisor.lock`, created exclusively, makes a second supervisor on the same directory start nothing.
