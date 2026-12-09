@@ -131,9 +131,13 @@ go test -count=1 -v ./scripts -args -verify
 `scripts/two-way-door` says whether a change is cheap to revert. It prints each
 path a person should see before merge: stored records, `.berimbau/`, `.github/`,
 the files `init` copies into projects, the brief and `CLAUDE.md`. It exits 0
-when there is none, and 1 when there is one. Nothing merges on it yet: it is the
-rule proposed for agents merging their own two-way doors.
+when there is none, and 1 when there is one. During the rung 6 trial
+(`docs/v1-brief.md` §10), the board's `merge` step uses it. `scripts/trial-report`
+lists the trial's auto-merges and their reverts from git history, and exits 0
+while the stop rule holds and 1 once it is broken; run it on `origin/main` after
+a fetch, because a stale local branch can miss a revert.
 
 ```sh
 scripts/two-way-door origin/main HEAD
+git fetch origin && scripts/trial-report origin/main
 ```
