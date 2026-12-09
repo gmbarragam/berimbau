@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"berimbau/internal/boards"
 	"berimbau/internal/engine"
 )
 
@@ -15,6 +16,20 @@ func SetPause(f func(context.Context, time.Duration)) (restore func()) {
 	old := pause
 	pause = f
 	return func() { pause = old }
+}
+
+// ServeLoop is serve's loop on any registry and any tick.
+func ServeLoop(ctx context.Context, interval time.Duration, once bool,
+	load func() (*boards.Registry, error), tickBoard func(boards.Board) error,
+	sleep func(context.Context, time.Duration), stderr io.Writer) int {
+	return serveLoop(ctx, interval, once, load, tickBoard, sleep, stderr)
+}
+
+// SetGOOS replaces the platform service sees until restore is called.
+func SetGOOS(name string) (restore func()) {
+	old := goos
+	goos = name
+	return func() { goos = old }
 }
 
 // InboxSession is `inbox -i` after its terminal checks, on any reader and writer.

@@ -84,6 +84,53 @@ func TestAddKeepsMaxWIP(t *testing.T) {
 	}
 }
 
+func TestConfigKeyRoundTrips(t *testing.T) {
+	p := writeFile(t, "[[board]]\npath = \"/p\"\nconfig = \"/x/c.toml\"\n\n[[board]]\npath = \"/q\"\n")
+	r, err := boards.Load(p)
+	if err != nil || r.Boards[0].Config != "/x/c.toml" || r.Boards[1].Config != "" {
+		t.Fatalf("got %+v, %v", r, err)
+	}
+	if err := r.Save(); err != nil {
+		t.Fatal(err)
+	}
+	back, err := boards.Load(p)
+	if err != nil || !reflect.DeepEqual(back.Boards, r.Boards) {
+		t.Fatalf("got %+v, %v; saved %+v", back, err, r.Boards)
+	}
+	data, _ := os.ReadFile(p)
+	if n := strings.Count(string(data), "\nconfig = "); n != 1 {
+		t.Fatalf("%d config keys:\n%s", n, data)
+	}
+}
+
+func TestConfigMustBeAbsoluteAndClean(t *testing.T) {
+	for _, c := range []string{"rel.toml", "/a/../b"} {
+		p := writeFile(t, "[[board]]\npath = \"/p\"\nconfig = \""+c+"\"\n")
+		_, err := boards.Load(p)
+		if err == nil || !strings.Contains(err.Error(), `"/p"`) {
+			t.Errorf("config %q: error %v does not name the board", c, err)
+		}
+	}
+}
+
+func TestAddKeepsConfig(t *testing.T) {
+	p := writeFile(t, "[[board]]\npath = \"/p\"\nconfig = \"/x/c.toml\"\nmax_wip = 2\n")
+	r, err := boards.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added, _ := r.Add("/p"); added {
+		t.Fatal("added twice")
+	}
+	if err := r.Save(); err != nil {
+		t.Fatal(err)
+	}
+	back, err := boards.Load(p)
+	if err != nil || back.Boards[0].Config != "/x/c.toml" || back.Boards[0].MaxWIP != 2 {
+		t.Fatalf("got %+v, %v", back, err)
+	}
+}
+
 func TestRemove(t *testing.T) {
 	r, _ := boards.Load(filepath.Join(t.TempDir(), "boards.toml"))
 	r.Add("/a")

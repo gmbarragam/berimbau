@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch]... [--keep]
+Usage: scripts/verify [--scenario local|github|store-switch|serve]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -34,6 +34,10 @@ scenarios:
   store-switch  runs only when named. A done card of one file store must be gone
                 after [store] root changes (#34): each store has its own cache
                 under .berimbau/runs/cache.
+  serve         runs only when named. Two repositories with a card each: serve
+                --once ticks both to done and leaves ok in each serve-tick; then
+                service install, status and uninstall run against a fake systemctl
+                and a temporary unit directory (the unit holds the PATH).
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -258,7 +262,79 @@ def store_switch(w):
         raise Failure(f"{still} served by card {where}", "a non-zero exit", "exit 0")
 
 
-SCENARIOS = {"local": local, "github": github, "store-switch": store_switch}
+def serve(w):
+    """serve --once ticks two boards to done; service install/status/uninstall run against a fake systemctl."""
+    repos = [w.repo, os.path.join(w.dir, "repo2")]
+    os.makedirs(repos[1])
+    env = w.env()
+
+    def at(repo, *args, **kw):
+        return run(w.name, [w.binary, *args], repo, env, **kw)
+
+    def git(repo, *args):
+        return run(w.name, ["git", *args], repo, env)
+
+    def statuses(repo):
+        done = at(repo, "status", "--json")
+        try:
+            return json.loads(done.stdout).get("cards", [])
+        except ValueError as e:
+            raise Failure("status --json", "JSON on stdout", f"{e}: {one_line(done.stdout)!r}")
+
+    for n, repo in enumerate(repos, 1):
+        git(repo, "init", "-q", "-b", "main")
+        write(os.path.join(repo, "README.md"), "a throwaway project of scripts/verify\n")
+        git(repo, "add", "README.md")
+        git(repo, "commit", "-q", "-m", "first commit")
+        out = at(repo, "init", "--runner", "none").stdout
+        if not out.startswith("platform local:"):
+            raise Failure("init", "output starting 'platform local:'", repr(one_line(out.split("\n")[0])))
+        git(repo, "add", ".berimbau", ".gitignore")
+        git(repo, "commit", "-q", "-m", "add berimbau board")
+        at(repo, "update", "--yes")
+        at(repo, "new", f"serve card {n}", "--take")
+
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while True:
+        at(repos[0], "serve", "--once")
+        left = [r for r in repos if not all(c.get("status") == "done" for c in statuses(r)) or not statuses(r)]
+        if not left:
+            break
+        if time.monotonic() > deadline:
+            raise Failure("serve --once", f"both cards done within {DONE_TIMEOUT}s", f"not done in {left}")
+        time.sleep(0.2)
+    for repo in repos:
+        with open(os.path.join(repo, ".berimbau", "runs", "serve-tick"), encoding="utf-8") as f:
+            expect(f"serve-tick of {repo}", "ok", f.readline().strip())
+
+    log, state = os.path.join(w.dir, "systemctl.log"), os.path.join(w.dir, "systemctl.state")
+    write(state, "active\n")
+    write(os.path.join(w.bin, "systemctl"),
+          f'#!/bin/sh\necho "$*" >> {shlex.quote(log)}\n'
+          f'case "$2" in\nis-active) cat {shlex.quote(state)};;\nshow) echo 0;;\nesac\n', 0o755)
+    unit = os.path.join(w.xdg, "systemd", "user", "berimbau.service")
+    at(repos[0], "service", "install")
+    with open(unit, encoding="utf-8") as f:
+        text = f.read()
+    for want in (f'Environment="PATH={env["PATH"]}"', "Restart=on-failure"):
+        if want not in text:
+            raise Failure("service install", f"the unit to hold {want!r}", one_line(text))
+    with open(log, encoding="utf-8") as f:
+        calls = f.read()
+    for want in ("--user daemon-reload", "--user enable --now berimbau.service"):
+        if want not in calls:
+            raise Failure("service install", f"systemctl to be called with {want!r}", one_line(calls))
+    if "service: active" not in at(repos[0], "service", "status").stdout:
+        raise Failure("service status", "service: active", "something else")
+    write(state, "inactive\n")
+    if "service: inactive" not in at(repos[0], "service", "status").stdout:
+        raise Failure("service status", "service: inactive", "something else")
+    at(repos[0], "service", "uninstall")
+    if os.path.exists(unit):
+        raise Failure("service uninstall", "the unit file to be gone", unit)
+
+
+SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve}
 
 
 def arguments(argv):

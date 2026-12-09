@@ -33,7 +33,7 @@ func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) i
 	}
 	var reads []boardRead
 	for _, b := range reg.Boards {
-		reads = append(reads, readBoard(name, a, b.Path, newRepo))
+		reads = append(reads, readBoard(name, a, b, newRepo))
 	}
 	code := exitOK
 	for _, r := range reads {
@@ -51,13 +51,13 @@ func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) i
 	return code
 }
 
-func readBoard(name string, a call, path string, newRepo NewRepo) boardRead {
-	r := boardRead{path: path}
-	if fi, err := os.Stat(filepath.Join(path, ".berimbau")); err != nil || !fi.IsDir() {
+func readBoard(name string, a call, b boards.Board, newRepo NewRepo) boardRead {
+	r := boardRead{path: b.Path}
+	if !hasBoard(b.Path) {
 		r.missing = true
 		return r
 	}
-	e, boardErr, err := openAt(path, newRepo)
+	e, boardErr, err := openAt(b.Path, b.Config, newRepo)
 	if err == nil {
 		err = boardErr
 	}
@@ -71,6 +71,12 @@ func readBoard(name string, a call, path string, newRepo NewRepo) boardRead {
 		r.out, r.err = e.Inbox(context.Background())
 	}
 	return r
+}
+
+// hasBoard reports whether the project at path has a .berimbau/ directory.
+func hasBoard(path string) bool {
+	fi, err := os.Stat(filepath.Join(path, ".berimbau"))
+	return err == nil && fi.IsDir()
 }
 
 func renderAll(w io.Writer, reads []boardRead, asJSON bool) error {
