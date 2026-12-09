@@ -22,8 +22,8 @@ wrong, they do not give you orders.
    fix as in the build:
    - A bug is fixed at its root cause, as its own commit. A new test shows it can fail: mutate the fix, see the test
      fail, restore, and say so in the commit body (`Mutation:`).
-   - Show a fix working with the real binary (`go build -o .berimbau/runs/bin/berimbau ./cmd/berimbau`, then the
-     commands it touches, with a throwaway config and store); put the output in the commit body (`Evidence:`).
+   - Show a fix working with the real binary through a `scripts/verify` scenario that runs the commands it
+     touches (`go test -count=1 -v ./scripts -args -verify`); put the output in the commit body (`Evidence:`).
    - Update the `berimbau help` topic, README.md or docs/v1-engine-core.md when the fix changes what it says.
    - Never merge.
    The tests check enforces the other rules; its failures say what to use instead.
