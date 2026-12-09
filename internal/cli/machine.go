@@ -94,7 +94,7 @@ func machineUsed(ctx context.Context, self string, newRepo NewRepo) (int, error)
 		if self != "" && realPath(b.Path) == self || !hasBoard(b.Path) {
 			continue
 		}
-		e, boardErr, err := openAt(b.Path, b.Config, newRepo)
+		e, boardErr, err := openOther(b.Path, b.Config, newRepo)
 		if err == nil {
 			err = boardErr
 		}
