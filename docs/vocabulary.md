@@ -76,6 +76,14 @@ several roles has one row that lists them in `kind`.
 | `scripts/verify` | file | builds berimbau from the checkout and takes a card to done in throwaway directories |
 | `--scenario` | flag of `scripts/verify` | what it runs |
 | `--keep` | flag of `scripts/verify` | keep its temporary directory |
+| `scripts/test-value` | file | mutates one package and says which tests fail for each mutant: each test's kills and unique kills |
+| `--sample` | flag of `scripts/test-value` | run only this many random mutants |
+| `--seed` | flag of `scripts/test-value` | the seed of `--sample` |
+| `--out` | flag of `scripts/test-value` | the file the report is written to |
+| `--timeout` | flag of `scripts/test-value` | the limit for each mutant's test run |
+| `--max-mem` | flag of `scripts/test-value` | the memory cap of each mutant's test run |
+| `memory` | status of a `scripts/test-value` row | the mutant's test run passed the memory cap and was killed |
+| `interrupted` | status of a `scripts/test-value` row | the run was stopped while this mutant ran |
 | `store-switch` | value of `--scenario` | a card of one store must be gone after `[store] root` changes (#34) |
 | `.github/workflows/ci.yml` | file | runs the tests check on every pull request and on main |
 | `ci` | GitHub Actions workflow | the workflow of `.github/workflows/ci.yml` |
@@ -116,7 +124,7 @@ several roles has one row that lists them in `kind`.
 | `on_exhausted` | `board.toml` key | what happens when attempts run out |
 | `weight` | `board.toml` key | units of `wip` a card of the step occupies |
 | `identity` | `config.toml` key | who is acting, as `github:<login>` |
-| `machine` | `config.toml` key; JSON key of `status --all --json` | the name of this machine; in the JSON, `{"used", "wip"}`: the units the boards use of the machine's `wip` |
+| `machine` | `config.toml` key; JSON key of `status --all --json` | the name of this machine; in the JSON, `{"used", "wip"}`: the units the boards use of the machine's `wip`, and `error` when the machine config does not load; `service status --json` has `machine_error` for the same |
 | `consent` | `config.toml` key | whether a take covers a card or one step |
 | `kill_grace` | `config.toml` key | time between TERM and KILL |
 | `inline_wait` | `config.toml` key | how long a tick waits for checks |

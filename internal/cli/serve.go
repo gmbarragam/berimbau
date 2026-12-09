@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"berimbau/internal/atomicfile"
 	"berimbau/internal/boards"
 	"berimbau/internal/engine"
 	"berimbau/internal/machine"
@@ -34,10 +35,8 @@ func serveCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	case err != nil:
 	case a.json:
 		err = errors.New("serve has no --json")
-	case !a.intervalSet:
-		a.interval = defaultInterval
-	case a.interval < minInterval:
-		err = fmt.Errorf("--interval %s is under the minimum of %s", a.interval, minInterval)
+	default:
+		err = intervalFlag(&a)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau serve: %v\n%s\n", err, serveUsage)
@@ -56,7 +55,7 @@ func serveCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	// during the pass wakes the next sleep at once.
 	var seen int64
 	return serveLoop(ctx, a.interval, a.once,
-		func() (*boards.Registry, error) { seen = machine.WakeStamp(); return boards.Load(file) },
+		func() (*boards.Registry, error) { seen = machine.WakeStamp(); return boards.LoadReal(file) },
 		func(b boards.Board) error { return serveBoard(b, newRepo, stderr) },
 		func(ctx context.Context, d time.Duration) { machine.Sleep(ctx, d, seen) }, stderr)
 }
@@ -83,19 +82,7 @@ func writeAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(data)
-	err = errors.Join(err, tmp.Chmod(0o644), tmp.Close())
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
-	}
-	return err
+	return atomicfile.Write(path, data, 0o644)
 }
 
 // serveLoop is `serve`: each pass reloads the registry and ticks every board in file
@@ -105,13 +92,12 @@ func writeAtomic(path string, data []byte) error {
 func serveLoop(ctx context.Context, interval time.Duration, once bool,
 	load func() (*boards.Registry, error), tickBoard func(boards.Board) error,
 	sleep func(context.Context, time.Duration), stderr io.Writer) int {
-	for {
-		failed := false
+	pass := func() (int, bool) {
 		reg, err := load()
+		failed := err != nil
 		switch {
 		case err != nil:
 			fmt.Fprintf(stderr, "berimbau serve: %v\n", err)
-			failed = true
 		case len(reg.Boards) == 0:
 			fmt.Fprintln(stderr, "berimbau serve: no boards registered (berimbau init registers one)")
 		default:
@@ -121,21 +107,42 @@ func serveLoop(ctx context.Context, interval time.Duration, once bool,
 					failed = true
 				}
 				if ctx.Err() != nil {
-					return exitOK
+					return exitOK, true
 				}
 			}
 		}
-		if once {
-			if failed {
-				return exitInvalid
-			}
-			return exitOK
+		if failed && once {
+			return exitInvalid, true
+		}
+		return exitOK, once
+	}
+	return runLoop(ctx, interval, pass, sleep, func() int { return exitOK })
+}
+
+// runLoop is the skeleton of serve and tick --watch: pass, sleep, until a pass says it is
+// done (its code is the result) or a signal arrives during the sleep (onStop's is).
+func runLoop(ctx context.Context, interval time.Duration, pass func() (code int, done bool),
+	sleep func(context.Context, time.Duration), onStop func() int) int {
+	for {
+		if code, done := pass(); done {
+			return code
 		}
 		sleep(ctx, interval)
 		if ctx.Err() != nil {
-			return exitOK
+			return onStop()
 		}
 	}
+}
+
+// intervalFlag defaults --interval and rejects one under the minimum.
+func intervalFlag(a *call) error {
+	switch {
+	case !a.intervalSet:
+		a.interval = defaultInterval
+	case a.interval < minInterval:
+		return fmt.Errorf("--interval %s is under the minimum of %s", a.interval, minInterval)
+	}
+	return nil
 }
 
 // serveBoard ticks one board and leaves the result in its serve-tick file.
@@ -156,12 +163,10 @@ func serveBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
 }
 
 // tickBoard is one tick of the board at b.Path, with the config the registry gives it.
-// A board that does not load, and any card that failed, is an error.
+// A board that does not load, and any card that failed, is an error. It acts on that
+// board's own checkout, so it keeps filling a missing identity (fill).
 func tickBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
-	e, boardErr, err := openAt(b.Path, b.Config, newRepo)
-	if err == nil {
-		err = boardErr
-	}
+	e, err := openChecked(b.Path, b.Config, newRepo, true)
 	if err != nil {
 		return err
 	}

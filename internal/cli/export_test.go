@@ -14,7 +14,7 @@ import (
 // SetPause replaces the watch's sleep with f until restore is called.
 func SetPause(f func(context.Context, time.Duration)) (restore func()) {
 	old := pause
-	pause = f
+	pause = func(ctx context.Context, d time.Duration, _ int64) { f(ctx, d) }
 	return func() { pause = old }
 }
 
@@ -23,6 +23,11 @@ func ServeLoop(ctx context.Context, interval time.Duration, once bool,
 	load func() (*boards.Registry, error), tickBoard func(boards.Board) error,
 	sleep func(context.Context, time.Duration), stderr io.Writer) int {
 	return serveLoop(ctx, interval, once, load, tickBoard, sleep, stderr)
+}
+
+// OpenChecked is openChecked.
+func OpenChecked(root, configPath string, newRepo NewRepo, fill bool) (*engine.Engine, error) {
+	return openChecked(root, configPath, newRepo, fill)
 }
 
 // SetGOOS replaces the platform service sees until restore is called.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity]... [--keep]
+Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -17,34 +17,51 @@ BUILD_TIMEOUT = 600  # seconds; a cold build compiles the dependencies
 COMMAND_TIMEOUT = 60
 DONE_TIMEOUT = 60  # for the ticks that take one card to done
 
-DEFAULT = ["local", "github"]
-
 HELP = """\
 Builds berimbau once from this checkout (go build) and runs it in throwaway
 directories: its own HOME, config, file store and git repository per scenario.
 It needs go, git and python3; no network, no claude, no ai-memory.
 
+With no --scenario every scenario below runs, in the order listed; --scenario
+picks fewer (repeat it for more).
+
 scenarios:
   local         a repository with only git: init --runner none must choose platform
                 local; a card is taken and ticked to done, then read back with
-                status --json and card --json. Runs by default.
+                status --json and card --json.
   github        an origin on github.com (a local bare repository stands in for it,
                 and a fake gh answers): init --runner none must choose platform
-                github; the same card walk and checks. Runs by default.
-  store-switch  runs only when named. A done card of one file store must be gone
+                github; the same card walk and checks.
+  store-switch  A done card of one file store must be gone
                 after [store] root changes (#34): each store has its own cache
                 under .berimbau/runs/cache.
-  serve         runs only when named. Two repositories with a card each: serve
+  serve         Two repositories with a card each: serve
                 --once ticks both to done and leaves ok in each serve-tick; then
                 service install, status and uninstall run against a fake systemctl
-                and a temporary unit directory (the unit holds the PATH).
+                and a temporary unit directory (the unit holds the PATH); last,
+                help start must name serve and service install.
 
-  capacity      runs only when named, takes about 40 s. Two boards, a card in each with
+  capacity      takes about 40 s. Two boards, a card in each with
                 an agent that sleeps. serve runs under machine wip = 1: the cards run
                 one after the other, never at once, and status --all shows the machine
                 line used/wip. Then wip = 2: both run together. A card made while serve
                 sleeps starts at once (serve wakes on the wake file), far before its
                 interval.
+
+  neighbour     under a second of sleeps. Two boards, the second
+                registered with a config that has no identity, and a fake gh that logs
+                its calls. tick and status --all in the first: the second shows as an
+                error naming identity, its config is byte for byte as it was, and gh
+                is never called.
+
+  boards-symlink  a project and a symlink to it, both listed in a
+                hand-written boards.toml: status --all shows one board and counts its
+                unit once, serve --once ticks it once.
+
+  watch-wakes   takes about 3 s. tick --watch --forever --interval 10s runs
+                in the background on a repository; once it is idle, new --take from
+                a second process makes it print the launch line within 2 s. The watch
+                is stopped by its pid.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -341,6 +358,11 @@ def serve(w):
     at(repos[0], "service", "uninstall")
     if os.path.exists(unit):
         raise Failure("service uninstall", "the unit file to be gone", unit)
+    started = at(repos[0], "help", "start").stdout
+    for want in ("berimbau serve", "berimbau service install"):
+        if want not in started:
+            raise Failure("help start", f"the guide to name {want!r}", one_line(started, 300))
+    say(f"[{w.name}] help start names serve and service install")
 
 
 CAPACITY_INTERVAL = 10  # seconds between serve's passes: a wake must beat it by far
@@ -440,6 +462,29 @@ def capacity(w):
             raise Failure(label, "the machine line to show the machine full", "never")
         return first_running
 
+    # A machine config that exists but does not load is reported, and nothing launches.
+    held = new_card(repos[0], "capacity held (broken machine config)")
+    good = open(w.config, encoding="utf-8").read()
+    write(w.config, 'identity = "github:other"\n' + good)  # identity twice
+    try:
+        shown = at(repos[0], "status", "--all", want=None).stdout
+        if "machine (wip 0/?): error: " not in shown or w.config not in shown:
+            raise Failure("status --all", "the machine line with error: and the config path", one_line(shown))
+        # service status needs no systemd unit: with none installed it says so.
+        shown = at(repos[0], "service", "status").stdout
+        if "machine: error: " not in shown or w.config not in shown:
+            raise Failure("service status", "the line machine: error: with the config path", one_line(shown))
+        served = at(repos[0], "serve", "--once", want=1).stderr
+        if w.config not in served:
+            raise Failure("serve --once", "its stderr to name the config", one_line(served))
+    finally:
+        write(w.config, good)
+    cards = json.loads(at(repos[0], "status", "--json").stdout)["cards"]
+    state = next(c["status"] for c in cards if c["id"] == held)
+    if state == "running":
+        raise Failure("serve --once with a broken machine config", "no card started", f"card {held} is running")
+    at(repos[0], "cancel", held)
+
     log = open(os.path.join(w.dir, "serve.log"), "w", encoding="utf-8")
     say(f"[{w.name}] $ berimbau serve --interval {CAPACITY_INTERVAL}  (a child; stopped by its pid)")
     child = subprocess.Popen([w.binary, "serve", "--interval", f"{CAPACITY_INTERVAL}s"], cwd=repos[0], env=env,
@@ -469,16 +514,164 @@ def capacity(w):
         log.close()
 
 
-SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity}
+def neighbour(w):
+    """Reading another board never writes its config or runs gh."""
+    repos = [w.repo, os.path.join(w.dir, "repo2")]
+    os.makedirs(repos[1])
+    env = w.env()
+
+    def at(repo, *args, **kw):
+        return run(w.name, [w.binary, *args], repo, env, **kw)
+
+    for repo in repos:
+        run(w.name, ["git", "init", "-q", "-b", "main"], repo, env)
+        write(os.path.join(repo, "README.md"), "a throwaway project of scripts/verify\n")
+        run(w.name, ["git", "add", "README.md"], repo, env)
+        run(w.name, ["git", "commit", "-q", "-m", "first commit"], repo, env)
+        at(repo, "init", "--runner", "none")
+    at(repos[0], "new", "neighbour card")
+    # The second board has a config of its own with no identity; a gh that logs its calls.
+    other = os.path.join(w.dir, "other.toml")
+    bare = 'machine = "verify"\n'
+    write(other, bare)
+    write(os.path.join(w.xdg, "berimbau", "boards.toml"),
+          f"\n[[board]]\npath = {json.dumps(repos[0])}\n\n[[board]]\npath = {json.dumps(repos[1])}\nconfig = {json.dumps(other)}\n")
+    ghlog = os.path.join(w.dir, "gh.log")
+    write(os.path.join(w.bin, "gh"), f'#!/bin/sh\necho "$@" >> {shlex.quote(ghlog)}\necho bob\n', 0o755)
+
+    served = at(repos[0], "tick").stderr
+    if "could not count the other boards" not in served or other not in served or "identity" not in served:
+        raise Failure("tick", "a warning naming the neighbour's config and identity", one_line(served))
+    shown = at(repos[0], "status", "--all", want=None).stdout
+    if f"{repos[1]}: error: " not in shown or "identity" not in shown or "neighbour card" not in shown:
+        raise Failure("status --all", "the second board as an error naming identity, the first as usual", one_line(shown))
+    at(repos[0], "inbox", "--all", want=None)
+    with open(other, encoding="utf-8") as f:
+        expect("the second board's config", bare, f.read())
+    if os.path.exists(ghlog):
+        raise Failure("gh calls", "none", one_line(open(ghlog, encoding="utf-8").read()))
+    say(f"[{w.name}] the second board's config is unchanged and gh was never called")
+
+
+WAKE_INTERVAL = 10  # seconds: far longer than the wake is allowed to take
+WAKE_WITHIN = 2  # seconds from new --take to the launch line
+
+
+def watch_wakes(w):
+    """tick --watch --forever sleeps its interval, yet a card taken meanwhile is launched at once."""
+    env = w.env()
+
+    def at(*args, **kw):
+        return run(w.name, [w.binary, *args], w.repo, env, **kw)
+
+    def git(*args):
+        return run(w.name, ["git", *args], w.repo, env)
+
+    git("init", "-q", "-b", "main")
+    write(os.path.join(w.repo, "README.md"), "a throwaway project of scripts/verify\n")
+    git("add", "README.md")
+    git("commit", "-q", "-m", "first commit")
+    at("init", "--runner", "none")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\n')
+    os.makedirs(os.path.join(w.repo, ".berimbau", "agents"), exist_ok=True)
+    write(os.path.join(w.repo, ".berimbau", "agents", "ok"), "#!/bin/sh\ntrue\n", 0o755)
+    git("add", ".berimbau", ".gitignore")
+    git("commit", "-q", "-m", "add berimbau board")
+    at("update", "--yes")
+
+    out_path, err_path = os.path.join(w.dir, "watch.out"), os.path.join(w.dir, "watch.err")
+    out, err = open(out_path, "w", encoding="utf-8"), open(err_path, "w", encoding="utf-8")
+    say(f"[{w.name}] $ berimbau tick --watch --forever --interval {WAKE_INTERVAL}s  (a child; stopped by its pid)")
+    child = subprocess.Popen([w.binary, "tick", "--watch", "--forever", "--interval", f"{WAKE_INTERVAL}s"],
+                             cwd=w.repo, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+    try:
+        deadline = time.monotonic() + 20
+        while "idle:" not in open(err_path, encoding="utf-8").read():
+            if time.monotonic() > deadline or child.poll() is not None:
+                raise Failure("tick --watch --forever", "an idle line on stderr", one_line(open(err_path, encoding="utf-8").read()))
+            time.sleep(0.05)
+        say(f"[{w.name}] $ berimbau new ... --take  (the watch is asleep for {WAKE_INTERVAL}s)")
+        at("new", "wake me", "--take")
+        taken = time.monotonic()
+        while "launch ok" not in open(out_path, encoding="utf-8").read():
+            if time.monotonic() - taken > WAKE_WITHIN:
+                raise Failure("tick --watch waking on new", f"the launch line within {WAKE_WITHIN}s",
+                              one_line(open(out_path, encoding="utf-8").read() or "nothing"))
+            time.sleep(0.05)
+        woke = time.monotonic() - taken
+        say(f"[{w.name}] watch printed {one_line(open(out_path, encoding='utf-8').read().splitlines()[0])!r} "
+            f"{woke:.1f}s after new, the interval is {WAKE_INTERVAL}s")
+    finally:
+        child.terminate()  # the pid this scenario started, never a pattern
+        try:
+            child.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+        out.close()
+        err.close()
+
+
+def boards_symlink(w):
+    """A project listed by a symlink and by its target is one board."""
+    env = w.env()
+    repo = w.repo
+    link = os.path.join(w.dir, "link")
+    os.symlink(repo, link)
+    boards_file = os.path.join(w.xdg, "berimbau", "boards.toml")
+
+    def at(where, *args, **kw):
+        return run(w.name, [w.binary, *args], where, env, **kw)
+
+    def listed():
+        with open(boards_file, encoding="utf-8") as f:
+            return f.read().count("[[board]]")
+
+    run(w.name, ["git", "init", "-q", "-b", "main"], repo, env)
+    write(os.path.join(repo, "README.md"), "a throwaway project of scripts/verify\n")
+    run(w.name, ["git", "add", "README.md"], repo, env)
+    run(w.name, ["git", "commit", "-q", "-m", "first commit"], repo, env)
+    # init registers the project once, as the real path.
+    at(repo, "init", "--runner", "none")
+    expect("boards after init", 1, listed())
+    run(w.name, ["git", "add", "-A"], repo, env)
+    run(w.name, ["git", "commit", "-q", "-m", "board"], repo, env)
+    at(repo, "update", "--yes")
+    at(repo, "new", "symlink card", "--take")
+    at(repo, "tick", want=None)
+    # A hand-written registry that names both paths.
+    write(boards_file, f"\n[[board]]\npath = {json.dumps(repo)}\n\n[[board]]\npath = {json.dumps(link)}\n")
+    shown = json.loads(at(repo, "status", "--all", "--json").stdout)
+    expect("boards in status --all", 1, len(shown["boards"]))
+    expect("machine units used", shown["boards"][0]["used"], shown["machine"]["used"])
+    if shown["machine"]["used"] != 1:
+        raise Failure("status --all", "the board's one unit counted once", one_line(shown))
+    text = at(repo, "status", "--all").stdout
+    expect("machine lines in status --all", 1, text.count("machine (wip"))
+    served = at(link, "serve", "--once", want=None)
+    if served.returncode != 0:
+        raise Failure("serve --once", "exit 0", one_line(served.stderr))
+    ticked = os.path.join(repo, ".berimbau", "runs", "serve-tick")
+    with open(ticked, encoding="utf-8") as f:
+        expect("serve-tick", "ok\n", f.read())
+    say(f"[{w.name}] two paths, one board: status --all counts its unit once, serve ticked it once")
+
+
+SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
+             "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes}
 
 
 def arguments(argv):
     p = argparse.ArgumentParser(prog="scripts/verify", description=HELP, allow_abbrev=False,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--scenario", action="append", choices=list(SCENARIOS),
-                   help="run this scenario; repeat for more (default: local and github)")
+                   help="run this scenario; repeat for more (default: all of them)")
     p.add_argument("--keep", action="store_true", help="keep the temporary directory and print its path")
     return p.parse_args(argv)  # exits 2 on a bad command line
+
+
+def chosen(args):
+    return args.scenario or list(SCENARIOS)
 
 
 def interrupt(signum, frame):
@@ -497,7 +690,7 @@ def remove(path):
 
 def main(argv):
     args = arguments(argv)
-    names = args.scenario or DEFAULT
+    names = chosen(args)
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, interrupt)
     tmp, where, failed = None, "setup", None

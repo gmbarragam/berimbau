@@ -13,6 +13,8 @@ import (
 
 	"berimbau/internal/boards"
 	"berimbau/internal/cli"
+	"berimbau/internal/flow"
+	"berimbau/internal/flow/gitrepo"
 	"berimbau/internal/machine"
 )
 
@@ -205,6 +207,67 @@ func TestElsewhereSkipsThisBoardByRealPath(t *testing.T) {
 	register(t, boards.Board{Path: link, Config: filepath.Join(t.TempDir(), "no-such.toml")})
 	if out, errOut, code := r.run("tick"); strings.Contains(out+errOut, "could not count") {
 		t.Fatalf("the board was counted against itself: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+func TestStatusAllCountsSymlinkedBoardOnce(t *testing.T) {
+	r := activeBoard(t)
+	r.ok("new", "x", "--take")
+	r.ok("tick")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(r.root, link); err != nil {
+		t.Fatal(err)
+	}
+	register(t, boards.Board{Path: r.root}, boards.Board{Path: link})
+	var v struct {
+		Machine *struct{ Used, WIP int }
+		Boards  []any
+	}
+	if err := json.Unmarshal([]byte(r.ok("status", "--all", "--json")), &v); err != nil || v.Machine == nil {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if len(v.Boards) != 1 || v.Machine.Used != 1 {
+		t.Fatalf("%d boards, machine.used %d; want 1 and 1", len(v.Boards), v.Machine.Used)
+	}
+}
+
+func TestMachineUsedSkipsSelfThroughSymlink(t *testing.T) {
+	r := activeBoard(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(r.root, link); err != nil {
+		t.Fatal(err)
+	}
+	// The registry names the real root with an unreadable config; the board is opened
+	// through its link. Counted against itself, the tick would warn.
+	register(t, boards.Board{Path: r.root, Config: filepath.Join(t.TempDir(), "no-such.toml")})
+	t.Chdir(link)
+	if out, errOut, code := r.run("tick"); strings.Contains(out+errOut, "could not count") {
+		t.Fatalf("the board was counted against itself: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+func TestOpenCheckedFoldsBoardErr(t *testing.T) {
+	r := activeBoard(t)
+	newRepo := func(root string) flow.Repo { return gitrepo.New(root) }
+	if e, err := cli.OpenChecked(r.root, "", newRepo, false); err != nil || e == nil {
+		t.Fatalf("good board: %v %v", e, err)
+	}
+	if _, err := cli.OpenChecked(r.root, filepath.Join(t.TempDir(), "no-such.toml"), newRepo, false); err == nil {
+		t.Fatal("a config that does not load gave no error")
+	}
+	write(t, filepath.Join(r.root, ".berimbau", "board.toml"), "not toml [", 0o644)
+	if e, err := cli.OpenChecked(r.root, "", newRepo, false); err == nil || e != nil {
+		t.Fatalf("broken board.toml: %v %v", e, err)
+	}
+}
+
+func TestStatusAllMissingBoardStillListed(t *testing.T) {
+	r := activeBoard(t)
+	gone := filepath.Join(t.TempDir(), "gone")
+	register(t, boards.Board{Path: r.root}, boards.Board{Path: gone})
+	s := statusAll(t, r)
+	if len(s.Boards) != 2 || !s.Boards[1].Missing || s.Boards[1].Path != gone {
+		t.Fatalf("%+v", s)
 	}
 }
 

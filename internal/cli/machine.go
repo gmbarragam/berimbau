@@ -2,7 +2,11 @@ package cli
 
 import (
 	"context"
-	"path/filepath"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strings"
 
 	"berimbau/internal/boards"
 	"berimbau/internal/config"
@@ -12,59 +16,73 @@ import (
 
 // machineFor is what the board at root shares with the others: the machine's wip, the
 // launch lock and the count of the other registered boards' units. maxWIP is the cap
-// boards.toml gives this board, 0 when none or when the registry does not load (the
-// error then surfaces in Elsewhere).
+// boards.toml gives this board, 0 when none or when the registry does not load (Elsewhere
+// then reports it).
 func machineFor(root, configPath string, cfg *config.Config, newRepo NewRepo) (*engine.Machine, int) {
 	wip := cfg.WIP
+	var wipErr error
 	if configPath != "" {
 		// A board with a config of its own still shares the machine's capacity.
-		if p, err := config.DefaultPath(); err == nil {
-			if mc, err := config.Load(p, root); err == nil {
-				wip = mc.WIP
-			}
-		}
+		wip, wipErr = machineWIP(root)
 	}
 	lockPath, err := machine.LockPath()
 	if err != nil {
 		return nil, 0
 	}
-	self := realPath(root)
 	maxWIP := 0
-	if file, err := boards.DefaultPath(); err == nil {
-		if reg, err := boards.Load(file); err == nil {
-			for _, b := range reg.Boards {
-				if realPath(b.Path) == self {
-					maxWIP = b.MaxWIP
-				}
-			}
-		}
+	if reg, err := boards.LoadDefault(); err == nil {
+		b, _ := reg.Find(root)
+		maxWIP = b.MaxWIP
 	}
 	return &engine.Machine{WIP: max(wip, 1), LockPath: lockPath, Elsewhere: func(ctx context.Context) (int, error) {
-		return machineUsed(ctx, self, newRepo)
-	}}, maxWIP
+		return machineUsed(ctx, boards.Real(root), newRepo)
+	}, Err: wipErr}, maxWIP
 }
 
-// machineUsed sums the units the registered boards other than self (a real path; ""
-// counts all) use. It reads their runs and logs and writes nothing. A missing board
-// counts 0; a registry or board that does not read is an error.
-func machineUsed(ctx context.Context, self string, newRepo NewRepo) (int, error) {
-	file, err := boards.DefaultPath()
+// machineWIP is the machine's capacity from its config.toml. A missing file is the
+// defaults (wip 1); a file that exists and does not load is an error, and the capacity
+// returned with it is 1 so a caller that must go on has a number, never more room.
+func machineWIP(root string) (int, error) {
+	p, err := config.DefaultPath()
 	if err != nil {
-		return 0, err
+		return 1, err
 	}
-	reg, err := boards.Load(file)
+	if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
+		return 1, nil // no machine config: the defaults
+	}
+	mc, err := loadNamed(p, root)
+	if err != nil {
+		return 1, err
+	}
+	return max(mc.WIP, 1), nil
+}
+
+// loadNamed is config.Load whose error names the file.
+func loadNamed(p, root string) (*config.Config, error) {
+	c, err := config.Load(p, root)
+	if err != nil {
+		msg := strings.TrimPrefix(err.Error(), "config: ")
+		if !strings.Contains(msg, p) {
+			msg = p + ": " + msg
+		}
+		return nil, fmt.Errorf("config: %s", msg)
+	}
+	return c, nil
+}
+
+// machineUsed sums the units the registered boards other than self (a real path) use. It
+// writes nothing. A missing board counts 0; one that does not read is an error.
+func machineUsed(ctx context.Context, self string, newRepo NewRepo) (int, error) {
+	reg, err := boards.LoadDefault()
 	if err != nil {
 		return 0, err
 	}
 	used := 0
 	for _, b := range reg.Boards {
-		if self != "" && realPath(b.Path) == self || !hasBoard(b.Path) {
+		if b.Path == self || !hasBoard(b.Path) {
 			continue
 		}
-		e, boardErr, err := openAt(b.Path, b.Config, newRepo)
-		if err == nil {
-			err = boardErr
-		}
+		e, err := openChecked(b.Path, b.Config, newRepo, false)
 		if err != nil {
 			return 0, err
 		}
@@ -77,12 +95,11 @@ func machineUsed(ctx context.Context, self string, newRepo NewRepo) (int, error)
 	return used, nil
 }
 
-func realPath(p string) string {
-	if abs, err := filepath.Abs(p); err == nil {
-		p = abs
+// openChecked is openBoard with a board.toml that does not load folded into err.
+func openChecked(root, configPath string, newRepo NewRepo, fill bool) (*engine.Engine, error) {
+	e, boardErr, err := openBoard(root, configPath, newRepo, fill)
+	if err == nil && boardErr != nil {
+		return nil, boardErr
 	}
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		p = real
-	}
-	return p
+	return e, err
 }

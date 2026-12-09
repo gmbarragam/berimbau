@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 
 	"berimbau/internal/boards"
-	"berimbau/internal/config"
 	"berimbau/internal/engine"
 	"berimbau/internal/store"
 )
@@ -25,11 +24,7 @@ type boardRead struct {
 // allBoards is status --all and inbox --all: it reads every registered board, in file
 // order. A board that is gone or does not read shows as such and never stops the others.
 func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) int {
-	file, err := boards.DefaultPath()
-	var reg *boards.Registry
-	if err == nil {
-		reg, err = boards.Load(file)
-	}
+	reg, err := boards.LoadDefault()
 	if err != nil {
 		return exitCode(stderr, name, err)
 	}
@@ -55,12 +50,11 @@ func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) i
 				mi.Used += o.Used
 			}
 		}
-		if p, err := config.DefaultPath(); err == nil {
-			if mc, err := config.Load(p, ""); err == nil {
-				mi.WIP = mc.WIP
-			}
+		if wip, err := machineWIP(""); err != nil {
+			mi.Error = err.Error()
+		} else {
+			mi.WIP = wip
 		}
-		mi.WIP = max(mi.WIP, 1)
 	}
 	if err := renderAll(stdout, reads, mi, a.json); err != nil {
 		return exitCode(stderr, name, err)
@@ -74,10 +68,7 @@ func readBoard(name string, a call, b boards.Board, newRepo NewRepo) boardRead {
 		r.missing = true
 		return r
 	}
-	e, boardErr, err := openAt(b.Path, b.Config, newRepo)
-	if err == nil {
-		err = boardErr
-	}
+	e, err := openChecked(b.Path, b.Config, newRepo, false)
 	if err != nil {
 		r.err = err
 		return r
@@ -98,8 +89,9 @@ func hasBoard(path string) bool {
 
 // machineInfo is the units the registered boards use of the machine's wip.
 type machineInfo struct {
-	Used int `json:"used"`
-	WIP  int `json:"wip"`
+	Used  int    `json:"used"`
+	WIP   int    `json:"wip"`
+	Error string `json:"error,omitempty"` // the machine's config.toml does not load; WIP is then 0
 }
 
 func renderAll(w io.Writer, reads []boardRead, mi *machineInfo, asJSON bool) error {
@@ -149,6 +141,10 @@ func renderAll(w io.Writer, reads []boardRead, mi *machineInfo, asJSON bool) err
 func machineLine(w io.Writer, mi *machineInfo) error {
 	if mi == nil {
 		return nil
+	}
+	if mi.Error != "" {
+		_, err := fmt.Fprintf(w, "machine (wip %d/?): error: %s\n", mi.Used, mi.Error)
+		return err
 	}
 	_, err := fmt.Fprintf(w, "machine (wip %d/%d)\n", mi.Used, mi.WIP)
 	return err

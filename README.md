@@ -26,7 +26,8 @@ berimbau version
 To move an installed binary to a clean, up-to-date `main` checkout, run
 `berimbau upgrade --from <checkout>` (the first checkout is remembered, so later
 runs need no `--from`). It builds next to the installed binary and renames it in
-place; a running `tick --watch` keeps the old version until you restart it.
+place; a running `serve` or `tick --watch` keeps the old version until you
+restart it.
 
 Put the binary on your `PATH`. The engine needs nothing else. The Claude
 runner kit (the default agents of `berimbau init`) also needs `python3` 3.9+
@@ -57,8 +58,11 @@ you merge; commit and push the board for it. `--platform local|github` forces
 either, and `berimbau help init` has the checks.
 
 For real agents, run `berimbau init` (Claude runner) instead and edit the
-agent files in `.berimbau/agents/`. `berimbau tick --watch --forever` stays
-running, and picks up new work and your answers without a restart.
+agent files in `.berimbau/agents/`. To keep boards running, use
+`berimbau service install` (Linux, a systemd user unit that survives reboot) or
+`berimbau serve` (every registered board, in a terminal). `berimbau tick --watch
+--forever` is the manual way for one board. All of them pick up new work and
+your answers without a restart.
 
 ## Learn more
 
@@ -77,7 +81,7 @@ berimbau <command> --help
 `berimbau status --all` / `inbox --all` read the boards `init` registered in
 `~/.config/berimbau/boards.toml`.
 
-The machine's `wip` is the capacity of the whole machine, shared by all boards; `max_wip` in `boards.toml` caps one board.
+The machine's `wip` is the capacity of the whole machine, shared by all boards; `max_wip` in `boards.toml` caps one board. A project listed twice through a symlink counts as one board; the first entry wins.
 
 `berimbau serve` ticks every registered board in turn, forever, and skips a board
 that fails. `berimbau service install` runs it as a systemd user unit: it runs
@@ -102,9 +106,9 @@ Version 1 is in use on a real project: more than 30 cards driven end to end
 (plan, build, pull request, review, validate) with the Claude runner kit. What
 is known to be missing:
 
-- `tick --watch` runs in your terminal. On Linux, `berimbau service install`
-  puts `berimbau serve` under `systemctl --user`; on macOS, launchd is not
-  supported yet.
+- `tick --watch` runs in your terminal. `berimbau service install` keeps
+  boards running on Linux (`berimbau serve` under `systemctl --user`); launchd
+  is not supported, so on macOS use `serve` in a terminal.
 - The ai-memory store works but was not measured under load, and it reads the
   whole board on each pass.
 - The notifier pass still scans every card.
@@ -141,12 +145,12 @@ Every change also shows itself with the real binary:
 scripts/verify
 ```
 
-It builds berimbau from the checkout and takes a card to done on both `init`
-platforms (`local` and `github`), with `--runner none`, in temporary directories with their own `HOME`,
+It builds berimbau from the checkout and, with no flag, runs all six scenarios
+(`local`, `github`, `store-switch`, `serve`, `capacity`, `neighbour`) with `--runner none`, in temporary directories with their own `HOME`,
 config, store and repository, so it also works inside an agent's environment. It
-uses no network and no model, and prints every command it runs. `--scenario
-local|github|store-switch|serve|capacity` picks what runs (`store-switch`, `serve` and `capacity` run
-only when named; `capacity` shows two boards sharing the machine's `wip`; `serve` ticks two boards with `serve --once` and runs `service
+uses no network and no model, and prints every command it runs. The whole run
+takes about a minute, most of it `capacity`. `--scenario
+local|github|store-switch|serve|capacity|neighbour` runs only those named (`capacity` shows two boards sharing the machine's `wip`; `serve` ticks two boards with `serve --once` and runs `service
 install|status|uninstall` against a fake `systemctl`),
 `--keep` leaves the temporary directory to look at, and `--help` describes
 each. An agent whose allow list has no scripts runs it through `go test`:
@@ -154,6 +158,14 @@ each. An agent whose allow list has no scripts runs it through `go test`:
 ```sh
 go test -count=1 -v ./scripts -args -verify
 ```
+
+`go run ./scripts/timed [--nice] [--ref <git-ref>] -- <command...>` is the way to
+time a command (the shell of an agent refuses `time`). It prints
+`timed: exit N, S.S s` after the command's output and exits with the command's
+code. `--ref origin/main` runs the command first in a throwaway worktree of that
+ref, so
+`go run ./scripts/timed --ref origin/main -- go test -count=1 ./scripts -run TestVerify -args -verify`
+gives before and after.
 
 `scripts/two-way-door` says whether a change is cheap to revert. It prints each
 path a person should see before merge: stored records, `.berimbau/`, `.github/`,
@@ -169,4 +181,18 @@ a fetch, because a stale local branch can miss a revert.
 ```sh
 scripts/two-way-door origin/main HEAD
 git fetch origin && scripts/trial-report origin/main
+```
+
+`scripts/test-value` measures which tests of one package earn their place. It
+applies a fixed set of AST mutants (flipped comparisons, operators and boolean
+literals, dropped `if err != nil` returns, zero returns) one at a time and prints,
+per test, its kills and its unique kills (mutants only it fails). A test earns
+its place by a unique kill or by guarding a named past bug; a test with no unique
+kill is a trim candidate; a surviving mutant is a gap. It only measures: it
+runs `go test -overlay` on temporary copies, never edits the checkout and
+deletes no test. Each mutant runs under a memory cap (`--max-mem`, 1 GiB) and
+the TSV rows are written as they finish. Run it niced beside live boards:
+
+```sh
+nice -n 19 env GOMAXPROCS=2 go run ./scripts/test-value --sample 30 ./internal/board
 ```

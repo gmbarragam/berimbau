@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"berimbau/internal/atomicfile"
 	"berimbau/internal/stamp"
 )
 
@@ -36,7 +37,7 @@ func recordWaiting(runs, card string, now time.Time) (stamp.Wall, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return stamp.Wall{}, err
 	}
-	return stamp.Of(now), writeFileAtomic(filepath.Join(dir, waitingName), []byte(now.UTC().Format(time.RFC3339Nano)+"\n"))
+	return stamp.Of(now), atomicfile.Write(filepath.Join(dir, waitingName), []byte(now.UTC().Format(time.RFC3339Nano)+"\n"), 0o644)
 }
 
 func clearWaiting(runs, card string) error {

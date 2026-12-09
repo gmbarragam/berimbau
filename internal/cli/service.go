@@ -168,13 +168,18 @@ func serviceStatus(ctx context.Context, stdout io.Writer, asJSON bool) error {
 			}
 		}
 	}
-	reg, err := boards.Load(file)
+	reg, err := boards.LoadReal(file)
 	if err != nil {
 		return err
 	}
 	ticks := []boardTick{}
 	for _, b := range reg.Boards {
 		ticks = append(ticks, readBoardTick(b))
+	}
+	_, merr := machineWIP("")
+	machineErr := ""
+	if merr != nil {
+		machineErr = merr.Error()
 	}
 	if asJSON {
 		if commit == "unknown" {
@@ -183,11 +188,12 @@ func serviceStatus(ctx context.Context, stdout io.Writer, asJSON bool) error {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(struct {
-			Service string      `json:"service"`
-			Version string      `json:"version"`
-			Commit  string      `json:"commit"`
-			Boards  []boardTick `json:"boards"`
-		}{state, version, commit, ticks})
+			Service      string      `json:"service"`
+			Version      string      `json:"version"`
+			Commit       string      `json:"commit"`
+			Boards       []boardTick `json:"boards"`
+			MachineError string      `json:"machine_error,omitempty"`
+		}{state, version, commit, ticks, machineErr})
 	}
 	fmt.Fprintf(stdout, "service: %s\n", state)
 	if commit == "unknown" {
@@ -197,6 +203,9 @@ func serviceStatus(ctx context.Context, stdout io.Writer, asJSON bool) error {
 	}
 	for _, t := range ticks {
 		fmt.Fprintln(stdout, t)
+	}
+	if machineErr != "" {
+		fmt.Fprintf(stdout, "machine: error: %s\n", machineErr)
 	}
 	return nil
 }

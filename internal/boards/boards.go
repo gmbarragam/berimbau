@@ -12,13 +12,14 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"berimbau/internal/atomicfile"
 	"berimbau/internal/config"
 )
 
 // Board is one registered project.
 type Board struct {
-	Path   string // absolute, clean project root
-	MaxWIP int    // 0 = none; read and kept, nothing uses it yet
+	Path   string // absolute, clean project root; Real after LoadReal
+	MaxWIP int    // 0 = none; caps this board's units within the machine's wip
 	Config string // absolute, clean path of a config.toml; "" = the machine config
 }
 
@@ -90,34 +91,58 @@ func Load(path string) (*Registry, error) {
 	return r, nil
 }
 
-// clean makes root absolute and clean, without resolving symlinks.
-func clean(root string) (string, error) {
-	return filepath.Abs(root)
+// Real is p absolute with symlinks resolved (just absolute if it does not resolve): the only normaliser.
+func Real(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	if real, err := filepath.EvalSymlinks(p); err == nil {
+		p = real
+	}
+	return p
+}
+
+// LoadReal is Load with paths made Real and a repeated one dropped: the first entry wins.
+func LoadReal(path string) (*Registry, error) {
+	r, err := Load(path)
+	if err != nil {
+		return nil, err
+	}
+	var real []Board
+	for _, b := range r.Boards {
+		if b.Path = Real(b.Path); !slices.ContainsFunc(real, func(o Board) bool { return o.Path == b.Path }) {
+			real = append(real, b)
+		}
+	}
+	return &Registry{Path: r.Path, Boards: real}, nil
+}
+
+// LoadDefault is LoadReal of DefaultPath.
+func LoadDefault() (*Registry, error) {
+	file, err := DefaultPath()
+	if err != nil {
+		return nil, err
+	}
+	return LoadReal(file)
+}
+
+// Find is the board registered for the project at root, compared by real path.
+func (r *Registry) Find(root string) (b Board, ok bool) {
+	real := Real(root)
+	if i := slices.IndexFunc(r.Boards, func(b Board) bool { return Real(b.Path) == real }); i >= 0 {
+		return r.Boards[i], true
+	}
+	return
 }
 
 // Add registers root, keeping an existing entry (and its config and max_wip). It reports whether
 // the entry is new.
 func (r *Registry) Add(root string) (added bool, err error) {
-	p, err := clean(root)
-	if err != nil {
-		return false, err
-	}
-	if slices.ContainsFunc(r.Boards, func(b Board) bool { return b.Path == p }) {
+	if _, ok := r.Find(root); ok {
 		return false, nil
 	}
-	r.Boards = append(r.Boards, Board{Path: p})
+	r.Boards = append(r.Boards, Board{Path: Real(root)})
 	return true, nil
-}
-
-// Remove drops root; it reports whether there was an entry.
-func (r *Registry) Remove(root string) (removed bool) {
-	p, err := clean(root)
-	if err != nil {
-		return false
-	}
-	n := len(r.Boards)
-	r.Boards = slices.DeleteFunc(r.Boards, func(b Board) bool { return b.Path == p })
-	return len(r.Boards) < n
 }
 
 const header = "# The boards on this machine, one table per project root (berimbau help config).\n" +
@@ -140,17 +165,7 @@ func (r *Registry) Save() error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("boards: %w", err)
 	}
-	tmp, err := os.CreateTemp(dir, ".boards-*.tmp")
-	if err != nil {
-		return fmt.Errorf("boards: %w", err)
-	}
-	_, err = tmp.WriteString(b.String())
-	err = errors.Join(err, tmp.Chmod(0o644), tmp.Close())
-	if err == nil {
-		err = os.Rename(tmp.Name(), r.Path)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
+	if err := atomicfile.Write(r.Path, []byte(b.String()), 0o644); err != nil {
 		return fmt.Errorf("boards: %w", err)
 	}
 	return nil
@@ -175,13 +190,8 @@ func quote(s string) string {
 	return b.String()
 }
 
-// Add registers root in the file at path, saving only when it is new.
-func Add(path, root string) error {
-	_, err := AddReport(path, root)
-	return err
-}
-
-// AddReport is Add that says whether the entry is new.
+// AddReport registers root in the file at path, saving only when it is new, and says
+// whether the entry is new.
 func AddReport(path, root string) (added bool, err error) {
 	r, err := Load(path)
 	if err != nil {
@@ -191,16 +201,4 @@ func AddReport(path, root string) (added bool, err error) {
 		return false, err
 	}
 	return true, r.Save()
-}
-
-// Remove drops root from the file at path, saving only when it was there.
-func Remove(path, root string) error {
-	r, err := Load(path)
-	if err != nil {
-		return err
-	}
-	if !r.Remove(root) {
-		return nil
-	}
-	return r.Save()
 }

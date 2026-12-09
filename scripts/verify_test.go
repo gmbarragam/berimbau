@@ -66,10 +66,35 @@ func TestVerifyHelp(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d, want 0", code)
 	}
-	for _, want := range []string{"local", "github", "store-switch", "--keep", "#34"} {
+	for _, want := range []string{"local", "github", "store-switch", "--keep", "#34", "serve", "capacity", "neighbour"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("--help does not name %q", want)
 		}
+	}
+	for _, bad := range []string{"runs only when named", "Runs by default"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("--help still says %q", bad)
+		}
+	}
+}
+
+// With no --scenario every scenario runs, in the order of SCENARIOS; --scenario picks fewer.
+func TestVerifyDefaultIsEveryScenario(t *testing.T) {
+	const code = `
+import runpy
+v = runpy.run_path("verify")
+print(",".join(v["chosen"](v["arguments"]([]))))
+print(",".join(v["chosen"](v["arguments"](["--scenario", "serve"]))))
+print(",".join(v["SCENARIOS"]))
+`
+	out, err := exec.Command("python3", "-c", code).CombinedOutput()
+	if err != nil {
+		t.Fatalf("python3: %v\n%s", err, out)
+	}
+	const all = "local,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes"
+	want := all + "\nserve\n" + all + "\n"
+	if string(out) != want {
+		t.Errorf("chosen names:\n%s\nwant:\n%s", out, want)
 	}
 }
 
@@ -160,10 +185,14 @@ func TestVerifyIgnoresContractEnv(t *testing.T) {
 			t.Errorf("the transcript has no %q", want)
 		}
 	}
-	for _, name := range []string{"[store-switch]", "[serve]", "[capacity]"} {
-		if strings.Contains(out, name) {
-			t.Errorf("%s ran without being named", name)
+	for _, name := range []string{"store-switch", "serve", "capacity", "neighbour"} {
+		if !strings.Contains(out, "["+name+"] passed") {
+			t.Errorf("the bare run has no [%s] passed", name)
 		}
+	}
+	const final = "verify: passed: local, github, store-switch, serve, capacity, neighbour"
+	if !strings.Contains(out, final) {
+		t.Errorf("the transcript has no %q", final)
 	}
 	if got, err := os.ReadFile(sentinel); err != nil || string(got) != content {
 		t.Errorf("the sentinel config changed: %q, %v", got, err)
@@ -194,6 +223,30 @@ func TestVerifyCapacity(t *testing.T) {
 	out, code := verify(t, nil, "--scenario", "capacity")
 	if code != 0 || !strings.Contains(out, "[capacity] passed") {
 		t.Errorf("exit %d, want 0 and [capacity] passed", code)
+	}
+}
+
+func TestVerifyNeighbour(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "neighbour")
+	if code != 0 || !strings.Contains(out, "[neighbour] passed") {
+		t.Errorf("exit %d, want 0 and [neighbour] passed:\n%s", code, out)
+	}
+}
+
+func TestVerifyWatchWakes(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "watch-wakes")
+	if code != 0 || !strings.Contains(out, "[watch-wakes] passed") {
+		t.Errorf("exit %d, want 0 and [watch-wakes] passed:\n%s", code, out)
+	}
+}
+
+func TestVerifyBoardsSymlink(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "boards-symlink")
+	if code != 0 || !strings.Contains(out, "[boards-symlink] passed") {
+		t.Errorf("exit %d, want 0 and [boards-symlink] passed:\n%s", code, out)
 	}
 }
 

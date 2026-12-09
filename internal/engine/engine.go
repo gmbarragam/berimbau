@@ -64,6 +64,9 @@ type Machine struct {
 	WIP       int
 	LockPath  string
 	Elsewhere func(ctx context.Context) (int, error)
+	// Err is set when the machine's config did not load: the capacity is unknown, so
+	// nothing launches.
+	Err error
 }
 
 type Engine struct {
@@ -221,12 +224,6 @@ func (e *Engine) status(ctx context.Context) ([]View, Env, error) {
 	return views, env, nil
 }
 
-// Mine is Status for the cards taken in this checkout: their consent is valid here.
-func (e *Engine) Mine(ctx context.Context) ([]View, error) {
-	views, err := e.Status(ctx)
-	return takenHere(views), err
-}
-
 func takenHere(views []View) []View {
 	return slices.DeleteFunc(views, func(v View) bool { return !v.Mine })
 }
@@ -238,7 +235,7 @@ type Overview struct {
 	Used, WIP int
 }
 
-// Overview is Status, or Mine when mine, with the capacity and the reservation. Used
+// Overview is Status, or Status limited to the cards taken in this checkout when mine, with the capacity and the reservation. Used
 // counts every card of the board either way, and so does the choice of the reserver.
 // It writes nothing.
 func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {

@@ -448,7 +448,7 @@ func printReport(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return err
 		}
-		_, pages, err := openStore(root, "")
+		_, pages, err := openStore(root, "", true)
 		if err != nil {
 			return err
 		}
@@ -531,7 +531,7 @@ func printGraph(args []string, stdout, stderr io.Writer) int {
 		}
 		var trail *graph.Trail
 		if a.cardSet {
-			_, pages, err := openStore(root, "")
+			_, pages, err := openStore(root, "", true)
 			if err != nil {
 				return err
 			}
@@ -642,13 +642,13 @@ func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return openAt(root, "", newRepo)
+	return openBoard(root, "", newRepo, true)
 }
 
-// openAt is open for the project at root, with the config.toml at configPath ("" = the
-// machine's, config.DefaultPath).
-func openAt(root, configPath string, newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
-	cfg, pages, err := openStore(root, configPath)
+// openBoard wires the engine to the project at root, with the config.toml at configPath ("" =
+// the machine's). With fill false (a neighbour) no identity is an error: gh never runs.
+func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.Engine, boardErr error, err error) {
+	cfg, pages, err := openStore(root, configPath, fill)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -707,8 +707,9 @@ func ghLogin() (string, error) {
 }
 
 // openStore reads config.toml and opens the store it names, uncached. A config with no
-// identity gets it from gh first. configPath "" is the machine's config.toml.
-func openStore(root, configPath string) (*config.Config, store.Pages, error) {
+// identity gets it from gh first when fill is true (the own checkout); otherwise the
+// config is only read. configPath "" is the machine's config.toml.
+func openStore(root, configPath string, fill bool) (*config.Config, store.Pages, error) {
 	path := configPath
 	if path == "" {
 		var err error
@@ -716,10 +717,12 @@ func openStore(root, configPath string) (*config.Config, store.Pages, error) {
 			return nil, nil, err
 		}
 	}
-	if err := config.EnsureIdentity(path, ghLogin); err != nil {
-		return nil, nil, err
+	if fill {
+		if err := config.EnsureIdentity(path, ghLogin); err != nil {
+			return nil, nil, err
+		}
 	}
-	cfg, err := config.Load(path, root)
+	cfg, err := loadNamed(path, root)
 	if err != nil {
 		return nil, nil, err
 	}

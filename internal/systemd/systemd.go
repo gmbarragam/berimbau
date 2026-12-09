@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"berimbau/internal/atomicfile"
 )
 
 // UnitName is the one unit berimbau installs.
@@ -191,17 +193,7 @@ func writeAtomic(path, text string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("systemd: %w", err)
 	}
-	tmp, err := os.CreateTemp(dir, ".unit-*.tmp")
-	if err != nil {
-		return fmt.Errorf("systemd: %w", err)
-	}
-	_, err = tmp.WriteString(text)
-	err = errors.Join(err, tmp.Chmod(0o644), tmp.Close())
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
+	if err := atomicfile.Write(path, []byte(text), 0o644); err != nil {
 		return fmt.Errorf("systemd: %w", err)
 	}
 	return nil

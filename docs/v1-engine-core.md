@@ -79,8 +79,11 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
   `wip` is shared by every registered board. **A launch is decided under the machine lock (`launch.lock`), taken
   after the project lock, so two ticks never count the same free room** (`TestTwoTicksNeverOverfill`,
   `TestManualTickTakesTheLaunchLock`, `TestTickLockOrderIsProjectThenMachine`). The count of the other boards reads
-  their runs and logs, writes nothing and adds no stored state; an unreadable other board means no room, never more
-  (`TestElsewhereErrorMeansNoRoom`). Waiting and the card's workspace are also facts about a checkout: local files,
+  their runs and logs, writes nothing and adds no stored state. The count and the `--all` reads open other boards
+  without filling their identity and never run gh; a neighbour with no identity is an unreadable board, so no room
+  (`TestMachineCountDoesNotFillNeighbourIdentity`); an unreadable other board means no room, never more
+  (`TestElsewhereErrorMeansNoRoom`); likewise a machine config that exists but does not load: the capacity is
+  unknown, so the tick launches and writes nothing (`TestTickWithMachineErrLaunchesNothing`). Waiting and the card's workspace are also facts about a checkout: local files,
   not events. `wake` is a hint to `serve`, never read as state (`TestWakeTouchedByEveryWrite`).
 - A tick counts a card's units from before the act that takes them (claim or check job), so a start that fails still
   holds them; only a stale claim gives them back.

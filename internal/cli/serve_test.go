@@ -15,6 +15,7 @@ import (
 	"berimbau/internal/boards"
 	"berimbau/internal/cli"
 	"berimbau/internal/engine"
+	"berimbau/internal/flow"
 	"berimbau/internal/flow/gitrepo"
 )
 
@@ -67,7 +68,7 @@ func TestServeKeepsGoingPastAMissingBoard(t *testing.T) {
 	rs := two(t)
 	gone := filepath.Join(t.TempDir(), "gone")
 	file, _ := boards.DefaultPath()
-	if err := boards.Add(file, gone); err != nil {
+	if _, err := boards.AddReport(file, gone); err != nil {
 		t.Fatal(err)
 	}
 	_, errOut, code := serve("--once")
@@ -78,6 +79,24 @@ func TestServeKeepsGoingPastAMissingBoard(t *testing.T) {
 		if got := tickFile(t, r.root); got != "ok\n" {
 			t.Errorf("%s: serve-tick %q", r.root, got)
 		}
+	}
+}
+
+func TestServeTicksSymlinkedBoardOnce(t *testing.T) {
+	r := activeBoard(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(r.root, link); err != nil {
+		t.Fatal(err)
+	}
+	register(t, boards.Board{Path: r.root}, boards.Board{Path: link})
+	opened := 0
+	var out, errb bytes.Buffer
+	code := cli.Main([]string{"serve", "--once"}, strings.NewReader(""), &out, &errb, func(root string) flow.Repo {
+		opened++
+		return gitrepo.New(root)
+	})
+	if code != 0 || opened != 1 {
+		t.Fatalf("exit %d, board opened %d times (want 1):\n%s", code, opened, errb.String())
 	}
 }
 
@@ -103,7 +122,7 @@ func TestServeTicksEveryBoardOncePerPass(t *testing.T) {
 
 func TestServeReloadsRegistry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "boards.toml")
-	if err := boards.Add(path, "/a"); err != nil {
+	if _, err := boards.AddReport(path, "/a"); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -113,7 +132,7 @@ func TestServeReloadsRegistry(t *testing.T) {
 		func(b boards.Board) error { ticked = append(ticked, b.Path); return nil },
 		func(context.Context, time.Duration) {
 			if n++; n == 1 {
-				boards.Add(path, "/b")
+				boards.AddReport(path, "/b")
 			} else {
 				cancel()
 			}
