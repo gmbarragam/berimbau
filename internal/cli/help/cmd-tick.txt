@@ -41,14 +41,18 @@ Output is one line per act, warning and hold, such as "launch builder
 
 flags:
   --watch     keep ticking until nothing is left to do (below)
-  --interval  with --watch, the pause between ticks: a Go duration such as 5s
-              or 1m, at least 1s; default 15s
+  --interval  with --watch, the longest pause between ticks: a Go duration such
+              as 5s or 1m, at least 1s; default 15s (a command that writes an
+              event wakes the watch sooner)
   --forever   with --watch, stay when nothing is left to do: poll the board and
               pick up your answers (IDLE, below)
   --json      print the result as JSON; with --watch, one JSON object per line
 
 WATCH
-tick --watch runs a tick, sleeps for the interval and runs it again. It prints
+tick --watch runs a tick, sleeps and runs it again. The sleep ends as soon as
+any berimbau command writes an event (the wake file, as for serve), so a card
+taken while it sleeps is picked up within about a second; --interval is the
+longest it sleeps. It prints
 a tick's output only when it has acts, warnings or holds, and not again when it
 is identical to the last thing it printed, so an idle board is quiet. It does
 not hold the tick lock while it sleeps, so other commands and a second tick run

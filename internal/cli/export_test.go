@@ -14,7 +14,7 @@ import (
 // SetPause replaces the watch's sleep with f until restore is called.
 func SetPause(f func(context.Context, time.Duration)) (restore func()) {
 	old := pause
-	pause = f
+	pause = func(ctx context.Context, d time.Duration, _ int64) { f(ctx, d) }
 	return func() { pause = old }
 }
 

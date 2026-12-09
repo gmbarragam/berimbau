@@ -205,6 +205,14 @@ func TestVerifyNeighbour(t *testing.T) {
 	}
 }
 
+func TestVerifyWatchWakes(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "watch-wakes")
+	if code != 0 || !strings.Contains(out, "[watch-wakes] passed") {
+		t.Errorf("exit %d, want 0 and [watch-wakes] passed:\n%s", code, out)
+	}
+}
+
 func TestVerifyKeepAndCleanup(t *testing.T) {
 	needScenarios(t)
 	run := func(tmp string, args ...string) string {

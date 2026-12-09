@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour]... [--keep]
+Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|watch-wakes]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -17,7 +17,7 @@ BUILD_TIMEOUT = 600  # seconds; a cold build compiles the dependencies
 COMMAND_TIMEOUT = 60
 DONE_TIMEOUT = 60  # for the ticks that take one card to done
 
-DEFAULT = ["local", "github"]
+DEFAULT = ["local", "github", "watch-wakes"]
 
 HELP = """\
 Builds berimbau once from this checkout (go build) and runs it in throwaway
@@ -52,6 +52,11 @@ scenarios:
                 its calls. tick and status --all in the first: the second shows as an
                 error naming identity, its config is byte for byte as it was, and gh
                 is never called.
+
+  watch-wakes   runs by default, takes about 3 s. tick --watch --forever --interval 10s runs
+                in the background on a repository; once it is idle, new --take from
+                a second process makes it print the launch line within 2 s. The watch
+                is stopped by its pid.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -543,8 +548,67 @@ def neighbour(w):
     say(f"[{w.name}] the second board's config is unchanged and gh was never called")
 
 
+WAKE_INTERVAL = 10  # seconds: far longer than the wake is allowed to take
+WAKE_WITHIN = 2  # seconds from new --take to the launch line
+
+
+def watch_wakes(w):
+    """tick --watch --forever sleeps its interval, yet a card taken meanwhile is launched at once."""
+    env = w.env()
+
+    def at(*args, **kw):
+        return run(w.name, [w.binary, *args], w.repo, env, **kw)
+
+    def git(*args):
+        return run(w.name, ["git", *args], w.repo, env)
+
+    git("init", "-q", "-b", "main")
+    write(os.path.join(w.repo, "README.md"), "a throwaway project of scripts/verify\n")
+    git("add", "README.md")
+    git("commit", "-q", "-m", "first commit")
+    at("init", "--runner", "none")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\n')
+    os.makedirs(os.path.join(w.repo, ".berimbau", "agents"), exist_ok=True)
+    write(os.path.join(w.repo, ".berimbau", "agents", "ok"), "#!/bin/sh\ntrue\n", 0o755)
+    git("add", ".berimbau", ".gitignore")
+    git("commit", "-q", "-m", "add berimbau board")
+    at("update", "--yes")
+
+    out_path, err_path = os.path.join(w.dir, "watch.out"), os.path.join(w.dir, "watch.err")
+    out, err = open(out_path, "w", encoding="utf-8"), open(err_path, "w", encoding="utf-8")
+    say(f"[{w.name}] $ berimbau tick --watch --forever --interval {WAKE_INTERVAL}s  (a child; stopped by its pid)")
+    child = subprocess.Popen([w.binary, "tick", "--watch", "--forever", "--interval", f"{WAKE_INTERVAL}s"],
+                             cwd=w.repo, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+    try:
+        deadline = time.monotonic() + 20
+        while "idle:" not in open(err_path, encoding="utf-8").read():
+            if time.monotonic() > deadline or child.poll() is not None:
+                raise Failure("tick --watch --forever", "an idle line on stderr", one_line(open(err_path, encoding="utf-8").read()))
+            time.sleep(0.05)
+        say(f"[{w.name}] $ berimbau new ... --take  (the watch is asleep for {WAKE_INTERVAL}s)")
+        at("new", "wake me", "--take")
+        taken = time.monotonic()
+        while "launch ok" not in open(out_path, encoding="utf-8").read():
+            if time.monotonic() - taken > WAKE_WITHIN:
+                raise Failure("tick --watch waking on new", f"the launch line within {WAKE_WITHIN}s",
+                              one_line(open(out_path, encoding="utf-8").read() or "nothing"))
+            time.sleep(0.05)
+        woke = time.monotonic() - taken
+        say(f"[{w.name}] watch printed {one_line(open(out_path, encoding='utf-8').read().splitlines()[0])!r} "
+            f"{woke:.1f}s after new, the interval is {WAKE_INTERVAL}s")
+    finally:
+        child.terminate()  # the pid this scenario started, never a pattern
+        try:
+            child.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+        out.close()
+        err.close()
+
+
 SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
-             "neighbour": neighbour}
+             "neighbour": neighbour, "watch-wakes": watch_wakes}
 
 
 def arguments(argv):

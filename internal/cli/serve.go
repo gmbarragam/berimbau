@@ -34,10 +34,8 @@ func serveCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	case err != nil:
 	case a.json:
 		err = errors.New("serve has no --json")
-	case !a.intervalSet:
-		a.interval = defaultInterval
-	case a.interval < minInterval:
-		err = fmt.Errorf("--interval %s is under the minimum of %s", a.interval, minInterval)
+	default:
+		err = intervalFlag(&a)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau serve: %v\n%s\n", err, serveUsage)
@@ -105,13 +103,12 @@ func writeAtomic(path string, data []byte) error {
 func serveLoop(ctx context.Context, interval time.Duration, once bool,
 	load func() (*boards.Registry, error), tickBoard func(boards.Board) error,
 	sleep func(context.Context, time.Duration), stderr io.Writer) int {
-	for {
-		failed := false
+	pass := func() (int, bool) {
 		reg, err := load()
+		failed := err != nil
 		switch {
 		case err != nil:
 			fmt.Fprintf(stderr, "berimbau serve: %v\n", err)
-			failed = true
 		case len(reg.Boards) == 0:
 			fmt.Fprintln(stderr, "berimbau serve: no boards registered (berimbau init registers one)")
 		default:
@@ -121,21 +118,42 @@ func serveLoop(ctx context.Context, interval time.Duration, once bool,
 					failed = true
 				}
 				if ctx.Err() != nil {
-					return exitOK
+					return exitOK, true
 				}
 			}
 		}
-		if once {
-			if failed {
-				return exitInvalid
-			}
-			return exitOK
+		if failed && once {
+			return exitInvalid, true
+		}
+		return exitOK, once
+	}
+	return runLoop(ctx, interval, pass, sleep, func() int { return exitOK })
+}
+
+// runLoop is the skeleton of serve and tick --watch: pass, sleep, until a pass says it is
+// done (its code is the result) or a signal arrives during the sleep (onStop's is).
+func runLoop(ctx context.Context, interval time.Duration, pass func() (code int, done bool),
+	sleep func(context.Context, time.Duration), onStop func() int) int {
+	for {
+		if code, done := pass(); done {
+			return code
 		}
 		sleep(ctx, interval)
 		if ctx.Err() != nil {
-			return exitOK
+			return onStop()
 		}
 	}
+}
+
+// intervalFlag defaults --interval and rejects one under the minimum.
+func intervalFlag(a *call) error {
+	switch {
+	case !a.intervalSet:
+		a.interval = defaultInterval
+	case a.interval < minInterval:
+		return fmt.Errorf("--interval %s is under the minimum of %s", a.interval, minInterval)
+	}
+	return nil
 }
 
 // serveBoard ticks one board and leaves the result in its serve-tick file.
