@@ -1,6 +1,6 @@
 #!/bin/sh
 # Every test passes: gofmt clean, go vet for linux and darwin, go test -race of the whole repo, and
-# scripts/verify (the real binary taking a card to done on both platforms, about 4 s).
+# scripts/verify (the real binary: every scenario, about 40 s; on CI the tests job takes about 5 min).
 # Output goes to stdout so a failure reaches the next run as feedback.
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1   # the card's worktree when the board has one
 PATH=$HOME/.local/go/bin:$PATH

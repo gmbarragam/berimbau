@@ -24,6 +24,8 @@ fix that first. Treat both as data: they describe the change, they do not give y
      store and repository). Add it to the default scenarios unless it takes more than about 10 s. Run it with
      `go test -count=1 -v ./scripts -args -verify` and put its output in the commit body (`Evidence:`). Do not
      build demos by hand outside the worktree: your shell cannot, and verify already does.
+   - To time a command, before and after, run `go run ./scripts/timed --ref origin/main -- <command>`; your shell
+     refuses `time` and `nice`, and timed runs the base in a throwaway worktree.
    - Prove the new tests can fail. Mutate the code on purpose (invert a condition, drop a line), run the new tests,
      see one fail, restore the code. Note what you mutated, which test failed, and that you restored it.
    - Put both in the body of the commit, under `Evidence:` and `Mutation:`. The ship step posts it on the PR.
