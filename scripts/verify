@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity]... [--keep]
+Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -45,6 +45,12 @@ scenarios:
                 line used/wip. Then wip = 2: both run together. A card made while serve
                 sleeps starts at once (serve wakes on the wake file), far before its
                 interval.
+
+  neighbour     runs only when named, under a second of sleeps. Two boards, the second
+                registered with a config that has no identity, and a fake gh that logs
+                its calls. tick and status --all in the first: the second shows as an
+                error naming identity, its config is byte for byte as it was, and gh
+                is never called.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -492,7 +498,47 @@ def capacity(w):
         log.close()
 
 
-SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity}
+def neighbour(w):
+    """Reading another board never writes its config or runs gh."""
+    repos = [w.repo, os.path.join(w.dir, "repo2")]
+    os.makedirs(repos[1])
+    env = w.env()
+
+    def at(repo, *args, **kw):
+        return run(w.name, [w.binary, *args], repo, env, **kw)
+
+    for repo in repos:
+        run(w.name, ["git", "init", "-q", "-b", "main"], repo, env)
+        write(os.path.join(repo, "README.md"), "a throwaway project of scripts/verify\n")
+        run(w.name, ["git", "add", "README.md"], repo, env)
+        run(w.name, ["git", "commit", "-q", "-m", "first commit"], repo, env)
+        at(repo, "init", "--runner", "none")
+    at(repos[0], "new", "neighbour card")
+    # The second board has a config of its own with no identity; a gh that logs its calls.
+    other = os.path.join(w.dir, "other.toml")
+    bare = 'machine = "verify"\n'
+    write(other, bare)
+    write(os.path.join(w.xdg, "berimbau", "boards.toml"),
+          f"\n[[board]]\npath = {json.dumps(repos[0])}\n\n[[board]]\npath = {json.dumps(repos[1])}\nconfig = {json.dumps(other)}\n")
+    ghlog = os.path.join(w.dir, "gh.log")
+    write(os.path.join(w.bin, "gh"), f'#!/bin/sh\necho "$@" >> {shlex.quote(ghlog)}\necho bob\n', 0o755)
+
+    served = at(repos[0], "tick").stderr
+    if "could not count the other boards" not in served or other not in served or "identity" not in served:
+        raise Failure("tick", "a warning naming the neighbour's config and identity", one_line(served))
+    shown = at(repos[0], "status", "--all", want=None).stdout
+    if f"{repos[1]}: error: " not in shown or "identity" not in shown or "neighbour card" not in shown:
+        raise Failure("status --all", "the second board as an error naming identity, the first as usual", one_line(shown))
+    at(repos[0], "inbox", "--all", want=None)
+    with open(other, encoding="utf-8") as f:
+        expect("the second board's config", bare, f.read())
+    if os.path.exists(ghlog):
+        raise Failure("gh calls", "none", one_line(open(ghlog, encoding="utf-8").read()))
+    say(f"[{w.name}] the second board's config is unchanged and gh was never called")
+
+
+SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
+             "neighbour": neighbour}
 
 
 def arguments(argv):

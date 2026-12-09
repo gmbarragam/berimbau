@@ -72,7 +72,7 @@ func readBoard(name string, a call, b boards.Board, newRepo NewRepo) boardRead {
 		r.missing = true
 		return r
 	}
-	e, boardErr, err := openAt(b.Path, b.Config, newRepo)
+	e, boardErr, err := openOther(b.Path, b.Config, newRepo)
 	if err == nil {
 		err = boardErr
 	}

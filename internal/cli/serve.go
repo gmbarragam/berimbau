@@ -156,7 +156,8 @@ func serveBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
 }
 
 // tickBoard is one tick of the board at b.Path, with the config the registry gives it.
-// A board that does not load, and any card that failed, is an error.
+// A board that does not load, and any card that failed, is an error. It acts on that
+// board's own checkout, so it keeps filling a missing identity (openAt, not openOther).
 func tickBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
 	e, boardErr, err := openAt(b.Path, b.Config, newRepo)
 	if err == nil {
