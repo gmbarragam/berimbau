@@ -12,6 +12,19 @@ under `.berimbau/`, as code.
 ## Install
 
 ```sh
+curl -fsSL https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh | sh
+```
+
+This downloads the release binary for your system (linux or darwin, amd64 or
+arm64), checks its sha256 against the release's `checksums.txt` and refuses to
+install on a mismatch, then puts `berimbau` in `~/.local/bin`. Set
+`BERIMBAU_BIN_DIR` to install somewhere else. It prints the next step,
+`berimbau help start`. (`BERIMBAU_RELEASE_URL` points it at another release
+directory.)
+
+### From source
+
+```sh
 go build -o berimbau ./cmd/berimbau   # Go 1.27 or newer
 ```
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved]... [--keep]
+Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -71,6 +71,13 @@ scenarios:
   workspace-moved  A board with a workspace hook, a card ticked until its
                 workspace is recorded, the directory removed, then ticked to done:
                 the hook's log has two prepare lines.
+
+  install       about 1 s. The built binary is tarred as berimbau_<os>_<arch>.tar.gz
+                with a checksums.txt and served on 127.0.0.1 by python3 -m http.server
+                (stopped by its pid); sh install.sh, with HOME, BERIMBAU_BIN_DIR and
+                BERIMBAU_RELEASE_URL in the throwaway directory, installs it: the
+                installed binary prints what version prints, and the output ends with
+                berimbau help start.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -771,9 +778,65 @@ def workspace_moved(w):
     expect("prepare lines in the hook log", 2, sum(1 for l in lines if l.startswith("prepare ")))
 
 
+def install(w):
+    """install.sh, run against a release served on 127.0.0.1, puts a verified binary in the bin dir."""
+    import hashlib, platform, socket, tarfile
+    goos = {"Linux": "linux", "Darwin": "darwin"}.get(platform.system())
+    goarch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine())
+    if not goos or not goarch:
+        raise Failure("host", "linux or darwin on amd64 or arm64", f"{platform.system()}/{platform.machine()}")
+    release, target = os.path.join(w.dir, "release"), os.path.join(w.dir, "target")
+    os.makedirs(release)
+    name = f"berimbau_{goos}_{goarch}.tar.gz"
+    archive = os.path.join(release, name)
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(w.binary, arcname="berimbau")
+    with open(archive, "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    write(os.path.join(release, "checksums.txt"), f"{digest}  {name}\n")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    log = open(os.path.join(w.dir, "http.log"), "w", encoding="utf-8")
+    say(f"[{w.name}] $ python3 -m http.server {port} --bind 127.0.0.1  (a child; stopped by its pid)")
+    child = subprocess.Popen([sys.executable, "-m", "http.server", str(port), "--bind", "127.0.0.1", "--directory", release],
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    try:
+        url = f"http://127.0.0.1:{port}"
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                if time.monotonic() > deadline or child.poll() is not None:
+                    raise Failure("http.server", "a listening server", "none")
+                time.sleep(0.05)
+        env = w.env()
+        env["BERIMBAU_BIN_DIR"] = target
+        env["BERIMBAU_RELEASE_URL"] = url
+        done = run(w.name, ["sh", os.path.join(CHECKOUT, "install.sh")], w.repo, env)
+    finally:
+        child.terminate()  # the pid this scenario started, never a pattern
+        try:
+            child.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+        log.close()
+    installed = os.path.join(target, "berimbau")
+    version = run(w.name, [w.binary, "version"], w.repo, env).stdout.strip()
+    got = run(w.name, [installed, "version"], w.repo, env).stdout.strip()
+    expect("the installed binary's version", version, got)
+    if version not in done.stdout:
+        raise Failure("install.sh output", f"the line {version!r}", one_line(done.stdout))
+    if not done.stdout.rstrip().endswith("berimbau help start"):
+        raise Failure("install.sh output", "an end with 'berimbau help start'", one_line(done.stdout))
+
+
 SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
              "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes,
-             "lock-during-check": lock_during_check, "workspace-moved": workspace_moved}
+             "lock-during-check": lock_during_check, "workspace-moved": workspace_moved, "install": install}
 
 
 def arguments(argv):
