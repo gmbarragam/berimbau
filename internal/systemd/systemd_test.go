@@ -18,7 +18,10 @@ import (
 // fake puts a systemctl first on PATH that logs its arguments, one call a line, and
 // answers is-active with $FAKE_ACTIVE (exit $FAKE_ACTIVE_CODE) and show with $FAKE_PID.
 // A verb equal to $FAKE_FAIL prints nothing and exits $FAKE_FAIL_CODE (default 1).
-// It returns the log's path and sets XDG_CONFIG_HOME to a temp directory.
+// It returns the log's path, sets XDG_CONFIG_HOME and HOME to temp directories and
+// works in a temp directory, so no path the package computes, right or wrong, reaches
+// the person's real user units (a mutant that skipped XDG_CONFIG_HOME rewrote the real
+// berimbau.service on 2026-12-09) or the checkout.
 func fake(t *testing.T) (log string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -34,6 +37,8 @@ func fake(t *testing.T) (log string) {
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "xdg"))
+	t.Setenv("HOME", t.TempDir())
+	t.Chdir(t.TempDir())
 	return log
 }
 
@@ -405,7 +410,7 @@ func TestMainPID(t *testing.T) {
 // string literal; internal/systemd is the one place that runs it or writes a unit.
 func TestOnlySystemdRunsSystemctl(t *testing.T) {
 	var found []string
-	for _, top := range []string{"../../internal", "../../cmd"} {
+	for _, top := range []string{filepath.Join(pkgDir, "../../internal"), filepath.Join(pkgDir, "../../cmd")} {
 		err := filepath.WalkDir(top, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
