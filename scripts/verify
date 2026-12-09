@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes]... [--keep]
+Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
 
 try:
-    import argparse, json, os, shlex, shutil, signal, subprocess, tempfile, time
+    import argparse, glob, json, os, shlex, shutil, signal, subprocess, tempfile, time
 except ImportError as e:
     sys.exit(f"verify: FAIL setup: python modules: expected the standard library, got {e}")
 
@@ -62,6 +62,11 @@ scenarios:
                 in the background on a repository; once it is idle, new --take from
                 a second process makes it print the launch line within 2 s. The watch
                 is stopped by its pid.
+
+  lock-during-check  takes about 7 s. A board whose enter check sleeps 5 s, a card
+                taken and tick running in the background, waiting for the check: a
+                new in the meantime must end within 3 s, since the tick holds no lock
+                while it waits. The tick then launches the card.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -657,8 +662,70 @@ def boards_symlink(w):
     say(f"[{w.name}] two paths, one board: status --all counts its unit once, serve ticked it once")
 
 
+CHECK_SLEEP = 5  # seconds the enter check takes: the tick waits for it
+NEW_WITHIN = 3  # seconds a new may take while the tick waits
+
+
+def lock_during_check(w):
+    """A tick waiting for a check does not hold the project lock: new runs meanwhile."""
+    env = w.env()
+
+    def at(*args, **kw):
+        return run(w.name, [w.binary, *args], w.repo, env, **kw)
+
+    def git(*args):
+        return run(w.name, ["git", *args], w.repo, env)
+
+    git("init", "-q", "-b", "main")
+    write(os.path.join(w.repo, "README.md"), "a throwaway project of scripts/verify\n")
+    git("add", "README.md")
+    git("commit", "-q", "-m", "first commit")
+    at("init", "--runner", "none")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nenter = [{ check = "slow" }]\nagents = [{ name = "ok" }]\n')
+    for kind, name, body in (("agents", "ok", "true"), ("checks", "slow", f"sleep {CHECK_SLEEP}")):
+        os.makedirs(os.path.join(w.repo, ".berimbau", kind), exist_ok=True)
+        write(os.path.join(w.repo, ".berimbau", kind, name), f"#!/bin/sh\n{body}\n", 0o755)
+    git("add", ".berimbau", ".gitignore")
+    git("commit", "-q", "-m", "add berimbau board")
+    at("update", "--yes")
+    at("new", "the card with a slow check", "--take")
+
+    say(f"[{w.name}] $ berimbau tick  (a child, waiting for a {CHECK_SLEEP}s check; stopped by its pid or its end)")
+    out_path = os.path.join(w.dir, "tick.out")
+    out = open(out_path, "w", encoding="utf-8")
+    child = subprocess.Popen([w.binary, "tick"], cwd=w.repo, env=env, stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=subprocess.STDOUT)
+    try:
+        jobs = os.path.join(w.repo, ".berimbau", "runs")
+        deadline = time.monotonic() + 20
+        while not glob.glob(os.path.join(jobs, "*", "jobs", "*", "*")):
+            if time.monotonic() > deadline or child.poll() is not None:
+                raise Failure("tick", "a check job while it waits", one_line(open(out_path, encoding="utf-8").read()))
+            time.sleep(0.02)
+        time.sleep(0.5)  # into the wait
+        began = time.monotonic()
+        at("new", "made during the wait")
+        took = time.monotonic() - began
+        if took > NEW_WITHIN:
+            raise Failure("new during the wait", f"under {NEW_WITHIN}s", f"{took:.1f}s")
+        say(f"[{w.name}] new took {took:.1f}s while the tick waited for a {CHECK_SLEEP}s check")
+        if child.wait(timeout=30) != 0:
+            raise Failure("tick", "exit 0", one_line(open(out_path, encoding="utf-8").read()))
+    finally:
+        if child.poll() is None:
+            child.terminate()  # the pid this scenario started, never a pattern
+            child.wait()
+        out.close()
+    shown = open(out_path, encoding="utf-8").read()
+    if "launch ok" not in shown:
+        raise Failure("tick", "the card launched after its check", one_line(shown))
+    say(f"[{w.name}] the tick went on after the wait: {one_line(shown)}")
+
+
 SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
-             "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes}
+             "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes,
+             "lock-during-check": lock_during_check}
 
 
 def arguments(argv):

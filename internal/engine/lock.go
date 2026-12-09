@@ -11,6 +11,67 @@ import (
 
 var errLockHeld = errors.New("the project lock is held")
 
+// errLockLost is why a tick stops: it dropped its locks to wait and another command or
+// tick holds one of them now.
+var errLockLost = errors.New("a lock was taken while the tick waited")
+
+// heldLocks is the project lock and the machine lock, taken together in that order, that a
+// tick works under. A tick drops both to wait for a check and takes them again with no
+// wait. The zero value holds nothing.
+type heldLocks struct {
+	e                         *Engine
+	unlockProject, unlockMach func()
+	since                     time.Time     // when both were taken
+	longest                   time.Duration // the longest stretch both were held
+}
+
+// acquire takes the project lock and then, when the engine has a machine, the machine
+// lock, neither with a wait: errLockHeld says one is held by someone else.
+func (e *Engine) acquire() (*heldLocks, error) {
+	h := &heldLocks{e: e}
+	if err := h.reacquire(); err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+// reacquire takes both locks, project first, with wait 0. It skips a lock it holds.
+func (h *heldLocks) reacquire() error {
+	if h.unlockProject == nil {
+		unlock, err := h.e.lock(0)
+		if err != nil {
+			return err
+		}
+		h.unlockProject = unlock
+	}
+	if m := h.e.d.Machine; m != nil && h.unlockMach == nil {
+		unlock, err := lock(m.LockPath, 0)
+		if err != nil {
+			h.release()
+			return err
+		}
+		h.unlockMach = unlock
+	}
+	h.since = time.Now()
+	return nil
+}
+
+// release drops what is held, the machine lock first. Calling it again does nothing.
+func (h *heldLocks) release() {
+	if h.unlockProject != nil && !h.since.IsZero() {
+		h.longest = max(h.longest, time.Since(h.since))
+		h.since = time.Time{}
+	}
+	if h.unlockMach != nil {
+		h.unlockMach()
+		h.unlockMach = nil
+	}
+	if h.unlockProject != nil {
+		h.unlockProject()
+		h.unlockProject = nil
+	}
+}
+
 // lock takes the project lock, a flock on runs/.lock, waiting up to wait for whoever holds it.
 // The returned func releases it with LOCK_UN before closing: a child forked by
 // another goroutine holds a copy of this fd until its exec, and Close alone would

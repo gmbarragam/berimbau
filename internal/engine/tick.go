@@ -60,42 +60,25 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		// Unknown capacity is never more room: nothing is locked, written or launched.
 		return TickResult{}, fmt.Errorf("%w", m.Err)
 	}
-	unlock, err := e.lock(0)
+	// Lock order is always the project lock, then the machine lock. The tick drops both
+	// while it waits for a check (see waitCheck).
+	locks, err := e.acquire()
 	if errors.Is(err, errLockHeld) {
 		return TickResult{Busy: true}, nil
 	}
 	if err != nil {
 		return TickResult{}, err
 	}
-	defer unlock()
-	var warnings []string
-	elsewhere := 0
-	if m := e.d.Machine; m != nil {
-		// Lock order is always the project lock, then the machine lock.
-		unlockMachine, err := lock(m.LockPath, 0)
-		if errors.Is(err, errLockHeld) {
-			return TickResult{Busy: true}, nil
-		}
-		if err != nil {
-			return TickResult{}, err
-		}
-		defer unlockMachine()
-		if m.Elsewhere != nil {
-			n, err := m.Elsewhere(ctx)
-			if err != nil {
-				// Unknown is never more room: nothing launches.
-				n = e.machineWIP()
-				warnings = append(warnings, fmt.Sprintf("could not count the other boards: %v", err))
-			}
-			elsewhere = n
-		}
-	}
-	ff, err := e.flowFacts(ctx, e.log())
+	defer locks.release()
+	t := &ticker{e: e, locks: locks, held: map[string]time.Duration{}, began: time.Now(), slots: map[string]slot{}, launched: map[string]map[JobID]bool{}}
+	defer func() { t.finishHeld(); e.lastTick = t }()
+	t.countElsewhere(ctx)
+	var ff FlowFacts
+	err = t.timed("flowFacts", func() (err error) { ff, err = e.flowFacts(ctx, e.log()); return })
 	if err != nil {
 		return TickResult{}, err
 	}
-	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, slots: map[string]slot{},
-		launched: map[string]map[JobID]bool{}, elsewhere: elsewhere, warnings: warnings}
+	t.log, t.runs, t.flow = e.writerOn(ff.Local), runsDir(e.d.Root), ff
 	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine, Checkout: e.d.Actor.Checkout}
 	hs, err := t.log.LoadAll(ctx)
 	if err != nil {
@@ -103,6 +86,15 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	}
 	for _, h := range hs {
 		t.slots[h.Card] = t.slotOnDisk(state.Fold(h))
+	}
+	// A tick that lost a lock stops at once, Busy, with what it did so far.
+	stopped := func(turns []CardTick) (TickResult, bool) {
+		if !t.lost {
+			return TickResult{}, false
+		}
+		res := t.result(turns)
+		res.Busy = true
+		return res, true
 	}
 	// Room may free at any card's turn, so no card without a slot takes any until every
 	// card has settled. Both of the first two passes go by id. A card about to ask again
@@ -116,6 +108,9 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		if t.card(ctx, &turns[i], settle).waits {
 			waiting = append(waiting, i)
 		}
+		if res, ok := stopped(turns); ok {
+			return res, nil
+		}
 		if err := turns[i].Err; errors.Is(err, store.ErrUnavailable) {
 			return t.result(turns), err
 		}
@@ -124,6 +119,9 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		if end := t.card(ctx, &turns[i], giveRoom); end.yielded75 {
 			again, said[i] = append(again, i), end.said75
 		}
+		if res, ok := stopped(turns); ok {
+			return res, nil
+		}
 		if err := turns[i].Err; errors.Is(err, store.ErrUnavailable) {
 			return t.result(turns), err
 		}
@@ -131,6 +129,9 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	slices.SortStableFunc(again, func(i, j int) int { return cmp.Compare(said[i], said[j]) })
 	for _, i := range again {
 		t.card(ctx, &turns[i], rerun75)
+		if res, ok := stopped(turns); ok {
+			return res, nil
+		}
 		if err := turns[i].Err; errors.Is(err, store.ErrUnavailable) {
 			return t.result(turns), err
 		}
@@ -165,6 +166,10 @@ type ticker struct {
 	runs     string
 	flow     FlowFacts                 // read once, at the start
 	waited   time.Duration             // spent in WaitCheck so far
+	locks    *heldLocks                // the project and machine locks, dropped while waiting for a check
+	lost     bool                      // a lock was taken while the tick waited: the tick stops, Busy
+	held     map[string]time.Duration  // time spent per phase, see timed; tests read it
+	began    time.Time                 // when the tick took the project lock
 	slots    map[string]slot           // by card, as last folded and observed, or as an act took it
 	launched map[string]map[JobID]bool // check jobs this tick started, by card
 	// reserver is the lowest card id that this tick found waiting for reserve_after or
@@ -312,6 +317,9 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 			ct.Acts = append(ct.Acts, s)
 		}
 		err = t.act(ctx, c, a, ct)
+		if errors.Is(err, errLockLost) {
+			return // Tick sees t.lost and stops
+		}
 		if errors.Is(err, errStaleClaim) {
 			ct.Acts = append(ct.Acts, "the claim was stale, so nothing was launched")
 			return
@@ -349,6 +357,66 @@ func (t *ticker) fold(ctx context.Context, card string) (state.Card, error) {
 		return state.Card{}, err
 	}
 	return state.Fold(h), nil
+}
+
+// timed runs f and adds its time to phase of t.held. The phases are the slow calls that
+// may run while the tick holds its locks; "other" is the rest, set when the tick ends.
+func (t *ticker) timed(phase string, f func() error) error {
+	start := time.Now()
+	err := f()
+	t.held[phase] += time.Since(start)
+	return err
+}
+
+// finishHeld sets "total" (the tick's time since it took the lock), "other" (what no
+// phase counts) and "longest" (the longest stretch both locks were held at once).
+func (t *ticker) finishHeld() {
+	total := time.Since(t.began)
+	rest := total
+	for _, d := range t.held {
+		rest -= d
+	}
+	t.locks.release() // closes the last stretch; the deferred release then does nothing
+	t.held["other"], t.held["total"], t.held["longest"] = max(rest, 0), total, t.locks.longest
+}
+
+// countElsewhere counts what the other boards use, under the machine lock. An error
+// means no room: the whole machine is taken, and the tick says so.
+func (t *ticker) countElsewhere(ctx context.Context) {
+	m := t.e.d.Machine
+	if m == nil || m.Elsewhere == nil {
+		return
+	}
+	var n int
+	err := t.timed("elsewhere", func() (err error) { n, err = m.Elsewhere(ctx); return })
+	if err != nil {
+		// Unknown is never more room: nothing launches.
+		n = t.e.machineWIP()
+		t.warnings = append(t.warnings, fmt.Sprintf("could not count the other boards: %v", err))
+	}
+	t.elsewhere = n
+}
+
+// afterWait takes the locks again, with no wait, and brings what the tick knows up to
+// date with what other commands and boards did while it had none: the other boards'
+// count, and every card's slot. When a lock is held the tick is over: lost is set.
+func (t *ticker) afterWait(ctx context.Context) error {
+	if err := t.locks.reacquire(); err != nil {
+		if errors.Is(err, errLockHeld) {
+			t.lost = true
+			return errLockLost
+		}
+		return err
+	}
+	t.countElsewhere(ctx)
+	hs, err := t.log.LoadAll(ctx)
+	if err != nil {
+		return err
+	}
+	for _, h := range hs {
+		t.slots[h.Card] = t.slotOnDisk(state.Fold(h))
+	}
+	return nil
 }
 
 func (t *ticker) now() time.Time { return t.e.d.Clock.Now() }
