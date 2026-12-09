@@ -14,8 +14,22 @@ flags:
 update refuses when .berimbau/ is not committed or has uncommitted changes,
 when the branch diverged from its upstream, and when the upstream is behind the
 board's active flow. When there is nothing to do it says the flow is up to
-date. Open cards still taken on an older flow are listed: `take` them again to
-continue on the new one.
+date.
+
+After a confirmed update (--yes, or y), the open cards you run in this checkout
+continue on the new flow at the next tick, with no take. A card keeps its phase
+and the exit checks it passed, as with take, and its consent keeps its scope.
+update moves a card only when all of these hold:
+  - this checkout's consent for it is valid (never one taken elsewhere, never
+    taken, or with an ended `step` consent);
+  - its owner is you or nobody;
+  - it is not stopped;
+  - the new flow has its step and, for a run in flight or to be resumed, that
+    run's agent;
+  - this checkout can run the new flow (min_engine).
+Every other consented card still on an older flow is listed with why it stays
+and what to do. Gates and approvals are unchanged. When update says the flow is
+up to date, or you decline it, no card moves.
 
 A person's command: refused inside an agent or a check.
 

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -85,7 +86,10 @@ type updateJSON struct {
 	TooOld      bool     `json:"too_old"`
 	Declined    bool     `json:"declined"`
 	Event       string   `json:"event"`
+	Moved       []string `json:"moved"`
 	Pinned      []string `json:"pinned"`
+	// Why is by card id, for the pinned ones.
+	Why map[string]string `json:"why"`
 }
 
 type runJSON struct {
@@ -233,8 +237,11 @@ func jsonOf(out any) any {
 		return map[string]any{"items": v}
 	case engine.UpdateReport:
 		p := v.Plan
+		why := map[string]string{}
+		maps.Copy(why, v.Why)
 		return updateJSON{Action: p.Action, FastForward: p.FastForward, From: p.From, To: p.To, Reason: p.Reason, Diff: v.Diff,
-			MinEngine: v.MinEngine, TooOld: v.TooOld, Declined: v.Declined, Event: v.Event, Pinned: append([]string{}, v.Pinned...)}
+			MinEngine: v.MinEngine, TooOld: v.TooOld, Declined: v.Declined, Event: v.Event,
+			Moved: append([]string{}, v.Moved...), Pinned: append([]string{}, v.Pinned...), Why: why}
 	case engine.View:
 		j := cardViewJSON{heldJSON: toHeldJSON(v), Body: v.Card.Body, Events: []eventJSON{}, Skipped: []skipJSON{}}
 		for _, r := range v.Records {
@@ -374,8 +381,15 @@ func updateText(r engine.UpdateReport) string {
 	if r.TooOld && !r.Declined {
 		fmt.Fprintf(&b, "board needs engine ≥ %s: install a newer berimbau\n", r.MinEngine)
 	}
+	for _, c := range r.Moved {
+		fmt.Fprintf(&b, "card %s continues on flow %s\n", c, to)
+	}
 	for _, c := range r.Pinned {
-		fmt.Fprintf(&b, "card %s runs on another flow: `berimbau take %s` to continue\n", c, c)
+		if why := r.Why[c]; why != "" {
+			fmt.Fprintf(&b, "card %s stays on its flow: %s\n", c, why)
+		} else {
+			fmt.Fprintf(&b, "card %s runs on another flow: `berimbau take %s` to continue\n", c, c)
+		}
 	}
 	return b.String()
 }

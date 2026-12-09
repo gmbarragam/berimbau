@@ -153,34 +153,8 @@ func TestStepConsentEndsWithItsStep(t *testing.T) {
 	}
 }
 
-// TestNewActiveFlowHoldsTheCardUntilTakenAgain: a card taken on t1 holds flow_changed
-// once t2 is active, and a take re-pins it.
-func TestNewActiveFlowHoldsTheCardUntilTakenAgain(t *testing.T) {
-	t.Parallel()
-	board := "[[step]]\nid = \"fix\"\nagents = [{ name = \"ok\" }]\n"
-	b := newBench(t, board, map[string]string{"agents/ok": `echo x >> "$OUT/ran"`})
-	c := b.newCard("")
-	b.fake.Push(board + "# t2\n")
-	if rep := b.activate(b.deps); !slices.Equal(rep.Pinned, []string{c.ID}) {
-		t.Fatalf("update listed %v as pinned to another flow, want the card", rep.Pinned)
-	}
-	for range 2 {
-		res := b.tick()
-		if len(res.Cards) != 1 || res.Cards[0].Hold == nil || res.Cards[0].Hold.Reason != engine.HoldFlowChanged {
-			t.Fatalf("tick: %+v", res.Cards)
-		}
-	}
-	if b.read("ran") != "" || !slices.Equal(kinds(b.view(c.ID)), []event.Kind{event.CardCreated, event.Taken}) {
-		t.Fatalf("a card held flow_changed ran %q, events %v", b.read("ran"), kinds(b.view(c.ID)))
-	}
-	if took := b.take(c.ID); took.FlowPin != flow.FakeTree(board+"# t2\n") {
-		t.Fatalf("pin %s after take", took.FlowPin)
-	}
-	b.until(c.ID, "done", is(state.Done))
-}
-
-// TestLocalBehindHoldsUntilUpdate: another checkout published t2, so this one is
-// outdated until its update pulls, which writes no card event.
+// TestLocalBehindHoldsUntilUpdate: another checkout published t2, which moves no card
+// taken here. This one is outdated until its own update pulls, which moves its card.
 func TestLocalBehindHoldsUntilUpdate(t *testing.T) {
 	t.Parallel()
 	board := "[[step]]\nid = \"fix\"\nagents = [{ name = \"ok\" }]\n"
@@ -188,17 +162,19 @@ func TestLocalBehindHoldsUntilUpdate(t *testing.T) {
 	other := b.checkout()
 	c := b.newCard("")
 	b.fake.Push(board + "# t2\n")
-	b.activate(other)
+	if rep := b.activate(other); len(rep.Moved) != 0 || !slices.Equal(rep.Pinned, []string{c.ID}) {
+		t.Fatalf("the publishing checkout's update: moved %v, pinned %v", rep.Moved, rep.Pinned)
+	}
 	b.tick()
 	before := kinds(b.view(c.ID))
 	if h := b.hold(c.ID); h == nil || h.Reason != engine.HoldFlowOutdated {
 		t.Fatalf("hold %+v, want flow_outdated", h)
 	}
-	if rep := b.activate(b.deps); rep.Plan.Action != flow.Pull || rep.Event != "" {
-		t.Fatalf("update %+v, want a pull", rep)
+	if rep := b.activate(b.deps); rep.Plan.Action != flow.Pull || rep.Event != "" || !slices.Equal(rep.Moved, []string{c.ID}) {
+		t.Fatalf("update %+v, want a pull that moves the card", rep)
 	}
-	if h := b.hold(c.ID); h == nil || h.Reason != engine.HoldFlowChanged || !slices.Equal(kinds(b.view(c.ID)), before) {
-		t.Fatalf("after the pull: hold %+v, events %v; want flow_changed and no new event", h, kinds(b.view(c.ID)))
+	if h := b.hold(c.ID); h != nil || !slices.Equal(kinds(b.view(c.ID)), append(before, event.Taken)) {
+		t.Fatalf("after the pull: hold %+v, events %v; want no hold and one new taken", h, kinds(b.view(c.ID)))
 	}
 }
 

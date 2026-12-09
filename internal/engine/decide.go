@@ -549,9 +549,8 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 	if r == nil || r.Checkout != env.Checkout {
 		return Nothing{}
 	}
-	if r.Entry >= len(st.Agents) || st.Agents[r.Entry].Name != r.Agent {
-		return Park{Status: state.AwaitingHuman, Reason: ReasonBoardChanged,
-			Detail: fmt.Sprintf("step %s has no agent %s at entry %d to resume run %s", c.Step, r.Agent, r.Entry, r.ID)}
+	if agentGone(st, *r) {
+		return Park{Status: state.AwaitingHuman, Reason: ReasonBoardChanged, Detail: noAgent(c.Step, *r)}
 	}
 	id := r.ID
 	return Launch{Slot: c.NextSlot(), Entry: r.Entry, Agent: st.Agents[r.Entry], Attempt: c.Attempts + 1,

@@ -119,13 +119,15 @@ FLOW VERSIONS AND UPDATE
     flow_dirty        .berimbau/ has uncommitted changes: commit or revert
     flow_outdated     your .berimbau/ is older than the active one: update,
                       or switch to a branch that has it
-    flow_changed      the board moved to a new flow after you took the card:
-                      take the card again to continue on it
+    flow_changed      the board moved to a new flow and update did not move the
+                      card: take it; if its step or its run's agent is gone,
+                      move it first or restore the agent (help cards)
     engine_too_old    the board's min_engine is above this binary: install a
                       newer berimbau
   `update` fetches the upstream, shows the .berimbau/ diff and min_engine,
   asks y/N (or --yes), fast-forwards, and makes that tree the active version.
-  The engine never pulls on its own. Each card keeps the flow it was taken on.
+  The engine never pulls on its own. Each card keeps the flow it was taken on,
+  until a take or your own confirmed update moves it (berimbau update --help).
   Change a flow with a commit (a reviewed PR), then run update.
 
 THE FLOW AS DATA

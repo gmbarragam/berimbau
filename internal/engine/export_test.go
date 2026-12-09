@@ -15,6 +15,8 @@ func SetHook(e *Engine, f func(point string)) { e.hook = f }
 // FreeToTake is the rule auto_take picks cards by.
 var FreeToTake = freeToTake
 
+var MayNotMove = (*Engine).mayNotMove
+
 // DisableLock lets several engines in one test act at once.
 func DisableLock(e *Engine) { e.noLock = true }
 

@@ -178,6 +178,10 @@ func TestInboxBlockedOnlyWhereTaken(t *testing.T) {
 	if got := b.inbox(b.deps)[c.ID]; !slices.Equal(got, []string{"blocked"}) {
 		t.Fatalf("with an outdated flow: %v, want blocked", got)
 	}
+	// A plain pull leaves update nothing to do, so it moves no card.
+	if err := b.deps.Repo.FastForward(ctx); err != nil {
+		t.Fatal(err)
+	}
 	b.activate(b.deps)
 	items, _ = engine.Open(b.deps).Inbox(ctx)
 	if len(items) != 1 || items[0].Kind != "blocked" || items[0].Reason != engine.HoldFlowChanged {
