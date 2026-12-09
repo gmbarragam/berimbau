@@ -73,6 +73,8 @@ type Engine struct {
 	d      Deps
 	hook   func(point string) // tests: crash injection and interleavings
 	noLock bool               // tests: several engines at once
+	// lastTick is the last tick this engine ran; tests read its lock hold times.
+	lastTick *ticker
 }
 
 func Open(d Deps) *Engine {

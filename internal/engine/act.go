@@ -66,11 +66,11 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 	case RunCheck:
 		return t.runCheck(c, a)
 	case PrepareWorkspace:
-		return t.prepareWorkspace(ctx, c, a, ct)
+		return t.timed("workspace", func() error { return t.prepareWorkspace(ctx, c, a, ct) })
 	case ReleaseWorkspace:
 		return t.releaseWorkspace(c, a, ct)
 	case WaitCheck:
-		return t.waitCheck(ctx, c, a)
+		return t.timed("waitCheck", func() error { return t.waitCheck(ctx, c, a) })
 	case RecordCheck:
 		return t.recordCheck(ctx, c, a)
 	case Advance:
@@ -379,7 +379,7 @@ func (t *ticker) runCheck(c state.Card, a RunCheck) error {
 	if c.Status == state.Idle {
 		t.slots[c.ID] = slot{checkingSlot, t.e.weight(c.Step)}
 	}
-	if _, err := supervise.Launch(t.e.d.Supervisor, dir, spec); err != nil {
+	if err := t.timed("launch", func() error { _, err := supervise.Launch(t.e.d.Supervisor, dir, spec); return err }); err != nil {
 		return err
 	}
 	if t.launched[c.ID] == nil {
