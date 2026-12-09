@@ -160,7 +160,7 @@ func TestVerifyIgnoresContractEnv(t *testing.T) {
 			t.Errorf("the transcript has no %q", want)
 		}
 	}
-	for _, name := range []string{"[store-switch]", "[serve]", "[capacity]"} {
+	for _, name := range []string{"[store-switch]", "[serve]", "[capacity]", "[neighbour]"} {
 		if strings.Contains(out, name) {
 			t.Errorf("%s ran without being named", name)
 		}
@@ -194,6 +194,14 @@ func TestVerifyCapacity(t *testing.T) {
 	out, code := verify(t, nil, "--scenario", "capacity")
 	if code != 0 || !strings.Contains(out, "[capacity] passed") {
 		t.Errorf("exit %d, want 0 and [capacity] passed", code)
+	}
+}
+
+func TestVerifyNeighbour(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "neighbour")
+	if code != 0 || !strings.Contains(out, "[neighbour] passed") {
+		t.Errorf("exit %d, want 0 and [neighbour] passed:\n%s", code, out)
 	}
 }
 
