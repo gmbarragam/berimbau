@@ -197,9 +197,9 @@ func TestBerimbauStopEndsRunner(t *testing.T) {
 // board is a throwaway git project whose board runs .md agents and checks through
 // kit/claude/runner with the fake claude first on PATH.
 type board struct {
-	t               *testing.T
-	dir, bin, store string
-	env             []string
+	t        *testing.T
+	dir, bin string
+	env      []string
 }
 
 type cardView struct {

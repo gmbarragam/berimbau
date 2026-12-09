@@ -109,17 +109,6 @@ func (r *Registry) Add(root string) (added bool, err error) {
 	return true, nil
 }
 
-// Remove drops root; it reports whether there was an entry.
-func (r *Registry) Remove(root string) (removed bool) {
-	p, err := clean(root)
-	if err != nil {
-		return false
-	}
-	n := len(r.Boards)
-	r.Boards = slices.DeleteFunc(r.Boards, func(b Board) bool { return b.Path == p })
-	return len(r.Boards) < n
-}
-
 const header = "# The boards on this machine, one table per project root (berimbau help config).\n" +
 	"# berimbau init adds the project it writes. config = \"<file>\" gives a board its own config.toml.\n"
 
@@ -175,13 +164,8 @@ func quote(s string) string {
 	return b.String()
 }
 
-// Add registers root in the file at path, saving only when it is new.
-func Add(path, root string) error {
-	_, err := AddReport(path, root)
-	return err
-}
-
-// AddReport is Add that says whether the entry is new.
+// AddReport registers root in the file at path, saving only when it is new, and says
+// whether the entry is new.
 func AddReport(path, root string) (added bool, err error) {
 	r, err := Load(path)
 	if err != nil {
@@ -191,16 +175,4 @@ func AddReport(path, root string) (added bool, err error) {
 		return false, err
 	}
 	return true, r.Save()
-}
-
-// Remove drops root from the file at path, saving only when it was there.
-func Remove(path, root string) error {
-	r, err := Load(path)
-	if err != nil {
-		return err
-	}
-	if !r.Remove(root) {
-		return nil
-	}
-	return r.Save()
 }

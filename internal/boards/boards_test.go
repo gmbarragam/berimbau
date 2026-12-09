@@ -131,22 +131,6 @@ func TestAddKeepsConfig(t *testing.T) {
 	}
 }
 
-func TestRemove(t *testing.T) {
-	r, _ := boards.Load(filepath.Join(t.TempDir(), "boards.toml"))
-	r.Add("/a")
-	r.Add("/b")
-	r.Add("/c")
-	if !r.Remove("/b/") {
-		t.Fatal("not removed")
-	}
-	if r.Remove("/nope") {
-		t.Fatal("removed an unknown path")
-	}
-	if got := paths(r); !reflect.DeepEqual(got, []string{"/a", "/c"}) {
-		t.Fatalf("got %v", got)
-	}
-}
-
 func TestLoadRejects(t *testing.T) {
 	for name, text := range map[string]string{
 		"unknown key": "[[board]]\npath = \"/p\"\ncolour = 1\n",
@@ -192,25 +176,5 @@ func TestDefaultPathFollowsBERIMBAUConfig(t *testing.T) {
 	got, err := boards.DefaultPath()
 	if err != nil || got != "/x/y/boards.toml" {
 		t.Fatalf("got %q, %v", got, err)
-	}
-}
-
-func TestPackageAddAndRemoveOnlySaveChanges(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "boards.toml")
-	if err := boards.Remove(p, "/a"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(p); err == nil {
-		t.Fatal("Remove wrote a file for nothing")
-	}
-	if err := boards.Add(p, "/a"); err != nil {
-		t.Fatal(err)
-	}
-	if err := boards.Remove(p, "/a"); err != nil {
-		t.Fatal(err)
-	}
-	r, _ := boards.Load(p)
-	if len(r.Boards) != 0 {
-		t.Fatalf("got %v", r.Boards)
 	}
 }

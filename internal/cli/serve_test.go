@@ -67,7 +67,7 @@ func TestServeKeepsGoingPastAMissingBoard(t *testing.T) {
 	rs := two(t)
 	gone := filepath.Join(t.TempDir(), "gone")
 	file, _ := boards.DefaultPath()
-	if err := boards.Add(file, gone); err != nil {
+	if _, err := boards.AddReport(file, gone); err != nil {
 		t.Fatal(err)
 	}
 	_, errOut, code := serve("--once")
@@ -103,7 +103,7 @@ func TestServeTicksEveryBoardOncePerPass(t *testing.T) {
 
 func TestServeReloadsRegistry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "boards.toml")
-	if err := boards.Add(path, "/a"); err != nil {
+	if _, err := boards.AddReport(path, "/a"); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -113,7 +113,7 @@ func TestServeReloadsRegistry(t *testing.T) {
 		func(b boards.Board) error { ticked = append(ticked, b.Path); return nil },
 		func(context.Context, time.Duration) {
 			if n++; n == 1 {
-				boards.Add(path, "/b")
+				boards.AddReport(path, "/b")
 			} else {
 				cancel()
 			}
