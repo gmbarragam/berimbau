@@ -33,8 +33,9 @@ func slowTick(t *testing.T, check string) *bench {
 }
 
 // TestTickLockHoldPerPhase measures what a tick holds the project lock for, by phase,
-// and logs the table (go test -v). However long the check it waits for, both locks
-// are never held for as long as one second together.
+// and logs the table (go test -v). It is a measurement, not a guard: its old 1 s bound
+// failed under load on 2026-12-09 (1.04 to 1.29 s) and still passed with the wait put
+// back under the locks. TestNewDuringInlineCheckWait is the guard.
 func TestTickLockHoldPerPhase(t *testing.T) {
 	t.Parallel()
 	b := slowTick(t, "3")
@@ -54,9 +55,6 @@ func TestTickLockHoldPerPhase(t *testing.T) {
 	}
 	if held["waitCheck"] < 2*time.Second {
 		t.Fatalf("the tick waited %v for a 3 s check; did it wait at all?", held["waitCheck"])
-	}
-	if held["longest"] >= time.Second {
-		t.Fatalf("the tick held both locks for %v at once, want under 1 s", held["longest"])
 	}
 }
 
@@ -123,8 +121,8 @@ func TestNewDuringInlineCheckWait(t *testing.T) {
 	if _, err := engine.Open(b.deps).New(ctx, "during the wait", ""); err != nil {
 		t.Fatalf("new during the check wait: %v", err)
 	}
-	if d := time.Since(began); d > time.Second {
-		t.Fatalf("new took %v", d)
+	if d := time.Since(began); d > 2*time.Second {
+		t.Fatalf("new took %v, near the 3 s check it should not wait for", d)
 	}
 	res := (<-done).must(t)
 	if res.Busy {

@@ -154,6 +154,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "test-value: interrupted")
 			return 1
 		}
+		if res.Status == "leaked" {
+			fmt.Fprintln(stderr, "test-value: stopped: a mutant's tests wrote into the checkout; remove what it wrote and fix the test's isolation")
+			return 3
+		}
 		results = append(results, res)
 	}
 	writeSummary(w, results, summarize(results, all))
@@ -165,6 +169,8 @@ var startedPID func(pid int)
 
 type runner struct {
 	pkg     string
+	dir     string   // the package directory, watched for files a run leaves
+	goEnv   []string // go caches pinned for sandboxEnv
 	timeout time.Duration
 	maxMem  int64
 	tmp     string
@@ -186,7 +192,12 @@ func newRunner(pkg string, timeout time.Duration, maxMem int64) (*runner, error)
 	if err != nil {
 		return nil, err
 	}
-	r := &runner{pkg: pkg, timeout: timeout, maxMem: maxMem, tmp: tmp, sources: map[string][]byte{}, abs: map[string]string{}}
+	goEnv, err := goCaches()
+	if err != nil {
+		os.RemoveAll(tmp)
+		return nil, err
+	}
+	r := &runner{pkg: pkg, dir: dir, goEnv: goEnv, timeout: timeout, maxMem: maxMem, tmp: tmp, sources: map[string][]byte{}, abs: map[string]string{}}
 	for _, name := range bp.GoFiles {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -218,7 +229,17 @@ func (r *runner) goTest(ctx context.Context, overlay string, limit time.Duration
 	if overlay != "" {
 		args = append(args, "-overlay", overlay)
 	}
+	home, err := os.MkdirTemp(r.tmp, "home-")
+	if err != nil {
+		return nil, false, false, err
+	}
+	defer os.RemoveAll(home)
+	before, err := listFiles(r.dir)
+	if err != nil {
+		return nil, false, false, err
+	}
 	cmd := exec.CommandContext(ctx, "go", append(args, r.pkg)...)
+	cmd.Env = sandboxEnv(os.Environ(), home, r.goEnv)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
@@ -249,7 +270,78 @@ func (r *runner) goTest(ctx context.Context, overlay string, limit time.Duration
 	if !waitGroupGone(cmd.Process.Pid, groupGoneWithin) {
 		fmt.Fprintf(os.Stderr, "test-value: process group %d is still there after %s\n", cmd.Process.Pid, groupGoneWithin)
 	}
+	if leaked := newFiles(before, r.dir); len(leaked) > 0 {
+		return nil, false, false, fmt.Errorf("%w: %s", errLeak, strings.Join(leaked, ", "))
+	}
 	return buf.Bytes(), ctx.Err() == context.DeadlineExceeded && !over.Load(), over.Load(), err
+}
+
+// errLeak stops a run: a mutant wrote into the checkout, so its tests reach past
+// their temp dirs and the next mutant could write anywhere the package can.
+var errLeak = errors.New("a test run wrote files into the package directory")
+
+// sandboxEnv is env with HOME and the XDG dirs moved under home, so a mutant
+// that defeats a test's isolation writes there and not in the person's real
+// config, state or user units (seen 2026-12-09: a systemd mutant rewrote the real
+// ~/.config/systemd/user/berimbau.service). The go caches stay where go env put
+// them, so builds stay warm.
+func sandboxEnv(env []string, home string, goEnv []string) []string {
+	out := make([]string, 0, len(env)+8)
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if k == "HOME" || strings.HasPrefix(k, "XDG_") || k == "GOCACHE" || k == "GOMODCACHE" || k == "GOPATH" {
+			continue
+		}
+		out = append(out, kv)
+	}
+	out = append(out, "HOME="+home,
+		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
+		"XDG_STATE_HOME="+filepath.Join(home, ".local", "state"),
+		"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"),
+		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"))
+	return append(out, goEnv...)
+}
+
+// goCaches is GOCACHE, GOMODCACHE and GOPATH as go env resolves them now, as
+// KEY=value lines for sandboxEnv.
+func goCaches() ([]string, error) {
+	out, err := exec.Command("go", "env", "GOCACHE", "GOMODCACHE", "GOPATH").Output()
+	if err != nil {
+		return nil, fmt.Errorf("go env: %w", err)
+	}
+	vals := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(vals) != 3 {
+		return nil, fmt.Errorf("go env: %q", out)
+	}
+	return []string{"GOCACHE=" + vals[0], "GOMODCACHE=" + vals[1], "GOPATH=" + vals[2]}, nil
+}
+
+// listFiles is every path under dir.
+func listFiles(dir string) (map[string]bool, error) {
+	seen := map[string]bool{}
+	err := filepath.WalkDir(dir, func(p string, _ os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		seen[p] = true
+		return nil
+	})
+	return seen, err
+}
+
+// newFiles is the paths under dir that were not in before.
+func newFiles(before map[string]bool, dir string) []string {
+	now, err := listFiles(dir)
+	if err != nil {
+		return []string{dir + ": " + err.Error()}
+	}
+	var added []string
+	for p := range now {
+		if !before[p] {
+			added = append(added, p)
+		}
+	}
+	return added
 }
 
 // groupGoneWithin bounds the wait for a killed group to disappear.
@@ -354,6 +446,11 @@ func (r *runner) runMutant(ctx context.Context, m Mutant) Result {
 		return res
 	}
 	out, timedOut, overMem, err := r.goTest(ctx, overlay, r.timeout)
+	if errors.Is(err, errLeak) {
+		fmt.Fprintf(os.Stderr, "test-value: mutant %d (%s %s): %v\n", m.ID, fmt.Sprintf("%s:%d", m.File, m.Line), m.Operator, err)
+		res.Status = "leaked"
+		return res
+	}
 	if overMem {
 		res.Status = "memory"
 		return res
