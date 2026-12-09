@@ -52,6 +52,10 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
 - **A personal key can delete** and then recreate a page with one version. So `store.Cached` keeps the first version
   it saw (`TestCachedKeepsTheFirstVersion`, `TestCachedKeepsADeletedPage`). A machine that never saw the original
   cannot tell, and neither can a command that reads the store uncached (`report`, `graph --card`).
+  The cache is per store (`config.Store.ID`: the file root, or the ai-memory url, workspace and project), so another
+  store's pages are never served (`TestStoreSwitchReadsTheNewStore`). Any change to those values, including another
+  spelling of the same server URL, starts an empty cache that has witnessed nothing. The same holds once for a cache
+  written before this layout (`.berimbau/runs/cache/pages`, now unused).
 - **The author is the key's user,** never the body. Owner rules judge `eventlog.Record.Author`, and the fold ignores
   a person's event whose actor is not its author.
 - An unreachable store stops the board with nothing lost (`store.ErrUnavailable`).

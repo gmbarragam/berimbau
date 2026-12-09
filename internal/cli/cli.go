@@ -634,7 +634,7 @@ func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 		return nil, nil, err
 	}
 	return engine.Open(engine.Deps{
-		Pages:      store.Cached(pages, filepath.Join(root, ".berimbau", "runs", "cache")),
+		Pages:      store.Cached(pages, filepath.Join(root, ".berimbau", "runs", "cache", cfg.Store.ID())),
 		IDs:        ids.New(),
 		Clock:      ids.System(),
 		Repo:       newRepo(root),

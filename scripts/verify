@@ -32,8 +32,8 @@ scenarios:
                 and a fake gh answers): init --runner none must choose platform
                 github; the same card walk and checks. Runs by default.
   store-switch  runs only when named. A done card of one file store must be gone
-                after [store] root changes. It fails until #34 is fixed: the cache
-                under .berimbau/runs/cache still serves the old store's cards.
+                after [store] root changes (#34): each store has its own cache
+                under .berimbau/runs/cache.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.

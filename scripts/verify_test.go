@@ -171,18 +171,11 @@ func TestVerifyIgnoresContractEnv(t *testing.T) {
 	}
 }
 
-// The card that fixes #34 flips this to exit 0.
-func TestVerifyStoreSwitchShows34(t *testing.T) {
+func TestVerifyStoreSwitch(t *testing.T) {
 	needScenarios(t)
 	out, code := verify(t, nil, "--scenario", "store-switch")
-	id := regexp.MustCompile(`"id": "([0-9a-z]{26})"`).FindStringSubmatch(out)
-	if id == nil {
-		t.Fatal("the transcript has no card id")
-	}
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	last := lines[len(lines)-1]
-	if code != 1 || !strings.Contains(last, "#34") || !strings.Contains(last, id[1]) {
-		t.Errorf("exit %d, last line %q; want 1 and a line with #34 and %s", code, last, id[1])
+	if code != 0 || !strings.Contains(out, "[store-switch] passed") {
+		t.Errorf("exit %d, want 0 and [store-switch] passed", code)
 	}
 }
 
