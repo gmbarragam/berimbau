@@ -1,0 +1,86 @@
+#!/bin/sh
+# Runs a command and prints its exit code and wall time, for the shell of an agent that
+# refuses `time`, `/usr/bin/time` and `nice VAR=x cmd`. With --ref it first runs the same
+# command in a throwaway worktree of a git ref, so "before and after" is one call.
+#
+# usage: scripts/timed [--nice] [--ref <git-ref>] -- <command...>
+#   --nice        run the command as `nice -n 19 <command...>` (no VAR=x assignments)
+#   --ref <ref>   run first in a detached worktree of <ref>, then in the current directory
+# prints "timed: ref <ref>" / "timed: tree" before each run and, after the command's own
+# output, "timed: exit <code>, <seconds> s". Exits with the code of the last run (the
+# current directory's). exit 2: usage error or unknown ref.
+
+usage() {
+	echo "usage: scripts/timed [--nice] [--ref <git-ref>] -- <command...>" >&2
+	exit 2
+}
+
+nice=0
+ref=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--nice) nice=1; shift ;;
+	--ref)
+		[ $# -ge 2 ] || usage
+		ref=$2
+		shift 2 ;;
+	--) shift; break ;;
+	*) usage ;;
+	esac
+done
+[ $# -gt 0 ] || usage
+
+# now prints seconds since the epoch; whole seconds where date has no %N (macOS).
+now() {
+	t=$(date +%s.%N)
+	case "$t" in
+	*N*) t=$(date +%s) ;;
+	esac
+	echo "$t"
+}
+
+# run <dir> runs the command in dir and prints the timed line; sets code.
+run() {
+	where=$1
+	shift
+	start=$(now)
+	code=0
+	if [ $nice = 1 ]; then
+		(cd "$where" && nice -n 19 "$@") || code=$?
+	else
+		(cd "$where" && "$@") || code=$?
+	fi
+	end=$(now)
+	echo "$start $end" | awk -v code="$code" '{ printf "timed: exit %d, %.1f s\n", code, $2 - $1 }'
+}
+
+dir=
+cleanup() {
+	[ -n "$dir" ] || return 0
+	git worktree remove --force "$dir/tree" >/dev/null 2>&1
+	rm -rf "$dir"
+	git worktree prune
+	dir=
+}
+
+if [ -n "$ref" ]; then
+	git rev-parse --verify "$ref^{commit}" >/dev/null 2>&1 || {
+		echo "timed: unknown git ref: $ref" >&2
+		exit 2
+	}
+	dir=$(mktemp -d) || exit 2
+	trap cleanup EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	git worktree add --detach "$dir/tree" "$ref" >/dev/null 2>&1 || {
+		echo "timed: cannot add a worktree for $ref" >&2
+		exit 2
+	}
+	echo "timed: ref $ref"
+	run "$dir/tree" "$@"
+	cleanup
+	echo "timed: tree"
+fi
+
+run . "$@"
+exit "$code"
