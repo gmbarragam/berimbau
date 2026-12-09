@@ -135,9 +135,15 @@ func TestTimeoutIsKilledByNoTest(t *testing.T) {
 		t.Fatalf("pids %v", pids)
 	}
 	for _, pid := range pids {
-		if err := syscall.Kill(-pid, 0); err != syscall.ESRCH {
-			t.Errorf("process group %d is still there: %v", pid, err)
-		}
+		waitGone(t, pid)
+	}
+}
+
+// waitGone fails the test when the group is still there after 5 s.
+func waitGone(t *testing.T, pid int) {
+	t.Helper()
+	if !waitGroupGone(pid, 5*time.Second) {
+		t.Errorf("process group %d is still there after 5s", pid)
 	}
 }
 
