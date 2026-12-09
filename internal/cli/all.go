@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 
 	"berimbau/internal/boards"
-	"berimbau/internal/config"
 	"berimbau/internal/engine"
 	"berimbau/internal/store"
 )
@@ -55,12 +54,11 @@ func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) i
 				mi.Used += o.Used
 			}
 		}
-		if p, err := config.DefaultPath(); err == nil {
-			if mc, err := config.Load(p, ""); err == nil {
-				mi.WIP = mc.WIP
-			}
+		if wip, err := machineWIP(""); err != nil {
+			mi.Error = err.Error()
+		} else {
+			mi.WIP = wip
 		}
-		mi.WIP = max(mi.WIP, 1)
 	}
 	if err := renderAll(stdout, reads, mi, a.json); err != nil {
 		return exitCode(stderr, name, err)
@@ -98,8 +96,9 @@ func hasBoard(path string) bool {
 
 // machineInfo is the units the registered boards use of the machine's wip.
 type machineInfo struct {
-	Used int `json:"used"`
-	WIP  int `json:"wip"`
+	Used  int    `json:"used"`
+	WIP   int    `json:"wip"`
+	Error string `json:"error,omitempty"` // the machine's config.toml does not load; WIP is then 0
 }
 
 func renderAll(w io.Writer, reads []boardRead, mi *machineInfo, asJSON bool) error {
@@ -149,6 +148,10 @@ func renderAll(w io.Writer, reads []boardRead, mi *machineInfo, asJSON bool) err
 func machineLine(w io.Writer, mi *machineInfo) error {
 	if mi == nil {
 		return nil
+	}
+	if mi.Error != "" {
+		_, err := fmt.Fprintf(w, "machine (wip %d/?): error: %s\n", mi.Used, mi.Error)
+		return err
 	}
 	_, err := fmt.Fprintf(w, "machine (wip %d/%d)\n", mi.Used, mi.WIP)
 	return err

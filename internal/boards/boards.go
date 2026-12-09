@@ -18,7 +18,7 @@ import (
 // Board is one registered project.
 type Board struct {
 	Path   string // absolute, clean project root
-	MaxWIP int    // 0 = none; read and kept, nothing uses it yet
+	MaxWIP int    // 0 = none; caps this board's units within the machine's wip
 	Config string // absolute, clean path of a config.toml; "" = the machine config
 }
 

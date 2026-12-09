@@ -64,6 +64,9 @@ type Machine struct {
 	WIP       int
 	LockPath  string
 	Elsewhere func(ctx context.Context) (int, error)
+	// Err is set when the machine's config did not load: the capacity is unknown, so
+	// nothing launches.
+	Err error
 }
 
 type Engine struct {
