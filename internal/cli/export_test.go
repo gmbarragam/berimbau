@@ -25,6 +25,11 @@ func ServeLoop(ctx context.Context, interval time.Duration, once bool,
 	return serveLoop(ctx, interval, once, load, tickBoard, sleep, stderr)
 }
 
+// OpenChecked is openChecked.
+func OpenChecked(root, configPath string, newRepo NewRepo, fill bool) (*engine.Engine, error) {
+	return openChecked(root, configPath, newRepo, fill)
+}
+
 // SetGOOS replaces the platform service sees until restore is called.
 func SetGOOS(name string) (restore func()) {
 	old := goos

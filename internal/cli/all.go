@@ -24,11 +24,7 @@ type boardRead struct {
 // allBoards is status --all and inbox --all: it reads every registered board, in file
 // order. A board that is gone or does not read shows as such and never stops the others.
 func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) int {
-	file, err := boards.DefaultPath()
-	var reg *boards.Registry
-	if err == nil {
-		reg, err = boards.Load(file)
-	}
+	reg, err := boards.LoadDefault()
 	if err != nil {
 		return exitCode(stderr, name, err)
 	}
@@ -72,10 +68,7 @@ func readBoard(name string, a call, b boards.Board, newRepo NewRepo) boardRead {
 		r.missing = true
 		return r
 	}
-	e, boardErr, err := openOther(b.Path, b.Config, newRepo)
-	if err == nil {
-		err = boardErr
-	}
+	e, err := openChecked(b.Path, b.Config, newRepo, false)
 	if err != nil {
 		r.err = err
 		return r

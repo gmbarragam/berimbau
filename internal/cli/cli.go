@@ -642,21 +642,11 @@ func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return openAt(root, "", newRepo)
+	return openBoard(root, "", newRepo, true)
 }
 
-// openAt is open for the project at root, with the config.toml at configPath ("" = the
-// machine's, config.DefaultPath).
-func openAt(root, configPath string, newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
-	return openBoard(root, configPath, newRepo, true)
-}
-
-// openOther is openAt for a neighbour board: it only reads. A config with no identity is
-// an error naming the file; gh is never run and no config is written.
-func openOther(root, configPath string, newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
-	return openBoard(root, configPath, newRepo, false)
-}
-
+// openBoard wires the engine to the project at root, with the config.toml at configPath ("" =
+// the machine's). With fill false (a neighbour) no identity is an error: gh never runs.
 func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.Engine, boardErr error, err error) {
 	cfg, pages, err := openStore(root, configPath, fill)
 	if err != nil {

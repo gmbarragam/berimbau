@@ -56,7 +56,7 @@ func serveCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	// during the pass wakes the next sleep at once.
 	var seen int64
 	return serveLoop(ctx, a.interval, a.once,
-		func() (*boards.Registry, error) { seen = machine.WakeStamp(); return boards.Load(file) },
+		func() (*boards.Registry, error) { seen = machine.WakeStamp(); return boards.LoadReal(file) },
 		func(b boards.Board) error { return serveBoard(b, newRepo, stderr) },
 		func(ctx context.Context, d time.Duration) { machine.Sleep(ctx, d, seen) }, stderr)
 }
@@ -157,12 +157,9 @@ func serveBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
 
 // tickBoard is one tick of the board at b.Path, with the config the registry gives it.
 // A board that does not load, and any card that failed, is an error. It acts on that
-// board's own checkout, so it keeps filling a missing identity (openAt, not openOther).
+// board's own checkout, so it keeps filling a missing identity (fill).
 func tickBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
-	e, boardErr, err := openAt(b.Path, b.Config, newRepo)
-	if err == nil {
-		err = boardErr
-	}
+	e, err := openChecked(b.Path, b.Config, newRepo, true)
 	if err != nil {
 		return err
 	}

@@ -125,7 +125,8 @@ status --all and inbox --all read it. It is a list of tables:
             wip...); without it, the machine's config.toml.
   max_wip   optional, at least 1. Caps this board's units within the machine's
             wip; with max_wip = 1 the board needs no workspace hook.
-An unknown key or a bad value is an error that names the file.
+A project listed twice through a symlink counts as one board; the first entry
+wins. An unknown key or a bad value is an error that names the file.
 
 THE STORE CHOICES
   file        The default. Events are files under .berimbau/store, on this
