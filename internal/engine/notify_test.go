@@ -3,7 +3,6 @@ package engine_test
 import (
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -164,7 +163,9 @@ trap '' TERM
 sleep 60 &
 echo $! > '%s'
 sleep 60`, filepath.Join(b.out, "pgid"), filepath.Join(b.out, "child")), event.CardCreated)
-	slow.Timeout = 200 * time.Millisecond
+	// The timeout drives the test, so the shell needs room to set its trap and write
+	// both pids on a loaded machine.
+	slow.Timeout = 2 * time.Second
 	fails.Self, slow.Self = true, true
 	b.deps.Config.Notifiers = []config.Notifier{fails, slow}
 	b.pass(b.deps)
@@ -174,15 +175,20 @@ sleep 60`, filepath.Join(b.out, "pgid"), filepath.Join(b.out, "child")), event.C
 	logs := filepath.Join(b.root, ".berimbau", "runs", "notify")
 	want := []string{
 		fmt.Sprintf("notifier fails: event %s: exit status 1 (see %s)", c.ID, filepath.Join(logs, "fails.log")),
-		fmt.Sprintf("notifier slow: event %s: timed out after 200ms (see %s)", c.ID, filepath.Join(logs, "slow.log")),
+		fmt.Sprintf("notifier slow: event %s: timed out after 2s (see %s)", c.ID, filepath.Join(logs, "slow.log")),
 	}
 	if !slices.Equal(warnings, want) {
 		t.Fatalf("warnings %q, want %q", warnings, want)
 	}
 	pgid, _ := strconv.Atoi(strings.TrimSpace(b.read("pgid")))
 	child, _ := strconv.Atoi(strings.TrimSpace(b.read("child")))
-	if err := syscall.Kill(-pgid, 0); pgid <= 1 || !errors.Is(err, syscall.ESRCH) {
-		t.Errorf("the slow notifier's group %d is still there: %v", pgid, err)
+	if pgid <= 1 || child <= 1 {
+		t.Fatalf("the slow notifier never wrote its pids: pgid %d, child %d", pgid, child)
+	}
+	// KILL is asynchronous, and the grandchild is reaped by whoever inherits it, so
+	// the group may outlast the pass for a moment.
+	if !eventually(t, fmt.Sprintf("the slow notifier's group %d to be gone", pgid), func() bool { return !sys.GroupAlive(pgid) }) {
+		sys.SignalGroup(pgid, syscall.SIGKILL)
 	}
 	if _, alive := sys.Token(child); alive {
 		t.Errorf("the slow notifier's child %d outlived its timeout", child)
