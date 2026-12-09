@@ -32,7 +32,19 @@ arm64), checks its sha256 against the release's `checksums.txt`, refuses to
 install on a mismatch and puts `berimbau` in `~/.local/bin`. Set
 `BERIMBAU_BIN_DIR` to install somewhere else.
 
-To upgrade, no checkout needed:
+On Debian, Ubuntu, Fedora and other distributions with `apt` or `dnf`, the
+release also has packages, which put `berimbau` in `/usr/bin` and pull in `git`
+(`arm64` for ARM machines):
+
+```sh
+curl -fsSLO https://github.com/gmbarragam/berimbau/releases/latest/download/berimbau_linux_amd64.deb
+sudo apt install ./berimbau_linux_amd64.deb      # or: sudo dnf install ./berimbau_linux_amd64.rpm
+```
+
+A package is upgraded the same way, with a newer package: `berimbau upgrade`
+refuses to replace a binary a package manager owns.
+
+To upgrade an `install.sh` install, no checkout needed:
 
 ```sh
 berimbau upgrade
@@ -133,9 +145,10 @@ berimbau service uninstall
 ```
 
 Then remove the binary (`~/.local/bin/berimbau`, or where `BERIMBAU_BIN_DIR`
-put it), the config (`~/.config/berimbau`) and the machine state, which holds
-the launch lock and the card worktrees (`~/.local/state/berimbau`). Each
-project's `.berimbau/` stays in its repository.
+put it; `sudo apt remove berimbau` for a package), the config
+(`~/.config/berimbau`) and the machine state (`~/.local/state/berimbau`). Each
+project keeps its `.berimbau/`, and its card worktrees in `<repository>-cards/`
+beside it (or under `BERIMBAU_TREES`); remove those with the project.
 
 ## License
 

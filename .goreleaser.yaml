@@ -14,6 +14,21 @@ archives:
   - formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
     files: [LICENSE, README.md]
+# A .deb and an .rpm per CPU, attached to the release: `sudo apt install ./berimbau_linux_amd64.deb`.
+# They put the binary in /usr/bin, where `berimbau upgrade` refuses to replace it.
+nfpms:
+  - package_name: berimbau
+    file_name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    maintainer: Guilherme Barragam
+    description: Sets the rhythm of a board of cards worked by agents.
+    homepage: https://github.com/gmbarragam/berimbau
+    license: MIT
+    dependencies: [git]
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/berimbau/LICENSE
 checksum:
   name_template: checksums.txt
   algorithm: sha256
