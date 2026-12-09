@@ -227,6 +227,20 @@ func TestEngineBelow(t *testing.T) {
 	}
 }
 
+func TestEngineBelowDevMeetsAny(t *testing.T) {
+	if board.EngineBelow("dev", "9.9.9") {
+		t.Error(`a "dev" build is below 9.9.9`)
+	}
+}
+
+func TestEngineBelowOtherJunkIsBelow(t *testing.T) {
+	for _, v := range []string{"1.2", "", "dev-1"} {
+		if !board.EngineBelow(v, "0.1.0") {
+			t.Errorf("EngineBelow(%q, 0.1.0) = false, want true", v)
+		}
+	}
+}
+
 func TestParseReadsStepsAndAgents(t *testing.T) {
 	// No file backs the agent, and the unknown key is not Parse's to refuse.
 	b, err := board.Parse([]byte("new_key = 1\n[[step]]\nid = \"fix\"\nagents = [{ name = \"absent\" }]\n[[step]]\nid = \"review\"\n"))

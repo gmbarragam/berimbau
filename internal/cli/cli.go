@@ -50,6 +50,8 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau graph [--card <card>] [--format mermaid|dot|text]
   berimbau tick [--json]
   berimbau update [--yes] [--json]
+  berimbau version [--json]
+  berimbau upgrade [--from <checkout>]
   berimbau help [<topic>|<command>]
 `
 
@@ -116,6 +118,7 @@ type call struct {
 	evidencePaths         string
 	take, yes, step, mine bool
 	watch, forever        bool
+	from                  string        // upgrade's
 	interval              time.Duration // --watch's pause between ticks; 0 until --interval sets it
 	intervalSet           bool
 	card, format          string // graph's
@@ -189,7 +192,9 @@ var ownCommands = map[string]func(args []string, stdout, stderr io.Writer, newRe
 	"report": func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printReport(args, stdout, stderr)
 	},
-	"flow": printFlow,
+	"flow":    printFlow,
+	"version": printVersion,
+	"upgrade": upgradeCmd,
 	"graph": func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printGraph(args, stdout, stderr)
 	},
@@ -576,6 +581,7 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 			return nil
 		})
 	},
+	"from":   func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.from, "from", "", "") },
 	"format": func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.format, "format", "mermaid", "") },
 }
 

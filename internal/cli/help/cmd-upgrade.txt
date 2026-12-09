@@ -1,0 +1,24 @@
+usage: berimbau upgrade [--from <checkout>]
+
+Replaces the installed berimbau binary with a build of a berimbau checkout. The
+checkout must hold go.mod (module berimbau) and VERSION, have no local changes
+(untracked files count), and be on main. Upgrade pulls main with --ff-only when
+the checkout has a remote named origin, builds with the checkout's VERSION and
+commit, runs the new binary's version to check it, and renames it over the
+installed one. The installed binary is the one running (its symlinks resolved).
+A failure leaves the installed binary as it was.
+
+flags:
+  --from <checkout>  the checkout to build; the first successful upgrade records
+                     it in upgrade-from, next to config.toml, and later
+                     upgrades without --from use it. A later --from does not
+                     replace the record.
+
+A machine whose version is below the board's min_engine does not claim cards;
+upgrade is how it catches up. It starts and restarts nothing: a running
+'tick --watch' keeps the old version until you restart it.
+
+A person's command: refused inside an agent or a check.
+
+example:
+  berimbau upgrade --from ~/src/berimbau

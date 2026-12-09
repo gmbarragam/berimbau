@@ -48,6 +48,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	self = exe
+	engine.Version = "0.1.0" // a dev build meets any min_engine, and these tests need one that does not
 	home, err := os.MkdirTemp("", "berimbau-home-")
 	if err != nil {
 		panic(err)

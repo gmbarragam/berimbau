@@ -1,0 +1,166 @@
+// Package upgrade replaces the installed berimbau binary with a build of a clean,
+// up-to-date main checkout. The new binary is built next to the installed one and
+// renamed over it, so a process running the old image keeps running it.
+package upgrade
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"berimbau/internal/flow/gitrepo"
+)
+
+// Source is the checkout an upgrade builds from.
+type Source struct{ Checkout string }
+
+// Options says what to upgrade, and from where.
+type Options struct {
+	From       string    // the checkout; empty: the one RecordPath names
+	Installed  string    // path of the running binary, replaced on success
+	RecordPath string    // file that holds the first checkout used
+	Out        io.Writer // progress lines; nil discards them
+}
+
+// Result is what an upgrade installed.
+type Result struct {
+	Version, Commit, Installed, Checkout string
+}
+
+var versionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// Run builds the checkout and replaces Installed with the result. On any failure the
+// installed binary is untouched and no temporary file is left.
+func Run(ctx context.Context, opts Options) (res Result, err error) {
+	out := opts.Out
+	if out == nil {
+		out = io.Discard
+	}
+	src, err := resolve(opts)
+	if err != nil {
+		return res, err
+	}
+	dir := src.Checkout
+	mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil || !regexp.MustCompile(`(?m)^module berimbau\s*$`).Match(mod) {
+		return res, fmt.Errorf("%s is not a berimbau checkout: no go.mod with `module berimbau`", dir)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "VERSION")); err != nil {
+		return res, fmt.Errorf("%s is not a berimbau checkout: no VERSION file", dir)
+	}
+
+	status, err := git(ctx, dir, "status", "--porcelain")
+	if err != nil {
+		return res, err
+	}
+	if strings.TrimSpace(status) != "" {
+		return res, fmt.Errorf("checkout has local changes: commit or remove them in %s", dir)
+	}
+	branch, err := git(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return res, err
+	}
+	if b := strings.TrimSpace(branch); b != "main" {
+		return res, fmt.Errorf("checkout is on branch %q: upgrade builds main", b)
+	}
+	remotes, err := git(ctx, dir, "remote")
+	if err != nil {
+		return res, err
+	}
+	if strings.Contains("\n"+remotes+"\n", "\norigin\n") {
+		fmt.Fprintln(out, "pulling main from origin")
+		if _, err := git(ctx, dir, "pull", "--ff-only"); err != nil {
+			return res, err
+		}
+	} else {
+		fmt.Fprintln(out, "no remote named origin: building the checkout as it is")
+	}
+	sha, err := git(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		return res, err
+	}
+	commit := strings.TrimSpace(sha)
+	// VERSION is read after the pull: it is the pulled main's.
+	raw, err := os.ReadFile(filepath.Join(dir, "VERSION"))
+	if err != nil {
+		return res, fmt.Errorf("%s has no VERSION file on main", dir)
+	}
+	version := strings.TrimSpace(string(raw))
+	if !versionRE.MatchString(version) {
+		return res, fmt.Errorf("VERSION %q must be MAJOR.MINOR.PATCH", version)
+	}
+
+	tmp := filepath.Join(filepath.Dir(opts.Installed), fmt.Sprintf(".berimbau-upgrade-%d", os.Getpid()))
+	defer func() {
+		if err != nil {
+			os.Remove(tmp)
+		}
+	}()
+	ldflags := fmt.Sprintf("-X berimbau/internal/engine.Version=%s -X berimbau/internal/engine.Commit=%s", version, commit)
+	fmt.Fprintf(out, "building %s (commit %s)\n", version, commit)
+	build := exec.CommandContext(ctx, "go", "build", "-ldflags", ldflags, "-o", tmp, "./cmd/berimbau")
+	build.Dir = dir
+	if msg, berr := build.CombinedOutput(); berr != nil {
+		return res, fmt.Errorf("go build: %w\n%s", berr, msg)
+	}
+	got, err := exec.CommandContext(ctx, tmp, "version").Output()
+	if err != nil {
+		return res, fmt.Errorf("the new build does not run: %w", err)
+	}
+	if line := strings.TrimSpace(string(got)); !strings.Contains(line, version) || !strings.Contains(line, commit) {
+		return res, fmt.Errorf("the new build says %q, not version %s commit %s", line, version, commit)
+	}
+	if err = os.Rename(tmp, opts.Installed); err != nil {
+		return res, err
+	}
+	res = Result{Version: version, Commit: commit, Installed: opts.Installed, Checkout: dir}
+	if err := record(opts.RecordPath, dir); err != nil {
+		fmt.Fprintf(out, "warning: the checkout is not recorded: %v\n", err)
+	}
+	return res, nil
+}
+
+// resolve finds the checkout: From, else the recorded one.
+func resolve(opts Options) (Source, error) {
+	from := opts.From
+	if from == "" {
+		raw, err := os.ReadFile(opts.RecordPath)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Source{}, err
+		}
+		from = strings.TrimSpace(string(raw))
+	}
+	if from == "" {
+		return Source{}, errors.New("no checkout recorded: pass --from <checkout>")
+	}
+	abs, err := filepath.Abs(from)
+	if err != nil {
+		return Source{}, err
+	}
+	return Source{Checkout: abs}, nil
+}
+
+// record writes the checkout to path unless one is recorded already.
+func record(path, checkout string) error {
+	if path == "" {
+		return nil
+	}
+	if raw, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(raw)) != "" {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(checkout+"\n"), 0o644)
+}
+
+// git runs git in dir; gitrepo is the only package that runs it.
+func git(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitrepo.Run(ctx, dir, args...)
+}

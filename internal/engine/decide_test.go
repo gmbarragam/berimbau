@@ -41,7 +41,7 @@ var (
 	active       = &state.FlowVersion{Event: epoch, Tree: treeA, Commit: strings.Repeat("c", 40), By: "github:ana"}
 	// machine is a checkout whose flow is the board's active one.
 	machine = engine.Env{Checkout: me, WIP: 1, InlineLeft: 20 * time.Second, KillGrace: 10 * time.Second,
-		Flow: engine.FlowFacts{Active: active, Local: flow.Local{Tree: treeA, Commit: active.Commit}, Engine: engine.Version}}
+		Flow: engine.FlowFacts{Active: active, Local: flow.Local{Tree: treeA, Commit: active.Commit}, Engine: "0.1.0"}}
 
 	routed = board.Step{ID: "fix",
 		Agents: []board.AgentEntry{

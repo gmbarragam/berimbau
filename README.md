@@ -15,6 +15,19 @@ under `.berimbau/`, as code.
 go build -o berimbau ./cmd/berimbau   # Go 1.27 or newer
 ```
 
+That build reports `berimbau dev (commit unknown)`. A release build sets the
+version (the `VERSION` file) and the commit:
+
+```sh
+go build -ldflags "-X berimbau/internal/engine.Version=$(cat VERSION) -X berimbau/internal/engine.Commit=$(git rev-parse HEAD)" -o berimbau ./cmd/berimbau
+berimbau version
+```
+
+To move an installed binary to a clean, up-to-date `main` checkout, run
+`berimbau upgrade --from <checkout>` (the first checkout is remembered, so later
+runs need no `--from`). It builds next to the installed binary and renames it in
+place; a running `tick --watch` keeps the old version until you restart it.
+
 Put the binary on your `PATH`. The engine needs nothing else. The Claude
 runner kit (the default agents of `berimbau init`) also needs `python3` 3.9+
 and the `claude` CLI. `gh`, logged in, is needed only by the `github` template,

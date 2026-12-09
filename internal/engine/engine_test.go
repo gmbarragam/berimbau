@@ -113,6 +113,31 @@ func refused[T any](t *testing.T, p *project, want string, cmd func() (T, error)
 	}
 }
 
+// TestEventsCarryEngineVersion: the Engine field of every event is engine.Version. It
+// does not run in parallel: it sets the variable while no other test runs.
+func TestEventsCarryEngineVersion(t *testing.T) {
+	old := engine.Version
+	engine.Version = "9.9.9"
+	t.Cleanup(func() { engine.Version = old })
+	p := newProject(t)
+	c, err := p.engine().New(ctx, "a card", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := p.engine().Card(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Records) == 0 {
+		t.Fatal("no events")
+	}
+	for _, r := range v.Records {
+		if r.Engine != "9.9.9" {
+			t.Errorf("%s carries engine %q, want 9.9.9", r.Kind, r.Engine)
+		}
+	}
+}
+
 func TestNewIsIdleAtFirstStep(t *testing.T) {
 	p := newProject(t)
 	e := p.engine()
