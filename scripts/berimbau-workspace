@@ -1,6 +1,7 @@
 #!/bin/sh
 # berimbau's workspace hook (board.toml `workspace`): one git worktree per card, so cards can run at once.
-#   prepare <card>  create (or reuse) the card's worktree from origin/main, warm its dependencies, print its path
+#   prepare <card>  create the card's worktree from origin/main (or reuse it, moved up to origin/main while it
+#                   has nothing of its own), warm its dependencies, print its path
 #   release <card>  remove the worktree (the card's branch stays: it is pushed and has its PR)
 # Modules are downloaded only when go.sum changed since the last download in that worktree; go reuses its
 # module cache under $HOME, as the shared checkout does.
@@ -17,10 +18,14 @@ hash() { if [ -f "$1" ]; then sha256sum "$1" | cut -c1-16; else echo none; fi; }
 
 case $1 in
 prepare)
+  git -C "$root" fetch -q origin main
   if [ ! -d "$dir" ]; then
     mkdir -p "$trees"
-    git -C "$root" fetch -q origin main
     git -C "$root" worktree add -q --detach "$dir" origin/main >&2
+  elif [ -z "$(git -C "$dir" status --porcelain)" ] && git -C "$dir" merge-base --is-ancestor HEAD origin/main; then
+    # A card prepared early and not started yet would build on an old main: move it up. A tree with
+    # the card's own commits or changes is left alone.
+    git -C "$dir" checkout -q --detach origin/main >&2
   fi
   cd "$dir"
   stamp=$(git rev-parse --absolute-git-dir)/go-sum-hash   # in the worktree's git dir, so the tree stays clean
