@@ -116,3 +116,14 @@ build sets the version (the `VERSION` file) and the commit:
 go build -ldflags "-X berimbau/internal/engine.Version=$(cat VERSION) -X berimbau/internal/engine.Commit=$(git rev-parse HEAD)" -o berimbau ./cmd/berimbau
 berimbau version
 ```
+
+## Releases
+
+A release is a VERSION change merged into main. `go run ./scripts/release-next` reads the
+commits since the last tag `v<X.Y.Z>`: while berimbau is 0.x, a `feat` commit raises the
+minor version, `fix` commits alone raise the patch, and docs, tests and chores make no
+release. `--write` puts the answer in `VERSION`; open a pull request with that change.
+When it merges, `.github/workflows/release.yml` runs `scripts/release-check`, tags the
+commit and publishes the binaries, `checksums.txt`, `install.sh` and notes grouped by
+type. The owner merges that pull request: publishing reaches everyone who installs.
+The first release, `0.1.0`, is the VERSION already on main: run the workflow by hand.
