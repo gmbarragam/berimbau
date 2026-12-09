@@ -342,23 +342,63 @@ func TestOneClaimPerSlot(t *testing.T) {
 	}
 }
 
-func TestStaleClaimIsCreatedButNeverActive(t *testing.T) {
+// newLogAt is newLog on a fake clock, so the ids it mints are ordered by the test.
+func newLogAt(p store.Pages, actor event.Actor, clock *ids.FakeClock, seed int64) *eventlog.Log {
+	return &eventlog.Log{Pages: p, IDs: ids.NewSeeded(clock, seed), Clock: clock, Actor: actor, Engine: "0.1.0", Flow: "f0"}
+}
+
+// movedAndClaimed builds one card, a move by bob and a claim by alice that both read the
+// card's head. The move's id is minted moveAfter, the claim's claimAfter, past the card's
+// id. It returns the move, the claim (already created) and the folded card.
+func movedAndClaimed(t *testing.T, moveAfter, claimAfter time.Duration) (moved, claim event.Event, c state.Card) {
+	t.Helper()
 	alice, bob := people(t)
-	la, lb := newLog(alice, engine), newLog(bob, event.Actor{Kind: event.ActorHuman, ID: "github:bob", Machine: "desktop"})
+	t0 := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	ca, cb := ids.NewFakeClock(t0), ids.NewFakeClock(t0)
+	la := newLogAt(alice, engine, ca, 1)
+	lb := newLogAt(bob, event.Actor{Kind: event.ActorHuman, ID: "github:bob", Machine: "desktop"}, cb, 2)
 	created := newCard(t, la)
 	_, stale := fold(t, la, created.ID)
 
-	must(t, lb.Append(ctx, lb.NewEvent(stale.ID, stale.Head, event.Moved, "fix", nil, event.MovedData{From: "plan", To: "fix"}, nil)))
+	cb.Set(t0.Add(moveAfter))
+	moved = lb.NewEvent(stale.ID, stale.Head, event.Moved, "fix", nil, event.MovedData{From: "plan", To: "fix"}, nil)
+	must(t, lb.Append(ctx, moved))
 
-	claim := claimEvent(la, stale, "coder")
+	ca.Set(t0.Add(claimAfter))
+	claim = claimEvent(la, stale, "coder")
 	ok, err := la.Claim(ctx, claim)
 	must(t, err)
 	if !ok {
-		t.Fatal("the stale claim's slot is uncontended, so its create succeeds")
+		t.Fatal("the claim's slot is uncontended, so its create succeeds")
 	}
 	h, c := fold(t, la, created.ID)
 	if len(h.Records) != 3 {
 		t.Fatalf("records = %d, want card_created, moved, claimed", len(h.Records))
+	}
+	return moved, claim, c
+}
+
+// TestClaimBeforeMoveIsNotStale: staleness is by id order, not by the claim's base head. The
+// same two events with the claim sorting first make a legitimate claim, then the move applies.
+func TestClaimBeforeMoveIsNotStale(t *testing.T) {
+	moved, claim, c := movedAndClaimed(t, time.Minute, time.Second)
+	if strings.Compare(claim.ID, moved.ID) >= 0 {
+		t.Fatalf("claim %s must sort before move %s", claim.ID, moved.ID)
+	}
+	if c.Step != "fix" || c.Status != state.Idle || c.Active != nil {
+		t.Errorf("card = step %s, %s, Active %+v; want Idle on fix with no active run", c.Step, c.Status, c.Active)
+	}
+	if hasWarning(c, claim.ID) {
+		t.Errorf("warnings %q name the claim, which sorts first and is not stale", c.Warnings)
+	}
+}
+
+// TestStaleClaimIsCreatedButNeverActive: a claim whose id sorts after a move that took the
+// card away is kept in the log and ignored by the fold.
+func TestStaleClaimIsCreatedButNeverActive(t *testing.T) {
+	moved, claim, c := movedAndClaimed(t, time.Second, time.Minute)
+	if strings.Compare(claim.ID, moved.ID) <= 0 {
+		t.Fatalf("claim %s must sort after move %s", claim.ID, moved.ID)
 	}
 	if c.Active != nil || c.Status != state.Idle || len(c.Open) != 0 {
 		t.Errorf("card = %s, Active %+v, Open %+v; the stale run must be neither active nor open", c.Status, c.Active, c.Open)
