@@ -21,12 +21,16 @@ type UpdateReport struct {
 	TooOld    bool   // this engine is below MinEngine
 	Declined  bool
 	Event     string   // the flow_version_set written; "" when none
-	Pinned    []string // open cards taken on another flow than the active one
+	Moved     []string // cards re-pinned to the new flow
+	Pinned    []string // open cards still taken on another flow than the active one
+	// Why says, by card id, why a Pinned card was not moved and what to do.
+	Why map[string]string
 }
 
 // Update brings this checkout and the board's active flow to the upstream's .berimbau/
-// (flow.PlanUpdate), under the project lock. confirm sees the plan, its diff and its
-// min_engine before anything changes: false declines, an error refuses.
+// (flow.PlanUpdate), under the project lock, then moves to it the cards of this
+// checkout that it can (repin). confirm sees the plan, its diff and its min_engine
+// before anything changes: false declines, an error refuses.
 func (e *Engine) Update(ctx context.Context, confirm func(UpdateReport) (bool, error)) (UpdateReport, error) {
 	unlock, err := e.lock(e.d.LockWait)
 	if err != nil {
@@ -85,7 +89,7 @@ func (e *Engine) Update(ctx context.Context, confirm func(UpdateReport) (bool, e
 			return rep, err
 		}
 	}
-	rep.Pinned, err = e.pinnedElsewhere(ctx, l, f.Up.Tree)
+	err = e.repin(ctx, l, local, data, &rep)
 	return rep, err
 }
 
@@ -152,17 +156,93 @@ func (e *Engine) publish(ctx context.Context, l *eventlog.Log, local flow.Local,
 	}
 }
 
-// pinnedElsewhere lists the open cards taken on a flow other than tree.
-func (e *Engine) pinnedElsewhere(ctx context.Context, l *eventlog.Log, tree string) ([]string, error) {
+// repin moves each open card this checkout already consented to onto rep.Plan.To, the
+// flow update just published or pulled, and says of every other consented card why it
+// stays. The confirmation of the diff is the person's decision. data is that flow's
+// board.toml: e.d.Board was loaded before the fast-forward. The caller holds the lock.
+// A card it fails to write stays, and does not fail the update: the flow is published.
+func (e *Engine) repin(ctx context.Context, l *eventlog.Log, local flow.Local, data []byte, rep *UpdateReport) error {
+	tree := rep.Plan.To
+	ff, err := e.flowFacts(ctx, l)
+	if err != nil {
+		return err
+	}
 	hs, err := l.LoadAll(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var out []string
+	b, boardErr := board.Parse(data)
+	w := e.writerOn(local) // the person: the fold takes a consent from nobody else
+	rep.Why = map[string]string{}
 	for _, h := range hs {
-		if c := state.Fold(h); c.Phase != state.Closed && c.Consent != nil && c.FlowPin != tree {
-			out = append(out, c.ID)
+		c := state.Fold(h)
+		if c.Phase == state.Closed || c.Consent == nil || c.FlowPin == tree {
+			continue
+		}
+		why, gone, moved := e.mayNotMove(c, ff), uncarried(c, b, tree), false
+		switch {
+		case why != "" && gone != "":
+			why += "; also " + gone
+		case why != "":
+		case boardErr != nil:
+			why = fmt.Sprintf("board.toml of flow %s cannot be read (%v): fix it, commit and run `berimbau update`", flow.Short(tree), boardErr)
+		case gone != "":
+			why = gone
+		default:
+			moved, why = e.moveTo(ctx, w, c, tree)
+		}
+		switch {
+		case moved:
+			rep.Moved = append(rep.Moved, c.ID)
+		case why != "":
+			rep.Pinned = append(rep.Pinned, c.ID)
+			rep.Why[c.ID] = why
 		}
 	}
-	return out, nil
+	return nil
+}
+
+// mayNotMove is why update must leave c, whatever the new flow holds, or "". It is
+// narrower than take: update never creates or transfers a consent, moves nobody else's
+// card and un-stops none.
+func (e *Engine) mayNotMove(c state.Card, ff FlowFacts) string {
+	take := fmt.Sprintf("`berimbau take %s`", c.ID)
+	switch valid, elsewhere := c.ConsentFor(e.d.Actor.Checkout); {
+	case !valid && elsewhere:
+		return fmt.Sprintf("taken by %s on %s in another checkout: %s there, or here to run it here", c.Consent.By, c.Consent.Machine, take)
+	case !valid:
+		return fmt.Sprintf("the consent for one step ended with it: %s for step %s", take, c.Step)
+	}
+	if owner := c.EffectiveOwner(); owner != "" && !state.SameLogin(owner, e.d.Actor.ID) {
+		return fmt.Sprintf("%s owns it: %s if you mean to run it", owner, take)
+	}
+	if c.Status == state.Stopped {
+		return fmt.Sprintf("it is stopped: %s un-stops it on the new flow", take)
+	}
+	if h := checkoutHold(ff); h != nil {
+		return fmt.Sprintf("%s, then %s", h.Detail, take)
+	}
+	return ""
+}
+
+// moveTo writes the taken that renews c's consent on tree with the scope it has, and
+// reports whether the fold accepted it. why says what keeps c on another flow; it is ""
+// when c moved, and when someone else's take already pinned it to tree.
+func (e *Engine) moveTo(ctx context.Context, w *eventlog.Log, c state.Card, tree string) (moved bool, why string) {
+	e.at("before update take")
+	d := event.TakenData{Scope: c.Consent.Scope, Flow: tree, Epoch: c.Epoch, Renew: true}
+	ev := w.NewEvent(c.ID, c.Head, event.Taken, c.Step, nil, d, nil)
+	err := w.Append(ctx, ev)
+	var h eventlog.History
+	if err == nil {
+		h, err = w.Load(ctx, c.ID)
+	}
+	if err != nil {
+		return false, fmt.Sprintf("the take failed (%v): `berimbau take %s`", err, c.ID)
+	}
+	after := state.Replay(h, func(_, _ state.Card, r eventlog.Record) { moved = moved || r.ID == ev.ID })
+	if moved || after.FlowPin == tree {
+		return moved, ""
+	}
+	return false, fmt.Sprintf("the take was ignored (%s): `berimbau take %s`", strings.Join(after.Warnings, "; "), c.ID)
 }

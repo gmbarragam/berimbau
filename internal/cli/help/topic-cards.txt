@@ -116,8 +116,9 @@ REASONS (the reason of awaiting_human, or of failed)
       run here. The detail names both numbers.
       Do: raise wip (config.toml; above 1 the board needs a workspace hook)
       or lower the step's weight (commit, then update), then move <card> <its
-      step>; if it then holds flow_changed, take it. Or on a bigger machine,
-      take the card and move it to its step.
+      step> (update moves your cards to the new flow; a card that still holds
+      flow_changed needs a take). Or on a bigger machine, take the card and
+      move it to its step.
 
   workspace_failed
       The workspace hook (board.toml `workspace`) failed to prepare the
@@ -168,8 +169,17 @@ HOLDS (the HOLD column; checked in this order)
       branch that does.
 
   flow_changed
-      The board moved to a newer flow after you took the card.
-      Do: berimbau take <card> to continue on the new flow.
+      The board moved to a newer flow after you took the card. A confirmed
+      update normally moves your cards to it (see: berimbau update --help), so
+      a card holds only when:
+        - someone else owns it. Do: berimbau take <card> if you mean to run it.
+        - this checkout's update did not move it (it already had the flow, say
+          after a git pull, so update had nothing to do; the card was stopped;
+          or its `step` consent had ended). Do: berimbau take <card>
+        - its step is gone from the new flow. Do: berimbau move <card> <step>,
+          then berimbau take <card>.
+        - the agent of its run is gone from the step. Do: restore the agent,
+          commit and berimbau update; or move, then take the card.
 
 TRAPS
 

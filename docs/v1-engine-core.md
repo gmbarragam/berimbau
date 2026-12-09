@@ -116,13 +116,25 @@ ignored. `update` refolds after writing to see whether it won. It fast-forwards 
 version is always a tree a clean checkout has reached, and `flow.PlanUpdate` refuses to roll the board back or to
 touch a diverged branch. Only a person's `update` moves the board; the engine never pulls.
 
+A confirmed `update` also re-pins, under the same lock, the open cards this checkout already consented to: the
+consent is valid here, the card's owner is the person or nobody, it is not stopped, the new board has its step and
+the agent of a run in flight or to be resumed, and the checkout can run the new flow. It reads that board from the
+tree it published, since the engine's own was loaded before the fast-forward. The re-pins come after the publish, so
+a crash between them leaves `flow_changed` holds, which `take` clears; a rerun of `update` has nothing to do and
+moves none.
+
+The lock covers one checkout, so another may write while `update` runs. Its `taken` carries `renew`, and the fold
+ignores it when the card is by then stopped, no longer consented to by this checkout, on another visit, or owned by
+someone else.
+
 ## 8. Auth
 
 - **ai-memory keys.** Each person writes with their own `aim_` key. `aimemory.ReadKey` refuses the root token, whose
   writes carry no author. The username is the GitHub login (`state.SameLogin`).
 - **Consent.** Nothing starts a run on a machine without that checkout's `taken`: a person's `take`, or tick under
   `auto_take`, which the person turns on in their own `config.toml`. Assigning and approving start nothing by
-  themselves. An agent or check gets `auto_take` off.
+  themselves. An agent or check gets `auto_take` off. A person's confirmed `update` renews a consent valid in this
+  checkout onto the new flow (§7), with its scope, and never creates or moves one.
 - **Approvals.** A gate is decided only by its effective owner, when it has one. An approval records the run and
   fingerprint it saw, and a check compares them with the current state.
 - **People commands refuse inside an agent or check** (`BERIMBAU_CONTRACT`). This stops accidents only: an agent

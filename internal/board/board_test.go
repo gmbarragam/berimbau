@@ -227,6 +227,22 @@ func TestEngineBelow(t *testing.T) {
 	}
 }
 
+func TestParseReadsStepsAndAgents(t *testing.T) {
+	// No file backs the agent, and the unknown key is not Parse's to refuse.
+	b, err := board.Parse([]byte("new_key = 1\n[[step]]\nid = \"fix\"\nagents = [{ name = \"absent\" }]\n[[step]]\nid = \"review\"\n"))
+	if err != nil || !slices.Equal(b.StepIDs(), []string{"fix", "review"}) || b.Steps[0].Agents[0].Name != "absent" {
+		t.Fatalf("Parse = %+v, %v", b, err)
+	}
+	if b, err := board.Parse(nil); err != nil || len(b.Steps) != 0 {
+		t.Fatalf("Parse of nothing = %+v, %v", b, err)
+	}
+	for _, bad := range []string{"[[step]\n", "[[step]]\nid = 5\n"} {
+		if b, err := board.Parse([]byte(bad)); err == nil {
+			t.Errorf("Parse(%q) = %+v, want an error", bad, b)
+		}
+	}
+}
+
 func TestMinEngineReadsOnlyThatKey(t *testing.T) {
 	got, err := board.MinEngine([]byte("min_engine = \"9.0.0\"\nfuture_key = 1\n[[step]]\nid = \"a\"\nnew_thing = true\n"))
 	if err != nil || got != "9.0.0" {

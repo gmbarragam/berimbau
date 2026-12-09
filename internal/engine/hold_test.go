@@ -72,6 +72,34 @@ func TestRowHHolds(t *testing.T) {
 	})
 }
 
+// TestFlowChangedSaysWhatTheNewFlowCannotCarry: the detail names the lost step or
+// agent; a nil board, or one that has both, leaves it as it was.
+func TestFlowChangedSaysWhatTheNewFlowCannotCarry(t *testing.T) {
+	onBoard := func(steps ...board.Step) func(*in) {
+		return func(x *in) { x.env.Flow.Board = &board.Board{Steps: steps} }
+	}
+	withAgent := func(name string) board.Step { // at entry 1, where run's agent ran
+		return board.Step{ID: "fix", Agents: []board.AgentEntry{{Name: "first"}, {Name: name}}}
+	}
+	a := run(runA, me)
+	move := "`berimbau move " + cardID + " <step>`, then `berimbau take " + cardID + "`"
+	changed := func(why string) engine.Hold {
+		return hold(engine.HoldFlowChanged, "card is on flow bbbbbbbbbbbb, the board is on aaaaaaaaaaaa: "+why)
+	}
+	gone := changed("step fix has no agent " + a.Agent + " at entry 1 to resume run " + runA +
+		": restore the agent and run `berimbau update`, or " + move)
+	idle := at(idleCard()).with(pinnedElsewhere)
+	interrupted := at(interruptedCard(a, 0)).with(pinnedElsewhere)
+	decide(t, []row{
+		{"nil board", idle, flowChanged},
+		{"the board has the step", idle.with(onBoard(withAgent("other"))), flowChanged},
+		{"the board lost the step", idle.with(onBoard()), changed("step fix is not on flow aaaaaaaaaaaa: " + move)},
+		{"the run's agent is gone", interrupted.with(onBoard(withAgent("other"))), gone},
+		{"the run's entry is gone", interrupted.with(onBoard(board.Step{ID: "fix"})), gone},
+		{"the run's agent is there", interrupted.with(onBoard(withAgent(a.Agent))), flowChanged},
+	})
+}
+
 // TestRowHGuardsEveryBoardRead: the exit checks, a resume and a launch are held, and
 // so is the board_changed park; another checkout's judged run stays ahead of row H.
 func TestRowHGuardsEveryBoardRead(t *testing.T) {

@@ -406,6 +406,26 @@ func (b *Board) workspaceErr() error {
 	return nil
 }
 
+// Parse reads the step ids and their agent entries from a board.toml that is not in a
+// checkout's files, and nothing else: it validates nothing (Load does), and the Board
+// it returns has no Root.
+func Parse(data []byte) (*Board, error) {
+	var in struct {
+		Steps []struct {
+			ID     string       `toml:"id"`
+			Agents []AgentEntry `toml:"agents"`
+		} `toml:"step"`
+	}
+	if _, err := toml.Decode(string(data), &in); err != nil {
+		return nil, fmt.Errorf("board: %w", err)
+	}
+	b := &Board{}
+	for _, s := range in.Steps {
+		b.Steps = append(b.Steps, Step{ID: s.ID, Agents: s.Agents})
+	}
+	return b, nil
+}
+
 // MinEngine reads min_engine from a board.toml and nothing else, so an engine learns
 // it is too old for a board it cannot otherwise read.
 func MinEngine(data []byte) (string, error) {
