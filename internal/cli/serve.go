@@ -15,6 +15,7 @@ import (
 
 	"berimbau/internal/boards"
 	"berimbau/internal/engine"
+	"berimbau/internal/machine"
 )
 
 const serveUsage = "usage: berimbau serve [--interval <duration>] [--once]"
@@ -51,10 +52,13 @@ func serveCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// The stamp is read before each pass (load starts it), so a command that wrote
+	// during the pass wakes the next sleep at once.
+	var seen int64
 	return serveLoop(ctx, a.interval, a.once,
-		func() (*boards.Registry, error) { return boards.Load(file) },
+		func() (*boards.Registry, error) { seen = machine.WakeStamp(); return boards.Load(file) },
 		func(b boards.Board) error { return serveBoard(b, newRepo, stderr) },
-		sleep, stderr)
+		func(ctx context.Context, d time.Duration) { machine.Sleep(ctx, d, seen) }, stderr)
 }
 
 // serveInfo is serve.json.
@@ -165,6 +169,9 @@ func tickBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
 	notifyPass(stderr, "serve", e)
 	if err != nil {
 		return err
+	}
+	for _, w := range res.Warnings {
+		fmt.Fprintf(stderr, "berimbau serve: %s: warning: %s\n", b.Path, w)
 	}
 	var errs []error
 	for _, c := range res.Cards {

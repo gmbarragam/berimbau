@@ -17,6 +17,9 @@ var FreeToTake = freeToTake
 
 var MayNotMove = (*Engine).mayNotMove
 
+// Fits is Env.fits.
+func (env Env) Fits(units int) bool { return env.fits(units) }
+
 // DisableLock lets several engines in one test act at once.
 func DisableLock(e *Engine) { e.noLock = true }
 

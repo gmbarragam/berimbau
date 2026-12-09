@@ -55,7 +55,9 @@ several roles has one row that lists them in `kind`.
 | `[[board]]` | TOML table | one registered board in `boards.toml` |
 | `path` | TOML key of `boards.toml` | the absolute project root of a registered board |
 | `config` | TOML key of `boards.toml` | optional absolute path of the `config.toml` this board runs with, for `serve` and `--all`; default the machine's |
-| `max_wip` | TOML key of `boards.toml` | optional capacity for the board; read and kept, nothing uses it yet |
+| `max_wip` | TOML key of `boards.toml` | optional cap of the board's units of the machine's `wip` |
+| `launch.lock` | file | in the state directory (`$XDG_STATE_HOME/berimbau`): the machine lock a tick holds while it counts the other boards and launches |
+| `wake` | file | in the state directory: its mtime says a command wrote an event, so `serve` ticks without waiting out its interval; a hint, never state |
 | `-i` | flag | short for `--interactive` |
 | `--interactive` | flag | act on inbox items with one key |
 | `--yes` | flag | do not ask for confirmation |
@@ -114,11 +116,11 @@ several roles has one row that lists them in `kind`.
 | `on_exhausted` | `board.toml` key | what happens when attempts run out |
 | `weight` | `board.toml` key | units of `wip` a card of the step occupies |
 | `identity` | `config.toml` key | who is acting, as `github:<login>` |
-| `machine` | `config.toml` key | the name of this machine |
+| `machine` | `config.toml` key; JSON key of `status --all --json` | the name of this machine; in the JSON, `{"used", "wip"}`: the units the boards use of the machine's `wip` |
 | `consent` | `config.toml` key | whether a take covers a card or one step |
 | `kill_grace` | `config.toml` key | time between TERM and KILL |
 | `inline_wait` | `config.toml` key | how long a tick waits for checks |
-| `wip` | `config.toml` key | capacity of a checkout, in step weights |
+| `wip` | `config.toml` key | capacity of a checkout, in step weights; in the machine config, of the whole machine |
 | `reserve_after` | `config.toml` key | how long a card waits for room before it holds newer ones back |
 | `auto_take` | `config.toml` key | let `tick` take the free cards that fit |
 | `store` | `config.toml` key, concept | where the board's events live |

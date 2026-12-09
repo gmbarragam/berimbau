@@ -19,7 +19,10 @@ detached and keep running. Agents get the PATH and HOME of the serve process,
 which is why 'service install' records the PATH of the shell that installed it.
 
 flags:
-  --interval <duration>  the pause between passes; default 15s, at least 1s
+  --interval <duration>  the pause between passes; default 15s, at least 1s.
+                         It also ends early when a command writes an event
+                         (the wake file's mtime changes), so a new card
+                         starts at once
   --once                 one pass, then exit: 0 when every board ticked, 1 when
                          any failed (for scripts and tests)
 

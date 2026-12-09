@@ -27,6 +27,8 @@ type TickResult struct {
 	Busy   bool       // another tick or a command held the project lock, so this one did nothing
 	Cards  []CardTick // the cards tick took, acted on, warned about or failed on, by id
 	Config string     // the config.toml this tick ran with, for the auto-take notice
+	// Warnings are about the tick as a whole, not one card.
+	Warnings []string
 }
 
 // CardTick is what one tick did to one card. Err stopped the card's turn; the other
@@ -62,12 +64,34 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		return TickResult{}, err
 	}
 	defer unlock()
+	var warnings []string
+	elsewhere := 0
+	if m := e.d.Machine; m != nil {
+		// Lock order is always the project lock, then the machine lock.
+		unlockMachine, err := lock(m.LockPath, 0)
+		if errors.Is(err, errLockHeld) {
+			return TickResult{Busy: true}, nil
+		}
+		if err != nil {
+			return TickResult{}, err
+		}
+		defer unlockMachine()
+		if m.Elsewhere != nil {
+			n, err := m.Elsewhere(ctx)
+			if err != nil {
+				// Unknown is never more room: nothing launches.
+				n = e.machineWIP()
+				warnings = append(warnings, fmt.Sprintf("could not count the other boards: %v", err))
+			}
+			elsewhere = n
+		}
+	}
 	ff, err := e.flowFacts(ctx, e.log())
 	if err != nil {
 		return TickResult{}, err
 	}
 	t := &ticker{e: e, log: e.writerOn(ff.Local), runs: runsDir(e.d.Root), flow: ff, slots: map[string]slot{},
-		launched: map[string]map[JobID]bool{}}
+		launched: map[string]map[JobID]bool{}, elsewhere: elsewhere, warnings: warnings}
 	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine, Checkout: e.d.Actor.Checkout}
 	hs, err := t.log.LoadAll(ctx)
 	if err != nil {
@@ -121,7 +145,7 @@ const (
 
 // result keeps the turns that have something to say.
 func (t *ticker) result(turns []CardTick) TickResult {
-	res := TickResult{Config: t.e.d.Config.Path}
+	res := TickResult{Config: t.e.d.Config.Path, Warnings: t.warnings}
 	for _, ct := range turns {
 		if len(ct.Acts) > 0 || len(ct.Warnings) > 0 || ct.Hold != nil || ct.AutoTook != nil || ct.Err != nil {
 			res.Cards = append(res.Cards, ct)
@@ -144,6 +168,9 @@ type ticker struct {
 	// nothing. It is not read from disk first, since the passes that give room walk by id
 	// and an older card has had its turn.
 	reserver string
+	// elsewhere is what the other boards use, counted once under the machine lock.
+	elsewhere int
+	warnings  []string
 }
 
 // slot is what a card takes of this checkout's WIP: its step's weight, and how.
@@ -226,7 +253,7 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 				return turnEnd{waits: true}
 			// A card that does not fit keeps its hold and writes nothing: nobody took it,
 			// so it neither waits nor reserves.
-			case p == giveRoom && !env.Reserved && env.SlotsTaken+t.e.weight(c.Step) <= env.WIP:
+			case p == giveRoom && !env.Reserved && env.fits(t.e.weight(c.Step)):
 				asked = true
 				if ct.Err = t.autoTake(ctx, ct, c); ct.Err != nil {
 					return
@@ -338,7 +365,7 @@ func (t *ticker) env(card string) Env {
 	}
 	cfg := t.e.d.Config
 	reserved := t.reserver != "" && card > t.reserver && t.slots[card].kind != checkingSlot
-	return Env{Checkout: t.e.d.Actor.Checkout, SlotsTaken: taken, WIP: t.e.wip(), Reserved: reserved, Launched: t.launched[card],
+	return Env{Checkout: t.e.d.Actor.Checkout, SlotsTaken: taken, WIP: t.e.wip(), Elsewhere: t.elsewhere, MachineWIP: t.e.machineWIP(), Reserved: reserved, Launched: t.launched[card],
 		Workspaces: t.e.d.Board.Workspace != "", InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
 }
 

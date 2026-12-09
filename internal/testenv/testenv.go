@@ -37,6 +37,14 @@ func init() {
 			}
 		}
 	}
+	// The state directory (launch.lock, wake) is a fresh one, so no test touches the real one.
+	state, err := os.MkdirTemp("", "berimbau-state-")
+	if err != nil {
+		panic("testenv: " + err.Error())
+	}
+	if err := os.Setenv("XDG_STATE_HOME", state); err != nil {
+		panic("testenv: " + err.Error())
+	}
 	if err := os.Setenv(marker, exe); err != nil {
 		panic("testenv: " + err.Error())
 	}

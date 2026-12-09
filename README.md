@@ -77,6 +77,8 @@ berimbau <command> --help
 `berimbau status --all` / `inbox --all` read the boards `init` registered in
 `~/.config/berimbau/boards.toml`.
 
+The machine's `wip` is the capacity of the whole machine, shared by all boards; `max_wip` in `boards.toml` caps one board.
+
 `berimbau serve` ticks every registered board in turn, forever, and skips a board
 that fails. `berimbau service install` runs it as a systemd user unit: it runs
 every registered board, survives reboot, and installs the PATH of the shell that
@@ -143,8 +145,8 @@ It builds berimbau from the checkout and takes a card to done on both `init`
 platforms (`local` and `github`), with `--runner none`, in temporary directories with their own `HOME`,
 config, store and repository, so it also works inside an agent's environment. It
 uses no network and no model, and prints every command it runs. `--scenario
-local|github|store-switch|serve` picks what runs (`store-switch` and `serve` run
-only when named; `serve` ticks two boards with `serve --once` and runs `service
+local|github|store-switch|serve|capacity` picks what runs (`store-switch`, `serve` and `capacity` run
+only when named; `capacity` shows two boards sharing the machine's `wip`; `serve` ticks two boards with `serve --once` and runs `service
 install|status|uninstall` against a fake `systemctl`),
 `--keep` leaves the temporary directory to look at, and `--help` describes
 each. An agent whose allow list has no scripts runs it through `go test`:

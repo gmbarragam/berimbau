@@ -75,7 +75,13 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
   a real interruption and not a race.
 - A launch has a deadline on the monotonic clock (`contract.Spec.LaunchByMono`). The supervisor refuses to start
   after it, and the engine calls the launch lost only after it, so a lost launch never coexists with a late agent.
-- Capacity (`wip`), waiting and the card's workspace are facts about a checkout: local files, not events.
+- Capacity is counted from local files and never stored. A board's own cap is its checkout's, and the machine's
+  `wip` is shared by every registered board. **A launch is decided under the machine lock (`launch.lock`), taken
+  after the project lock, so two ticks never count the same free room** (`TestTwoTicksNeverOverfill`,
+  `TestManualTickTakesTheLaunchLock`, `TestTickLockOrderIsProjectThenMachine`). The count of the other boards reads
+  their runs and logs, writes nothing and adds no stored state; an unreadable other board means no room, never more
+  (`TestElsewhereErrorMeansNoRoom`). Waiting and the card's workspace are also facts about a checkout: local files,
+  not events. `wake` is a hint to `serve`, never read as state (`TestWakeTouchedByEveryWrite`).
 - A tick counts a card's units from before the act that takes them (claim or check job), so a start that fails still
   holds them; only a stale claim gives them back.
 

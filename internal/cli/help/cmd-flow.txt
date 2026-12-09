@@ -37,8 +37,9 @@ ON: what moves the card
   timeout       the run failed, timed out or was interrupted: it runs again
   exhausted     attempts or resumes used up
   stopped       `stop`
-  too_heavy     the step weighs more than the machine's wip. wip is not in the
-                board, so every step with weight above 1 has this edge
+  too_heavy     the step weighs more than the machine's wip or the board's
+                max_wip. wip is not in the board, so every step with weight
+                above 1 has this edge
 
 `move` and `cancel` are a person overriding the flow and are not edges, and
 neither are the parks board_changed and workspace_failed.

@@ -38,6 +38,14 @@ type RunFacts struct {
 	Models          []event.Usage  // an exited check job's usage.json rows (checkUsage); nil for a run
 }
 
+// fits reports whether units more fit in this board's cap and, when the machine has a
+// limit, in the room the other boards leave. Elsewhere is not part of SlotsTaken: that
+// is also compared with the board's own cap.
+func (env Env) fits(units int) bool {
+	return env.SlotsTaken+units <= env.WIP &&
+		(env.MachineWIP == 0 || env.SlotsTaken+env.Elsewhere+units <= env.MachineWIP)
+}
+
 // Env is the tick around the card.
 type Env struct {
 	Checkout string // a run is this tick's to act on when its claim came from here
@@ -47,7 +55,11 @@ type Env struct {
 	// the checking cards older than itself, so that more of them than fit still go one
 	// by one.
 	SlotsTaken int
-	WIP        int            // how many units there are: config.toml wip
+	WIP        int // how many units there are: this board's cap
+	// Elsewhere is the units the other registered boards of this machine use, and
+	// MachineWIP the machine's capacity; 0 means no machine limit.
+	Elsewhere  int
+	MachineWIP int
 	Reserved   bool           // an older card reserves the room, so this one may not start anything
 	Launched   map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
 	Workspaces bool           // the board has a workspace hook: each card's jobs run in a directory of its own
@@ -574,15 +586,19 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 		return Park{Status: state.Status(lim.OnExhausted), Reason: ReasonAttemptsExhausted, Detail: lastFailure(c)}
 	}
 	// Row 13b: the card could never run here.
-	if w := lim.Units(); w > env.WIP {
+	if w := lim.Units(); w > env.WIP || env.MachineWIP > 0 && w > env.MachineWIP {
+		held := env.WIP
+		if env.MachineWIP > 0 {
+			held = min(held, env.MachineWIP)
+		}
 		return Park{Status: state.AwaitingHuman, Reason: ReasonTooHeavy,
-			Detail: fmt.Sprintf("step %s weighs %d, this machine holds %d (wip in config.toml)", c.Step, w, env.WIP)}
+			Detail: fmt.Sprintf("step %s weighs %d, this machine holds %d (wip in config.toml)", c.Step, w, held)}
 	}
 	a := enterAndRoute(c, st, lim, f, env)
 	// Row 14: the WIP gate.
 	switch a.(type) {
 	case RunCheck, Launch:
-		if env.SlotsTaken+lim.Units() > env.WIP {
+		if !env.fits(lim.Units()) {
 			return NoRoom{Short: true}
 		}
 		if env.Reserved {
