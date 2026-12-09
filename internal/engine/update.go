@@ -179,22 +179,23 @@ func (e *Engine) repin(ctx context.Context, l *eventlog.Log, local flow.Local, d
 		if c.Phase == state.Closed || c.Consent == nil || c.FlowPin == tree {
 			continue
 		}
-		why := e.mayNotMove(c, ff)
+		why, moved := e.mayNotMove(c, ff), false
 		switch {
 		case why != "":
 		case boardErr != nil:
 			why = fmt.Sprintf("board.toml of flow %s cannot be read (%v): fix it, commit and run `berimbau update`", flow.Short(tree), boardErr)
 		default:
 			if why = uncarried(c, b, tree); why == "" {
-				why = e.moveTo(ctx, w, c, tree)
+				moved, why = e.moveTo(ctx, w, c, tree)
 			}
 		}
-		if why == "" {
+		switch {
+		case moved:
 			rep.Moved = append(rep.Moved, c.ID)
-			continue
+		case why != "":
+			rep.Pinned = append(rep.Pinned, c.ID)
+			rep.Why[c.ID] = why
 		}
-		rep.Pinned = append(rep.Pinned, c.ID)
-		rep.Why[c.ID] = why
 	}
 	return nil
 }
@@ -222,21 +223,24 @@ func (e *Engine) mayNotMove(c state.Card, ff FlowFacts) string {
 	return ""
 }
 
-// moveTo writes the taken that re-pins c to tree with the scope it has, and returns why
-// c did not move, or "".
-func (e *Engine) moveTo(ctx context.Context, w *eventlog.Log, c state.Card, tree string) string {
+// moveTo writes the taken that renews c's consent on tree with the scope it has, and
+// reports whether the fold accepted it. why says what keeps c on another flow; it is ""
+// when c moved, and when someone else's take already pinned it to tree.
+func (e *Engine) moveTo(ctx context.Context, w *eventlog.Log, c state.Card, tree string) (moved bool, why string) {
 	e.at("before update take")
-	d := event.TakenData{Scope: c.Consent.Scope, Flow: tree, Epoch: c.Epoch}
-	err := w.Append(ctx, w.NewEvent(c.ID, c.Head, event.Taken, c.Step, nil, d, nil))
-	var after state.Card
+	d := event.TakenData{Scope: c.Consent.Scope, Flow: tree, Epoch: c.Epoch, Renew: true}
+	ev := w.NewEvent(c.ID, c.Head, event.Taken, c.Step, nil, d, nil)
+	err := w.Append(ctx, ev)
+	var h eventlog.History
 	if err == nil {
-		after, err = e.fold(ctx, w, c.ID)
+		h, err = w.Load(ctx, c.ID)
 	}
-	switch {
-	case err != nil:
-		return fmt.Sprintf("the take failed (%v): `berimbau take %s`", err, c.ID)
-	case after.FlowPin != tree:
-		return fmt.Sprintf("the take was ignored (%s): `berimbau take %s`", strings.Join(after.Warnings, "; "), c.ID)
+	if err != nil {
+		return false, fmt.Sprintf("the take failed (%v): `berimbau take %s`", err, c.ID)
 	}
-	return ""
+	after := state.Replay(h, func(_, _ state.Card, r eventlog.Record) { moved = moved || r.ID == ev.ID })
+	if moved || after.FlowPin == tree {
+		return moved, ""
+	}
+	return false, fmt.Sprintf("the take was ignored (%s): `berimbau take %s`", strings.Join(after.Warnings, "; "), c.ID)
 }

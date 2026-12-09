@@ -123,6 +123,10 @@ tree it published, since the engine's own was loaded before the fast-forward. Th
 a crash between them leaves `flow_changed` holds, which `take` clears; a rerun of `update` has nothing to do and
 moves none.
 
+The lock covers one checkout, so another may write while `update` runs. Its `taken` carries `renew`, and the fold
+ignores it when the card is by then stopped, no longer consented to by this checkout, on another visit, or owned by
+someone else.
+
 ## 8. Auth
 
 - **ai-memory keys.** Each person writes with their own `aim_` key. `aimemory.ReadKey` refuses the root token, whose

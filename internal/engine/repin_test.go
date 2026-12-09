@@ -62,7 +62,7 @@ func TestUpdateRepinsConsentedCard(t *testing.T) {
 		t.Fatalf("events %v, hold %+v", kinds(v), v.Hold)
 	}
 	took := dataOf[event.TakenData](t, v, event.Taken)[1]
-	if took != (event.TakenData{Scope: c.Consent.Scope, Flow: flow.FakeTree(fixFlow + "# t2\n"), Epoch: c.Epoch}) || took.Scope != "card" {
+	if took != (event.TakenData{Scope: c.Consent.Scope, Flow: flow.FakeTree(fixFlow + "# t2\n"), Epoch: c.Epoch, Renew: true}) || took.Scope != "card" {
 		t.Fatalf("the update's taken: %+v", took)
 	}
 	b.until(c.ID, "done", is(state.Done))
@@ -263,6 +263,63 @@ func TestUpdateReportsAnIgnoredTakeAndGoesOn(t *testing.T) {
 	if err != nil || !slices.Equal(rep.Moved, []string{second.ID}) || !slices.Equal(rep.Pinned, []string{first.ID}) ||
 		!strings.Contains(rep.Why[first.ID], "the take was ignored") {
 		t.Fatalf("update: %+v, %v", rep, err)
+	}
+}
+
+// What another checkout writes between update's read and its write stands.
+func TestUpdateDoesNotOverrideAWriteMadeWhileItRuns(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		write func(other *engine.Engine, card string) error
+		why   string // "" = the card is on the new flow, so it is in neither list
+	}{
+		{"stop", func(e *engine.Engine, card string) error {
+			_, err := e.Stop(ctx, card, "")
+			return err
+		}, "renewal: the card is stopped"},
+		{"take", func(e *engine.Engine, card string) error {
+			_, err := e.Take(ctx, card)
+			return err
+		}, ""},
+		{"assign", func(e *engine.Engine, card string) error {
+			_, err := e.Assign(ctx, card, "github:bo", false)
+			return err
+		}, "renewal: the card belongs to github:bo"},
+		{"move", func(e *engine.Engine, card string) error {
+			_, err := e.Move(ctx, card, "fix", "") // a new visit, so the step judged is gone
+			return err
+		}, "renewal: the card left that visit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := okBench(t)
+			c := b.newCard("")
+			b.fake.Push(fixFlow + "# t2\n")
+			other := b.checkout() // cloned after the push: it may take on the new flow
+			e := b.engine()
+			var want state.Card
+			engine.SetHook(e, func(point string) {
+				if point != "before update take" {
+					return
+				}
+				if err := tc.write(engine.Open(other), c.ID); err != nil {
+					t.Error(err)
+				}
+				want = b.view(c.ID).Card
+			})
+			rep, err := e.Update(ctx, yes)
+			var pinned []string
+			if tc.why != "" {
+				pinned = []string{c.ID}
+			}
+			if err != nil || len(rep.Moved) != 0 || !slices.Equal(rep.Pinned, pinned) || !strings.Contains(rep.Why[c.ID], tc.why) {
+				t.Fatalf("update: %+v, %v", rep, err)
+			}
+			got := b.view(c.ID).Card
+			if got.Status != want.Status || got.FlowPin != want.FlowPin || *got.Consent != *want.Consent {
+				t.Fatalf("update overrode the %s: %s on %s, consent %+v", tc.name, got.Status, got.FlowPin, got.Consent)
+			}
+		})
 	}
 }
 

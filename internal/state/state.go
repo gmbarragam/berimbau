@@ -517,6 +517,19 @@ func taken(c *Card, r eventlog.Record, d any) string {
 			return "auto take: the card left that visit"
 		}
 	}
+	if data.Renew {
+		// Likewise for update: it only renews the consent it read, on the card it read.
+		switch valid, _ := c.ConsentFor(r.Actor.Checkout); {
+		case c.Status == Stopped:
+			return "renewal: the card is stopped"
+		case !valid:
+			return "renewal: the consent is no longer this checkout's"
+		case data.Epoch != c.Epoch:
+			return "renewal: the card left that visit"
+		case !c.MayDecide(r.Actor.ID):
+			return "renewal: the card belongs to " + c.EffectiveOwner()
+		}
+	}
 	c.Consent = &Consent{Event: r.ID, By: r.Actor.ID, Machine: r.Actor.Machine, Checkout: r.Actor.Checkout,
 		Scope: data.Scope, Epoch: data.Epoch, Auto: data.Auto}
 	c.FlowPin = data.Flow
