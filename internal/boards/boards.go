@@ -12,6 +12,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"berimbau/internal/atomicfile"
 	"berimbau/internal/config"
 )
 
@@ -129,17 +130,7 @@ func (r *Registry) Save() error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("boards: %w", err)
 	}
-	tmp, err := os.CreateTemp(dir, ".boards-*.tmp")
-	if err != nil {
-		return fmt.Errorf("boards: %w", err)
-	}
-	_, err = tmp.WriteString(b.String())
-	err = errors.Join(err, tmp.Chmod(0o644), tmp.Close())
-	if err == nil {
-		err = os.Rename(tmp.Name(), r.Path)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
+	if err := atomicfile.Write(r.Path, []byte(b.String()), 0o644); err != nil {
 		return fmt.Errorf("boards: %w", err)
 	}
 	return nil

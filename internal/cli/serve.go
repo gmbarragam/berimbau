@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"berimbau/internal/atomicfile"
 	"berimbau/internal/boards"
 	"berimbau/internal/engine"
 	"berimbau/internal/machine"
@@ -83,19 +84,7 @@ func writeAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(data)
-	err = errors.Join(err, tmp.Chmod(0o644), tmp.Close())
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
-	}
-	return err
+	return atomicfile.Write(path, data, 0o644)
 }
 
 // serveLoop is `serve`: each pass reloads the registry and ticks every board in file
