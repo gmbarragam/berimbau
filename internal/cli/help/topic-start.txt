@@ -95,8 +95,17 @@ To write a board by hand, this is the smallest one:
       pass. Prints only what changes, and stops by itself when nothing waits
       on berimbau any more: the card is done, or parked for you.
       Ctrl-C stops it; agents keep running. With --forever it stays instead and
-      picks up your answer, so one watch is enough. One pass, with no waiting,
-      is berimbau tick, by hand or from a timer.
+      picks up your answer, so one watch is enough (to keep every board
+      running without a terminal, see serve and service install below). One
+      pass, with no waiting, is berimbau tick, by hand or from a timer.
+
+  berimbau serve
+      Ticks every registered board, forever, and skips a board that fails.
+
+  berimbau service install
+      Runs berimbau serve as a systemd user unit that survives reboot, so
+      boards keep running with no terminal open. Linux only: there is no
+      launchd unit yet. berimbau help service has the rest.
 
   berimbau status
       One line per card: step, status, hold. On a board of init, the card ends
@@ -109,9 +118,9 @@ To write a board by hand, this is the smallest one:
       Only on a board with a gate (gate = "human", like the one above), or for
       a card parked with needs_human. It passes the gate. The next tick moves
       the card to the step's next, or to done when there is none: run
-      berimbau tick --watch again (a watch started with --forever is still there
-      and does it by itself). berimbau help cards says what to do in every
-      other state.
+      berimbau tick --watch again (a running serve, a service or a watch
+      started with --forever is still there and does it by itself).
+      berimbau help cards says what to do in every other state.
 
   berimbau report <id>
       The merge-decision record of the card, rebuilt from its events.

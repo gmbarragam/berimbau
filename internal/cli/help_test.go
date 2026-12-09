@@ -135,6 +135,17 @@ func TestUnknownTopic(t *testing.T) {
 	}
 }
 
+// TestStartHelpNamesServeAndService: the first guide teaches the way to keep boards
+// running, not only tick --watch.
+func TestStartHelpNamesServeAndService(t *testing.T) {
+	_, out, _ := run("help", "start")
+	for _, want := range []string{"berimbau serve", "berimbau service install"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help start does not name %q", want)
+		}
+	}
+}
+
 func TestNoOrphanHelpFiles(t *testing.T) {
 	want := map[string]bool{"help/overview.txt": true}
 	for _, topic := range topics {

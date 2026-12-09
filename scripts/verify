@@ -37,7 +37,8 @@ scenarios:
   serve         runs only when named. Two repositories with a card each: serve
                 --once ticks both to done and leaves ok in each serve-tick; then
                 service install, status and uninstall run against a fake systemctl
-                and a temporary unit directory (the unit holds the PATH).
+                and a temporary unit directory (the unit holds the PATH); last,
+                help start must name serve and service install.
 
   capacity      runs only when named, takes about 40 s. Two boards, a card in each with
                 an agent that sleeps. serve runs under machine wip = 1: the cards run
@@ -347,6 +348,11 @@ def serve(w):
     at(repos[0], "service", "uninstall")
     if os.path.exists(unit):
         raise Failure("service uninstall", "the unit file to be gone", unit)
+    started = at(repos[0], "help", "start").stdout
+    for want in ("berimbau serve", "berimbau service install"):
+        if want not in started:
+            raise Failure("help start", f"the guide to name {want!r}", one_line(started, 300))
+    say(f"[{w.name}] help start names serve and service install")
 
 
 CAPACITY_INTERVAL = 10  # seconds between serve's passes: a wake must beat it by far
