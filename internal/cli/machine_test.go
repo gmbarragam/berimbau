@@ -208,6 +208,52 @@ func TestElsewhereSkipsThisBoardByRealPath(t *testing.T) {
 	}
 }
 
+func TestStatusAllCountsSymlinkedBoardOnce(t *testing.T) {
+	r := activeBoard(t)
+	r.ok("new", "x", "--take")
+	r.ok("tick")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(r.root, link); err != nil {
+		t.Fatal(err)
+	}
+	register(t, boards.Board{Path: r.root}, boards.Board{Path: link})
+	var v struct {
+		Machine *struct{ Used, WIP int }
+		Boards  []any
+	}
+	if err := json.Unmarshal([]byte(r.ok("status", "--all", "--json")), &v); err != nil || v.Machine == nil {
+		t.Fatalf("%+v %v", v, err)
+	}
+	if len(v.Boards) != 1 || v.Machine.Used != 1 {
+		t.Fatalf("%d boards, machine.used %d; want 1 and 1", len(v.Boards), v.Machine.Used)
+	}
+}
+
+func TestMachineUsedSkipsSelfThroughSymlink(t *testing.T) {
+	r := activeBoard(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(r.root, link); err != nil {
+		t.Fatal(err)
+	}
+	// The registry names the real root with an unreadable config; the board is opened
+	// through its link. Counted against itself, the tick would warn.
+	register(t, boards.Board{Path: r.root, Config: filepath.Join(t.TempDir(), "no-such.toml")})
+	t.Chdir(link)
+	if out, errOut, code := r.run("tick"); strings.Contains(out+errOut, "could not count") {
+		t.Fatalf("the board was counted against itself: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+func TestStatusAllMissingBoardStillListed(t *testing.T) {
+	r := activeBoard(t)
+	gone := filepath.Join(t.TempDir(), "gone")
+	register(t, boards.Board{Path: r.root}, boards.Board{Path: gone})
+	s := statusAll(t, r)
+	if len(s.Boards) != 2 || !s.Boards[1].Missing || s.Boards[1].Path != gone {
+		t.Fatalf("%+v", s)
+	}
+}
+
 func holdFlock(t *testing.T, path string) (release func()) {
 	t.Helper()
 	f, err := openLockFile(path)

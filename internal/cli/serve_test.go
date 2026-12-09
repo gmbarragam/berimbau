@@ -15,6 +15,7 @@ import (
 	"berimbau/internal/boards"
 	"berimbau/internal/cli"
 	"berimbau/internal/engine"
+	"berimbau/internal/flow"
 	"berimbau/internal/flow/gitrepo"
 )
 
@@ -78,6 +79,24 @@ func TestServeKeepsGoingPastAMissingBoard(t *testing.T) {
 		if got := tickFile(t, r.root); got != "ok\n" {
 			t.Errorf("%s: serve-tick %q", r.root, got)
 		}
+	}
+}
+
+func TestServeTicksSymlinkedBoardOnce(t *testing.T) {
+	r := activeBoard(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(r.root, link); err != nil {
+		t.Fatal(err)
+	}
+	register(t, boards.Board{Path: r.root}, boards.Board{Path: link})
+	opened := 0
+	var out, errb bytes.Buffer
+	code := cli.Main([]string{"serve", "--once"}, strings.NewReader(""), &out, &errb, func(root string) flow.Repo {
+		opened++
+		return gitrepo.New(root)
+	})
+	if code != 0 || opened != 1 {
+		t.Fatalf("exit %d, board opened %d times (want 1):\n%s", code, opened, errb.String())
 	}
 }
 
