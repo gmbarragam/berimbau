@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -56,6 +57,65 @@ func watchRun(t *testing.T, forever bool, s *script, after func(n int, cancel co
 	}
 	code = watchLoop(ctx, 7*time.Second, forever, s.pass, s.poll, sleeper, &out, &errb)
 	return code, out.String(), errb.String(), pauses
+}
+
+// watchLoop is the watch's loop on scripted passes and polls, as watch builds it.
+func watchLoop(ctx context.Context, interval time.Duration, forever bool,
+	pass func() (string, tickPass), poll func() tickPass, sleep func(context.Context, time.Duration),
+	stdout, stderr io.Writer) int {
+	return runLoop(ctx, interval, watchPass(ctx, interval, forever, pass, poll, stdout, stderr), sleep,
+		func() int { return stoppedBySignal(stderr) })
+}
+
+func TestRunLoopEndsWhenPassIsDone(t *testing.T) {
+	passes, sleeps := 0, 0
+	pass := func() (int, bool) { passes++; return 3, passes == 2 }
+	code := runLoop(context.Background(), time.Second, pass,
+		func(context.Context, time.Duration) { sleeps++ }, func() int { t.Error("onStop"); return 9 })
+	if code != 3 || passes != 2 || sleeps != 1 {
+		t.Errorf("code %d, %d passes, %d sleeps; want 3, 2, 1", code, passes, sleeps)
+	}
+}
+
+func TestRunLoopStopsOnContextAfterSleep(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	passes := 0
+	pass := func() (int, bool) { passes++; return 0, false }
+	code := runLoop(ctx, time.Second, pass, func(context.Context, time.Duration) { cancel() }, func() int { return 7 })
+	if code != 7 || passes != 1 {
+		t.Errorf("code %d after %d passes; want onStop's 7 after 1", code, passes)
+	}
+}
+
+func TestIntervalFlag(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want time.Duration
+		err  bool
+	}{
+		{nil, 15 * time.Second, false},
+		{[]string{"--interval", "1s"}, time.Second, false},
+		{[]string{"--interval", "999ms"}, 0, true},
+		{[]string{"--interval", "0s"}, 0, true},
+	} {
+		a, err := parse("serve", command{max: 0, flags: "interval"}, tc.args)
+		if err == nil {
+			err = intervalFlag(&a)
+		}
+		switch {
+		case tc.err && (err == nil || !strings.Contains(err.Error(), "under the minimum of 1s")):
+			t.Errorf("%v: err %v, want the minimum error", tc.args, err)
+		case !tc.err && (err != nil || a.interval != tc.want):
+			t.Errorf("%v: interval %v, err %v; want %v", tc.args, a.interval, err, tc.want)
+		}
+	}
+	for _, args := range [][]string{{"serve", "--interval", "500ms"}, {"tick", "--watch", "--interval", "500ms"}} {
+		var out, errb bytes.Buffer
+		code := Main(args, strings.NewReader(""), &out, &errb, nil)
+		if code != exitInvalid || !strings.Contains(errb.String(), "--interval 500ms is under the minimum of 1s") {
+			t.Errorf("%v: exit %d, stderr %q", args, code, errb.String())
+		}
+	}
 }
 
 func live() tickPass { return tickPass{live: true} }

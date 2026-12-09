@@ -227,6 +227,58 @@ func (s *syncBuf) String() string {
 	return s.b.String()
 }
 
+// idleWatch starts `tick --watch --forever --interval 10s` with the real sleep on a
+// project with no taken card, and returns once it printed its idle line.
+func idleWatch(t *testing.T) (p *project, out, errb *syncBuf, done chan int) {
+	t.Helper()
+	p = newProject(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"ok\" }]\n", map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	out, errb, done = &syncBuf{}, &syncBuf{}, make(chan int, 1)
+	go func() {
+		done <- cli.Main([]string{"tick", "--watch", "--forever", "--interval", "10s"}, strings.NewReader(""), out, errb, func(string) flow.Repo { return p.fake })
+	}()
+	for end := time.Now().Add(20 * time.Second); !strings.Contains(errb.String(), idleSays); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the watch never went idle:\n%s\n%s", out.String(), errb.String())
+		}
+	}
+	return p, out, errb, done
+}
+
+// TestTickWatchForeverWakesOnTheWakeFile: a card taken while the watch sleeps its 10s
+// interval is launched within a second, because new touches the wake file.
+func TestTickWatchForeverWakesOnTheWakeFile(t *testing.T) {
+	p, out, errb, done := idleWatch(t)
+	if _, e, code := p.run("new", "x", "--take"); code != 0 {
+		t.Fatalf("new: exit %d\n%s", code, e)
+	}
+	for end := time.Now().Add(time.Second); !strings.Contains(out.String(), "launch ok"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			syscall.Kill(os.Getpid(), syscall.SIGTERM)
+			<-done
+			t.Fatalf("no launch within 1s of the wake:\n%s\n%s", out.String(), errb.String())
+		}
+	}
+	syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	<-done
+}
+
+// TestTickWatchForeverStopsOnSignalDuringWakeSleep: SIGTERM ends the wake-aware sleep.
+func TestTickWatchForeverStopsOnSignalDuringWakeSleep(t *testing.T) {
+	_, _, errb, done := idleWatch(t)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-done:
+		if code != 0 || !strings.Contains(errb.String(), "stopped") {
+			t.Errorf("exit %d, stderr %q", code, errb.String())
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the watch did not stop within 1s of SIGTERM")
+	}
+}
+
 // TestTickWatchSignalLeavesAgentsRunning: SIGTERM ends the watch with exit 0 while the
 // agent it launched goes on, and the tick lock is free while the watch sleeps.
 func TestTickWatchSignalLeavesAgentsRunning(t *testing.T) {

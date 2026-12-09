@@ -91,7 +91,7 @@ print(",".join(v["SCENARIOS"]))
 	if err != nil {
 		t.Fatalf("python3: %v\n%s", err, out)
 	}
-	const all = "local,github,store-switch,serve,capacity,neighbour,boards-symlink"
+	const all = "local,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes"
 	want := all + "\nserve\n" + all + "\n"
 	if string(out) != want {
 		t.Errorf("chosen names:\n%s\nwant:\n%s", out, want)
@@ -231,6 +231,14 @@ func TestVerifyNeighbour(t *testing.T) {
 	out, code := verify(t, nil, "--scenario", "neighbour")
 	if code != 0 || !strings.Contains(out, "[neighbour] passed") {
 		t.Errorf("exit %d, want 0 and [neighbour] passed:\n%s", code, out)
+	}
+}
+
+func TestVerifyWatchWakes(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "watch-wakes")
+	if code != 0 || !strings.Contains(out, "[watch-wakes] passed") {
+		t.Errorf("exit %d, want 0 and [watch-wakes] passed:\n%s", code, out)
 	}
 }
 
