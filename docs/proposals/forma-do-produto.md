@@ -213,4 +213,4 @@ outros dependem do modo instalado para não misturar binários.
 - **Forma B** aprovada: um serviço que só move os boards; o estado continua nos stores.
 - **Capacidade da máquina:** `wip = 3`, com `max_wip = 1` no berimbau.
 - **`back` num card rodando:** volta para a mesma etapa, e o agente recomeça com o motivo.
-- **Upgrade:** do checkout local na main, como proposto.
+- **Upgrade:** não respondido; segue o proposto (checkout local na main) até o dono dizer outra coisa.
