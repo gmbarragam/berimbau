@@ -49,6 +49,20 @@ func TestCursorWindow(t *testing.T) {
 	}
 }
 
+func TestCursorWriteKeepsMode(t *testing.T) {
+	dir := t.TempDir()
+	if err := (notify.Cursor{}).Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("directory holds %d entries", len(entries))
+	}
+	if fi, _ := entries[0].Info(); fi.Mode().Perm() != 0o600 {
+		t.Errorf("cursor mode %v, want 0600", fi.Mode().Perm())
+	}
+}
+
 func TestCursorFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "notify")
 	if _, found, err := notify.Read(dir); found || err != nil {

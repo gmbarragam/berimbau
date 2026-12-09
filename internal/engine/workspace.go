@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"berimbau/internal/atomicfile"
 	"berimbau/internal/contract"
 	"berimbau/internal/event"
 	"berimbau/internal/proc"
@@ -49,7 +50,7 @@ func (t *ticker) prepareWorkspace(ctx context.Context, c state.Card, a PrepareWo
 	}
 	if err == nil {
 		path := filepath.Join(t.cardDir(c.ID), workspaceName)
-		return writeFileAtomic(path, []byte(dir+"\n"))
+		return atomicfile.Write(path, []byte(dir+"\n"), 0o644)
 	}
 	logPath := filepath.Join(t.cardDir(c.ID), workspaceLogName)
 	if werr := os.WriteFile(logPath, append(stdout, stderr...), 0o600); werr != nil {
@@ -101,12 +102,4 @@ func (t *ticker) runHook(c state.Card, verb string, timeout time.Duration) (stdo
 		Env: contract.HookEnv(contract.EnvInput{Project: t.e.d.Root, CardID: c.ID, Step: c.Step, Config: t.e.d.Config.Path}, os.LookupEnv)}
 	err = proc.RunGroup(cmd, timeout, max(t.e.d.Config.KillGrace, time.Second))
 	return out.Bytes(), errOut.Bytes(), err
-}
-
-func writeFileAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }

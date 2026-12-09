@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"berimbau/internal/atomicfile"
 	"berimbau/internal/boards"
 	"berimbau/internal/engine"
 	"berimbau/internal/machine"
@@ -54,7 +55,7 @@ func serveCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	// during the pass wakes the next sleep at once.
 	var seen int64
 	return serveLoop(ctx, a.interval, a.once,
-		func() (*boards.Registry, error) { seen = machine.WakeStamp(); return boards.Load(file) },
+		func() (*boards.Registry, error) { seen = machine.WakeStamp(); return boards.LoadReal(file) },
 		func(b boards.Board) error { return serveBoard(b, newRepo, stderr) },
 		func(ctx context.Context, d time.Duration) { machine.Sleep(ctx, d, seen) }, stderr)
 }
@@ -81,19 +82,7 @@ func writeAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(data)
-	err = errors.Join(err, tmp.Chmod(0o644), tmp.Close())
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
-	}
-	return err
+	return atomicfile.Write(path, data, 0o644)
 }
 
 // serveLoop is `serve`: each pass reloads the registry and ticks every board in file
@@ -175,12 +164,9 @@ func serveBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
 
 // tickBoard is one tick of the board at b.Path, with the config the registry gives it.
 // A board that does not load, and any card that failed, is an error. It acts on that
-// board's own checkout, so it keeps filling a missing identity (openAt, not openOther).
+// board's own checkout, so it keeps filling a missing identity (fill).
 func tickBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
-	e, boardErr, err := openAt(b.Path, b.Config, newRepo)
-	if err == nil {
-		err = boardErr
-	}
+	e, err := openChecked(b.Path, b.Config, newRepo, true)
 	if err != nil {
 		return err
 	}
