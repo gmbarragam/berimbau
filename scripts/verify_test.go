@@ -91,7 +91,7 @@ print(",".join(v["SCENARIOS"]))
 	if err != nil {
 		t.Fatalf("python3: %v\n%s", err, out)
 	}
-	const all = "local,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes,lock-during-check"
+	const all = "local,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes,lock-during-check,workspace-moved"
 	want := all + "\nserve\n" + all + "\n"
 	if string(out) != want {
 		t.Errorf("chosen names:\n%s\nwant:\n%s", out, want)
@@ -247,6 +247,14 @@ func TestVerifyLockDuringCheck(t *testing.T) {
 	out, code := verify(t, nil, "--scenario", "lock-during-check")
 	if code != 0 || !strings.Contains(out, "[lock-during-check] passed") {
 		t.Errorf("exit %d, want 0 and [lock-during-check] passed:\n%s", code, out)
+	}
+}
+
+func TestVerifyWorkspaceMoved(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "workspace-moved")
+	if code != 0 || !strings.Contains(out, "[workspace-moved] passed") {
+		t.Errorf("exit %d, want 0 and [workspace-moved] passed:\n%s", code, out)
 	}
 }
 
