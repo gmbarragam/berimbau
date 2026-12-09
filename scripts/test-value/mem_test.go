@@ -3,7 +3,6 @@ package main
 import (
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 )
 
@@ -113,9 +112,7 @@ func TestMemoryCapKillsRunaway(t *testing.T) {
 		t.Errorf("the run did not go on after the cap:\n%s", out)
 	}
 	for _, pid := range pids {
-		if err := syscall.Kill(-pid, 0); err != syscall.ESRCH {
-			t.Errorf("process group %d is still there: %v", pid, err)
-		}
+		waitGone(t, pid)
 	}
 }
 

@@ -59,6 +59,7 @@ func TestEnsureIdentityWritesBack(t *testing.T) {
 	}
 }
 
+// Kept: guards that a config with an identity is never rewritten and never asks gh.
 func TestEnsureIdentityKeepsExisting(t *testing.T) {
 	old := "identity = \"github:bob\"\n"
 	p := cfgFile(t, old)
@@ -71,6 +72,7 @@ func TestEnsureIdentityKeepsExisting(t *testing.T) {
 	}
 }
 
+// Kept: guards the new file's directory creation and its 0644 mode, which no mutation operator expresses.
 func TestEnsureIdentityMissingFile(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "new", "config.toml")
 	if err := config.EnsureIdentity(p, (&lookup{login: "ana"}).fn); err != nil {
@@ -87,11 +89,13 @@ func TestEnsureIdentityMissingFile(t *testing.T) {
 func TestEnsureIdentityLookupFails(t *testing.T) {
 	old := "machine = \"m\"\n"
 	p := cfgFile(t, old)
-	if err := config.EnsureIdentity(p, (&lookup{err: errors.New("no gh")}).fn); err != nil {
+	// A valid login next to the error: only the error can stop the write.
+	l := &lookup{login: "ana", err: errors.New("no gh")}
+	if err := config.EnsureIdentity(p, l.fn); err != nil {
 		t.Fatal(err)
 	}
-	if read(t, p) != old {
-		t.Fatal("file changed")
+	if read(t, p) != old || l.calls != 1 {
+		t.Fatalf("file %q, lookup called %d times; want it untouched and one call", read(t, p), l.calls)
 	}
 	_, err := config.Load(p, t.TempDir())
 	if err == nil || !strings.Contains(err.Error(), `add identity = "github:<login>"`) {
@@ -111,6 +115,7 @@ func TestEnsureIdentityRejectsBadLogin(t *testing.T) {
 	}
 }
 
+// Kept: guards that a file that does not parse is left byte for byte as it was.
 func TestEnsureIdentityBrokenToml(t *testing.T) {
 	old := "machine = = \n"
 	p := cfgFile(t, old)
@@ -123,6 +128,7 @@ func TestEnsureIdentityBrokenToml(t *testing.T) {
 	}
 }
 
+// Kept: guards that the second run finds the written identity and does not ask gh again.
 func TestEnsureIdentityOnce(t *testing.T) {
 	p := cfgFile(t, "")
 	l := &lookup{login: "ana"}

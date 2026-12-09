@@ -3,6 +3,7 @@ package upgrade_test
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -204,9 +205,13 @@ func TestUpgradeRefusesNonBerimbauCheckout(t *testing.T) {
 func TestUpgradeWithoutFromAndNothingRecorded(t *testing.T) {
 	isolate(t)
 	installed := install(t)
-	_, err := upgrade.Run(context.Background(), opts(installed, ""))
-	if err == nil || !strings.Contains(err.Error(), "--from") {
-		t.Fatalf("err = %v, want it to name --from", err)
+	// With no checkout the release is the source; this one is not there.
+	url, _ := serve(t, nil, "", http.StatusNotFound)
+	o := opts(installed, "")
+	o.ReleaseURL = url
+	_, err := upgrade.Run(context.Background(), o)
+	if err == nil || !strings.Contains(err.Error(), "checksums.txt") {
+		t.Fatalf("err = %v, want a release error about checksums.txt", err)
 	}
 	untouched(t, installed)
 }

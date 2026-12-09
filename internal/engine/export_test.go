@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"maps"
+	"time"
 
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
@@ -30,3 +32,6 @@ func ActorOf(e *Engine) event.Actor { return e.d.Actor }
 func Change(ctx context.Context, e *Engine, ref string, build func(*eventlog.Log, state.Card) (event.Event, error)) (state.Card, error) {
 	return e.change(ctx, ref, build)
 }
+
+// LastHeld is how long e's last tick spent in each phase while holding its locks.
+func LastHeld(e *Engine) map[string]time.Duration { return maps.Clone(e.lastTick.held) }

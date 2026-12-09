@@ -1,0 +1,11 @@
+# The sanitizer's test vectors are secret-shaped on purpose: they are what it must redact.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "test vectors"
+paths = [
+  '''internal/page/testdata/scrub/.*''',
+  '''internal/page/(scrub|page)_test\.go''',
+  '''internal/engine/tick_test\.go''',
+]

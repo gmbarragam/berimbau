@@ -1,13 +1,19 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"berimbau/internal/flow/gitrepo"
@@ -54,11 +60,50 @@ func TestVersionFromLdflags(t *testing.T) {
 	}
 }
 
-func TestUpgradeCommandMissingFrom(t *testing.T) {
+// TestUpgradeReleaseURLFromEnv: with no checkout the release is the source, at
+// BERIMBAU_RELEASE_URL. The test binary is what would be replaced, so only the
+// failing path runs: a bad checksum exits non-zero and leaves the binary alone.
+func TestUpgradeReleaseURLFromEnv(t *testing.T) {
+	name := fmt.Sprintf("berimbau_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+	var asked atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.URL.Path)
+		if r.URL.Path == "/checksums.txt" {
+			fmt.Fprintf(w, "%s  %s\n", strings.Repeat("0", 64), name)
+			return
+		}
+		fmt.Fprint(w, "not an archive")
+	}))
+	defer srv.Close()
 	t.Setenv("BERIMBAU_CONFIG", filepath.Join(t.TempDir(), "config.toml"))
+	t.Setenv("BERIMBAU_RELEASE_URL", srv.URL)
+	self, _ := os.Executable()
+	before, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
 	code, out, errs := run("upgrade")
-	if code != exitInvalid || out != "" || !strings.Contains(errs, "--from") {
+	if code != exitInvalid || !strings.Contains(errs, "checksum mismatch") {
 		t.Errorf("upgrade: exit %d, stdout %q, stderr %q", code, out, errs)
+	}
+	if asked.Load() == nil {
+		t.Error("the release server was not asked")
+	}
+	after, _ := os.ReadFile(self)
+	if !bytes.Equal(before, after) {
+		t.Error("the running binary changed")
+	}
+}
+
+func TestUpgradeHelpMentionsRelease(t *testing.T) {
+	code, out, _ := run("upgrade", "--help")
+	if code != exitOK {
+		t.Fatalf("exit %d", code)
+	}
+	for _, want := range []string{"BERIMBAU_RELEASE_URL", "checksums.txt"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("upgrade --help lacks %q:\n%s", want, out)
+		}
 	}
 }
 

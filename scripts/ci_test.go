@@ -36,6 +36,8 @@ func keys(t *testing.T) []string {
 	return out
 }
 
+// CI runs the board's tests check, the release check and the install check, the same
+// commands a person runs.
 func TestCIRunsTheTestsCheck(t *testing.T) {
 	var runs []string
 	for _, line := range keys(t) {
@@ -43,7 +45,7 @@ func TestCIRunsTheTestsCheck(t *testing.T) {
 			runs = append(runs, line)
 		}
 	}
-	if want := []string{"run: sh .berimbau/checks/tests"}; !slices.Equal(runs, want) {
+	if want := []string{"run: sh .berimbau/checks/tests", "run: sh scripts/release-check", "run: sh scripts/install-check"}; !slices.Equal(runs, want) {
 		t.Errorf("run lines %q, want %q", runs, want)
 	}
 	if want := "BERIMBAU_PROJECT: ${{ github.workspace }}"; !slices.Contains(keys(t), want) {
@@ -51,6 +53,7 @@ func TestCIRunsTheTestsCheck(t *testing.T) {
 	}
 }
 
+// ci.yml judges every change; release.yml only publishes a tag.
 func TestCIIsTheOnlyWorkflow(t *testing.T) {
 	entries, err := os.ReadDir("../.github/workflows")
 	if err != nil {
@@ -60,7 +63,7 @@ func TestCIIsTheOnlyWorkflow(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if want := []string{"ci.yml"}; !slices.Equal(names, want) {
+	if want := []string{"ci.yml", "release.yml"}; !slices.Equal(names, want) {
 		t.Errorf("workflows %q, want %q", names, want)
 	}
 }
@@ -110,5 +113,31 @@ func TestTestsCheckCoversBothPlatforms(t *testing.T) {
 		}) {
 			t.Errorf(".berimbau/checks/tests has no line that runs %q", want)
 		}
+	}
+}
+
+// A tag publishes only what passed the release check, and only when it names the VERSION
+// file's version.
+func TestReleasePublishesOnlyAfterTheReleaseCheck(t *testing.T) {
+	var runs []string
+	for _, line := range lines(t, "../.github/workflows/release.yml") {
+		if l := strings.TrimPrefix(strings.TrimSpace(line), "- "); strings.HasPrefix(l, "run:") {
+			runs = append(runs, l)
+		}
+	}
+	want := []string{
+		`run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)" || { echo "tag $GITHUB_REF_NAME, VERSION $(cat VERSION)"; exit 1; }`,
+		"run: sh scripts/release-check",
+		"run: go run github.com/goreleaser/goreleaser/v2@v2.20.5 release --clean",
+	}
+	if !slices.Equal(runs, want) {
+		t.Errorf("release run lines %q, want %q", runs, want)
+	}
+}
+
+// The install check runs where people install: Linux and macOS.
+func TestInstallCheckRunsOnLinuxAndMacOS(t *testing.T) {
+	if want := "os: [ubuntu-24.04, macos-15]"; !slices.Contains(keys(t), want) {
+		t.Errorf("the workflow has no %q", want)
 	}
 }

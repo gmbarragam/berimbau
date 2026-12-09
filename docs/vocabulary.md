@@ -26,7 +26,7 @@ several roles has one row that lists them in `kind`.
 | `card` | command, concept | one piece of work that walks the steps of the board |
 | `update` | command | brings the active flow to the upstream's |
 | `version` | command | prints the version and commit this binary was built with |
-| `upgrade` | command | replaces the installed binary with a build of a clean main checkout |
+| `upgrade` | command | replaces the installed binary with a build of a clean main checkout, or the latest release |
 | `--from` | flag | the checkout `upgrade` builds from |
 | `upgrade-from` | file | next to `config.toml`: the checkout the first upgrade used |
 | `serve` | command | ticks every registered board in turn, forever |

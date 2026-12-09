@@ -3,7 +3,14 @@ berimbau help start: from zero to a first card
 1. INSTALL
 
 berimbau is one static Go binary for Linux, macOS and WSL. From a checkout of
-its repository:
+its repository. From a release, with no Go needed:
+
+  curl -fsSL \
+    https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh \
+    | sh
+
+(it checks the sha256 and installs to ~/.local/bin, or BERIMBAU_BIN_DIR). From
+source:
 
   go build -o berimbau ./cmd/berimbau
 

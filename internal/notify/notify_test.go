@@ -49,6 +49,64 @@ func TestCursorWindow(t *testing.T) {
 	}
 }
 
+func TestCursorDueAtTheFloor(t *testing.T) {
+	c := notify.Cursor{HighWater: idAt(t0)}
+	if c.Due(ids.Last(t0.Add(-notify.Window))) {
+		t.Error("the id at the floor is due")
+	}
+	if !c.Due(idAt(t0.Add(-notify.Window + time.Millisecond))) {
+		t.Error("an id just above the floor is not due")
+	}
+}
+
+func TestReadFailures(t *testing.T) {
+	for name, setup := range map[string]func(path string){
+		"directory": func(p string) { os.MkdirAll(p, 0o755) },
+		"bad json":  func(p string) { os.WriteFile(p, []byte("{not json"), 0o600) },
+		"empty":     func(p string) { os.WriteFile(p, nil, 0o600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "cursor.json")
+			setup(path)
+			c, found, err := notify.Read(dir)
+			if err == nil || found || c.HighWater != "" || c.Delivered != nil {
+				t.Fatalf("Read = %+v, %v, %v", c, found, err)
+			}
+			if !strings.Contains(err.Error(), path) {
+				t.Errorf("error %q does not name %s", err, path)
+			}
+		})
+	}
+}
+
+func TestEnvPassesOnlyNamedVariables(t *testing.T) {
+	t.Setenv("PATH", "/p")
+	t.Setenv("HOME", "/h")
+	t.Setenv("NOTIFY_T_A", "a")
+	t.Setenv("BERIMBAU_NOTIFIER", "x")
+	os.Unsetenv("NOTIFY_T_B")
+	n := config.Notifier{Name: "desk", Env: []string{"NOTIFY_T_A", "NOTIFY_T_B", "NOTIFY_T_A", "PATH", "BERIMBAU_NOTIFIER", "HOME"}}
+	if got, want := notify.Env(n), []string{"PATH=/p", "HOME=/h", "BERIMBAU_NOTIFIER=desk", "NOTIFY_T_A=a"}; !slices.Equal(got, want) {
+		t.Errorf("Env = %v, want %v", got, want)
+	}
+	n.Env = nil
+	if got, want := notify.Env(n), []string{"PATH=/p", "HOME=/h", "BERIMBAU_NOTIFIER=desk"}; !slices.Equal(got, want) {
+		t.Errorf("Env = %v, want %v", got, want)
+	}
+}
+
+func TestLogFailureErrors(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(notify.LogPath(dir, "desk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := notify.LogFailure(dir, "desk", t0, "a", errors.New("x"))
+	if err == nil || !strings.Contains(err.Error(), notify.LogPath(dir, "desk")) {
+		t.Errorf("logging into a directory: %v", err)
+	}
+}
+
 func TestCursorWriteKeepsMode(t *testing.T) {
 	dir := t.TempDir()
 	if err := (notify.Cursor{}).Write(dir); err != nil {
