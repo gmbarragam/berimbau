@@ -21,13 +21,16 @@ flags:
           (no .berimbau/ there)" when the directory is gone, "<path>: error:
           <text>" when the board does not read. One board's failure never hides
           the others. With none registered it prints "no boards registered".
+          It ends with the machine line, "machine (wip <used>/<wip>)": the
+          units the boards that read use of the machine config's wip.
           Exit 0 when every board read or is missing, 1 when one has an error,
           3 when one's store is unavailable (3 wins). It works from any
           directory and has no interactive form.
   --json  print {"cards": [...], "used": n, "wip": n}; the reserving card also
           has "reserved_since" (RFC3339), which the others omit. With --all:
-          {"boards": [{"path": p, "cards": [...], "used": n, "wip": n}, ...]},
-          one object per board in file order; an entry has "missing": true or
+          {"boards": [{"path": p, "cards": [...], "used": n, "wip": n}, ...],
+          "machine": {"used": n, "wip": n}} with one object per board in file
+          order; an entry has "missing": true or
           "error": text instead of the cards when it applies
 
 Statuses, reasons and holds are explained by: berimbau help cards

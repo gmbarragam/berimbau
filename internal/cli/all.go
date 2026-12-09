@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 
 	"berimbau/internal/boards"
+	"berimbau/internal/config"
+	"berimbau/internal/engine"
 	"berimbau/internal/store"
 )
 
@@ -45,7 +47,22 @@ func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) i
 			code = exitInvalid
 		}
 	}
-	if err := renderAll(stdout, reads, a.json); err != nil {
+	var mi *machineInfo
+	if name == "status" {
+		mi = &machineInfo{}
+		for _, r := range reads {
+			if o, ok := r.out.(engine.Overview); ok && r.err == nil {
+				mi.Used += o.Used
+			}
+		}
+		if p, err := config.DefaultPath(); err == nil {
+			if mc, err := config.Load(p, ""); err == nil {
+				mi.WIP = mc.WIP
+			}
+		}
+		mi.WIP = max(mi.WIP, 1)
+	}
+	if err := renderAll(stdout, reads, mi, a.json); err != nil {
 		return exitCode(stderr, name, err)
 	}
 	return code
@@ -79,7 +96,13 @@ func hasBoard(path string) bool {
 	return err == nil && fi.IsDir()
 }
 
-func renderAll(w io.Writer, reads []boardRead, asJSON bool) error {
+// machineInfo is the units the registered boards use of the machine's wip.
+type machineInfo struct {
+	Used int `json:"used"`
+	WIP  int `json:"wip"`
+}
+
+func renderAll(w io.Writer, reads []boardRead, mi *machineInfo, asJSON bool) error {
 	if asJSON {
 		list := []any{}
 		for _, r := range reads {
@@ -96,11 +119,13 @@ func renderAll(w io.Writer, reads []boardRead, asJSON bool) error {
 			}
 			list = append(list, item)
 		}
-		return render(w, boardsJSON{list}, true)
+		return render(w, boardsJSON{Boards: list, Machine: mi}, true)
 	}
 	if len(reads) == 0 {
-		_, err := fmt.Fprintln(w, "no boards registered (berimbau init registers one)")
-		return err
+		if _, err := fmt.Fprintln(w, "no boards registered (berimbau init registers one)"); err != nil {
+			return err
+		}
+		return machineLine(w, mi)
 	}
 	for _, r := range reads {
 		var err error
@@ -118,10 +143,20 @@ func renderAll(w io.Writer, reads []boardRead, asJSON bool) error {
 			return err
 		}
 	}
-	return nil
+	return machineLine(w, mi)
 }
 
-// boardsJSON is the --json output of status --all and inbox --all.
+func machineLine(w io.Writer, mi *machineInfo) error {
+	if mi == nil {
+		return nil
+	}
+	_, err := fmt.Fprintf(w, "machine (wip %d/%d)\n", mi.Used, mi.WIP)
+	return err
+}
+
+// boardsJSON is the --json output of status --all and inbox --all; only status has
+// the machine.
 type boardsJSON struct {
-	Boards []any `json:"boards"`
+	Boards  []any        `json:"boards"`
+	Machine *machineInfo `json:"machine,omitempty"`
 }

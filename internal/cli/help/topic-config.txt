@@ -31,7 +31,15 @@ TOP-LEVEL KEYS
                tick has collected everything that ended, to the oldest
                waiting card that fits in it, until an older card reserves
                (reserve_after). Cards running in other checkouts do not
-               count. Above 1, board.toml must name a workspace hook, so
+               count. In the machine's config.toml wip is the capacity of the
+               whole machine, shared by every registered board: a board's
+               launches fit in wip minus what the other boards use (a tick
+               counts them under the machine lock; one it cannot read means
+               no room). A board's own config (config =) wip and its max_wip
+               only cap that board. Files in $XDG_STATE_HOME/berimbau (else
+               ~/.local/state/berimbau): launch.lock, the machine lock a tick
+               holds, and wake, whose mtime serve wakes on. Above 1,
+               board.toml must name a workspace hook, so
                each card works in a directory of its own (berimbau help
                flow, WORKSPACES); without one, tick, new, move and reject
                refuse.
@@ -105,14 +113,15 @@ status --all and inbox --all read it. It is a list of tables:
   [[board]]
   path = "/abs/clean/project/root"
   config = "/abs/clean/other/config.toml"   # optional
-  max_wip = 1        # optional, at least 1; kept, nothing uses it yet
+  max_wip = 1        # optional, at least 1; the most units this board runs
 
   path      required. Absolute and clean, listed once. A board whose
             .berimbau/ is gone shows as missing; edit the file to drop it.
   config    optional. Absolute and clean. The config.toml this board runs
             with under serve and status/inbox --all (its store, identity,
             wip...); without it, the machine's config.toml.
-  max_wip   optional, at least 1.
+  max_wip   optional, at least 1. Caps this board's units within the machine's
+            wip; with max_wip = 1 the board needs no workspace hook.
 An unknown key or a bad value is an error that names the file.
 
 THE STORE CHOICES

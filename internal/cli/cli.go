@@ -25,6 +25,7 @@ import (
 	"berimbau/internal/flow"
 	"berimbau/internal/graph"
 	"berimbau/internal/ids"
+	"berimbau/internal/machine"
 	"berimbau/internal/report"
 	"berimbau/internal/store"
 	"berimbau/internal/store/aimemory"
@@ -408,7 +409,10 @@ func tickOnce(asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo 
 	if err != nil {
 		return tickPass{code: exitCode(stderr, "tick", err)}
 	}
-	p := tickPass{quiet: !res.Busy && len(res.Cards) == 0}
+	p := tickPass{quiet: !res.Busy && len(res.Cards) == 0 && len(res.Warnings) == 0}
+	for _, w := range res.Warnings {
+		fmt.Fprintf(stderr, "berimbau tick: warning: %s\n", w)
+	}
 	for _, c := range res.Cards {
 		if c.Err != nil {
 			fmt.Fprintf(stderr, "berimbau tick: card %s: %v\n", c.Card, c.Err)
@@ -652,17 +656,27 @@ func openAt(root, configPath string, newRepo NewRepo) (e *engine.Engine, boardEr
 	if os.Getenv("BERIMBAU_CONTRACT") != "" {
 		cfg.AutoTake = false
 	}
+	mach, maxWIP := machineFor(root, configPath, cfg, newRepo)
+	capacity := cfg.WIP
+	if maxWIP > 0 {
+		capacity = maxWIP
+	}
+	if mach != nil {
+		capacity = min(capacity, mach.WIP)
+	}
 	b, boardErr := board.Load(root)
-	if b != nil && cfg.WIP > 1 && b.Workspace == "" {
+	if b != nil && capacity > 1 && b.Workspace == "" {
 		b, boardErr = nil, fmt.Errorf("config: %s: wip = %d needs a workspace hook: board.toml has no `workspace`, "+
-			"so up to %d cards would share one working tree; set wip = 1 or add the hook (berimbau help flow)", cfg.Path, cfg.WIP, cfg.WIP)
+			"so up to %d cards would share one working tree; set wip = 1 or add the hook (berimbau help flow)", cfg.Path, capacity, capacity)
 	}
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, nil, err
 	}
 	return engine.Open(engine.Deps{
-		Pages:      store.Cached(pages, filepath.Join(root, ".berimbau", "runs", "cache", cfg.Store.ID())),
+		Machine:    mach,
+		MaxWIP:     maxWIP,
+		Pages:      store.Cached(machine.Waking{Pages: pages}, filepath.Join(root, ".berimbau", "runs", "cache", cfg.Store.ID())),
 		IDs:        ids.New(),
 		Clock:      ids.System(),
 		Repo:       newRepo(root),

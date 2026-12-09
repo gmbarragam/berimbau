@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch|serve]... [--keep]
+Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -38,6 +38,13 @@ scenarios:
                 --once ticks both to done and leaves ok in each serve-tick; then
                 service install, status and uninstall run against a fake systemctl
                 and a temporary unit directory (the unit holds the PATH).
+
+  capacity      runs only when named, takes about 40 s. Two boards, a card in each with
+                an agent that sleeps. serve runs under machine wip = 1: the cards run
+                one after the other, never at once, and status --all shows the machine
+                line used/wip. Then wip = 2: both run together. A card made while serve
+                sleeps starts at once (serve wakes on the wake file), far before its
+                interval.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -135,13 +142,15 @@ class World:
         env["HOME"] = self.home
         env["XDG_CONFIG_HOME"] = self.xdg
         env["BERIMBAU_CONFIG"] = self.config  # after the scrub: the person's config is never touched
+        env["XDG_STATE_HOME"] = os.path.join(self.home, ".local", "state")  # launch.lock and wake
         env["TMPDIR"] = self.tmp
         env["PATH"] = self.bin + os.pathsep + env.get("PATH", os.defpath)
         return env
 
-    def write_config(self, store):
+    def write_config(self, store, wip=None):
         root = json.dumps(os.path.join(self.dir, store), ensure_ascii=False)  # a TOML string too
-        write(self.config, 'identity = "github:verify"\nmachine = "verify"\n\n'
+        top = f"wip = {wip}\n" if wip else ""
+        write(self.config, 'identity = "github:verify"\nmachine = "verify"\n' + top + '\n'
                            f'[store]\nkind = "file"\nroot = {root}\n')
 
     def git(self, *args, cwd=None):
@@ -334,7 +343,133 @@ def serve(w):
         raise Failure("service uninstall", "the unit file to be gone", unit)
 
 
-SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve}
+CAPACITY_INTERVAL = 10  # seconds between serve's passes: a wake must beat it by far
+CAPACITY_AGENT = 3  # seconds a card's agent sleeps
+
+
+def capacity(w):
+    """The machine's wip is shared by two boards, and serve wakes on a new event."""
+    repos = [w.repo, os.path.join(w.dir, "repo2")]
+    os.makedirs(repos[1])
+    env = w.env()
+    w.write_config("store", wip=1)
+
+    def at(repo, *args, **kw):
+        return run(w.name, [w.binary, *args], repo, env, **kw)
+
+    def git(repo, *args):
+        return run(w.name, ["git", *args], repo, env)
+
+    for n, repo in enumerate(repos, 1):
+        git(repo, "init", "-q", "-b", "main")
+        write(os.path.join(repo, "README.md"), "a throwaway project of scripts/verify\n")
+        git(repo, "add", "README.md")
+        git(repo, "commit", "-q", "-m", "first commit")
+        at(repo, "init", "--runner", "none")
+        # One step whose agent is slow enough to be seen running.
+        write(os.path.join(repo, ".berimbau", "board.toml"), '[[step]]\nid = "work"\nagents = [{ name = "slow" }]\n')
+        os.makedirs(os.path.join(repo, ".berimbau", "agents"), exist_ok=True)
+        write(os.path.join(repo, ".berimbau", "agents", "slow"), f"#!/bin/sh\nsleep {CAPACITY_AGENT}\n", 0o755)
+        git(repo, "add", ".berimbau", ".gitignore")
+        git(repo, "commit", "-q", "-m", "add berimbau board")
+        at(repo, "update", "--yes")
+    # Each board holds one card at a time (max_wip = 1), so it needs no workspace hook.
+    entries = "".join(f"\n[[board]]\npath = {json.dumps(r)}\nmax_wip = 1\n" for r in repos)
+    write(os.path.join(w.xdg, "berimbau", "boards.toml"), entries)
+
+    def new_card(repo, title):
+        out = at(repo, "new", title, "--take", "--json").stdout
+        try:
+            return json.loads(out)["id"]
+        except (ValueError, KeyError) as e:
+            raise Failure("new --take --json", "the id of the card", f"{e}: {one_line(out)!r}")
+
+    def status():
+        done = subprocess.run([w.binary, "status", "--all", "--json"], cwd=repos[0], env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
+        try:
+            return json.loads(done.stdout)
+        except ValueError as e:
+            raise Failure("status --all --json", "JSON on stdout", f"{e}: {one_line(done.stdout)!r}")
+
+    child = None
+
+    def watch(label, ids, limit, created):
+        """Sample status --all every 0.2 s until the cards are done."""
+        deadline = time.monotonic() + 90
+        most_running = most_used = 0
+        first_running, first_done, text = {}, {}, False
+        while True:
+            now = time.monotonic()
+            s = status()
+            cards = {c["id"]: c for b in s["boards"] for c in b.get("cards", [])}
+            running = [i for i in ids if cards.get(i, {}).get("status") == "running"]
+            m = s["machine"]
+            expect(f"{label}: machine wip", limit, m["wip"])
+            if len(running) > limit:
+                raise Failure(label, f"at most {limit} cards running", f"{len(running)}: {running}")
+            if m["used"] > limit:
+                raise Failure(label, f"machine used at most {limit}", m)
+            for i in running:
+                first_running.setdefault(i, now)
+            for i in ids:
+                if cards.get(i, {}).get("status") == "done":
+                    first_done.setdefault(i, now)
+            if limit == 1 and len(first_running) == 2:
+                late = ids[1] if first_running[ids[1]] > first_running[ids[0]] else ids[0]
+                early = ids[0] if late == ids[1] else ids[1]
+                if early not in first_done or first_done[early] > first_running[late]:
+                    raise Failure(label, "the second card to start after the first ended", "they overlapped")
+            most_running, most_used = max(most_running, len(running)), max(most_used, m["used"])
+            if len(running) == limit and m["used"] == limit and not text:
+                text = True
+                want = f"machine (wip {limit}/{limit})"
+                if want not in at(repos[0], "status", "--all").stdout:
+                    raise Failure(f"{label}: status --all", f"the line {want!r}", "no such line")
+            if len(first_done) == len(ids):
+                break
+            if now > deadline or child.poll() is not None:
+                with open(os.path.join(w.dir, "serve.log"), encoding="utf-8") as f:
+                    served = f.read()
+                raise Failure(label, "both cards done within 90s",
+                              f"done {sorted(first_done)}; serve said {one_line(served, 700)!r}")
+            time.sleep(0.2)
+        expect(f"{label}: most cards running at once", limit, most_running)
+        expect(f"{label}: most machine units used", limit, most_used)
+        if not text:
+            raise Failure(label, "the machine line to show the machine full", "never")
+        return first_running
+
+    log = open(os.path.join(w.dir, "serve.log"), "w", encoding="utf-8")
+    say(f"[{w.name}] $ berimbau serve --interval {CAPACITY_INTERVAL}  (a child; stopped by its pid)")
+    child = subprocess.Popen([w.binary, "serve", "--interval", f"{CAPACITY_INTERVAL}s"], cwd=repos[0], env=env,
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    try:
+        time.sleep(1)
+        # Machine wip 1: the cards run one after the other.
+        ids = [new_card(repo, f"capacity {n} (wip 1)") for n, repo in enumerate(repos, 1)]
+        started = watch("wip 1", ids, 1, time.monotonic())
+        say(f"[{w.name}] wip 1: ran one at a time, the second began {started[ids[1]] - started[ids[0]]:.1f}s after the first")
+        # Machine wip 2: serve reads the config again at each pass; both run together.
+        w.write_config("store", wip=2)
+        created = time.monotonic()
+        ids = [new_card(repo, f"capacity {n} (wip 2)") for n, repo in enumerate(repos, 1)]
+        started = watch("wip 2", ids, 2, created)
+        woke = started[ids[0]] - created
+        say(f"[{w.name}] wip 2: both ran at once; the first began {woke:.1f}s after new, the interval is {CAPACITY_INTERVAL}s")
+        if woke > CAPACITY_INTERVAL / 2:
+            raise Failure("serve waking on new", f"a start within {CAPACITY_INTERVAL / 2:.0f}s of new", f"{woke:.1f}s")
+    finally:
+        child.terminate()  # the pid this scenario started, never a pattern
+        try:
+            child.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+        log.close()
+
+
+SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity}
 
 
 def arguments(argv):

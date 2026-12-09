@@ -53,6 +53,17 @@ type Deps struct {
 	Supervisor []string      // the command that is `berimbau __run`; tick appends the run directory
 	Signaler   Signaler      // nil: the run's supervisor, through supervise.Signal
 	LockWait   time.Duration // how long a command waits for the project lock; 0 means 15 s
+	Machine    *Machine      // nil: this checkout's wip is its own, with no launch lock
+	MaxWIP     int           // the board's cap from boards.toml; 0 means none
+}
+
+// Machine is what a board shares with the others on this machine. WIP is the capacity
+// of the whole machine, in weight units; Elsewhere counts what the other registered
+// boards use, and a tick calls it once, under the launch lock at LockPath.
+type Machine struct {
+	WIP       int
+	LockPath  string
+	Elsewhere func(ctx context.Context) (int, error)
 }
 
 type Engine struct {
@@ -274,7 +285,24 @@ func (e *Engine) weight(step string) int {
 
 // wip is the units this checkout holds. A Config built in code has WIP 0, which reads
 // as config.Load's default 1.
-func (e *Engine) wip() int { return max(e.d.Config.WIP, 1) }
+func (e *Engine) wip() int {
+	c := max(e.d.Config.WIP, 1)
+	if e.d.MaxWIP > 0 {
+		c = e.d.MaxWIP
+	}
+	if m := e.machineWIP(); m > 0 {
+		c = min(c, m)
+	}
+	return c
+}
+
+// machineWIP is the machine's capacity, 0 when there is no machine limit.
+func (e *Engine) machineWIP() int {
+	if e.d.Machine == nil {
+		return 0
+	}
+	return max(e.d.Machine.WIP, 1)
+}
 
 // Card folds one card; ref is its id or a unique prefix of it.
 func (e *Engine) Card(ctx context.Context, ref string) (View, error) {

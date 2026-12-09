@@ -10,6 +10,11 @@ is still going is picked up by the next tick. Run tick again, by hand or from
 a timer, until nothing changes. Checks get inline_wait (config, default 20s)
 per tick before tick returns and leaves them running.
 
+A tick takes the machine launch lock (launch.lock in the state directory) after
+the project lock and holds it to its end, so counting the other boards' units
+and launching never race. When serve or another tick holds it, tick reports
+"tick already running", as for the project lock.
+
 Cards run at once while their steps' weights (default 1) fit in wip (config,
 default 1), this checkout's capacity; the others stay idle, and a step heavier
 than wip parks its card (too_heavy). A card keeps its room while the checks
