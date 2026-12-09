@@ -1,7 +1,11 @@
 # Proposta: o berimbau simples como o ai-memory
 
-Status: proposta, nada implementado. Escrita em 2026-12-07, a partir da direção do dono no mesmo dia.
-Espera a aprovação do dono antes de virar cards.
+Status: proposta, nada implementado. Escrita em 2026-12-07, a partir da direção do dono no mesmo dia;
+atualizada em 2026-12-09. Espera a aprovação do dono antes de virar cards.
+
+É também o degrau 7 da escada (agentes rodando a noite toda sem ninguém): hoje o board só roda enquanto
+um `tick --watch` subido à mão estiver vivo, e um reboot à noite para tudo até de manhã. O serviço
+(seção 2) é o que tira esse limite.
 
 ## Objetivo
 
@@ -10,7 +14,7 @@ nas palavras dela, e o berimbau refina, desenha a solução e segue sozinho, par
 Para isso, o produto muda de forma em quatro pontos:
 
 1. **Um serviço por máquina** atende todos os boards, com uma capacidade só.
-2. **Poucos comandos:** `init`, `add`, `ok`, `volta`, e `berimbau` sem argumentos abre o painel.
+2. **Poucos comandos:** `init`, `add`, `ok`, `back`, e `berimbau` sem argumentos abre o painel.
 3. **Um painel** com todos os boards, e o widget do tclock como resumo.
 4. **Uma versão instalada:** os boards rodam o berimbau de `~/.local/bin`, e `berimbau upgrade` troca
    a versão. O desenvolvimento do berimbau fica nas worktrees dos cards.
@@ -33,6 +37,9 @@ Medido nesta máquina em 2026-12-07:
   (`gate.go:53`, `state.go:577`). `move` apaga o feedback ao entrar na etapa (`state.go:304`), então o
   motivo não chega ao agente. Na prática, trocar o pedido de um card em andamento virou cancel + new.
   Todo card precisa de `take`.
+- **Já resolvido desde 2026-12-07:** depois de `update --yes`, os cards abertos seguem no fluxo novo
+  sem `take` (#43, PR #53), e o tick do berimbau roda um binário da main instalado à mão em
+  2026-12-08. Falta o `upgrade`, então trocar a versão ainda é build, cópia e reinício pelo pid.
 - **Dois registros de projetos.** O widget lê `~/.config/berimbau/tclock.toml`, e o berimbau não tem
   registro nenhum.
 
@@ -122,13 +129,13 @@ berimbau service status      # ligado? qual versão? quando foi o último tick d
 | `berimbau init` | escreve `.berimbau/` (os dois modelos do PR #33), registra o board e oferece `service install` | `init` + `tick --watch` à mão |
 | `berimbau add "<nas minhas palavras>"` | cria o card e já o assume nesta máquina. O título é a primeira linha; o planner refina o resto | `new --take` |
 | `berimbau ok [card]` | aprova o portão ou responde à pergunta do agente | `approve` |
-| `berimbau volta [card] "<motivo>" [--to <etapa>]` | em **qualquer** estado aberto: para a run se houver, e o card volta para a etapa (a atual, por padrão) com o motivo como feedback do agente | `reject`, `move` com motivo, cancel + new |
+| `berimbau back [card] "<motivo>" [--to <etapa>]` | em **qualquer** estado aberto: para a run se houver, e o card volta para a etapa (a atual, por padrão) com o motivo como feedback do agente | `reject`, `move` com motivo, cancel + new |
 | `berimbau` | abre o painel; fora de um terminal, imprime o status de todos os boards | `status`, `inbox -i` |
 | `berimbau upgrade` | troca o binário instalado (ver a seção 5) | — |
 
-- **O card é opcional** em `ok` e `volta` quando só um card do board espera por você. Com mais de um,
+- **O card é opcional** em `ok` e `back` quando só um card do board espera por você. Com mais de um,
   o comando lista quais e pede o id.
-- **`volta` em qualquer estado** é a única mudança no engine que não é só de CLI. O `rejected` passa a
+- **`back` em qualquer estado** é a única mudança no engine que não é só de CLI. O `rejected` passa a
   valer também em `running`, `idle` e `interrupted`. O engine sinaliza a run como já faz no `move`
   (`engine.go:302`), e o fold entra na etapa **mantendo** o feedback. Isso quebra a regra atual do
   fold (`state.go:577`), e cards antigos continuam lendo igual porque nenhum evento antigo muda de
@@ -141,7 +148,7 @@ berimbau service status      # ligado? qual versão? quando foi o último tick d
 ### 4. O painel e o widget
 
 - `berimbau` sem argumentos abre o painel: todos os boards do registro, os cards de cada um, e no
-  topo o que espera por você. Teclas: `o` ok, `v` volta (abre o editor de motivo), `a` add, `enter`
+  topo o que espera por você. Teclas: `o` ok, `b` back (abre o editor de motivo), `a` add, `enter`
   detalhe do card, `p` abre o PR, `q` sai.
 - O painel reaproveita o `inbox -i` (`internal/cli/inbox.go`): a decodificação de teclas, o editor de
   motivo, a confirmação, a checagem de card mudado antes de gravar e a busca do PR. A mudança é o
@@ -185,7 +192,7 @@ outros dependem do modo instalado para não misturar binários.
    `status --all` e `inbox --all` com `v`, o widget lê o registro.
 3. **`serve` e `service install`:** um processo para todos os boards, capacidade da máquina sob
    `launch.lock`, o arquivo `wake`.
-4. **`add`, `ok` e `volta`:** inclui a mudança no fold do `rejected`.
+4. **`add`, `ok` e `back`:** inclui a mudança no fold do `rejected`.
 5. **O painel:** `berimbau` sem argumentos, a partir do `inbox -i`.
 6. **Migração desta máquina e fim dos apelidos:** feita por mim com o dono, fora dos cards, porque
    mexe em processos vivos e em configs pessoais.
@@ -199,14 +206,12 @@ outros dependem do modo instalado para não misturar binários.
    Isolar os agentes em container continua uma ideia separada, para depois.
 4. **Upgrade por releases no GitHub.** Hoje há um usuário, e ele tem o código. Um checkout local
    basta. Releases podem vir quando houver outro usuário.
-5. **Comandos em inglês (`approve`, `reject`).** O dono pediu `ok` e `volta`.
+5. **Nomes em português (`volta`).** Todo nome do produto é inglês (`CLAUDE.md`, `TestVocabularyListsEveryName`), então o `volta` pedido pelo dono vira `back`.
 
 ## Em aberto (decisão do dono)
 
-- **Nomes dos comandos:** `ok` e `volta` num CLI que é todo em inglês. Ficam assim, ou o CLI inteiro
-  ganha nomes em português, ou `ok`/`back`?
 - **Capacidade da máquina:** `wip = 3` com `max_wip = 1` no berimbau reproduz o comportamento de
   hoje. Outro número?
 - **De onde vem o upgrade:** checkout local na main (proposto) ou outro lugar?
-- **`volta` num card rodando:** volta para a mesma etapa por padrão (o agente recomeça com o motivo).
+- **`back` num card rodando:** volta para a mesma etapa por padrão (o agente recomeça com o motivo).
   Era isso, ou deve voltar para o plano?
