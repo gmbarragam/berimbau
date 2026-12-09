@@ -57,6 +57,50 @@ func TestRenderSetsPATH(t *testing.T) {
 	}
 }
 
+func TestRenderKeepsRunsAlive(t *testing.T) {
+	out, err := unit("/a").Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, inst := strings.Index(out, "[Service]"), strings.Index(out, "[Install]")
+	k := strings.Index(out, "KillMode=process\n")
+	if k < svc || k > inst || svc < 0 {
+		t.Errorf("KillMode=process not in [Service]:\n%s", out)
+	}
+	if strings.Contains(out, "KillMode=control-group") {
+		t.Errorf("control-group kill mode in:\n%s", out)
+	}
+}
+
+func TestInstallRewritesOldUnit(t *testing.T) {
+	log := fake(t)
+	t.Setenv("FAKE_ACTIVE", "active")
+	u := unit("/x")
+	out, _ := u.Render()
+	old := strings.Replace(out, "KillMode=process\n", "", 1)
+	dir, _ := systemd.Dir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "berimbau.service")
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := systemd.Install(context.Background(), u)
+	if err != nil || !changed {
+		t.Fatalf("got %v, %v", changed, err)
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), "KillMode=process") {
+		t.Fatalf("unit not rewritten:\n%s", data)
+	}
+	got := strings.Join(calls(t, log), "\n")
+	r, d := strings.Index(got, "--user restart berimbau.service"), strings.Index(got, "--user daemon-reload")
+	if d < 0 || r < d {
+		t.Fatalf("want daemon-reload then restart:\n%s", got)
+	}
+}
+
 func TestRenderEscapes(t *testing.T) {
 	out, err := unit(`/a%b:"q"`).Render()
 	if err != nil || !strings.Contains(out, `Environment="PATH=/a%%b:\"q\""`) {

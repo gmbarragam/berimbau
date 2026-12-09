@@ -46,6 +46,11 @@ func (u Unit) Render() (string, error) {
 	fmt.Fprintf(&b, "[Unit]\nDescription=%s\n\n", u.Description)
 	fmt.Fprintf(&b, "[Service]\nExecStart=%s\n", strings.Join(words, " "))
 	fmt.Fprintf(&b, "Environment=\"PATH=%s\"\n", escapeEnv(u.Path))
+	// KillMode=process: a stop, restart or crash signals only serve (the main pid) and
+	// leaves the __run supervisors and agents in the cgroup running; the next serve
+	// adopts them. The default control-group kills them all, setsid notwithstanding;
+	// mixed would SIGKILL the rest after the stop timeout; none would not stop serve.
+	b.WriteString("KillMode=process\n")
 	b.WriteString("Restart=on-failure\nRestartSec=10\n\n[Install]\nWantedBy=default.target\n")
 	return b.String(), nil
 }
