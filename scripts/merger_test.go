@@ -11,8 +11,8 @@ import (
 )
 
 // mergerRepo is a clone whose origin/main has scripts/two-way-door and whose HEAD adds
-// path on a branch, with a fake gh on PATH that logs its arguments.
-func mergerRepo(t *testing.T, path string) (dir, ghLog string, env []string) {
+// path, with text, on a branch, with a fake gh on PATH that logs its arguments.
+func mergerRepo(t *testing.T, path, text string) (dir, ghLog string, env []string) {
 	t.Helper()
 	root := t.TempDir()
 	origin, dir, bin := filepath.Join(root, "origin.git"), filepath.Join(root, "work"), filepath.Join(root, "bin")
@@ -52,7 +52,7 @@ func mergerRepo(t *testing.T, path string) (dir, ghLog string, env []string) {
 	git("commit", "-q", "-m", "base")
 	git("push", "-q", "origin", "main")
 	git("checkout", "-q", "-b", "card/x")
-	write(path, "change\n")
+	write(path, text)
 	git("add", ".")
 	git("commit", "-q", "-m", "change")
 
@@ -94,7 +94,7 @@ func runMerger(t *testing.T, env []string) (string, int) {
 }
 
 func TestMergerMergesATwoWayDoor(t *testing.T) {
-	_, ghLog, env := mergerRepo(t, "internal/engine/tick.go")
+	_, ghLog, env := mergerRepo(t, "internal/engine/tick.go", "change\n")
 	out, code := runMerger(t, env)
 	if code != 0 {
 		t.Fatalf("exit %d, want 0:\n%s", code, out)
@@ -106,7 +106,7 @@ func TestMergerMergesATwoWayDoor(t *testing.T) {
 }
 
 func TestMergerParksAOneWayDoorForTheOwner(t *testing.T) {
-	_, ghLog, env := mergerRepo(t, "internal/event/event.go")
+	_, ghLog, env := mergerRepo(t, "internal/event/event.go", "change\n")
 	out, code := runMerger(t, env)
 	if code != 76 {
 		t.Fatalf("exit %d, want 76 (needs a human):\n%s", code, out)
@@ -128,5 +128,18 @@ func TestMergerParksAOneWayDoorForTheOwner(t *testing.T) {
 	first := strings.SplitN(meta.Text.Summary, "\n", 2)[0]
 	if !strings.Contains(first, "berimbau approve 01card") || !strings.Contains(meta.Text.Summary, "internal/event/event.go") {
 		t.Errorf("summary %q: want the approve command first and the one-way path", meta.Text.Summary)
+	}
+}
+
+// A PR that rewrites the gate to call everything a two-way door is still judged by
+// main's copy, which says the gate is one-way.
+func TestMergerJudgesWithMainsCopyOfTheGate(t *testing.T) {
+	_, ghLog, env := mergerRepo(t, "scripts/two-way-door", "#!/bin/sh\necho two-way door\nexit 0\n")
+	out, code := runMerger(t, env)
+	if code != 76 {
+		t.Fatalf("exit %d, want 76 (needs a human):\n%s", code, out)
+	}
+	if calls, err := os.ReadFile(ghLog); err == nil {
+		t.Errorf("a PR that loosens the gate called gh: %q", calls)
 	}
 }

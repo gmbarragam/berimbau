@@ -4,7 +4,9 @@
 # pr-synced, so it merges only a PR whose CI passed at the head the board validated.
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1
 git fetch -q origin main || { echo "git fetch origin main failed"; exit 1; }
-paths=$(sh scripts/two-way-door origin/main HEAD)
+# The verdict comes from main's copy of the script: the PR's own copy could say anything.
+door=$(git show origin/main:scripts/two-way-door) || { echo "no scripts/two-way-door on origin/main"; exit 1; }
+paths=$(printf '%s\n' "$door" | sh -s -- origin/main HEAD)
 case $? in
 0)
 	gh pr merge --merge --body "auto-merged: two-way door (rung 6 trial)" || exit 1
