@@ -22,8 +22,10 @@ python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/release" >"$w
 server=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fs "http://127.0.0.1:$port/checksums.txt" >/dev/null && break; sleep 0.5; done
 
-# A PATH with no go on it: the installed berimbau must need none.
-nogo=$(printf %s "$PATH" | tr ':' '\n' | while read -r d; do [ -x "$d/go" ] || printf '%s:' "$d"; done)
-mkdir "$work/bin" "$work/home"
-HOME="$work/home" PATH="${nogo%:}" BERIMBAU_BIN_DIR="$work/bin" BERIMBAU_RELEASE_URL="http://127.0.0.1:$port" sh install.sh
-PATH="$work/bin:${nogo%:}" python3 scripts/verify --binary "$work/bin/berimbau" --scenario local
+# A go first on PATH that fails: the install and the installed berimbau must need none.
+mkdir "$work/bin" "$work/home" "$work/nogo"
+printf '#!/bin/sh\necho "install-check: go was called: $*" >&2\nexit 127\n' >"$work/nogo/go"
+chmod +x "$work/nogo/go"
+nogo="$work/nogo:$PATH"
+HOME="$work/home" PATH="$nogo" BERIMBAU_BIN_DIR="$work/bin" BERIMBAU_RELEASE_URL="http://127.0.0.1:$port" sh install.sh
+PATH="$work/bin:$nogo" python3 scripts/verify --binary "$work/bin/berimbau" --scenario local
