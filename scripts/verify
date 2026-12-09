@@ -77,7 +77,10 @@ scenarios:
                 (stopped by its pid); sh install.sh, with HOME, BERIMBAU_BIN_DIR and
                 BERIMBAU_RELEASE_URL in the throwaway directory, installs it: the
                 installed binary prints what version prints, and the output ends with
-                berimbau help start.
+                berimbau help start. The installed copy then runs upgrade against
+                the same release (it says "already on" and changes nothing), against
+                a release of another version (the binary is replaced) and against a
+                wrong checksum (refused, non-zero exit).
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -779,7 +782,7 @@ def workspace_moved(w):
 
 
 def install(w):
-    """install.sh, run against a release served on 127.0.0.1, puts a verified binary in the bin dir."""
+    """install.sh, run against a release served on 127.0.0.1, puts a verified binary in the bin dir; the installed copy's upgrade then follows that release."""
     import hashlib, platform, socket, tarfile
     goos = {"Linux": "linux", "Darwin": "darwin"}.get(platform.system())
     goarch = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine())
@@ -816,6 +819,37 @@ def install(w):
         env["BERIMBAU_BIN_DIR"] = target
         env["BERIMBAU_RELEASE_URL"] = url
         done = run(w.name, ["sh", os.path.join(CHECKOUT, "install.sh")], w.repo, env)
+        installed = os.path.join(target, "berimbau")
+        version = run(w.name, [w.binary, "version"], w.repo, env).stdout.strip()
+        expect("the installed binary's version", version, run(w.name, [installed, "version"], w.repo, env).stdout.strip())
+        # upgrade with no checkout takes the release: the same build, so nothing changes.
+        same = run(w.name, [installed, "upgrade"], w.repo, env).stdout
+        if "already on" not in same or "nothing changed" not in same:
+            raise Failure("upgrade, same release", "an 'already on' line", one_line(same))
+        # A wrong checksum is refused with a non-zero exit.
+        good = open(os.path.join(release, "checksums.txt"), encoding="utf-8").read()
+        write(os.path.join(release, "checksums.txt"), f"{'0' * 64}  {name}\n")
+        bad = subprocess.run([installed, "upgrade"], cwd=w.repo, env=env, capture_output=True, text=True)
+        if bad.returncode == 0 or "checksum mismatch" not in bad.stderr:
+            raise Failure("upgrade, wrong checksum", "a non-zero exit and 'checksum mismatch'", one_line(bad.stderr))
+        write(os.path.join(release, "checksums.txt"), good)
+        # A release of another version replaces the installed binary.
+        other = os.path.join(w.dir, "other")
+        os.makedirs(other)
+        script = os.path.join(other, "berimbau")
+        write(script, "#!/bin/sh\necho 'berimbau 9.9.9 (commit other)'\n")
+        os.chmod(script, 0o755)
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(script, arcname="berimbau")
+        with open(archive, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        write(os.path.join(release, "checksums.txt"), f"{digest}  {name}\n")
+        moved = run(w.name, [installed, "upgrade"], w.repo, env).stdout
+        if "9.9.9" not in moved:
+            raise Failure("upgrade, new release", "the output to name 9.9.9", one_line(moved))
+        expect("the upgraded binary's version", "berimbau 9.9.9 (commit other)",
+               run(w.name, [installed, "version"], w.repo, env).stdout.strip())
+        say(f"[{w.name}] upgrade: same release is current, another replaces the binary, a bad checksum is refused")
     finally:
         child.terminate()  # the pid this scenario started, never a pattern
         try:
@@ -824,10 +858,6 @@ def install(w):
             child.kill()
             child.wait()
         log.close()
-    installed = os.path.join(target, "berimbau")
-    version = run(w.name, [w.binary, "version"], w.repo, env).stdout.strip()
-    got = run(w.name, [installed, "version"], w.repo, env).stdout.strip()
-    expect("the installed binary's version", version, got)
     if version not in done.stdout:
         raise Failure("install.sh output", f"the line {version!r}", one_line(done.stdout))
     if not done.stdout.rstrip().endswith("berimbau help start"):

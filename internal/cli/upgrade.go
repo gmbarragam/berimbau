@@ -60,9 +60,14 @@ func upgradeCmd(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		Installed:  installed,
 		RecordPath: filepath.Join(filepath.Dir(cfgPath), "upgrade-from"),
 		Out:        stdout,
+		ReleaseURL: os.Getenv("BERIMBAU_RELEASE_URL"),
+		Current:    fmt.Sprintf("berimbau %s (commit %s)", oldVersion, oldCommit),
 	})
 	if err != nil {
 		return exitCode(stderr, "upgrade", err)
+	}
+	if res.Current {
+		return exitOK
 	}
 	fmt.Fprintf(stdout, "from: %s (commit %s)\n", oldVersion, oldCommit)
 	fmt.Fprintf(stdout, "to:   %s (commit %s)\n", res.Version, res.Commit)
