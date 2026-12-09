@@ -168,3 +168,16 @@ a fetch, because a stale local branch can miss a revert.
 scripts/two-way-door origin/main HEAD
 git fetch origin && scripts/trial-report origin/main
 ```
+
+`scripts/test-value` measures which tests of one package earn their place. It
+applies a fixed set of AST mutants (flipped comparisons, operators and boolean
+literals, dropped `if err != nil` returns, zero returns) one at a time and prints,
+per test, its kills and its unique kills (mutants only it fails). A test earns
+its place by a unique kill or by guarding a named past bug; a test with no unique
+kill is a trim candidate; a surviving mutant is a gap. It only measures: it
+runs `go test -overlay` on temporary copies, never edits the checkout and
+deletes no test. Run it niced beside live boards:
+
+```sh
+nice -n 19 env GOMAXPROCS=2 go run ./scripts/test-value --sample 30 ./internal/board
+```
