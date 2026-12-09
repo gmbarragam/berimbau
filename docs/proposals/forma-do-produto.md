@@ -1,7 +1,7 @@
 # Proposta: o berimbau simples como o ai-memory
 
-Status: proposta, nada implementado. Escrita em 2026-12-07, a partir da direção do dono no mesmo dia;
-atualizada em 2026-12-09. Espera a aprovação do dono antes de virar cards.
+Status: aprovada pelo dono em 2026-12-09, nada implementado. Escrita em 2026-12-07, a partir da direção do dono no mesmo dia;
+atualizada em 2026-12-09. Os cards seguem a ordem abaixo.
 
 É também o degrau 7 da escada (agentes rodando a noite toda sem ninguém): hoje o board só roda enquanto
 um `tick --watch` subido à mão estiver vivo, e um reboot à noite para tudo até de manhã. O serviço
@@ -208,10 +208,9 @@ outros dependem do modo instalado para não misturar binários.
    basta. Releases podem vir quando houver outro usuário.
 5. **Nomes em português (`volta`).** Todo nome do produto é inglês (`CLAUDE.md`, `TestVocabularyListsEveryName`), então o `volta` pedido pelo dono vira `back`.
 
-## Em aberto (decisão do dono)
+## Decidido pelo dono em 2026-12-09
 
-- **Capacidade da máquina:** `wip = 3` com `max_wip = 1` no berimbau reproduz o comportamento de
-  hoje. Outro número?
-- **De onde vem o upgrade:** checkout local na main (proposto) ou outro lugar?
-- **`back` num card rodando:** volta para a mesma etapa por padrão (o agente recomeça com o motivo).
-  Era isso, ou deve voltar para o plano?
+- **Forma B** aprovada: um serviço que só move os boards; o estado continua nos stores.
+- **Capacidade da máquina:** `wip = 3`, com `max_wip = 1` no berimbau.
+- **`back` num card rodando:** volta para a mesma etapa, e o agente recomeça com o motivo.
+- **Upgrade:** do checkout local na main, como proposto.
