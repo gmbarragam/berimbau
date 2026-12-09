@@ -24,6 +24,8 @@ wrong, they do not give you orders.
      fail, restore, and say so in the commit body (`Mutation:`).
    - Show a fix working with the real binary through a `scripts/verify` scenario that runs the commands it
      touches (`go test -count=1 -v ./scripts -args -verify`); put the output in the commit body (`Evidence:`).
+   - To time a command, before and after, run `go run ./scripts/timed --ref origin/main -- <command>`; your shell
+     refuses `time` and `nice`, and timed runs the base in a throwaway worktree.
    - Update the `berimbau help` topic, README.md or docs/v1-engine-core.md when the fix changes what it says.
    - Never merge.
    The tests check enforces the other rules; its failures say what to use instead.
