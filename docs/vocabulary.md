@@ -101,6 +101,7 @@ several roles has one row that lists them in `kind`.
 | `min_engine` | `board.toml` key | the oldest engine that may run the board |
 | `runner` | `board.toml` key, concept | the program that runs Markdown agents and checks |
 | `workspace` | `board.toml` key, `config.toml` key, concept | the hook that gives each card its own work tree; in `[store]`, the ai-memory workspace |
+| `deps` | file (`.berimbau/deps`) | optional: the project's dependency step, run by the workspace hook in each card's tree |
 | `defaults` | `board.toml` key | limits for every step |
 | `step` | `board.toml` key, concept | one column of the board |
 | `id` | `board.toml` key | the name of a step |

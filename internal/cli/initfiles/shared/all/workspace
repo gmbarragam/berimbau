@@ -1,7 +1,9 @@
 #!/bin/sh
 # The workspace hook (board.toml `workspace`): one git worktree per card, so a card's branch never
 # starts on another card's branch in the shared checkout, and cards can run at once.
-#   prepare <card>  create (or reuse) the card's worktree from the base branch and print its path
+#   prepare <card>  create the card's worktree from the base branch (or reuse it, moved up to the base
+#                   while it has nothing of its own), run .berimbau/deps there if it is executable,
+#                   and print its path
 #   release <card>  remove the worktree (the card's branch stays)
 # Worktrees go under $BERIMBAU_TREES, or the machine state dir
 # ($XDG_STATE_HOME/berimbau/trees/<repository>): never beside the repository, in the owner's folders.
@@ -18,22 +20,28 @@ dir=${BERIMBAU_TREES:-${XDG_STATE_HOME:-$HOME/.local/state}/berimbau/trees/$(bas
 
 case $1 in
 prepare)
-  if [ ! -d "$dir" ]; then
-    start=refs/heads/$base
-    if [ "$remote" = yes ] && git -C "$root" remote get-url origin >/dev/null 2>&1; then
-      GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "$base" >&2 ||
-        echo "warning: could not fetch; run: git fetch origin $base" >&2
-      if git -C "$root" rev-parse -q --verify "refs/remotes/origin/$base" >/dev/null; then
-        start=refs/remotes/origin/$base
-      fi
+  start=refs/heads/$base
+  if [ "$remote" = yes ] && git -C "$root" remote get-url origin >/dev/null 2>&1; then
+    GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "$base" >&2 ||
+      echo "warning: could not fetch; run: git fetch origin $base" >&2
+    if git -C "$root" rev-parse -q --verify "refs/remotes/origin/$base" >/dev/null; then
+      start=refs/remotes/origin/$base
     fi
+  fi
+  if [ ! -d "$dir" ]; then
     mkdir -p "$(dirname "$dir")"
     git -C "$root" worktree add -q --detach "$dir" "$start" >&2
+  elif [ -z "$(git -C "$dir" status --porcelain)" ] && git -C "$dir" merge-base --is-ancestor HEAD "$start"; then
+    # A card prepared early and not started yet would build on an old base: move it up. A tree
+    # with the card's own commits or changes is left alone.
+    git -C "$dir" checkout -q --detach "$start" >&2
   fi
-  # Install the project's dependencies here, sending their output to stderr (>&2): the
-  # only thing this hook prints on stdout is the path below.
   prefix=${prefix%/}
-  echo "$dir${prefix:+/$prefix}"
+  work=$dir${prefix:+/$prefix}
+  # The project's dependencies: .berimbau/deps, run in the card's tree. Its output goes to
+  # stderr, because the only thing this hook prints on stdout is the path below.
+  if [ -x "$root/.berimbau/deps" ]; then (cd "$work" && "$root/.berimbau/deps") >&2; fi
+  echo "$work"
   ;;
 release)
   if [ -d "$dir" ]; then git -C "$root" worktree remove --force "$dir"; fi

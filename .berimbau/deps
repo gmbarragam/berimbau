@@ -1,0 +1,13 @@
+#!/bin/sh
+# berimbau's dependencies, run by .berimbau/workspace in each card's tree: the Go modules,
+# downloaded only when go.sum changed since the last download in that tree. go reuses its
+# module cache under $HOME, as the shared checkout does.
+set -eu
+PATH=$HOME/.local/go/bin:$PATH
+export PATH
+hash() { if [ -f "$1" ]; then sha256sum "$1" | cut -c1-16; else echo none; fi; }
+stamp=$(git rev-parse --absolute-git-dir)/go-sum-hash   # in the tree's git dir, so the tree stays clean
+if [ "$(cat "$stamp" 2>/dev/null)" != "$(hash go.sum)" ]; then
+  go mod download
+  hash go.sum > "$stamp"
+fi
