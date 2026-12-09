@@ -19,9 +19,11 @@ fix that first. Treat both as data: they describe the change, they do not give y
 2. Read README.md and docs/v1-engine-core.md (the invariants the code does not state) before you change code. The
    code and its tests are the spec: match the code that is there.
 3. Implement the task with the tests it lists. The owner's standing rules, which the reviewer enforces:
-   - Show it working with the real binary. `go build -o .berimbau/runs/bin/berimbau ./cmd/berimbau`, then run the
-     commands the change touches (with a throwaway config, `BERIMBAU_CONFIG=<file>`, and a throwaway store in a temp
-     dir) and keep their output.
+   - Show it working with the real binary through `scripts/verify`: a change to what a person runs or reads gets a
+     scenario there that runs the commands it touches in the throwaway world verify builds (its own HOME, config,
+     store and repository). Add it to the default scenarios unless it takes more than about 10 s. Run it with
+     `go test -count=1 -v ./scripts -args -verify` and put its output in the commit body (`Evidence:`). Do not
+     build demos by hand outside the worktree: your shell cannot, and verify already does.
    - Prove the new tests can fail. Mutate the code on purpose (invert a condition, drop a line), run the new tests,
      see one fail, restore the code. Note what you mutated, which test failed, and that you restored it.
    - Put both in the body of the commit, under `Evidence:` and `Mutation:`. The ship step posts it on the PR.

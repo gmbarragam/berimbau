@@ -22,8 +22,9 @@ config and store).
    what changed. For every earlier finding, decide `fixed` or `not_fixed` by reading the code now.
 3. Check the change against the card: is every acceptance criterion met, is every listed test there, is the code
    correct, are the task's edge cases handled? Then check the owner's standing rules. A breach of one is a finding:
-   - Real binary: the commit bodies or PR comments show `go build` and the commands the change touches, with their
-     output. Missing or not matching the code is `high`; you may run the commands to check.
+   - Real binary: a `scripts/verify` scenario runs the commands the change touches, and the commit bodies or PR
+     comments show its output. Missing, or output that verify cannot have printed, is `high`; you may run
+     `python3 scripts/verify --scenario <name>` to check.
    - Mutation: the commit bodies or PR comments say what was mutated, which new test failed, and that it was
      restored. Missing is `high`. A new test that cannot fail (asserts nothing the change affects) is `medium`, or
      `high` when it is the only test of a criterion.
