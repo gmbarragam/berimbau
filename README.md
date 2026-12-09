@@ -26,7 +26,8 @@ berimbau version
 To move an installed binary to a clean, up-to-date `main` checkout, run
 `berimbau upgrade --from <checkout>` (the first checkout is remembered, so later
 runs need no `--from`). It builds next to the installed binary and renames it in
-place; a running `tick --watch` keeps the old version until you restart it.
+place; a running `serve` or `tick --watch` keeps the old version until you
+restart it.
 
 Put the binary on your `PATH`. The engine needs nothing else. The Claude
 runner kit (the default agents of `berimbau init`) also needs `python3` 3.9+
@@ -57,8 +58,11 @@ you merge; commit and push the board for it. `--platform local|github` forces
 either, and `berimbau help init` has the checks.
 
 For real agents, run `berimbau init` (Claude runner) instead and edit the
-agent files in `.berimbau/agents/`. `berimbau tick --watch --forever` stays
-running, and picks up new work and your answers without a restart.
+agent files in `.berimbau/agents/`. To keep boards running, use
+`berimbau service install` (Linux, a systemd user unit that survives reboot) or
+`berimbau serve` (every registered board, in a terminal). `berimbau tick --watch
+--forever` is the manual way for one board. All of them pick up new work and
+your answers without a restart.
 
 ## Learn more
 
@@ -102,9 +106,9 @@ Version 1 is in use on a real project: more than 30 cards driven end to end
 (plan, build, pull request, review, validate) with the Claude runner kit. What
 is known to be missing:
 
-- `tick --watch` runs in your terminal. On Linux, `berimbau service install`
-  puts `berimbau serve` under `systemctl --user`; on macOS, launchd is not
-  supported yet.
+- `tick --watch` runs in your terminal. `berimbau service install` keeps
+  boards running on Linux (`berimbau serve` under `systemctl --user`); launchd
+  is not supported, so on macOS use `serve` in a terminal.
 - The ai-memory store works but was not measured under load, and it reads the
   whole board on each pass.
 - The notifier pass still scans every card.
