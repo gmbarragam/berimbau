@@ -39,5 +39,18 @@ snapshot:
 release:
   extra_files:
     - glob: install.sh
+# The release notes are the commit subjects since the last tag, grouped by type.
 changelog:
-  disable: true
+  use: git
+  sort: asc
+  filters:
+    exclude: ['^Merge ', '^docs', '^test', '^chore']
+  groups:
+    - title: Features
+      regexp: '^feat(\(.+\))?!?:'
+      order: 0
+    - title: Fixes
+      regexp: '^fix(\(.+\))?!?:'
+      order: 1
+    - title: Other
+      order: 999
