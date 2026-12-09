@@ -116,8 +116,8 @@ func TestTestsCheckCoversBothPlatforms(t *testing.T) {
 	}
 }
 
-// A tag publishes only what passed the release check, and only when it names the VERSION
-// file's version.
+// A release publishes only what passed the release check, once per VERSION: the tag is
+// created after the check, and an existing tag stops the run.
 func TestReleasePublishesOnlyAfterTheReleaseCheck(t *testing.T) {
 	var runs []string
 	for _, line := range lines(t, "../.github/workflows/release.yml") {
@@ -126,8 +126,10 @@ func TestReleasePublishesOnlyAfterTheReleaseCheck(t *testing.T) {
 		}
 	}
 	want := []string{
-		`run: test "$GITHUB_REF_NAME" = "v$(cat VERSION)" || { echo "tag $GITHUB_REF_NAME, VERSION $(cat VERSION)"; exit 1; }`,
+		`run: echo "tag=v$(cat VERSION)" >> "$GITHUB_OUTPUT"`,
+		`run: if git rev-parse -q --verify "refs/tags/${{ steps.version.outputs.tag }}" >/dev/null; then echo "${{ steps.version.outputs.tag }} is already released"; exit 1; fi`,
 		"run: sh scripts/release-check",
+		`run: git tag "${{ steps.version.outputs.tag }}" && git push origin "${{ steps.version.outputs.tag }}"`,
 		"run: go run github.com/goreleaser/goreleaser/v2@v2.20.5 release --clean",
 	}
 	if !slices.Equal(runs, want) {
