@@ -12,8 +12,11 @@ import (
 
 // Result is what running one mutant showed.
 type Result struct {
-	Mutant   Mutant
-	Status   string // killed, survived or notviable
+	Mutant Mutant
+	// Status is killed, survived, notviable, memory (the group's RSS passed
+	// the cap) or interrupted (the run was stopped while this mutant ran).
+	// The last three count in no kill and no survivor figure.
+	Status   string
 	KilledBy []string
 }
 
@@ -87,7 +90,7 @@ func parseTestJSON(r io.Reader) (failed []string, buildFailed bool) {
 	return failed, buildFailed
 }
 
-// summarize counts kills per test. A not viable mutant counts nowhere.
+// summarize counts kills per test. A not viable, memory or interrupted mutant counts nowhere.
 func summarize(results []Result, allTests []string) Summary {
 	rows := map[string]*TestRow{}
 	row := func(n string) *TestRow {
@@ -134,12 +137,25 @@ func summarize(results []Result, allTests []string) Summary {
 	return s
 }
 
-func writeReport(w io.Writer, results []Result, s Summary) {
+func writeHeader(w io.Writer) {
 	fmt.Fprintln(w, "id\tfile:line\toperator\tstatus\tkilled_by")
+}
+
+func writeRow(w io.Writer, r Result) {
+	m := r.Mutant
+	fmt.Fprintf(w, "%d\t%s:%d\t%s\t%s\t%s\n", m.ID, m.File, m.Line, m.Operator, r.Status, strings.Join(r.KilledBy, ","))
+}
+
+// writeReport is the whole report in one call: header, rows, summary.
+func writeReport(w io.Writer, results []Result, s Summary) {
+	writeHeader(w)
 	for _, r := range results {
-		m := r.Mutant
-		fmt.Fprintf(w, "%d\t%s:%d\t%s\t%s\t%s\n", m.ID, m.File, m.Line, m.Operator, r.Status, strings.Join(r.KilledBy, ","))
+		writeRow(w, r)
 	}
+	writeSummary(w, results, s)
+}
+
+func writeSummary(w io.Writer, results []Result, s Summary) {
 	fmt.Fprintln(w, "\n# per test")
 	for _, t := range s.PerTest {
 		fmt.Fprintf(w, "%s\t%d\t%d\n", t.Name, t.Kills, t.Unique)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -140,6 +141,77 @@ func TestTimeoutIsKilledByNoTest(t *testing.T) {
 	}
 }
 
+const tsvHeader = "id\tfile:line\toperator\tstatus\tkilled_by"
+
+func TestRowsWrittenAsMutantsFinish(t *testing.T) {
+	skipShort(t)
+	file := filepath.Join(t.TempDir(), "report.tsv")
+	var mu sync.Mutex
+	starts := 0
+	var snapshots []string
+	startedPID = func(pid int) {
+		mu.Lock()
+		defer mu.Unlock()
+		starts++
+		b, _ := os.ReadFile(file)
+		snapshots = append(snapshots, string(b))
+	}
+	defer func() { startedPID = nil }()
+
+	code, _, errOut := runTool(t, "--timeout", "3s", "--out", file, "./testdata/loop")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if starts < 3 {
+		t.Fatalf("only %d go tests started", starts)
+	}
+	for i, snap := range snapshots {
+		// start 0 is the baseline, start i a mutant: i-1 rows are done.
+		if i == 0 {
+			continue
+		}
+		lines := strings.Split(strings.TrimSuffix(snap, "\n"), "\n")
+		if lines[0] != tsvHeader || len(lines) != 1+i-1 {
+			t.Errorf("at go test %d the file held %q, want the header and %d rows", i, snap, i-1)
+		}
+	}
+}
+
+func TestInterruptKeepsFinishedRows(t *testing.T) {
+	skipShort(t)
+	file := filepath.Join(t.TempDir(), "report.tsv")
+	starts := 0
+	startedPID = func(pid int) {
+		starts++
+		if starts == 3 {
+			syscall.Kill(os.Getpid(), syscall.SIGINT)
+		}
+	}
+	defer func() { startedPID = nil }()
+
+	code, out, errOut := runTool(t, "--sample", "5", "--out", file, tinyPkg)
+	if code != 1 || out != "" || !strings.Contains(errOut, "interrupted") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+	if len(lines) != 3 || lines[0] != tsvHeader {
+		t.Fatalf("file:\n%s", b)
+	}
+	last := strings.Split(lines[2], "\t")
+	if len(last) != 5 || last[3] != "interrupted" || last[4] != "" || last[0] == "" {
+		t.Errorf("last row %q", lines[2])
+	}
+	if strings.Contains(string(b), "# per test") {
+		t.Errorf("summary written:\n%s", b)
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	startedPID = func(pid int) { t.Errorf("ran go test (pid %d)", pid) }
 	defer func() { startedPID = nil }()
@@ -148,6 +220,10 @@ func TestUsageErrors(t *testing.T) {
 		{tinyPkg, "./testdata/red"},
 		{"--sample", "-1", tinyPkg},
 		{"--bogus", tinyPkg},
+		{"--max-mem", "0", tinyPkg},
+		{"--max-mem", "-1", tinyPkg},
+		{"--max-mem", "abc", tinyPkg},
+		{"--max-mem", "1x", tinyPkg},
 	} {
 		code, out, errOut := runTool(t, args...)
 		if code != 2 || out != "" || !strings.Contains(errOut, "usage:") {
@@ -158,7 +234,7 @@ func TestUsageErrors(t *testing.T) {
 
 func TestNotViableSkipped(t *testing.T) {
 	skipShort(t)
-	r, err := newRunner(tinyPkg, time.Minute)
+	r, err := newRunner(tinyPkg, time.Minute, 1<<30)
 	if err != nil {
 		t.Fatal(err)
 	}

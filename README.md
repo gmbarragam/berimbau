@@ -180,7 +180,8 @@ per test, its kills and its unique kills (mutants only it fails). A test earns
 its place by a unique kill or by guarding a named past bug; a test with no unique
 kill is a trim candidate; a surviving mutant is a gap. It only measures: it
 runs `go test -overlay` on temporary copies, never edits the checkout and
-deletes no test. Run it niced beside live boards:
+deletes no test. Each mutant runs under a memory cap (`--max-mem`, 1 GiB) and
+the TSV rows are written as they finish. Run it niced beside live boards:
 
 ```sh
 nice -n 19 env GOMAXPROCS=2 go run ./scripts/test-value --sample 30 ./internal/board
