@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	_ "berimbau/internal/testenv"
 )
 
 // repo is a git repository with VERSION 0.1.0 and the given commit subjects, in order;
