@@ -3,7 +3,8 @@
 # starts on another card's branch in the shared checkout, and cards can run at once.
 #   prepare <card>  create (or reuse) the card's worktree from the base branch and print its path
 #   release <card>  remove the worktree (the card's branch stays)
-# Worktrees go under $BERIMBAU_TREES, or <repository>-cards beside the repository.
+# Worktrees go under $BERIMBAU_TREES, or the machine state dir
+# ($XDG_STATE_HOME/berimbau/trees/<repository>): never beside the repository, in the owner's folders.
 set -eu
 base=@BASE_SH@
 remote=@REMOTE@   # yes: start from origin's base branch when there is one
@@ -13,7 +14,7 @@ card=${2:?$usage}
 case $card in *[!a-z0-9]*) echo "bad card id: $card" >&2; exit 2;; esac
 top=$(git -C "$root" rev-parse --show-toplevel)
 prefix=$(git -C "$root" rev-parse --show-prefix)   # the project's directory inside the repository
-dir=${BERIMBAU_TREES:-$top-cards}/$card
+dir=${BERIMBAU_TREES:-${XDG_STATE_HOME:-$HOME/.local/state}/berimbau/trees/$(basename "$top")}/$card
 
 case $1 in
 prepare)

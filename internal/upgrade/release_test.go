@@ -231,3 +231,45 @@ func TestRecordedCheckoutWinsOverRelease(t *testing.T) {
 	}
 	untouched(t, installed)
 }
+
+// noDownload is a release server that fails the test when anything is fetched.
+func noDownload(t *testing.T) string {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("fetched %s: the refusal must come before any download", r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func TestUpgradeRefusesAPackageManagedBinary(t *testing.T) {
+	url := noDownload(t)
+	for _, installed := range []string{"/usr/bin/berimbau", "/opt/homebrew/bin/berimbau", "/nix/store/x-berimbau/bin/berimbau"} {
+		_, err := upgrade.Run(context.Background(), upgrade.Options{Installed: installed, RecordPath: filepath.Join(t.TempDir(), "rec"), ReleaseURL: url})
+		if err == nil || !strings.Contains(err.Error(), "package manager") {
+			t.Errorf("%s: err = %v, want a package manager refusal", installed, err)
+		}
+	}
+}
+
+func TestUpgradeRefusesADirectoryItCannotWrite(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes everywhere")
+	}
+	dir := t.TempDir()
+	installed := filepath.Join(dir, "berimbau")
+	if err := os.WriteFile(installed, []byte("old"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	_, err := upgrade.Run(context.Background(), upgrade.Options{Installed: installed, RecordPath: filepath.Join(t.TempDir(), "rec"), ReleaseURL: noDownload(t)})
+	if err == nil || !strings.Contains(err.Error(), "directory you own") {
+		t.Fatalf("err = %v, want a refusal naming a directory you own", err)
+	}
+	if got, _ := os.ReadFile(installed); string(got) != "old" {
+		t.Errorf("installed = %q, want it untouched", got)
+	}
+}

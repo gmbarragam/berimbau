@@ -47,6 +47,9 @@ func Run(ctx context.Context, opts Options) (res Result, err error) {
 	if out == nil {
 		out = io.Discard
 	}
+	if err := replaceable(opts.Installed); err != nil {
+		return res, err
+	}
 	src, err := resolve(opts)
 	if errors.Is(err, errNoCheckout) {
 		return fromRelease(ctx, opts, out)
@@ -173,4 +176,28 @@ func record(path, checkout string) error {
 // git runs git in dir; gitrepo is the only package that runs it.
 func git(ctx context.Context, dir string, args ...string) (string, error) {
 	return gitrepo.Run(ctx, dir, args...)
+}
+
+// packageManaged are the directories a package manager owns: a binary there is
+// upgraded by that manager, or the next package update undoes or breaks the swap.
+var packageManaged = []string{
+	"/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/",
+	"/opt/homebrew/", "/usr/local/Cellar/", "/home/linuxbrew/.linuxbrew/",
+	"/nix/store/",
+}
+
+// replaceable says why the binary at installed cannot be swapped in place, before
+// anything is downloaded or built.
+func replaceable(installed string) error {
+	for _, dir := range packageManaged {
+		if strings.HasPrefix(installed, dir) {
+			return fmt.Errorf("%s belongs to a package manager: upgrade it with that manager (apt, dnf, brew...)", installed)
+		}
+	}
+	probe, err := os.CreateTemp(filepath.Dir(installed), ".berimbau-upgrade-probe-*")
+	if err != nil {
+		return fmt.Errorf("cannot write next to %s: install berimbau in a directory you own (install.sh uses ~/.local/bin)", installed)
+	}
+	probe.Close()
+	return os.Remove(probe.Name())
 }

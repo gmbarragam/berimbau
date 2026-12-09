@@ -1,7 +1,8 @@
 #!/bin/sh
 # Everything a release needs, without publishing: no secret in the whole history, the
 # release config is valid, and every release target builds. CI runs exactly this.
-#   scripts/release-check            the dist/ it leaves has the archives and checksums.txt
+#   scripts/release-check            the dist/ it leaves has the archives, the .deb and .rpm
+#                                    packages and checksums.txt
 set -eu
 cd "$(dirname "$0")/.."
 gitleaks=github.com/zricethezav/gitleaks/v8@v8.30.1
@@ -9,3 +10,17 @@ goreleaser=github.com/goreleaser/goreleaser/v2@v2.20.5
 go run "$gitleaks" git . --no-banner --redact --config .gitleaks.toml
 go run "$goreleaser" check
 go run "$goreleaser" release --snapshot --clean --skip=publish
+# The packages exist for each CPU, and the .deb puts the binary in /usr/bin and needs git.
+for arch in amd64 arm64; do
+  for f in "dist/berimbau_linux_$arch.deb" "dist/berimbau_linux_$arch.rpm"; do
+    test -s "$f" || { echo "release-check: $f was not built" >&2; exit 1; }
+    grep -q " $(basename "$f")\$" dist/checksums.txt || { echo "release-check: checksums.txt has no line for $f" >&2; exit 1; }
+  done
+done
+if command -v dpkg-deb >/dev/null; then
+  deb=dist/berimbau_linux_amd64.deb
+  dpkg-deb -c "$deb" | grep ' \./usr/bin/berimbau$' >/dev/null || { echo "release-check: $deb has no /usr/bin/berimbau" >&2; exit 1; }
+  dpkg-deb -f "$deb" Depends | grep -qx git || { echo "release-check: $deb does not depend on git" >&2; exit 1; }
+else
+  echo "release-check: no dpkg-deb here, the .deb contents are not inspected"
+fi
