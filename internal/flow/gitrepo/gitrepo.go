@@ -140,6 +140,12 @@ func (r repo) File(ctx context.Context, tree, name string) ([]byte, error) {
 	return r.run(ctx, "cat-file", "blob", tree+":"+name)
 }
 
+// Run runs git in dir, as git -C dir, and returns its output, trimmed. It is for
+// callers outside the flow, such as upgrade, that must not run git themselves.
+func Run(ctx context.Context, dir string, args ...string) (string, error) {
+	return repo{root: dir}.git(ctx, args...)
+}
+
 // git runs git in root and returns its output, trimmed.
 func (r repo) git(ctx context.Context, args ...string) (string, error) {
 	out, err := r.run(ctx, args...)

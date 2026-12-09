@@ -27,7 +27,13 @@ import (
 	"berimbau/internal/store"
 )
 
-const Version = "0.1.0"
+// Version and Commit are set at build time with
+// -ldflags "-X berimbau/internal/engine.Version=… -X berimbau/internal/engine.Commit=…".
+// A plain go build is "dev", which meets any min_engine.
+var (
+	Version = "dev"
+	Commit  = "unknown"
+)
 
 // Signaler stops this checkout's live run once a stop, cancel or move is in the log
 // (the event first, the signal second).

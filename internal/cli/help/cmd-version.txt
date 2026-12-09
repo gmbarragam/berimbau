@@ -1,0 +1,12 @@
+usage: berimbau version [--json]
+
+Prints the version and the commit this binary was built with, for example
+"berimbau 0.1.0 (commit 1a2b3c...)". A plain go build prints
+"berimbau dev (commit unknown)": a dev build meets any board's min_engine.
+Events the engine writes carry this version.
+
+flags:
+  --json  print {"version":...,"commit":...}
+
+example:
+  berimbau version

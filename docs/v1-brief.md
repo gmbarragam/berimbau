@@ -213,7 +213,7 @@ claude -p --model … --output-format stream-json --verbose       # prompt (card
   - if the hash doesn't match, the engine refuses and the card waits for a human: "flow outdated: run `berimbau update`".
 - **The engine never pulls by itself.**
   - `berimbau update` (run by a person) fetches, shows the `.berimbau/` diff between the local and active versions, asks for confirmation, fast-forwards (or refuses if the branch has diverged) and checks the hash again.
-  - `berimbau upgrade` (not built yet) updates the engine itself. A machine below the board's `min_engine` doesn't claim cards.
+  - `berimbau upgrade` replaces the installed binary with a build of a clean main checkout (atomic rename; it restarts nothing). A machine below the board's `min_engine` doesn't claim cards.
 - **Board behavior changes only through a PR.** There is no lookup in personal folders. Reusing an agent or skill across projects means copying it in with a PR (`berimbau vendor` opens one; not built yet).
 - **Agents may push a branch and open the PR.** Merge and deploy are human in v1. Exception, decided on 2026-12-08: from then to 2026-12-15 this repository's board merges a two-way door itself (`scripts/two-way-door`, the `merge` step); the first revert of an auto-merge, or a bug on main the gate should have caught, ends it.
 - **Never put a check and a push in the same call.** Pushing is an agent behind an enter check.
@@ -251,7 +251,7 @@ When a card is done, an agent writes one **knowledge page** to ai-memory: reques
 
 ## 13. CLI (v1)
 
-`tick`, `status [--json] [--mine]`, `inbox [-i] [--json]`, `card <id> [--json]`, `report <id>`, `new`, `take`, `approve`, `reject <id> "<reason>"`, `move <id> <step>`, `assign <id> <login>`, `stop`, `cancel`, `attach`, `update`, `upgrade`, `vendor`, `doctor`. Not built yet: `attach`, `upgrade`, `vendor`, `doctor`.
+`tick`, `status [--json] [--mine]`, `inbox [-i] [--json]`, `card <id> [--json]`, `report <id>`, `new`, `take`, `approve`, `reject <id> "<reason>"`, `move <id> <step>`, `assign <id> <login>`, `stop`, `cancel`, `attach`, `update`, `version`, `upgrade`, `vendor`, `doctor`. Not built yet: `attach`, `vendor`, `doctor`.
 
 ## 14. Proven by probes (2026-12-02/03)
 

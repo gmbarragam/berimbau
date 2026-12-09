@@ -442,8 +442,12 @@ func MinEngine(data []byte) (string, error) {
 }
 
 // EngineBelow reports whether engine version v is older than min. Either one not
-// being MAJOR.MINOR.PATCH counts as below: the engine cannot tell it may run.
+// being MAJOR.MINOR.PATCH counts as below: the engine cannot tell it may run. The
+// one exception is "dev", a developer's build, which meets any min.
 func EngineBelow(v, min string) bool {
+	if v == "dev" {
+		return false
+	}
 	have, need := versionRE.FindStringSubmatch(v), versionRE.FindStringSubmatch(min)
 	if have == nil || need == nil {
 		return true
