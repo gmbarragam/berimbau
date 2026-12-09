@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -28,6 +29,13 @@ func TestMachineFromHostname(t *testing.T) {
 		"My Laptop.local":       "my-laptop.local",
 		"DESKTOP-ÁB12":          "desktop--b12",
 		strings.Repeat("h", 70): strings.Repeat("h", 64),
+		strings.Repeat("h", 64): strings.Repeat("h", 64),
+		strings.Repeat("h", 65): strings.Repeat("h", 64),
+		strings.Repeat("h", 63): strings.Repeat("h", 63),
+		"az09":                  "az09",
+		"`{/:":                  "---:",
+		"a_b.c-d:e":             "a_b.c-d:e",
+		"ABC":                   "abc",
 	} {
 		if got := config.MachineFromHostname(host); got != want {
 			t.Errorf("MachineFromHostname(%q) = %q, want %q", host, got, want)
@@ -61,6 +69,7 @@ root = "data/events"
 	}
 }
 
+// Kept: guards the defaults (workspace, project from the directory name) and the key_file joined to the config's directory.
 func TestLoadAIMemory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	toml := base + "[store]\nkind = \"ai-memory\"\nurl = \"http://127.0.0.1:1/\"\nkey_file = \"keys/ana\"\n"
@@ -117,6 +126,7 @@ func TestStoreID(t *testing.T) {
 	}
 }
 
+// Kept: guards the machine default coming from the hostname and the file store default root and consent.
 func TestLoadDefaultsMachineToHostname(t *testing.T) {
 	c, err := load(t, `identity = "github:ana"`)
 	host, _ := os.Hostname()
@@ -228,13 +238,159 @@ func TestReserveAfter(t *testing.T) {
 	}
 }
 
-func TestLoadDefaultsWIPToOne(t *testing.T) {
-	c, err := load(t, base)
-	if err != nil || c.WIP != 1 {
-		t.Fatalf("Load = %+v, %v; want wip 1", c, err)
+func TestLoadWIP(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want int
+		bad  string
+	}{
+		{"", 1, ""},
+		{"wip = 1", 1, ""},
+		{"wip = 5", 5, ""},
+		{"wip = 0", 0, "wip 0 must be at least 1"},
+		{"wip = -1", 0, "wip -1 must be at least 1"},
+	} {
+		c, err := load(t, base+tc.line+"\n")
+		if tc.bad != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.bad) {
+				t.Errorf("%q: error %v, want %q", tc.line, err, tc.bad)
+			}
+			continue
+		}
+		if err != nil || c.WIP != tc.want {
+			t.Errorf("%q: Load = %+v, %v; want wip %d", tc.line, c, err, tc.want)
+		}
 	}
 }
 
+func TestLoadDurations(t *testing.T) {
+	for _, key := range []string{"kill_grace", "inline_wait"} {
+		def := map[string]time.Duration{"kill_grace": 10 * time.Second, "inline_wait": 20 * time.Second}[key]
+		get := func(c *config.Config) time.Duration {
+			if key == "kill_grace" {
+				return c.KillGrace
+			}
+			return c.InlineWait
+		}
+		for _, tc := range []struct {
+			raw  string
+			want time.Duration
+			bad  bool
+		}{{"", def, false}, {"0s", 0, false}, {"3s", 3 * time.Second, false}, {"-1s", 0, true}, {"x", 0, true}} {
+			c, err := load(t, base+key+" = \""+tc.raw+"\"\n")
+			if tc.bad {
+				if err == nil || !strings.Contains(err.Error(), key+" \""+tc.raw+"\" is not a duration") {
+					t.Errorf("%s %q: error %v", key, tc.raw, err)
+				}
+				continue
+			}
+			if err != nil || get(c) != tc.want {
+				t.Errorf("%s %q: Load = %+v, %v; want %v", key, tc.raw, c, err, tc.want)
+			}
+		}
+	}
+}
+
+func TestLoadFileStoreRejectsAIMemoryKeys(t *testing.T) {
+	for _, key := range []string{"url", "workspace", "project", "key_file"} {
+		_, err := load(t, base+"[store]\n"+key+" = \"x\"\n")
+		if err == nil || !strings.Contains(err.Error(), `url, workspace, project and key_file are for kind = "ai-memory"`) {
+			t.Errorf("%s alone: error %v", key, err)
+		}
+	}
+	c, err := load(t, base+"[store]\nkind = \"file\"\n")
+	if err != nil || c.Store.Root != "/work/proj/.berimbau/store" {
+		t.Fatalf("none set: %+v, %v", c, err)
+	}
+}
+
+func TestLoadAIMemoryURL(t *testing.T) {
+	const must = "must be http://host:port"
+	for _, tc := range []struct{ url, want, bad string }{
+		{"http://h:1", "http://h:1", ""},
+		{"https://h", "https://h", ""},
+		{"http://h:1/x", "http://h:1/x", ""},
+		{"http://h:1/", "http://h:1", ""},
+		{"", "", "store: url is not set"},
+		{"ftp://h", "", must},
+		{"h:1", "", must},
+		{"http://", "", must},
+		{"http://h?q=1", "", must},
+		{"http://h#f", "", must},
+		{"http://[::1", "", must},
+	} {
+		c, err := load(t, base+"[store]\nkind = \"ai-memory\"\nurl = \""+tc.url+"\"\nkey_file = \"/k\"\n")
+		if tc.bad != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.bad) {
+				t.Errorf("url %q: error %v, want %q", tc.url, err, tc.bad)
+			}
+			continue
+		}
+		if err != nil || c.Store.URL != tc.want {
+			t.Errorf("url %q: Load = %+v, %v; want %q", tc.url, c, err, tc.want)
+		}
+	}
+}
+
+func TestSchema(t *testing.T) {
+	rt := reflect.TypeOf(config.Schema())
+	if rt == nil || rt.Kind() != reflect.Struct {
+		t.Fatalf("Schema() = %v, want a struct", rt)
+	}
+	tags := map[string]bool{}
+	for i := range rt.NumField() {
+		tags[rt.Field(i).Tag.Get("toml")] = true
+	}
+	for _, k := range []string{"identity", "machine", "store", "notifier", "env"} {
+		if !tags[k] {
+			t.Errorf("Schema has no toml key %q", k)
+		}
+	}
+}
+
+func TestDefaultPath(t *testing.T) {
+	home := t.TempDir()
+	for _, tc := range []struct{ name, cfg, xdg, want string }{
+		{"env wins", "/c/x.toml", "/xdg", "/c/x.toml"},
+		{"xdg only", "", "/xdg", "/xdg/berimbau/config.toml"},
+		{"home fallback", "", "", filepath.Join(home, ".config", "berimbau", "config.toml")},
+	} {
+		t.Setenv("HOME", home)
+		t.Setenv("BERIMBAU_CONFIG", tc.cfg)
+		t.Setenv("XDG_CONFIG_HOME", tc.xdg)
+		if got, err := config.DefaultPath(); err != nil || got != tc.want {
+			t.Errorf("%s: DefaultPath = %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+}
+
+func TestDefaultPathNoHome(t *testing.T) {
+	t.Setenv("BERIMBAU_CONFIG", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("HOME", "")
+	got, err := config.DefaultPath()
+	if err == nil || !strings.HasPrefix(err.Error(), "config:") || got != "" {
+		t.Fatalf("DefaultPath = %q, %v; want an empty path and a config: error", got, err)
+	}
+}
+
+func TestLoadRelativePathWithoutCwd(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := os.Remove(dir); err != nil {
+		t.Skipf("cannot remove the working directory: %v", err)
+	}
+	if _, err := os.Getwd(); err == nil {
+		t.Skip("Getwd still works in a removed directory")
+	}
+	c, err := config.Load("config.toml", "/p")
+	// The Abs error returns at once; carrying on would add the missing identity to the list.
+	if err == nil || !strings.HasPrefix(err.Error(), "config:") || strings.Contains(err.Error(), "identity") || c != nil {
+		t.Fatalf("Load = %+v, %v; want a config: error and no config", c, err)
+	}
+}
+
+// Guards: a missing file loads as an empty one, so the only complaint is the identity.
 func TestLoadMissingFileNeedsIdentity(t *testing.T) {
 	_, err := config.Load(filepath.Join(t.TempDir(), "absent.toml"), "/p")
 	if err == nil || !strings.Contains(err.Error(), "identity is not set") {
@@ -242,6 +398,7 @@ func TestLoadMissingFileNeedsIdentity(t *testing.T) {
 	}
 }
 
+// Kept: guards Config.Path being absolute for a relative argument (agents and checks get it as BERIMBAU_CONFIG).
 func TestLoadRecordsTheAbsolutePath(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte(base), 0o644); err != nil {
