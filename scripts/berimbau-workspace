@@ -7,7 +7,8 @@
 # module cache under $HOME, as the shared checkout does.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-trees=${BERIMBAU_TREES:-$(dirname "$root")/$(basename "$root")-cards}
+# Card trees are state, like the service's: outside the checkout and outside the owner's documents.
+trees=${BERIMBAU_TREES:-${XDG_STATE_HOME:-$HOME/.local/state}/berimbau/trees/$(basename "$root")}
 card=${2:?usage: berimbau-workspace prepare|release <card>}
 case $card in *[!a-z0-9]*) echo "bad card id: $card" >&2; exit 2;; esac
 dir=$trees/$card
