@@ -107,3 +107,19 @@ func TestWorkspaceReuseLeavesTheCardsOwnWorkAlone(t *testing.T) {
 		t.Errorf("uncommitted draft lost: %v", err)
 	}
 }
+
+// With no BERIMBAU_TREES the trees live under the XDG state dir, named after the checkout,
+// and never beside the checkout (they once filled ~/Documents with berimbau-cards).
+func TestWorkspaceTreesDefaultToTheStateDir(t *testing.T) {
+	root, _, _ := workspaceRepo(t)
+	state := t.TempDir()
+	cmd := exec.Command("sh", filepath.Join(root, "scripts", "berimbau-workspace"), "prepare", "c1")
+	cmd.Env = append(os.Environ(), "BERIMBAU_TREES=", "XDG_STATE_HOME="+state)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	if got, want := strings.TrimSpace(string(out)), filepath.Join(state, "berimbau", "trees", "repo", "c1"); got != want {
+		t.Fatalf("tree at %s, want %s", got, want)
+	}
+}
