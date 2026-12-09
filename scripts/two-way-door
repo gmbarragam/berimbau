@@ -10,7 +10,8 @@
 
 reason() {
 	case "$1" in
-	scripts/two-way-door | scripts/two_way_door_test.go | scripts/merger_test.go | scripts/trial-report | scripts/trial_report_test.go)
+	scripts/two-way-door | scripts/two_way_door_test.go | scripts/merger_test.go | scripts/trial-report | scripts/trial_report_test.go | \
+		scripts/release-check | scripts/install-check | scripts/ci_test.go)
 		echo "the gate that judges auto-merge: it can loosen itself" ;;
 	internal/archtest/* | internal/guard/* | internal/testenv/* | internal/stamp/* | internal/cli/vocabulary_test.go)
 		echo "the repo's rule tests (CLAUDE.md): loosening one lets every later change through" ;;
