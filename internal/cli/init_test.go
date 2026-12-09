@@ -115,31 +115,6 @@ func (r *repo) ok(args ...string) string {
 	return out
 }
 
-func (r *repo) card(id string) card {
-	r.t.Helper()
-	var c card
-	if err := json.Unmarshal([]byte(r.ok("card", id, "--json")), &c); err != nil {
-		r.t.Fatal(err)
-	}
-	return c
-}
-
-// tickUntil ticks every 50ms until the card's status is want.
-func (r *repo) tickUntil(id, want string) card {
-	r.t.Helper()
-	var c card
-	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if _, errOut, code := r.run("tick"); code != 0 {
-			r.t.Fatalf("tick: exit %d\n%s", code, errOut)
-		}
-		if c = r.card(id); c.Status == want {
-			return c
-		}
-	}
-	r.t.Fatalf("card never reached %s: %+v", want, c)
-	return c
-}
-
 // fakeGH puts a PATH that has git and, when script is not empty, that gh and no other.
 func fakeGH(t *testing.T, script string) {
 	t.Helper()

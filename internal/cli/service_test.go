@@ -141,7 +141,7 @@ func TestServiceStatusBoards(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{ticked, never, gone} {
-		if err := boards.Add(file, p); err != nil {
+		if _, err := boards.AddReport(file, p); err != nil {
 			t.Fatal(err)
 		}
 	}
