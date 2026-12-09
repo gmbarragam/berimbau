@@ -42,7 +42,8 @@ temporary copy. This is the one deviation from copying the package directory:
 the checkout is never written and module imports keep working. One go test runs
 at a time, in its own process group, which is the bound on total children; a
 mutant that outlives --timeout is killed by that group's pid and counts as
-killed by no test.
+killed by no test. After the kill the tool waits up to 5 s for the group to be
+gone before it reports the mutant done.
 
 Each run also has a memory cap: every 50 ms the tool sums the resident memory
 of the group (reading /proc, Linux only) and kills the group when the sum passes
@@ -243,7 +244,30 @@ func (r *runner) goTest(ctx context.Context, overlay string, limit time.Duration
 	err = cmd.Wait()
 	close(done)
 	<-watched
+	// A group sent SIGKILL can outlive Wait for a moment; a mutant reported
+	// done while its processes run would load the next one.
+	if !waitGroupGone(cmd.Process.Pid, groupGoneWithin) {
+		fmt.Fprintf(os.Stderr, "test-value: process group %d is still there after %s\n", cmd.Process.Pid, groupGoneWithin)
+	}
 	return buf.Bytes(), ctx.Err() == context.DeadlineExceeded && !over.Load(), over.Load(), err
+}
+
+// groupGoneWithin bounds the wait for a killed group to disappear.
+const groupGoneWithin = 5 * time.Second
+
+// waitGroupGone polls until no process is left in group pgid (ESRCH) and
+// reports whether that happened within the bound.
+func waitGroupGone(pgid int, within time.Duration) bool {
+	deadline := time.Now().Add(within)
+	for {
+		if syscall.Kill(-pgid, 0) == syscall.ESRCH {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // pollEvery is how often the watcher sums the group's memory.
