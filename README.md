@@ -38,9 +38,6 @@ which works through GitHub pull requests.
 In any git repository:
 
 ```sh
-mkdir -p ~/.config/berimbau
-echo 'identity = "github:your-login"' >> ~/.config/berimbau/config.toml
-
 berimbau init --runner none            # a board whose agents only echo
 git add .berimbau .gitignore && git commit -m "add berimbau board"
 berimbau update --yes                  # make the committed board active
@@ -48,6 +45,9 @@ berimbau new "first card" --take       # create a card, run it here
 berimbau tick --watch                  # plan, build, review, done
 berimbau report <card>                 # what happened, from the events
 ```
+
+Your identity comes from `gh api user` on first use, or add
+`identity = "github:you"` to `~/.config/berimbau/config.toml`.
 
 `init` writes one of two templates, picked by platform, and says which and why.
 `local` (plan → build → review ⇄ fix) needs only git: you merge the branch
@@ -73,6 +73,9 @@ berimbau help agents     # agent files, the agent and check contract
 berimbau help config     # config.toml and the store choices
 berimbau <command> --help
 ```
+
+`berimbau status --all` / `inbox --all` read the boards `init` registered in
+`~/.config/berimbau/boards.toml`.
 
 `berimbau flow --json` prints your board as data: its steps and every way a card
 moves between them. `berimbau graph` draws it as Mermaid, dot or terminal text,

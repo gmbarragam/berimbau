@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
+	"berimbau/internal/boards"
 	"berimbau/internal/config"
 	"berimbau/internal/flow"
 )
@@ -269,6 +271,10 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 	if err := ignoreLocalData(filepath.Join(dir, ".gitignore")); err != nil {
 		return err
 	}
+	registered, err := registerBoard(dir)
+	if err != nil {
+		return fmt.Errorf("registered nothing: %w; .berimbau/ was written", err)
+	}
 	fmt.Fprintf(stdout, "platform %s: %s\ntest command: %s\n", o.platform, why, tests)
 	for _, w := range warnings {
 		fmt.Fprintf(stdout, "warning: %s\n", w)
@@ -277,12 +283,30 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 	for _, f := range files {
 		fmt.Fprintf(stdout, "  %s\n", f.path)
 	}
+	fmt.Fprint(stdout, registered)
 	said, err := initConfig()
 	if err != nil {
 		return err
 	}
 	fmt.Fprint(stdout, said, nextSteps(o))
 	return nil
+}
+
+// registerBoard adds the project to boards.toml and returns the line init prints. With no
+// home directory there is no file to write: it says nothing, as initConfig does.
+func registerBoard(dir string) (string, error) {
+	file, err := boards.DefaultPath()
+	if err != nil {
+		return "", nil
+	}
+	added, err := boards.AddReport(file, dir)
+	if err != nil {
+		return "", err
+	}
+	if !added {
+		return fmt.Sprintf("already registered %s in %s\n", dir, file), nil
+	}
+	return fmt.Sprintf("registered %s in %s\n", dir, file), nil
 }
 
 // newConfig is the config.toml init writes for a person who has none. A config without
@@ -380,7 +404,11 @@ func nextSteps(o initOptions) string {
 		}
 		// A file that does not read or parse has no identity to show either.
 		if _, err := toml.DecodeFile(path, &have); err != nil || have.Identity == "" {
-			fmt.Fprintf(&b, "\nfirst, say who you are: %s needs the line\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
+			if _, err := exec.LookPath("gh"); err == nil {
+				fmt.Fprintf(&b, "\nyour identity will be taken from gh (gh api user) on first use and written to %s.\n", path)
+			} else {
+				fmt.Fprintf(&b, "\nfirst, say who you are: %s needs the line\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
+			}
 		}
 	}
 	if o.runner == "claude" {

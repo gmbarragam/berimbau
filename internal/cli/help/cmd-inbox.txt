@@ -1,4 +1,4 @@
-usage: berimbau inbox [-i] [--json]    (-i is --interactive)
+usage: berimbau inbox [-i] [--all] [--json]    (-i is --interactive)
 
 Lists what waits for you, newest first. It is computed from the events and
 this checkout's flow; without -i it writes nothing. The kinds:
@@ -20,7 +20,15 @@ whole.
 
 flags:
   --interactive, -i  act on the items with single keys
-  --json             print the items as JSON
+  --all              the inbox of every board in boards.toml, each under its
+                     path; a board whose .berimbau/ is gone shows "<path>:
+                     missing (no .berimbau/ there)", one that does not read
+                     "<path>: error: <text>", and neither hides the others.
+                     Exit 0 when every board read or is missing, 1 on an
+                     error, 3 when a store is unavailable. No --interactive.
+  --json             print the items as JSON; with --all,
+                     {"boards": [{"path": p, "items": [...]}, ...]} in file
+                     order, with "missing": true or "error": text instead
 
 INTERACTIVE
 It needs a terminal on stdin and stdout, has no --json, and refuses to run

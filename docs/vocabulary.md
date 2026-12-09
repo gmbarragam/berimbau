@@ -42,6 +42,11 @@ several roles has one row that lists them in `kind`.
 | `--to` | flag | the step a rejected card goes back to |
 | `--step` | flag | assign the owner of the step, not of the card |
 | `--mine` | flag | only the cards taken here |
+| `--all` | flag | every registered board |
+| `boards.toml` | file | next to `config.toml`: the registry of the boards on this machine |
+| `[[board]]` | TOML table | one registered board in `boards.toml` |
+| `path` | TOML key of `boards.toml` | the absolute project root of a registered board |
+| `max_wip` | TOML key of `boards.toml` | optional capacity for the board; read and kept, nothing uses it yet |
 | `-i` | flag | short for `--interactive` |
 | `--interactive` | flag | act on inbox items with one key |
 | `--yes` | flag | do not ask for confirmation |
