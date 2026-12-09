@@ -76,6 +76,11 @@ several roles has one row that lists them in `kind`.
 | `scripts/verify` | file | builds berimbau from the checkout and takes a card to done in throwaway directories |
 | `--scenario` | flag of `scripts/verify` | what it runs |
 | `--keep` | flag of `scripts/verify` | keep its temporary directory |
+| `scripts/test-value` | file | mutates one package and says which tests fail for each mutant: each test's kills and unique kills |
+| `--sample` | flag of `scripts/test-value` | run only this many random mutants |
+| `--seed` | flag of `scripts/test-value` | the seed of `--sample` |
+| `--out` | flag of `scripts/test-value` | the file the report is written to |
+| `--timeout` | flag of `scripts/test-value` | the limit for each mutant's test run |
 | `store-switch` | value of `--scenario` | a card of one store must be gone after `[store] root` changes (#34) |
 | `.github/workflows/ci.yml` | file | runs the tests check on every pull request and on main |
 | `ci` | GitHub Actions workflow | the workflow of `.github/workflows/ci.yml` |
