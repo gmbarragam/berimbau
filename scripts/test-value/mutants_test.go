@@ -126,7 +126,7 @@ func TestMutantsEmptyAndTestFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r, err := newRunner(dir, 0)
+	r, err := newRunner(dir, 0, 1<<30)
 	if err != nil {
 		t.Fatal(err)
 	}
