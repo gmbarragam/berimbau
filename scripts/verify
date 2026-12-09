@@ -17,37 +17,38 @@ BUILD_TIMEOUT = 600  # seconds; a cold build compiles the dependencies
 COMMAND_TIMEOUT = 60
 DONE_TIMEOUT = 60  # for the ticks that take one card to done
 
-DEFAULT = ["local", "github", "boards-symlink"]
-
 HELP = """\
 Builds berimbau once from this checkout (go build) and runs it in throwaway
 directories: its own HOME, config, file store and git repository per scenario.
 It needs go, git and python3; no network, no claude, no ai-memory.
 
+With no --scenario every scenario below runs, in the order listed; --scenario
+picks fewer (repeat it for more).
+
 scenarios:
   local         a repository with only git: init --runner none must choose platform
                 local; a card is taken and ticked to done, then read back with
-                status --json and card --json. Runs by default.
+                status --json and card --json.
   github        an origin on github.com (a local bare repository stands in for it,
                 and a fake gh answers): init --runner none must choose platform
-                github; the same card walk and checks. Runs by default.
-  store-switch  runs only when named. A done card of one file store must be gone
+                github; the same card walk and checks.
+  store-switch  A done card of one file store must be gone
                 after [store] root changes (#34): each store has its own cache
                 under .berimbau/runs/cache.
-  serve         runs only when named. Two repositories with a card each: serve
+  serve         Two repositories with a card each: serve
                 --once ticks both to done and leaves ok in each serve-tick; then
                 service install, status and uninstall run against a fake systemctl
                 and a temporary unit directory (the unit holds the PATH); last,
                 help start must name serve and service install.
 
-  capacity      runs only when named, takes about 40 s. Two boards, a card in each with
+  capacity      takes about 40 s. Two boards, a card in each with
                 an agent that sleeps. serve runs under machine wip = 1: the cards run
                 one after the other, never at once, and status --all shows the machine
                 line used/wip. Then wip = 2: both run together. A card made while serve
                 sleeps starts at once (serve wakes on the wake file), far before its
                 interval.
 
-  neighbour     runs only when named, under a second of sleeps. Two boards, the second
+  neighbour     under a second of sleeps. Two boards, the second
                 registered with a config that has no identity, and a fake gh that logs
                 its calls. tick and status --all in the first: the second shows as an
                 error naming identity, its config is byte for byte as it was, and gh
@@ -55,7 +56,7 @@ scenarios:
 
   boards-symlink  a project and a symlink to it, both listed in a
                 hand-written boards.toml: status --all shows one board and counts its
-                unit once, serve --once ticks it once. Runs by default.
+                unit once, serve --once ticks it once.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -600,9 +601,13 @@ def arguments(argv):
     p = argparse.ArgumentParser(prog="scripts/verify", description=HELP, allow_abbrev=False,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--scenario", action="append", choices=list(SCENARIOS),
-                   help="run this scenario; repeat for more (default: local, github and boards-symlink)")
+                   help="run this scenario; repeat for more (default: all of them)")
     p.add_argument("--keep", action="store_true", help="keep the temporary directory and print its path")
     return p.parse_args(argv)  # exits 2 on a bad command line
+
+
+def chosen(args):
+    return args.scenario or list(SCENARIOS)
 
 
 def interrupt(signum, frame):
@@ -621,7 +626,7 @@ def remove(path):
 
 def main(argv):
     args = arguments(argv)
-    names = args.scenario or DEFAULT
+    names = chosen(args)
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, interrupt)
     tmp, where, failed = None, "setup", None
