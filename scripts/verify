@@ -845,6 +845,8 @@ def arguments(argv):
     p.add_argument("--scenario", action="append", choices=list(SCENARIOS),
                    help="run this scenario; repeat for more (default: all of them)")
     p.add_argument("--keep", action="store_true", help="keep the temporary directory and print its path")
+    p.add_argument("--binary", metavar="PATH",
+                   help="run this installed berimbau instead of building one (no go needed)")
     return p.parse_args(argv)  # exits 2 on a bad command line
 
 
@@ -875,7 +877,7 @@ def main(argv):
     try:
         tmp = os.path.realpath(tempfile.mkdtemp(prefix="berimbau-verify-"))
         where = "build"
-        binary = build(tmp)
+        binary = os.path.realpath(args.binary) if args.binary else build(tmp)
         for i, name in enumerate(names, 1):
             where = name
             SCENARIOS[name](World(name, os.path.join(tmp, f"{i}-{name}"), binary))

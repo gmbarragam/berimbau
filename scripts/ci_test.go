@@ -36,7 +36,8 @@ func keys(t *testing.T) []string {
 	return out
 }
 
-// CI runs the board's tests check and the release check, the same commands a person runs.
+// CI runs the board's tests check, the release check and the install check, the same
+// commands a person runs.
 func TestCIRunsTheTestsCheck(t *testing.T) {
 	var runs []string
 	for _, line := range keys(t) {
@@ -44,7 +45,7 @@ func TestCIRunsTheTestsCheck(t *testing.T) {
 			runs = append(runs, line)
 		}
 	}
-	if want := []string{"run: sh .berimbau/checks/tests", "run: sh scripts/release-check"}; !slices.Equal(runs, want) {
+	if want := []string{"run: sh .berimbau/checks/tests", "run: sh scripts/release-check", "run: sh scripts/install-check"}; !slices.Equal(runs, want) {
 		t.Errorf("run lines %q, want %q", runs, want)
 	}
 	if want := "BERIMBAU_PROJECT: ${{ github.workspace }}"; !slices.Contains(keys(t), want) {
@@ -131,5 +132,12 @@ func TestReleasePublishesOnlyAfterTheReleaseCheck(t *testing.T) {
 	}
 	if !slices.Equal(runs, want) {
 		t.Errorf("release run lines %q, want %q", runs, want)
+	}
+}
+
+// The install check runs where people install: Linux and macOS.
+func TestInstallCheckRunsOnLinuxAndMacOS(t *testing.T) {
+	if want := "os: [ubuntu-24.04, macos-15]"; !slices.Contains(keys(t), want) {
+		t.Errorf("the workflow has no %q", want)
 	}
 }
