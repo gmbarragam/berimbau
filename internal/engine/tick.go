@@ -487,6 +487,12 @@ func (t *ticker) observe(c state.Card) (Facts, error) {
 	}
 	f.Jobs = jobs
 	f.Workspace, err = readWorkspace(t.runs, c.ID)
+	switch c.Status {
+	case state.Done, state.Failed, state.Cancelled:
+		// An ended card keeps its record so row 2 releases once and removes it.
+	default:
+		f.Workspace = usableWorkspace(f.Workspace)
+	}
 	return f, err
 }
 

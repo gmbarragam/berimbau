@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check]... [--keep]
+Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -67,6 +67,10 @@ scenarios:
                 taken and tick running in the background, waiting for the check: a
                 new in the meantime must end within 3 s, since the tick holds no lock
                 while it waits. The tick then launches the card.
+
+  workspace-moved  A board with a workspace hook, a card ticked until its
+                workspace is recorded, the directory removed, then ticked to done:
+                the hook's log has two prepare lines.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -723,9 +727,53 @@ def lock_during_check(w):
     say(f"[{w.name}] the tick went on after the wait: {one_line(shown)}")
 
 
+def workspace_moved(w):
+    """A card whose recorded workspace directory vanished has its next job prepare it again."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    trees, log, go = (os.path.join(w.dir, n) for n in ("trees", "hook.log", "go"))
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          'workspace = ".berimbau/ws"\n\n[[step]]\nid = "work"\nagents = [{ name = "wait" }]\n'
+          'exit = [{ check = "made" }]\n')
+    hook = (f'#!/bin/sh\necho "$1 $2" >> {shlex.quote(log)}\n'
+            f'case $1 in\nprepare) mkdir -p {shlex.quote(trees)}/$2; echo {shlex.quote(trees)}/$2 ;;\n'
+            f'release) rm -rf {shlex.quote(trees)}/$2 ;;\nesac\n')
+    write(os.path.join(w.repo, ".berimbau", "ws"), hook, 0o755)
+    for kind, name, body in (("agents", "wait", f"while [ ! -f {shlex.quote(go)} ]; do sleep 0.1; done"),
+                             ("checks", "made", "true")):
+        os.makedirs(os.path.join(w.repo, ".berimbau", kind), exist_ok=True)
+        write(os.path.join(w.repo, ".berimbau", kind, name), f"#!/bin/sh\n{body}\n", 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("new", "a card whose tree moves", "--take", "--json").get("id")
+    if not card:
+        raise Failure("new", "the id of the new card", "none")
+    record = os.path.join(w.repo, ".berimbau", "runs", card, "workspace")
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while not os.path.exists(record):
+        if time.monotonic() > deadline:
+            raise Failure("tick", "the workspace recorded", "no record")
+        w.berimbau("tick")
+        time.sleep(0.2)
+    shutil.rmtree(os.path.join(trees, card))
+    say(f"[{w.name}] removed the workspace directory {trees}/{card}; the record still names it")
+    write(go, "")
+    while True:
+        w.berimbau("tick")
+        now = next((c for c in w.cards() if c.get("id") == card), None)
+        if now is not None and now.get("status") == "done":
+            break
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"card {card} done within {DONE_TIMEOUT}s", one_line(now))
+        time.sleep(0.2)
+    lines = open(log, encoding="utf-8").read().splitlines()
+    say(f"[{w.name}] hook log: {lines}")
+    expect("prepare lines in the hook log", 2, sum(1 for l in lines if l.startswith("prepare ")))
+
+
 SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
              "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes,
-             "lock-during-check": lock_during_check}
+             "lock-during-check": lock_during_check, "workspace-moved": workspace_moved}
 
 
 def arguments(argv):
