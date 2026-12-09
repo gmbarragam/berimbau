@@ -99,7 +99,9 @@ WORKSPACES
     <hook> prepare <card-id>  runs before the card's first check or agent
         in this checkout. It must be idempotent and print the directory's
         absolute path as its last line of stdout. Exit 0 records the
-        directory; any other exit parks the card (workspace_failed).
+        directory; any other exit parks the card (workspace_failed). It
+        runs again for a card whose recorded directory is gone (moved or
+        deleted), so it must reuse or recreate the tree.
     <hook> release <card-id>  runs once when the card ends: done, cancelled
         or failed. It must be idempotent; a failure is a warning, and the
         directory is forgotten either way.

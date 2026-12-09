@@ -23,7 +23,8 @@ type Facts struct {
 	Runs map[string]RunFacts // by run id: the Active run and every Open run of this checkout
 	Jobs map[JobID]RunFacts  // every check job directory of the card in this checkout
 	// Workspace is the directory the workspace hook prepared for the card in this
-	// checkout, "" when none was.
+	// checkout, "" when none was. A recorded directory that is not there counts as
+	// none (the fact reader checks), except for an ended card, which keeps it to release.
 	Workspace string
 }
 
@@ -265,7 +266,8 @@ func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) A
 		return a
 	}
 	// Row W: with a workspace hook, a job of any row below starts in the card's
-	// workspace, and the card's first job here prepares it instead.
+	// workspace, and the card's first job here prepares it instead (a recorded
+	// directory that is not there counts as none).
 	switch a := a.(type) {
 	case RunCheck:
 		if f.Workspace == "" {

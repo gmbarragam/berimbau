@@ -133,6 +133,79 @@ func TestFailingReleaseWarnsOnce(t *testing.T) {
 	}
 }
 
+func recordedWorkspace(b *bench, card string) string {
+	return filepath.Join(b.root, ".berimbau", "runs", card, "workspace")
+}
+
+func TestMovedWorkspaceIsPreparedAgain(t *testing.T) {
+	t.Parallel()
+	b := wsBench(t, "")
+	c := b.newCard("")
+	ws := filepath.Join(b.out, "ws", c.ID)
+	b.until(c.ID, "a running agent", agentRunning)
+	// The tree is gone and the record names where it used to be.
+	if err := os.RemoveAll(ws); err != nil {
+		t.Fatal(err)
+	}
+	write(t, recordedWorkspace(b, c.ID), filepath.Join(b.out, "gone", c.ID)+"\n")
+	write(t, filepath.Join(b.out, "go"), "")
+	b.until(c.ID, "done", is(state.Done))
+	if n := strings.Count(b.read("hook"), "prepare "+c.ID); n != 2 {
+		t.Fatalf("prepare ran %d times, want twice:\n%s", n, b.read("hook"))
+	}
+	if got := strings.TrimSpace(b.read("enter-pwd")); got != real(t, b.out)+"/ws/"+c.ID {
+		t.Errorf("enter-pwd = %q, want the new workspace", got)
+	}
+}
+
+func TestExistingWorkspaceIsNotPreparedAgain(t *testing.T) {
+	t.Parallel()
+	b := wsBench(t, "")
+	c := b.newCard("")
+	b.until(c.ID, "a running agent", agentRunning)
+	b.tick()
+	b.tick()
+	write(t, filepath.Join(b.out, "go"), "")
+	b.until(c.ID, "done", is(state.Done))
+	if n := strings.Count(b.read("hook"), "prepare "); n != 1 {
+		t.Fatalf("prepare ran %d times, want once:\n%s", n, b.read("hook"))
+	}
+}
+
+func TestEndedCardWithGoneWorkspaceStillReleases(t *testing.T) {
+	t.Parallel()
+	b := wsBench(t, "")
+	c := b.newCard("")
+	write(t, filepath.Join(b.out, "go"), "")
+	b.until(c.ID, "done", is(state.Done))
+	write(t, recordedWorkspace(b, c.ID), filepath.Join(b.out, "gone", c.ID)+"\n")
+	// The release may already have run for the real record; count from here.
+	before := strings.Count(b.read("hook"), "release ")
+	b.tick()
+	b.tick()
+	if n := strings.Count(b.read("hook"), "release "); n != before+1 {
+		t.Fatalf("release ran %d times after %d, want one more:\n%s", n, before, b.read("hook"))
+	}
+	if _, err := os.Stat(recordedWorkspace(b, c.ID)); err == nil {
+		t.Error("the record is still there after the release")
+	}
+}
+
+func TestRecordedPathThatIsAFileIsPreparedAgain(t *testing.T) {
+	t.Parallel()
+	b := wsBench(t, "")
+	c := b.newCard("")
+	b.until(c.ID, "a running agent", agentRunning)
+	file := filepath.Join(b.out, "afile")
+	write(t, file, "x")
+	write(t, recordedWorkspace(b, c.ID), file+"\n")
+	write(t, filepath.Join(b.out, "go"), "")
+	b.until(c.ID, "done", is(state.Done))
+	if n := strings.Count(b.read("hook"), "prepare "+c.ID); n != 2 {
+		t.Fatalf("prepare ran %d times, want twice:\n%s", n, b.read("hook"))
+	}
+}
+
 func TestPrepareMustPrintAnAbsoluteDirectory(t *testing.T) {
 	t.Parallel()
 	for name, last := range map[string]string{"relative": "echo ws", "missing": `echo "$OUT/nowhere"`, "silent": "true"} {

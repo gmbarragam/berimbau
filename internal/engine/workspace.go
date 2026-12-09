@@ -36,6 +36,19 @@ func readWorkspace(runs, card string) (string, error) {
 	return strings.TrimSpace(string(b)), err
 }
 
+// usableWorkspace is dir when it is a directory, "" otherwise (any stat failure counts
+// as gone): the tree may have been moved or deleted since the hook recorded it, and
+// the hook's prepare is idempotent, so the next job prepares it again.
+func usableWorkspace(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return ""
+	}
+	return dir
+}
+
 // maxHookTail is how much of a failed hook's stderr the tick prints.
 const maxHookTail = 2 << 10
 
