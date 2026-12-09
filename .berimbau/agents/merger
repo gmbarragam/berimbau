@@ -1,0 +1,20 @@
+#!/bin/sh
+# Rung 6 trial (2026-12-08 to 2026-12-15): a two-way door merges itself; a one-way door
+# waits for the owner. scripts/two-way-door decides. Behind the enter checks ci-green and
+# pr-synced, so it merges only a PR whose CI passed at the head the board validated.
+cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1
+git fetch -q origin main || { echo "git fetch origin main failed"; exit 1; }
+paths=$(sh scripts/two-way-door origin/main HEAD)
+case $? in
+0)
+	gh pr merge --merge --body "auto-merged: two-way door (rung 6 trial)" || exit 1
+	echo "merged: two-way door"
+	exit 0 ;;
+1) ;;
+*) echo "two-way-door failed: $paths"; exit 1 ;;
+esac
+summary="one-way door: merge the PR yourself, then berimbau approve $BERIMBAU_CARD_ID"
+printf '%s\n%s\n' "$summary" "$paths"
+python3 -c 'import json,sys; json.dump({"text": {"summary": sys.argv[1] + "\n" + sys.argv[2]}}, open(sys.argv[3], "w"))' \
+	"$summary" "$paths" "$BERIMBAU_RUN_DIR/meta.json"
+exit 76

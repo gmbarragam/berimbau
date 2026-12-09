@@ -414,7 +414,7 @@ func TestGoldenCard(t *testing.T) {
 	golden(t, "card", b, &tr)
 
 	text := string(graph.Text(b, &tr))
-	for _, want := range []string{"plan ✓ ─▸ build ✓ ─▸ pr ✓ ─▸ review ● ─▸ validate ─▸ done", "↺ review ✗ 1/3: \"no test for partial payment\""} {
+	for _, want := range []string{"plan ✓ ─▸ build ✓ ─▸ pr ✓ ─▸ review ● ─▸ validate ─▸ merge ─▸ done", "↺ review ✗ 1/3: \"no test for partial payment\""} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in\n%s", want, text)
 		}

@@ -38,7 +38,15 @@ exit = [{ check = "merged-tests" }, { check = "review" }, { check = "pr-synced" 
 max_attempts = 3
 next = "validate"
 
-[[step]]                       # checks-only: a green PR with a green CI is where the card ends; the owner merges
+[[step]]                       # checks-only: a green PR with a green CI
 id = "validate"
 role = "validation"
 exit = [{ check = "merged-tests" }, { check = "ci-green" }, { check = "pr-synced" }]
+next = "merge"
+
+[[step]]                       # rung 6 trial, 2026-12-08 to 2026-12-15: a two-way door (scripts/two-way-door) merges
+id = "merge"                   # itself; a one-way door parks for the owner, who merges and approves. Stops for good
+role = "execution"             # on the first revert of an auto-merge, or a bug on main the gate should have caught.
+agents = [{ name = "merger" }]
+enter = [{ check = "ci-green" }, { check = "pr-synced" }]
+exit = [{ check = "merged" }]
