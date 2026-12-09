@@ -14,6 +14,7 @@ import (
 	"slices"
 	"time"
 
+	"berimbau/internal/atomicfile"
 	"berimbau/internal/config"
 	"berimbau/internal/ids"
 	"berimbau/internal/proc"
@@ -60,24 +61,7 @@ func (c Cursor) Write(dir string) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, cursorFile+".*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(data)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), filepath.Join(dir, cursorFile))
-	}
-	if err != nil {
-		os.Remove(tmp.Name())
-	}
-	return err
+	return atomicfile.Write(filepath.Join(dir, cursorFile), data, 0o600)
 }
 
 // Remove deletes dir's cursor, so the next pass is a first pass again.
