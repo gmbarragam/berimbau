@@ -561,6 +561,94 @@ exec sleep 30`})
 	}
 }
 
+// listed is the ids of the cards status lists.
+func (p *project) listed() []string {
+	p.t.Helper()
+	var status struct{ Cards []card }
+	p.ok(&status, "status")
+	var ids []string
+	for _, c := range status.Cards {
+		ids = append(ids, c.ID)
+	}
+	return ids
+}
+
+// useStoreRoot appends a [store] naming the file store at root to the config, and
+// returns a func that puts the config back.
+func (p *project) useStoreRoot(root string) (back func()) {
+	p.t.Helper()
+	path := filepath.Join(p.root, "config.toml")
+	old, err := os.ReadFile(path)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	write(p.t, path, string(old)+fmt.Sprintf("[store]\nkind = \"file\"\nroot = %q\n", root), 0o644)
+	return func() { write(p.t, path, string(old), 0o644) }
+}
+
+// TestStoreSwitchReadsTheNewStore: after [store] changes, no card and no active flow
+// of the previous store is served (#34).
+func TestStoreSwitchReadsTheNewStore(t *testing.T) {
+	p := newProject(t, plainSteps, nil)
+	p.ok(&struct{}{}, "update", "--yes")
+	var first card
+	p.ok(&first, "new", "first")
+	if got := p.listed(); !slices.Equal(got, []string{first.ID}) {
+		t.Fatalf("status on the first store lists %v, want %s", got, first.ID)
+	}
+
+	b := filepath.Join(t.TempDir(), "b")
+	back := p.useStoreRoot(b)
+	if got := p.listed(); len(got) != 0 {
+		t.Errorf("status on a new store lists %v, want no card", got)
+	}
+	if out, _, code := p.run("card", first.ID); code == 0 {
+		t.Errorf("card served a card of the previous store:\n%s", out)
+	}
+	p.ok(&struct{}{}, "update", "--yes")
+	if _, err := os.Stat(b); err != nil {
+		t.Errorf("update did not create the new store: %v", err)
+	}
+	var second card
+	p.ok(&second, "new", "second")
+	if got := p.listed(); !slices.Equal(got, []string{second.ID}) {
+		t.Errorf("status on the new store lists %v, want only %s", got, second.ID)
+	}
+
+	back()
+	if got := p.listed(); !slices.Equal(got, []string{first.ID}) {
+		t.Errorf("status back on the first store lists %v, want only %s", got, first.ID)
+	}
+}
+
+// TestUnkeyedCacheIsIgnored: a cache that does not say which store it came from,
+// as a checkout stuck by #34 has, is neither served nor deleted.
+func TestUnkeyedCacheIsIgnored(t *testing.T) {
+	p := newProject(t, plainSteps, nil)
+	p.ok(&struct{}{}, "update", "--yes")
+	p.ok(&struct{}{}, "new", "first")
+	p.listed() // fills the cache
+
+	cache := filepath.Join(p.root, ".berimbau", "runs", "cache")
+	keyed, err := filepath.Glob(filepath.Join(cache, "*", "pages"))
+	if err != nil || len(keyed) != 1 {
+		t.Fatalf("the store's cache: %v, %v; want one pages directory", keyed, err)
+	}
+	unkeyed := filepath.Join(cache, "pages")
+	if err := os.CopyFS(unkeyed, os.DirFS(keyed[0])); err != nil {
+		t.Fatal(err)
+	}
+	before := tree(t, unkeyed)
+
+	p.useStoreRoot(filepath.Join(t.TempDir(), "empty"))
+	if got := p.listed(); len(got) != 0 {
+		t.Errorf("status on an empty store lists %v, want no card", got)
+	}
+	if after := tree(t, unkeyed); !slices.Equal(before, after) {
+		t.Errorf("the old cache changed:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
 // tree lists every file under root with its size and modification time.
 func tree(t *testing.T, root string) []string {
 	t.Helper()

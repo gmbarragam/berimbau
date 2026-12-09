@@ -4,6 +4,8 @@ package config
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -62,6 +64,18 @@ type Store struct {
 	URL                string // ai-memory: the server, with no trailing slash
 	Workspace, Project string // ai-memory: the board's scope; default berimbau and the project's directory name
 	KeyFile            string // ai-memory: absolute path of the file that holds the person's aim_ key
+}
+
+// ID is the key of the local cache (store.Cached): 16 hex characters that differ when s
+// names another set of pages. That is the file store's cleaned root, or the ai-memory
+// url, workspace and project. KeyFile is left out, so rotating a key keeps the cache.
+func (s Store) ID() string {
+	of := []string{s.Kind, filepath.Clean(s.Root)}
+	if s.Kind == "ai-memory" {
+		of = []string{s.Kind, s.URL, s.Workspace, s.Project}
+	}
+	sum := sha256.Sum256([]byte(strings.Join(of, "\x00")))
+	return hex.EncodeToString(sum[:8])
 }
 
 type file struct {

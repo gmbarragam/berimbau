@@ -1,8 +1,10 @@
 package config_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +75,45 @@ func TestLoadAIMemory(t *testing.T) {
 		KeyFile: filepath.Join(filepath.Dir(path), "keys", "ana")}
 	if c.Store != want {
 		t.Fatalf("store = %+v\nwant    %+v", c.Store, want)
+	}
+}
+
+func TestStoreID(t *testing.T) {
+	file := func(root string) string { return fmt.Sprintf("[store]\nroot = %q\n", root) }
+	mem := func(url, workspace, project, key string) string {
+		return fmt.Sprintf("[store]\nkind = \"ai-memory\"\nurl = %q\nworkspace = %q\nproject = %q\nkey_file = %q\n",
+			url, workspace, project, key)
+	}
+	id := func(toml string) string {
+		t.Helper()
+		c, err := load(t, base+toml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := c.Store.ID()
+		if !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(got) {
+			t.Errorf("ID of %q = %q, want 16 hex characters", toml, got)
+		}
+		return got
+	}
+	one := mem("http://127.0.0.1:1", "w", "p", "/keys/ana")
+	for name, c := range map[string]struct {
+		a, b  string
+		equal bool
+	}{
+		"same file root":                 {file("/data/a"), file("/data/a"), true},
+		"relative and absolute root":     {file("data/a"), file("/work/proj/data/a"), true},
+		"trailing slash":                 {file("/data/a"), file("/data/a/"), true},
+		"another root":                   {file("/data/a"), file("/data/b"), false},
+		"another url":                    {one, mem("http://127.0.0.1:2", "w", "p", "/keys/ana"), false},
+		"another workspace":              {one, mem("http://127.0.0.1:1", "x", "p", "/keys/ana"), false},
+		"another project":                {one, mem("http://127.0.0.1:1", "w", "q", "/keys/ana"), false},
+		"another key file":               {one, mem("http://127.0.0.1:1", "w", "p", "/keys/new"), true},
+		"fields do not run into another": {mem("http://127.0.0.1:1", "ab", "c", "/k"), mem("http://127.0.0.1:1", "a", "bc", "/k"), false},
+	} {
+		if a, b := id(c.a), id(c.b); (a == b) != c.equal {
+			t.Errorf("%s: ids %s and %s, want equal = %v", name, a, b, c.equal)
+		}
 	}
 }
 
