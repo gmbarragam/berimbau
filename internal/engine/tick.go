@@ -56,6 +56,10 @@ const maxActs = 16
 // it, Tick returns Busy. A store that is unavailable stops the tick with
 // store.ErrUnavailable; any other failure stops only its card.
 func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
+	if m := e.d.Machine; m != nil && m.Err != nil {
+		// Unknown capacity is never more room: nothing is locked, written or launched.
+		return TickResult{}, fmt.Errorf("%w", m.Err)
+	}
 	unlock, err := e.lock(0)
 	if errors.Is(err, errLockHeld) {
 		return TickResult{Busy: true}, nil

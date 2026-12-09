@@ -116,7 +116,7 @@ several roles has one row that lists them in `kind`.
 | `on_exhausted` | `board.toml` key | what happens when attempts run out |
 | `weight` | `board.toml` key | units of `wip` a card of the step occupies |
 | `identity` | `config.toml` key | who is acting, as `github:<login>` |
-| `machine` | `config.toml` key; JSON key of `status --all --json` | the name of this machine; in the JSON, `{"used", "wip"}`: the units the boards use of the machine's `wip` |
+| `machine` | `config.toml` key; JSON key of `status --all --json` | the name of this machine; in the JSON, `{"used", "wip"}`: the units the boards use of the machine's `wip`, and `error` when the machine config does not load; `service status --json` has `machine_error` for the same |
 | `consent` | `config.toml` key | whether a take covers a card or one step |
 | `kill_grace` | `config.toml` key | time between TERM and KILL |
 | `inline_wait` | `config.toml` key | how long a tick waits for checks |

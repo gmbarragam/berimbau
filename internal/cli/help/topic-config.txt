@@ -36,7 +36,10 @@ TOP-LEVEL KEYS
                launches fit in wip minus what the other boards use (a tick
                counts them under the machine lock; one it cannot read means
                no room). A board's own config (config =) wip and its max_wip
-               only cap that board. Files in $XDG_STATE_HOME/berimbau (else
+               only cap that board. A machine config that exists but does
+               not load stops serve from launching and is shown by status
+               --all and service status; a missing one means the defaults.
+               Files in $XDG_STATE_HOME/berimbau (else
                ~/.local/state/berimbau): launch.lock, the machine lock a tick
                holds, and wake, whose mtime serve wakes on. Above 1,
                board.toml must name a workspace hook, so

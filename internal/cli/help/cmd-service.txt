@@ -24,11 +24,13 @@ rewrite a unit written by an older berimbau.
              is the unit's main pid, else 'unknown (not running)'); and for each
              registered board when serve last ticked it and how, 'never ticked'
              or 'missing'. It reports and does not judge: exit 0 whatever the
-             state. --json prints the same as data.
+             state. When the machine's config.toml exists but does not load
+             it adds 'machine: error: <text>' (--json: machine_error).
+             --json prints the same as data.
 
 flags:
   --json  status as data: service, version, commit and boards (path, last_tick,
-          result)
+          result), and machine_error when set
 
 example:
   berimbau service install

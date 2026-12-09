@@ -719,7 +719,7 @@ func openStore(root, configPath string) (*config.Config, store.Pages, error) {
 	if err := config.EnsureIdentity(path, ghLogin); err != nil {
 		return nil, nil, err
 	}
-	cfg, err := config.Load(path, root)
+	cfg, err := loadNamed(path, root)
 	if err != nil {
 		return nil, nil, err
 	}

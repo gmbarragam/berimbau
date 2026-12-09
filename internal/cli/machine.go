@@ -2,7 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"berimbau/internal/boards"
 	"berimbau/internal/config"
@@ -16,13 +21,10 @@ import (
 // error then surfaces in Elsewhere).
 func machineFor(root, configPath string, cfg *config.Config, newRepo NewRepo) (*engine.Machine, int) {
 	wip := cfg.WIP
+	var wipErr error
 	if configPath != "" {
 		// A board with a config of its own still shares the machine's capacity.
-		if p, err := config.DefaultPath(); err == nil {
-			if mc, err := config.Load(p, root); err == nil {
-				wip = mc.WIP
-			}
-		}
+		wip, wipErr = machineWIP(root)
 	}
 	lockPath, err := machine.LockPath()
 	if err != nil {
@@ -41,7 +43,38 @@ func machineFor(root, configPath string, cfg *config.Config, newRepo NewRepo) (*
 	}
 	return &engine.Machine{WIP: max(wip, 1), LockPath: lockPath, Elsewhere: func(ctx context.Context) (int, error) {
 		return machineUsed(ctx, self, newRepo)
-	}}, maxWIP
+	}, Err: wipErr}, maxWIP
+}
+
+// machineWIP is the machine's capacity from its config.toml. A missing file is the
+// defaults (wip 1); a file that exists and does not load is an error, and the capacity
+// returned with it is 1 so a caller that must go on has a number, never more room.
+func machineWIP(root string) (int, error) {
+	p, err := config.DefaultPath()
+	if err != nil {
+		return 1, err
+	}
+	if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
+		return 1, nil // no machine config: the defaults
+	}
+	mc, err := loadNamed(p, root)
+	if err != nil {
+		return 1, err
+	}
+	return max(mc.WIP, 1), nil
+}
+
+// loadNamed is config.Load whose error names the file.
+func loadNamed(p, root string) (*config.Config, error) {
+	c, err := config.Load(p, root)
+	if err != nil {
+		msg := strings.TrimPrefix(err.Error(), "config: ")
+		if !strings.Contains(msg, p) {
+			msg = p + ": " + msg
+		}
+		return nil, fmt.Errorf("config: %s", msg)
+	}
+	return c, nil
 }
 
 // machineUsed sums the units the registered boards other than self (a real path; ""
