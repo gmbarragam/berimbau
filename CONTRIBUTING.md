@@ -120,7 +120,7 @@ berimbau version
 ## Releases
 
 A release is a VERSION change merged into main. `go run ./scripts/release-next` reads the
-commits since the last tag `v<X.Y.Z>`: while berimbau is 0.x, a `feat` commit raises the
+commits since the last tag `v<X.Y.Z>`: while the version is 0.x, a `feat` commit raises the
 minor version, `fix` commits alone raise the patch, and docs, tests and chores make no
 release. `--write` puts the answer in `VERSION`; open a pull request with that change.
 When it merges, `.github/workflows/release.yml` runs `scripts/release-check`, tags the
