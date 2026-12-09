@@ -1,0 +1,21 @@
+# Release binaries: one archive per OS and CPU, and checksums.txt. A tag v<VERSION> publishes them
+# (.github/workflows/release.yml); scripts/release-check builds them without publishing.
+version: 2
+project_name: berimbau
+builds:
+  - main: ./cmd/berimbau
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X berimbau/internal/engine.Version={{.Version}} -X berimbau/internal/engine.Commit={{.FullCommit}}
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md]
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+changelog:
+  disable: true
