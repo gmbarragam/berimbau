@@ -12,16 +12,19 @@ import (
 	"fmt"
 	"go/build"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
-const helpText = `usage: test-value [--sample N] [--seed S] [--timeout D] [--out FILE] <package>
+const helpText = `usage: test-value [--sample N] [--seed S] [--timeout D] [--max-mem SIZE] [--out FILE] <package>
 
 Measures what each test of one package protects. It mutates the package's
 non-test Go files (operators: eq-flip, cmp-flip, logic-flip, bool-lit,
@@ -37,13 +40,25 @@ mutant is a gap. The tool only measures: it deletes no test.
 Each mutant is run with "go test -overlay", which maps the checkout's file to a
 temporary copy. This is the one deviation from copying the package directory:
 the checkout is never written and module imports keep working. One go test runs
-at a time, in its own process group; a mutant that outlives --timeout is killed
-by that group's pid and counts as killed by no test.
+at a time, in its own process group, which is the bound on total children; a
+mutant that outlives --timeout is killed by that group's pid and counts as
+killed by no test.
+
+Each run also has a memory cap: every 50 ms the tool sums the resident memory
+of the group (reading /proc, Linux only) and kills the group when the sum passes
+--max-mem. That mutant gets status "memory" and no killed_by, and counts as
+neither a kill nor a survivor; the run goes on. Elsewhere there is no cap.
+
+The TSV rows are written as each mutant finishes; the sections only at the end.
+On SIGINT or SIGTERM the finished rows stay, the running mutant gets one row
+with status "interrupted", there is no summary, and the exit status is 1.
 
 Flags:
   --sample N     run N random mutants (default: all; 0 runs none)
   --seed S       seed of --sample (default 1)
   --timeout D    limit per mutant (default 2m)
+  --max-mem SIZE memory cap of each mutant's run: bytes or a K, M, G, KiB, MiB,
+                 GiB suffix (default 1GiB)
   --out FILE     write the report to FILE (default stdout)
 
 A full run goes beside live boards, so run it niced and with few cores:
@@ -60,6 +75,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	seed := fs.Int64("seed", 1, "")
 	timeout := fs.Duration("timeout", 2*time.Minute, "")
 	out := fs.String("out", "", "")
+	maxMemFlag := fs.String("max-mem", "1GiB", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, helpText)
@@ -81,11 +97,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "test-value: --timeout must be positive\n\n%s", helpText)
 		return 2
 	}
+	maxMem, err := parseSize(*maxMemFlag)
+	if err != nil {
+		fmt.Fprintf(stderr, "test-value: --max-mem: %v\n\n%s", err, helpText)
+		return 2
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	r, err := newRunner(fs.Arg(0), *timeout)
+	r, err := newRunner(fs.Arg(0), *timeout, maxMem)
 	if err != nil {
 		fmt.Fprintf(stderr, "test-value: %v\n", err)
 		return 1
@@ -106,14 +127,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if sampled {
 		ms = sample(ms, *sampleN, *seed)
 	}
-	results := make([]Result, 0, len(ms))
-	for _, m := range ms {
-		if ctx.Err() != nil {
-			fmt.Fprintln(stderr, "test-value: interrupted")
-			return 1
-		}
-		results = append(results, r.runMutant(ctx, m))
-	}
 	w := stdout
 	if *out != "" {
 		f, err := os.Create(*out)
@@ -122,9 +135,27 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		defer f.Close()
-		w = f
+		w = f // an unbuffered file: every row reaches it as it is written
 	}
-	writeReport(w, results, summarize(results, all))
+	if !memCapSupported {
+		fmt.Fprintln(stderr, "test-value: no memory cap on this platform")
+	}
+	writeHeader(w)
+	results := make([]Result, 0, len(ms))
+	for _, m := range ms {
+		if ctx.Err() != nil {
+			fmt.Fprintln(stderr, "test-value: interrupted")
+			return 1
+		}
+		res := r.runMutant(ctx, m)
+		writeRow(w, res)
+		if res.Status == "interrupted" {
+			fmt.Fprintln(stderr, "test-value: interrupted")
+			return 1
+		}
+		results = append(results, res)
+	}
+	writeSummary(w, results, summarize(results, all))
 	return 0
 }
 
@@ -134,13 +165,14 @@ var startedPID func(pid int)
 type runner struct {
 	pkg     string
 	timeout time.Duration
+	maxMem  int64
 	tmp     string
 	sources map[string][]byte // display name -> original bytes
 	abs     map[string]string // display name -> absolute path in the checkout
 	mutants []Mutant
 }
 
-func newRunner(pkg string, timeout time.Duration) (*runner, error) {
+func newRunner(pkg string, timeout time.Duration, maxMem int64) (*runner, error) {
 	dir, err := filepath.Abs(pkg)
 	if err != nil {
 		return nil, err
@@ -153,7 +185,7 @@ func newRunner(pkg string, timeout time.Duration) (*runner, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &runner{pkg: pkg, timeout: timeout, tmp: tmp, sources: map[string][]byte{}, abs: map[string]string{}}
+	r := &runner{pkg: pkg, timeout: timeout, maxMem: maxMem, tmp: tmp, sources: map[string][]byte{}, abs: map[string]string{}}
 	for _, name := range bp.GoFiles {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -178,7 +210,7 @@ func (r *runner) close() { os.RemoveAll(r.tmp) }
 
 // goTest runs go test on the package, optionally through an overlay, and
 // returns the event stream. A timeout kills the process group by its pid.
-func (r *runner) goTest(ctx context.Context, overlay string, limit time.Duration) (out []byte, timedOut bool, err error) {
+func (r *runner) goTest(ctx context.Context, overlay string, limit time.Duration) (out []byte, timedOut, overMem bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	args := []string{"test", "-json", "-count=1", "-failfast=false"}
@@ -192,19 +224,87 @@ func (r *runner) goTest(ctx context.Context, overlay string, limit time.Duration
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	if err := cmd.Start(); err != nil {
-		return nil, false, err
+		return nil, false, false, err
 	}
 	if startedPID != nil {
 		startedPID(cmd.Process.Pid)
 	}
+	var over atomic.Bool
+	done := make(chan struct{})
+	watched := make(chan struct{})
+	if memCapSupported {
+		go func() {
+			defer close(watched)
+			r.watchMemory(cmd.Process.Pid, &over, done)
+		}()
+	} else {
+		close(watched)
+	}
 	err = cmd.Wait()
-	return buf.Bytes(), ctx.Err() == context.DeadlineExceeded, err
+	close(done)
+	<-watched
+	return buf.Bytes(), ctx.Err() == context.DeadlineExceeded && !over.Load(), over.Load(), err
+}
+
+// pollEvery is how often the watcher sums the group's memory.
+const pollEvery = 50 * time.Millisecond
+
+// peakRSS, when set, is told every group size the watcher measures.
+var peakRSS func(int64)
+
+// watchMemory polls the group's resident memory until done closes and kills
+// the whole group when the sum passes the cap.
+func (r *runner) watchMemory(pgid int, over *atomic.Bool, done <-chan struct{}) {
+	tick := time.NewTicker(pollEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-tick.C:
+		}
+		sum, err := groupRSS(pgid)
+		if err != nil {
+			continue
+		}
+		if peakRSS != nil {
+			peakRSS(sum)
+		}
+		if sum > r.maxMem {
+			over.Store(true)
+			syscall.Kill(-pgid, syscall.SIGKILL)
+			return
+		}
+	}
+}
+
+// parseSize reads a positive byte count: plain bytes or a K, M, G, KiB, MiB
+// or GiB suffix (all powers of 1024).
+func parseSize(s string) (int64, error) {
+	num, mult := s, int64(1)
+	for _, u := range []struct {
+		suffix string
+		mult   int64
+	}{{"KiB", 1 << 10}, {"MiB", 1 << 20}, {"GiB", 1 << 30}, {"K", 1 << 10}, {"M", 1 << 20}, {"G", 1 << 30}} {
+		if strings.HasSuffix(s, u.suffix) {
+			num, mult = strings.TrimSuffix(s, u.suffix), u.mult
+			break
+		}
+	}
+	n, err := strconv.ParseInt(num, 10, 64)
+	if err != nil || n <= 0 || n > math.MaxInt64/mult {
+		return 0, fmt.Errorf("%q is not a positive size (bytes, or K, M, G, KiB, MiB, GiB)", s)
+	}
+	return n * mult, nil
 }
 
 // baseline runs the unmutated package: its passing top-level tests, or its
 // failing ones.
 func (r *runner) baseline(ctx context.Context) (all, failed []string, err error) {
-	out, timedOut, runErr := r.goTest(ctx, "", 10*time.Minute)
+	out, timedOut, overMem, runErr := r.goTest(ctx, "", 10*time.Minute)
+	if overMem {
+		return nil, nil, errors.New("the baseline passed the memory cap")
+	}
 	if timedOut {
 		return nil, nil, errors.New("the baseline timed out")
 	}
@@ -229,7 +329,15 @@ func (r *runner) runMutant(ctx context.Context, m Mutant) Result {
 	if err := os.WriteFile(overlay, js, 0o600); err != nil {
 		return res
 	}
-	out, timedOut, err := r.goTest(ctx, overlay, r.timeout)
+	out, timedOut, overMem, err := r.goTest(ctx, overlay, r.timeout)
+	if overMem {
+		res.Status = "memory"
+		return res
+	}
+	if ctx.Err() != nil {
+		res.Status = "interrupted"
+		return res
+	}
 	if timedOut {
 		res.Status = "killed"
 		return res

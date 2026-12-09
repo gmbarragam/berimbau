@@ -159,6 +159,14 @@ each. An agent whose allow list has no scripts runs it through `go test`:
 go test -count=1 -v ./scripts -args -verify
 ```
 
+`go run ./scripts/timed [--nice] [--ref <git-ref>] -- <command...>` is the way to
+time a command (the shell of an agent refuses `time`). It prints
+`timed: exit N, S.S s` after the command's output and exits with the command's
+code. `--ref origin/main` runs the command first in a throwaway worktree of that
+ref, so
+`go run ./scripts/timed --ref origin/main -- go test -count=1 ./scripts -run TestVerify -args -verify`
+gives before and after.
+
 `scripts/two-way-door` says whether a change is cheap to revert. It prints each
 path a person should see before merge: stored records, `.berimbau/`, `.github/`,
 the files `init` copies into projects, the brief and `CLAUDE.md`. It exits 0
@@ -180,7 +188,8 @@ per test, its kills and its unique kills (mutants only it fails). A test earns
 its place by a unique kill or by guarding a named past bug; a test with no unique
 kill is a trim candidate; a surviving mutant is a gap. It only measures: it
 runs `go test -overlay` on temporary copies, never edits the checkout and
-deletes no test. Run it niced beside live boards:
+deletes no test. Each mutant runs under a memory cap (`--max-mem`, 1 GiB) and
+the TSV rows are written as they finish. Run it niced beside live boards:
 
 ```sh
 nice -n 19 env GOMAXPROCS=2 go run ./scripts/test-value --sample 30 ./internal/board

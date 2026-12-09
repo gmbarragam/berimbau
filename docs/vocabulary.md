@@ -81,6 +81,9 @@ several roles has one row that lists them in `kind`.
 | `--seed` | flag of `scripts/test-value` | the seed of `--sample` |
 | `--out` | flag of `scripts/test-value` | the file the report is written to |
 | `--timeout` | flag of `scripts/test-value` | the limit for each mutant's test run |
+| `--max-mem` | flag of `scripts/test-value` | the memory cap of each mutant's test run |
+| `memory` | status of a `scripts/test-value` row | the mutant's test run passed the memory cap and was killed |
+| `interrupted` | status of a `scripts/test-value` row | the run was stopped while this mutant ran |
 | `store-switch` | value of `--scenario` | a card of one store must be gone after `[store] root` changes (#34) |
 | `.github/workflows/ci.yml` | file | runs the tests check on every pull request and on main |
 | `ci` | GitHub Actions workflow | the workflow of `.github/workflows/ci.yml` |
