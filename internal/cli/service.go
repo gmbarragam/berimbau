@@ -168,7 +168,7 @@ func serviceStatus(ctx context.Context, stdout io.Writer, asJSON bool) error {
 			}
 		}
 	}
-	reg, err := boards.Load(file)
+	reg, err := boards.LoadReal(file)
 	if err != nil {
 		return err
 	}

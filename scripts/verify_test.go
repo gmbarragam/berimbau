@@ -205,6 +205,14 @@ func TestVerifyNeighbour(t *testing.T) {
 	}
 }
 
+func TestVerifyBoardsSymlink(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "boards-symlink")
+	if code != 0 || !strings.Contains(out, "[boards-symlink] passed") {
+		t.Errorf("exit %d, want 0 and [boards-symlink] passed:\n%s", code, out)
+	}
+}
+
 func TestVerifyKeepAndCleanup(t *testing.T) {
 	needScenarios(t)
 	run := func(tmp string, args ...string) string {

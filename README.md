@@ -81,7 +81,7 @@ berimbau <command> --help
 `berimbau status --all` / `inbox --all` read the boards `init` registered in
 `~/.config/berimbau/boards.toml`.
 
-The machine's `wip` is the capacity of the whole machine, shared by all boards; `max_wip` in `boards.toml` caps one board.
+The machine's `wip` is the capacity of the whole machine, shared by all boards; `max_wip` in `boards.toml` caps one board. A project listed twice through a symlink counts as one board; the first entry wins.
 
 `berimbau serve` ticks every registered board in turn, forever, and skips a board
 that fails. `berimbau service install` runs it as a systemd user unit: it runs

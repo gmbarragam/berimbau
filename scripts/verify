@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour]... [--keep]
+Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -17,7 +17,7 @@ BUILD_TIMEOUT = 600  # seconds; a cold build compiles the dependencies
 COMMAND_TIMEOUT = 60
 DONE_TIMEOUT = 60  # for the ticks that take one card to done
 
-DEFAULT = ["local", "github"]
+DEFAULT = ["local", "github", "boards-symlink"]
 
 HELP = """\
 Builds berimbau once from this checkout (go build) and runs it in throwaway
@@ -52,6 +52,10 @@ scenarios:
                 its calls. tick and status --all in the first: the second shows as an
                 error naming identity, its config is byte for byte as it was, and gh
                 is never called.
+
+  boards-symlink  a project and a symlink to it, both listed in a
+                hand-written boards.toml: status --all shows one board and counts its
+                unit once, serve --once ticks it once. Runs by default.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -543,15 +547,60 @@ def neighbour(w):
     say(f"[{w.name}] the second board's config is unchanged and gh was never called")
 
 
+def boards_symlink(w):
+    """A project listed by a symlink and by its target is one board."""
+    env = w.env()
+    repo = w.repo
+    link = os.path.join(w.dir, "link")
+    os.symlink(repo, link)
+    boards_file = os.path.join(w.xdg, "berimbau", "boards.toml")
+
+    def at(where, *args, **kw):
+        return run(w.name, [w.binary, *args], where, env, **kw)
+
+    def listed():
+        with open(boards_file, encoding="utf-8") as f:
+            return f.read().count("[[board]]")
+
+    run(w.name, ["git", "init", "-q", "-b", "main"], repo, env)
+    write(os.path.join(repo, "README.md"), "a throwaway project of scripts/verify\n")
+    run(w.name, ["git", "add", "README.md"], repo, env)
+    run(w.name, ["git", "commit", "-q", "-m", "first commit"], repo, env)
+    # init registers the project once, as the real path.
+    at(repo, "init", "--runner", "none")
+    expect("boards after init", 1, listed())
+    run(w.name, ["git", "add", "-A"], repo, env)
+    run(w.name, ["git", "commit", "-q", "-m", "board"], repo, env)
+    at(repo, "update", "--yes")
+    at(repo, "new", "symlink card", "--take")
+    at(repo, "tick", want=None)
+    # A hand-written registry that names both paths.
+    write(boards_file, f"\n[[board]]\npath = {json.dumps(repo)}\n\n[[board]]\npath = {json.dumps(link)}\n")
+    shown = json.loads(at(repo, "status", "--all", "--json").stdout)
+    expect("boards in status --all", 1, len(shown["boards"]))
+    expect("machine units used", shown["boards"][0]["used"], shown["machine"]["used"])
+    if shown["machine"]["used"] != 1:
+        raise Failure("status --all", "the board's one unit counted once", one_line(shown))
+    text = at(repo, "status", "--all").stdout
+    expect("machine lines in status --all", 1, text.count("machine (wip"))
+    served = at(link, "serve", "--once", want=None)
+    if served.returncode != 0:
+        raise Failure("serve --once", "exit 0", one_line(served.stderr))
+    ticked = os.path.join(repo, ".berimbau", "runs", "serve-tick")
+    with open(ticked, encoding="utf-8") as f:
+        expect("serve-tick", "ok\n", f.read())
+    say(f"[{w.name}] two paths, one board: status --all counts its unit once, serve ticked it once")
+
+
 SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
-             "neighbour": neighbour}
+             "neighbour": neighbour, "boards-symlink": boards_symlink}
 
 
 def arguments(argv):
     p = argparse.ArgumentParser(prog="scripts/verify", description=HELP, allow_abbrev=False,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--scenario", action="append", choices=list(SCENARIOS),
-                   help="run this scenario; repeat for more (default: local and github)")
+                   help="run this scenario; repeat for more (default: local, github and boards-symlink)")
     p.add_argument("--keep", action="store_true", help="keep the temporary directory and print its path")
     return p.parse_args(argv)  # exits 2 on a bad command line
 
