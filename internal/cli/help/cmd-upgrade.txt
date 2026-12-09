@@ -1,12 +1,25 @@
 usage: berimbau upgrade [--from <checkout>]
 
-Replaces the installed berimbau binary with a build of a berimbau checkout. The
-checkout must hold go.mod (module berimbau) and VERSION, have no local changes
-(untracked files count), and be on main. Upgrade pulls main with --ff-only when
-the checkout has a remote named origin, builds with the checkout's VERSION and
-commit, runs the new binary's version to check it, and renames it over the
-installed one. The installed binary is the one running (its symlinks resolved).
-A failure leaves the installed binary as it was.
+Replaces the installed berimbau binary. It has two sources.
+
+With --from, or a checkout remembered in upgrade-from, it builds that berimbau
+checkout. The checkout must hold go.mod (module berimbau) and VERSION, have no
+local changes (untracked files count), and be on main. Upgrade pulls main with
+--ff-only when the checkout has a remote named origin, builds with the
+checkout's VERSION and commit, runs the new binary's version to check it, and
+renames it over the installed one.
+
+With neither, it downloads the latest release for this OS and CPU, checks the
+archive against checksums.txt (refusing on a mismatch, before it extracts
+anything), runs the new binary's version and renames it over the installed one.
+A machine installed with install.sh needs no Go for this. When the release is
+the version already running, it says so and changes nothing. The release
+directory is https://github.com/gmbarragam/berimbau/releases/latest/download;
+BERIMBAU_RELEASE_URL names another (the same variable install.sh reads). It
+serves berimbau_<os>_<arch>.tar.gz and checksums.txt. Nothing is remembered.
+
+The installed binary is the one running (its symlinks resolved). A failure
+leaves the installed binary as it was.
 
 flags:
   --from <checkout>  the checkout to build; the first successful upgrade records
@@ -22,3 +35,4 @@ A person's command: refused inside an agent or a check.
 
 example:
   berimbau upgrade --from ~/src/berimbau
+  berimbau upgrade

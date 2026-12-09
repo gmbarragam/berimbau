@@ -1,6 +1,8 @@
-// Package upgrade replaces the installed berimbau binary with a build of a clean,
-// up-to-date main checkout. The new binary is built next to the installed one and
-// renamed over it, so a process running the old image keeps running it.
+// Package upgrade replaces the installed berimbau binary from one of two sources:
+// a build of a clean, up-to-date main checkout, or the latest release binary,
+// checked against its sha256. Either way the new binary is written next to the
+// installed one and renamed over it, so a process running the old image keeps
+// running it.
 package upgrade
 
 import (
@@ -26,11 +28,14 @@ type Options struct {
 	Installed  string    // path of the running binary, replaced on success
 	RecordPath string    // file that holds the first checkout used
 	Out        io.Writer // progress lines; nil discards them
+	ReleaseURL string    // directory serving the release archive and checksums.txt; empty: the latest GitHub release
+	Current    string    // the running binary's version line, to detect "already current"
 }
 
 // Result is what an upgrade installed.
 type Result struct {
 	Version, Commit, Installed, Checkout string
+	Current                              bool // a release upgrade found the running version and changed nothing
 }
 
 var versionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
@@ -43,6 +48,9 @@ func Run(ctx context.Context, opts Options) (res Result, err error) {
 		out = io.Discard
 	}
 	src, err := resolve(opts)
+	if errors.Is(err, errNoCheckout) {
+		return fromRelease(ctx, opts, out)
+	}
 	if err != nil {
 		return res, err
 	}
@@ -126,6 +134,8 @@ func Run(ctx context.Context, opts Options) (res Result, err error) {
 	return res, nil
 }
 
+var errNoCheckout = errors.New("no checkout recorded")
+
 // resolve finds the checkout: From, else the recorded one.
 func resolve(opts Options) (Source, error) {
 	from := opts.From
@@ -137,7 +147,7 @@ func resolve(opts Options) (Source, error) {
 		from = strings.TrimSpace(string(raw))
 	}
 	if from == "" {
-		return Source{}, errors.New("no checkout recorded: pass --from <checkout>")
+		return Source{}, errNoCheckout
 	}
 	abs, err := filepath.Abs(from)
 	if err != nil {

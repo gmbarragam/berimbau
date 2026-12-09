@@ -40,7 +40,10 @@ To move an installed binary to a clean, up-to-date `main` checkout, run
 `berimbau upgrade --from <checkout>` (the first checkout is remembered, so later
 runs need no `--from`). It builds next to the installed binary and renames it in
 place; a running `serve` or `tick --watch` keeps the old version until you
-restart it.
+restart it. Without a checkout, `berimbau upgrade` fetches the latest release,
+checks its sha256 against `checksums.txt` and replaces the binary, so a machine
+installed with `install.sh` needs no Go; `BERIMBAU_RELEASE_URL` overrides the
+release directory.
 
 Put the binary on your `PATH`. The engine needs nothing else. The Claude
 runner kit (the default agents of `berimbau init`) also needs `python3` 3.9+
