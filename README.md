@@ -22,7 +22,24 @@ install on a mismatch, then puts `berimbau` in `~/.local/bin`. Set
 `berimbau help start`. (`BERIMBAU_RELEASE_URL` points it at another release
 directory.)
 
+### Upgrade
+
+```sh
+berimbau upgrade                      # the latest release, no checkout needed
+berimbau upgrade --from <checkout>    # build a clean, up-to-date main checkout
+```
+
+Without a checkout, `berimbau upgrade` fetches the latest release, checks its
+sha256 against `checksums.txt` and replaces the binary, so a machine installed
+with `install.sh` needs no Go; `BERIMBAU_RELEASE_URL` overrides the release
+directory. With `--from <checkout>` it builds that checkout next to the
+installed binary and renames it in place; the first checkout is remembered, and
+later runs without `--from` use it. A running `serve` or `tick --watch` keeps
+the old version until you restart it.
+
 ### From source
+
+Go is needed only for this: building from source, or `upgrade --from`.
 
 ```sh
 go build -o berimbau ./cmd/berimbau   # Go 1.27 or newer
@@ -36,19 +53,19 @@ go build -ldflags "-X berimbau/internal/engine.Version=$(cat VERSION) -X berimba
 berimbau version
 ```
 
-To move an installed binary to a clean, up-to-date `main` checkout, run
-`berimbau upgrade --from <checkout>` (the first checkout is remembered, so later
-runs need no `--from`). It builds next to the installed binary and renames it in
-place; a running `serve` or `tick --watch` keeps the old version until you
-restart it. Without a checkout, `berimbau upgrade` fetches the latest release,
-checks its sha256 against `checksums.txt` and replaces the binary, so a machine
-installed with `install.sh` needs no Go; `BERIMBAU_RELEASE_URL` overrides the
-release directory.
+Put the binary on your `PATH`.
 
-Put the binary on your `PATH`. The engine needs nothing else. The Claude
-runner kit (the default agents of `berimbau init`) also needs `python3` 3.9+
-and the `claude` CLI. `gh`, logged in, is needed only by the `github` template,
-which works through GitHub pull requests.
+### Dependencies
+
+The engine needs only `git`. The rest depends on what you use:
+
+| dependency | needed by |
+|---|---|
+| `git` | required: the board, cards and branches |
+| `python3` 3.9+ and the `claude` CLI | the Claude runner kit, the default agents of `berimbau init`; `berimbau init --runner none` needs neither |
+| `gh`, logged in | the github template only |
+| systemd user services | `berimbau service`; macOS has no service yet (launchd), run boards with `berimbau serve` in a terminal |
+| an ai-memory server | only a board that several people or machines share (`[store] kind = "ai-memory"`); the default store is local files |
 
 ## Five minutes, no model cost
 
@@ -131,6 +148,10 @@ is known to be missing:
 - Claude Code itself sometimes refuses a command an agent is allowed to run;
   the agent then ends with `needs_human`, and `berimbau approve` or
   `berimbau reject` moves it on (see `berimbau help cards`).
+
+## License
+
+MIT, see [LICENSE](LICENSE).
 
 ## Tests
 
