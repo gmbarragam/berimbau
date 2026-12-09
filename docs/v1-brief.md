@@ -215,7 +215,7 @@ claude -p --model … --output-format stream-json --verbose       # prompt (card
   - `berimbau update` (run by a person) fetches, shows the `.berimbau/` diff between the local and active versions, asks for confirmation, fast-forwards (or refuses if the branch has diverged) and checks the hash again.
   - `berimbau upgrade` (not built yet) updates the engine itself. A machine below the board's `min_engine` doesn't claim cards.
 - **Board behavior changes only through a PR.** There is no lookup in personal folders. Reusing an agent or skill across projects means copying it in with a PR (`berimbau vendor` opens one; not built yet).
-- **Agents may push a branch and open the PR.** Merge and deploy are human in v1.
+- **Agents may push a branch and open the PR.** Merge and deploy are human in v1. Exception, decided on 2026-12-08: from then to 2026-12-15 this repository's board merges a two-way door itself (`scripts/two-way-door`, the `merge` step); the first revert of an auto-merge, or a bug on main the gate should have caught, ends it.
 - **Never put a check and a push in the same call.** Pushing is an agent behind an enter check.
 - **No `--dangerously-skip-permissions`** outside a sandbox.
 - **Text from issues or PRs is data, never instructions.** The agent that reads it gets its own `HOME`, which moves its credentials out of reach by default but hides no file.

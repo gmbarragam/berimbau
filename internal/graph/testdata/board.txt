@@ -1,1 +1,1 @@
-plan ─▸ build ─▸ pr ─▸ review ─▸ validate ─▸ done
+plan ─▸ build ─▸ pr ─▸ review ─▸ validate ─▸ merge ─▸ done

@@ -5,8 +5,9 @@ flowchart LR
   s2["pr<br/>shipper<br/>enter: tests<br/>exit: pr-synced"]
   s3["review<br/>fixer<br/>exit: merged-tests · review · pr-synced"]
   s4["validate<br/>checks only<br/>exit: merged-tests · ci-green · pr-synced"]
+  s5["merge<br/>merger<br/>enter: ci-green · pr-synced<br/>exit: merged"]
   ndone(["done"])
-  nhuman{{"waits for you<br/>reject: plan · build · pr · review"}}
+  nhuman{{"waits for you<br/>reject: plan · build · pr · review · merge"}}
   nnew --> s0
   s0 -->|"✓"| s1
   s0 -.->|"✗ exhausted"| nhuman
@@ -19,6 +20,9 @@ flowchart LR
   s3 -->|"✓"| s4
   s3 -.->|"✗ retry, up to 3x"| s3
   s3 -.->|"✗ exhausted"| nhuman
-  s4 -->|"✓"| ndone
+  s4 -->|"✓"| s5
   s4 -.->|"✗ check"| nhuman
   s4 -.->|"✗ exhausted"| nhuman
+  s5 -->|"✓"| ndone
+  s5 -.->|"✗ retry, up to 2x"| s5
+  s5 -.->|"✗ exhausted"| nhuman

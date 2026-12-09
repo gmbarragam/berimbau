@@ -1,0 +1,6 @@
+#!/bin/sh
+# The current branch's PR is merged.
+cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1
+state=$(gh pr view --json state --jq .state 2>&1) || { echo "no PR for this branch: $state" | head -n 1; exit 1; }
+[ "$state" = MERGED ] || { echo "PR is $state, not MERGED"; exit 1; }
+echo "PR merged"
