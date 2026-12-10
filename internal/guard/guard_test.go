@@ -58,9 +58,7 @@ var testRules = []rule{
 
 // allowedKillMentions is every file that may mention killing by pattern, with the
 // exact number of lines that do.
-var allowedKillMentions = map[string]int{
-	".audit/v1-engine-core.tsv": 1, // history: the record of the mistake
-}
+var allowedKillMentions = map[string]int{}
 
 type hit struct {
 	line      int

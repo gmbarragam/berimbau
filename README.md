@@ -19,7 +19,6 @@ under `.berimbau/`, as code.
 - Events as the record: `berimbau report`, `card`, `status`, `flow --json` and `graph`.
 - A file store by default, an ai-memory store for a shared board: `[store]` in `config.toml`.
 - Upgrades from a release: `upgrade` (see Install).
-- An optional read-only widget for the `tclock` terminal clock: `kit/tclock/`.
 
 ## Install
 

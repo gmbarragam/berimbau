@@ -1,4 +1,4 @@
-# berimbau's own board. Same shape as the webshop board; reference: berimbau help flow
+# berimbau's own board; reference: berimbau help flow
 runner = "claude"
 workspace = ".berimbau/workspace"   # one git worktree per card, so cards can run at once
 

@@ -60,7 +60,7 @@ People step in only at the gates they configured. Merge and deploy stay with a p
 | Cards' event history, claims, assignments, active flow version | **ai-memory** (store) | one page per event |
 | Run material (stream, progress, private files) | **the machine that ran it** | `.berimbau/runs/`, outside git |
 | Claude runner (agent.md → `claude -p`), capture hook, scribe | runner kit, **copied into** `.berimbau/` | executables |
-| Notifiers (desktop, tclock; later GitHub, webhook relay) | executables listed in the machine's `config.toml` | executables |
+| Notifiers (desktop; later a tclock widget, GitHub, webhook relay) | executables listed in the machine's `config.toml` | executables |
 | Identity, store URL and key, notifiers, consent mode | **the machine**, `~/.config/berimbau/config.toml` | local file |
 | Personal skills (`my-skills`, pstack, rules) | the person | **never reach board runs** |
 
@@ -230,10 +230,10 @@ claude -p --model … --output-format stream-json --verbose       # prompt (card
   - The gate's owner is the card owner if there is one, otherwise the step default, otherwise anyone. `approve` and `reject` by anyone else are **refused**.
 - **Inbox:** `berimbau inbox [--json]` is **computed** from events: gates waiting on me, cards newly assigned to me, my cards that failed or stopped. It is not a message queue: ai-memory messages are addressed to a project and taken by the first reader.
 - **Notifications:** executables listed in `config.toml` with the event kinds they want. The engine passes them one JSON object with the event on stdin.
-  - v1: desktop (`notify-send`) and the tclock widget.
+  - v1: desktop (`notify-send`).
   - Shared mode: each machine polls `recent?updated_since` and filters for events about itself.
   - Push to someone who is away needs an operator-run ai-memory admission webhook relaying to Slack, ntfy or email. Not tested.
-- **The tclock widget** (Akita's fork, `akitaonrails/clock-tui`) runs `berimbau inbox --json` and `status --json`, and opens `berimbau card` in a popup. Actions stay in the CLI.
+- **A tclock widget** (for Akita's `akitaonrails/clock-tui`) is later work, tracked in an issue. It would run `berimbau inbox --json` and `status --json`, and open `berimbau card` in a popup. Actions stay in the CLI.
 
 ## 12. Report and PR
 
@@ -289,4 +289,4 @@ The probes were run in a session scratchpad.
 4. ai-memory store against a local server with a per-person key.
 5. Claude runner kit (isolation flags, capture hook, progress, scribe) and `report`.
 6. One real flow on a personal project, idea → shipping. Adjust based on what hurts.
-7. tclock widget.
+7. tclock widget: built, then removed before going public; an issue tracks a new one.

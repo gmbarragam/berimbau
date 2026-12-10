@@ -388,14 +388,14 @@ func repoBoard(t *testing.T) *board.Board {
 
 func TestGoldenBoard(t *testing.T) { golden(t, "board", repoBoard(t), nil) }
 
-// TestGoldenWebshop draws a copy of the webshop board, a second and real one. Its
-// agents and checks are not here, so it is decoded and not loaded.
-func TestGoldenWebshop(t *testing.T) {
+// TestGoldenExampleBoard draws a second board. Its agents and checks are not here,
+// so it is decoded and not loaded.
+func TestGoldenExampleBoard(t *testing.T) {
 	b := &board.Board{}
-	if _, err := toml.DecodeFile("testdata/webshop.toml", b); err != nil {
+	if _, err := toml.DecodeFile("testdata/example.toml", b); err != nil {
 		t.Fatal(err)
 	}
-	golden(t, "webshop", b, nil)
+	golden(t, "example", b, nil)
 }
 
 func TestGoldenCard(t *testing.T) {

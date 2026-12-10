@@ -1,3 +1,4 @@
 .berimbau/runs/
 .berimbau/store/
 dist/
+__pycache__/

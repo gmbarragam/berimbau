@@ -1,4 +1,4 @@
-# The webshop board, as of 2026-12-07; webshop.mmd is its drawing.
+# A second board, shaped like a typical project board; example.mmd is its drawing.
 runner = "claude"
 workspace = "scripts/berimbau-workspace"
 
