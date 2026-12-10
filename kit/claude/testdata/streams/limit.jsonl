@@ -1,0 +1,5 @@
+{"type": "system", "subtype": "init", "session_id": "{{SESSION}}", "model": "{{MODEL}}", "tools": ["Read", "Bash"], "mcp_servers": [], "cwd": "/x"}
+{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "resetsAt": 1796409000, "rateLimitType": "five_hour", "isUsingOverage": false}, "session_id": "{{SESSION}}"}
+{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1796409000, "rateLimitType": "five_hour", "isUsingOverage": false}, "session_id": "{{SESSION}}"}
+{"type": "result", "subtype": "success", "is_error": true, "session_id": "{{SESSION}}", "num_turns": 0, "result": "You've hit your limit", "total_cost_usd": 0, "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}, "modelUsage": {}}
+{"fake": "exit", "code": 1}

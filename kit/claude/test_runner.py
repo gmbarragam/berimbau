@@ -287,6 +287,15 @@ class Kit(unittest.TestCase):
                 self.assertEqual(r.summary.endswith("usage approximate"), approx)
                 self.assertEqual(r.meta["resume_token"], r.calls[0]["session"])
 
+    def test_usage_limit_asks_for_a_person(self):
+        r = self.run_agent(scenario="limit", extra={"TZ": "UTC"})
+        self.assertEqual(r.code, 76, r.summary)
+        self.assertEqual(r.summary.split("\n")[0], "usage limit reached (five_hour; resets 2026-12-04 18:30 UTC)")
+        self.assertEqual(len(r.calls), 1, "no scribe call while the limit refuses")
+        lifted = self.run_agent(scenario="limit_lifted")
+        self.assertEqual((lifted.code, lifted.summary.split("\n")[0]),
+                         (1, "claude failed: error_during_execution"), "a later allowed event clears it")
+
     def test_done_meta(self):
         r = self.run_agent()
         m = r.meta

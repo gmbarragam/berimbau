@@ -101,6 +101,12 @@ board). All of them pick up new work and your answers without a restart.
 ## Costs and safety
 
 - Agents spend tokens on your Claude account; `--runner none` spends none.
+  On a Claude plan they count against its usage limits. The dollar figures in
+  `max_budget_usd` and in a run's usage are API-price estimates: on a plan they
+  cap a run's size, not a bill.
+- A run that a plan's usage limit refuses waits as `awaiting_human`, with the reset
+  time in its summary, and uses no attempt. After the reset, run the step again
+  with `berimbau reject <card> "the usage limit reset"`; `approve` would skip it.
 - Agents run commands on your machine, within the allow lists in `.berimbau/agents/*.md`.
 - Nothing runs until a card is taken.
 

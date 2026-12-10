@@ -49,7 +49,8 @@ flags:
           anyway, with a warning.
   --runner claude|none
           claude (default): the agents are Markdown files run by the Claude
-          kit, which needs python3 and the claude CLI, and spends money.
+          kit, which needs python3 and the claude CLI, and spends tokens
+          from your Claude account.
           none: agents and checks are shell scripts that only echo, so a card
           reaches done with no model, network or gh.
   --test <cmd>
