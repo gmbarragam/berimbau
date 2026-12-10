@@ -41,10 +41,10 @@ role = "validation"
 exit = [{ check = "evidence" }]
 gate = "human"
 `,
-	"agents/planner.md":  "---\nmodel: haiku\ntools: Read,Write\nmax_budget_usd: 0.1\nwrites_card: true\n---\nPlan the card.\n",
-	"agents/fixer.md":    "---\nmodel: sonnet\ntools: Read,Edit,Bash\nmax_budget_usd: 0.2\n---\nFix what the card asks.\n",
-	"checks/review.md":   "---\nmodel: opus\ntools: Read,Grep\nmax_budget_usd: 0.2\n---\nfake-scenario: check_flaky\nReview the change against the card.\n",
-	"checks/evidence.md": "---\nmodel: haiku\ntools: Read\nmax_budget_usd: 0.1\n---\nfake-scenario: check_pass\nConfirm the change is there.\n",
+	"agents/planner.md":  "---\nharness: claude\nmodel: haiku\ntools: Read,Write\nmax_budget_usd: 0.1\nwrites_card: true\n---\nPlan the card.\n",
+	"agents/fixer.md":    "---\nharness: claude\nmodel: sonnet\ntools: Read,Edit,Bash\nmax_budget_usd: 0.2\n---\nFix what the card asks.\n",
+	"checks/review.md":   "---\nharness: claude\nmodel: opus\ntools: Read,Grep\nmax_budget_usd: 0.2\n---\nfake-scenario: check_flaky\nReview the change against the card.\n",
+	"checks/evidence.md": "---\nharness: claude\nmodel: haiku\ntools: Read\nmax_budget_usd: 0.1\n---\nfake-scenario: check_pass\nConfirm the change is there.\n",
 }
 
 const finding = "fix X: it must say berimbau"

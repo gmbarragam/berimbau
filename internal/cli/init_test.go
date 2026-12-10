@@ -311,7 +311,7 @@ func TestInitClaudeBoardLoads(t *testing.T) {
 						t.Errorf("%s: the kit does not read the key %q", rel, k)
 					}
 				}
-				for _, k := range []string{"model", "tools", "max_budget_usd"} {
+				for _, k := range []string{"harness", "model", "tools", "max_budget_usd"} {
 					if !seen[k] {
 						t.Errorf("%s lacks the required key %s", rel, k)
 					}

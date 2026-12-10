@@ -1,4 +1,5 @@
 ---
+harness: claude
 model: haiku
 tools: Bash
 allow: Bash(git push *), Bash(git branch), Bash(git branch *), Bash(git rev-parse *), Bash(git log), Bash(git log *), Bash(gh pr view), Bash(gh pr view *), Bash(gh pr create *), Bash(gh pr edit *), Bash(gh pr comment *), Bash(berimbau report *)

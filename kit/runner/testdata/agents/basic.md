@@ -1,4 +1,5 @@
 ---
+harness: claude
 model: opus
 tools: Read, Bash
 max_budget_usd: 0.50

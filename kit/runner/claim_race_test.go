@@ -41,7 +41,7 @@ func TestMain(m *testing.M) {
 
 const (
 	raceBoard    = "runner = \"claude\"\n\n[[step]]\nid = \"work\"\nagents = [{ name = \"a\" }]\ngate = \"human\"\n"
-	raceAgent    = "---\nmodel: haiku\ntools: Read\nmax_budget_usd: 0.1\n---\nfake-scenario: done\nwork\n"
+	raceAgent    = "---\nharness: claude\nmodel: haiku\ntools: Read\nmax_budget_usd: 0.1\n---\nfake-scenario: done\nwork\n"
 	staleClaim   = "the claim was stale, so nothing was launched"
 	raceRounds   = 50
 	raceDeadline = 60 * time.Second

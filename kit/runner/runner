@@ -53,6 +53,7 @@ class Refusal(Exception):
 
 @dataclass
 class Spec:
+    harness: str
     model: str
     tools: List[str]
     max_budget_usd: str
@@ -67,8 +68,9 @@ class Spec:
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$")
 TOOL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_:.*-]{0,199}$")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
-KEYS = {"model", "tools", "max_budget_usd", "allow", "deny", "plugins", "scribe", "writes_card"}
+KEYS = {"harness", "model", "tools", "max_budget_usd", "allow", "deny", "plugins", "scribe", "writes_card"}
 REQUIRED = ("model", "tools", "max_budget_usd")
+HARNESS_NAMES = ("claude",)
 
 
 def split_list(value: str) -> List[str]:
@@ -115,6 +117,10 @@ def parse_agent(text: str) -> Spec:
         raw[key] = value.strip()
     else:
         raise Refusal("agent.md frontmatter has no closing --- line")
+    harness = raw.get("harness", "")
+    if harness not in HARNESS_NAMES:
+        raise Refusal("%s: harness must be one of %s" % (
+            "unknown harness %r" % harness if harness else "missing required key 'harness'", ", ".join(HARNESS_NAMES)))
     for key in REQUIRED:
         if not raw.get(key):
             raise Refusal("missing required key %r" % key)
@@ -150,7 +156,7 @@ def parse_agent(text: str) -> Spec:
     wc = raw.get("writes_card", "false")
     if wc not in ("true", "false"):
         raise Refusal("writes_card must be true or false, not %r" % wc)
-    return Spec(model=model, tools=tools, max_budget_usd=budget, allow=allow, deny=deny,
+    return Spec(harness=harness, model=model, tools=tools, max_budget_usd=budget, allow=allow, deny=deny,
                 plugins=plugins, scribe=scribe, writes_card=wc == "true", intent=body)
 
 

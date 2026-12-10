@@ -90,6 +90,7 @@ THE CLAUDE KIT (kit/runner in the berimbau repository)
 THE AGENT FILE (read by the runner, not by the engine)
   Frontmatter between two lines of ---, one `key: value` per line, no nesting.
   Lists are comma separated; a comma inside parentheses stays in its item.
+    harness          required. The agent CLI that runs it: claude
     model            required. The model name or alias, for example sonnet
     tools            required. The tools the agent may use, or `none`
     max_budget_usd   required. Spend cap for one run, a number above 0
@@ -127,6 +128,7 @@ needs_human.
 
 EXAMPLE agents/fixer.md
   ---
+  harness: claude
   model: sonnet
   tools: Read, Edit, Write, Grep, Glob, Bash
   allow: Read, Edit, Write, Grep, Glob, Bash(git diff *), Bash(npm test)

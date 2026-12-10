@@ -162,18 +162,22 @@ class Kit(unittest.TestCase):
     # ------------------------------------------------------------ refusals
 
     def test_refusals_call_no_claude(self):
-        ok = "---\nmodel: opus\ntools: Read\nmax_budget_usd: 1\n%s---\nintent\n"
+        ok = "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 1\n%s---\nintent\n"
         cases = [
             ("unknown key", ok % "colour: red\n", {}, "unknown key 'colour'"),
-            ("missing model", "---\ntools: Read\nmax_budget_usd: 1\n---\n", {}, "missing required key 'model'"),
-            ("missing tools", "---\nmodel: opus\nmax_budget_usd: 1\n---\n", {}, "missing required key 'tools'"),
-            ("zero budget", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 0\n---\n", {}, "max_budget_usd must be > 0"),
-            ("nan budget", "---\nmodel: opus\ntools: Read\nmax_budget_usd: nan\n---\n", {}, "max_budget_usd must be > 0"),
+            ("missing harness", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 1\n---\n", {},
+             "missing required key 'harness': harness must be one of claude"),
+            ("unknown harness", ok.replace("harness: claude", "harness: codex") % "", {},
+             "unknown harness 'codex': harness must be one of claude"),
+            ("missing model", "---\nharness: claude\ntools: Read\nmax_budget_usd: 1\n---\n", {}, "missing required key 'model'"),
+            ("missing tools", "---\nharness: claude\nmodel: opus\nmax_budget_usd: 1\n---\n", {}, "missing required key 'tools'"),
+            ("zero budget", "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 0\n---\n", {}, "max_budget_usd must be > 0"),
+            ("nan budget", "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: nan\n---\n", {}, "max_budget_usd must be > 0"),
             ("bad bool", ok % "writes_card: yes\n", {}, "writes_card must be true or false"),
-            ("bad tool", "---\nmodel: opus\ntools: Read; rm\nmax_budget_usd: 1\n---\n", {}, "bad tool"),
+            ("bad tool", "---\nharness: claude\nmodel: opus\ntools: Read; rm\nmax_budget_usd: 1\n---\n", {}, "bad tool"),
             ("duplicate", ok % "model: haiku\n", {}, "given twice"),
             ("no frontmatter", "just text\n", {}, "must start with a --- line"),
-            ("unclosed", "---\nmodel: opus\n", {}, "no closing --- line"),
+            ("unclosed", "---\nharness: claude\nmodel: opus\n", {}, "no closing --- line"),
             ("missing plugin", ok % "plugins: nope\n", {}, "plugins/nope does not exist"),
             ("no claude", ok % "", {"PATH": "/usr/bin:/bin"}, "claude is not on PATH"),
             ("isolated without token", ok % "", {"HOME": "<RUN>/home"}, "isolated_home needs"),
@@ -246,7 +250,7 @@ class Kit(unittest.TestCase):
         self.assertTrue(system.rstrip().endswith("Plan the card. Write the task."))
 
     def test_intent_placeholders_take_the_contract_values(self):
-        self.write_agent("named.md", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 0.50\n---\n"
+        self.write_agent("named.md", "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 0.50\n---\n"
                                      "Branch card/{{card_id}} for {{step}}, attempt {{attempt}}. "
                                      "Keep {{card}}, {{ step }} and {{STEP}}.\n")
         card = "Name the branch card/{{card_id}}; {{step}} and {{attempt}} too.\n"
@@ -597,7 +601,7 @@ class Kit(unittest.TestCase):
         self.assertNotIn("Permission to use", r.scribes[0]["stdin"])
 
     def test_scribe_fallbacks_keep_the_exit(self):
-        self.write_agent("off.md", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 1\nscribe: off\n---\nx\n")
+        self.write_agent("off.md", "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 1\nscribe: off\n---\nx\n")
         cases = [  # agent, scribe mode, scenario, extra env, exit, why, scribe calls, scribe row
             ("basic.md", "fail", "done", {}, 0, "failed: error_during_execution", 1, True),
             ("basic.md", "cap", "done", {}, 0, "spend cap $0.05 reached", 1, True),
@@ -748,7 +752,7 @@ class Kit(unittest.TestCase):
         self.assertRegex(call["stdin"], r"^<<<card [0-9a-f]{16}>>>\nMake the thing.\n<<<end card [0-9a-f]{16}>>>\n$")
 
     def test_check_intent_placeholders(self):
-        self.write_agent("basic.md", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 0.50\n---\n"
+        self.write_agent("basic.md", "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 0.50\n---\n"
                                      "Review card/{{card_id}} at {{step}}, attempt [{{attempt}}], {{other}}.\n")
         _, _, _, calls, _, _ = self.run_check("check_pass", extra={"BERIMBAU_CARD_ID": "01m90yhkxac3yhp22exqagkdr8"})
         self.assertTrue(calls[0]["system"].endswith(
@@ -764,7 +768,7 @@ class Kit(unittest.TestCase):
         self.assertEqual(after, before)
 
     def test_check_refusal(self):
-        md = self.write_agent("bad.md", "---\nmodel: opus\n---\n")
+        md = self.write_agent("bad.md", "---\nharness: claude\nmodel: opus\n---\n")
         env = self.env(self.new_run_dir())
         p = subprocess.run([RUNNER, "check", os.path.join(self.board, "agents", md)], env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)

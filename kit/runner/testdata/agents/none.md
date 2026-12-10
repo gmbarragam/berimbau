@@ -1,4 +1,5 @@
 ---
+harness: claude
 model: haiku
 tools: none
 max_budget_usd: 0.05

@@ -96,6 +96,7 @@ several roles has one row that lists them in `kind`.
 | `shared` | directory of `initfiles/` | the files both templates have |
 | `all` | directory of `initfiles/shared/` | the files every runner has |
 | `claude-runner` | file of `initfiles/` | the copy of the Claude runner `init` writes |
+| `harness` | concept, key of an agent `.md` file | the agent CLI the runner runs an agent or a `.md` check with, chosen per agent: `claude` |
 | `board.toml` | file | the board: its steps, agents, checks and limits |
 | `config.toml` | file | this machine's settings |
 | `min_engine` | `board.toml` key | the oldest engine that may run the board |
