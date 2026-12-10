@@ -384,6 +384,7 @@ class Fold:
         self.last_tool = ""
         self.messages: Dict[str, dict] = {}  # message.id -> {model, usage}
         self.result: Optional[dict] = None
+        self.limit: Optional[dict] = None  # the last rate_limit_info, while it refuses
         self.lines = 0
 
     def add(self, ev: dict) -> None:
@@ -400,6 +401,9 @@ class Fold:
             for block in msg.get("content") or []:
                 if isinstance(block, dict) and block.get("type") == "tool_use":
                     self.last_tool = str(block.get("name") or "")
+        elif kind == "rate_limit_event":
+            info = ev.get("rate_limit_info")
+            self.limit = info if isinstance(info, dict) and info.get("status") == "rejected" else None
         elif kind == "result":
             self.result = ev
 
@@ -658,14 +662,30 @@ def read_task(run: Run) -> Tuple[str, str]:
 MARKER_RE = re.compile(r"^BERIMBAU:\s*(done|not_yet|needs_human)\s*(?::\s*(.*))?$")
 
 
-def verdict(stopping: bool, result: Optional[dict], budget: str) -> Tuple[int, str]:
+def limit_reason(info: dict) -> str:
+    """The reason line for a refusing usage limit, with its window and local reset time."""
+    parts = [str(info.get("rateLimitType") or "")]
+    at = info.get("resetsAt")
+    if isinstance(at, (int, float)) and not isinstance(at, bool) and at > 0:
+        parts.append("resets " + time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(at)))
+    detail = "; ".join(p for p in parts if p)
+    return "usage limit reached" + (" (%s)" % detail if detail else "")
+
+
+def verdict(stopping: bool, result: Optional[dict], budget: str,
+            limit: Optional[dict] = None) -> Tuple[int, str]:
     """The exit mapping, first match: (exit code, reason line for the summary).
 
-    A spend cap asks for a person because a retry would spend again. No error text is
-    matched (auth, rate or usage limit): those fail fast at about no cost and the card
-    parks after max_attempts."""
+    A spend cap asks for a person because a retry would spend again. A usage limit that
+    refused the run (claude's rate_limit_event with status rejected) asks for a person
+    too: a retry before the reset is refused again, and a card that is asked again every
+    tick would fill the store with empty runs. No error text is matched (auth): those
+    fail fast at about no cost and the card parks after max_attempts."""
     if stopping:
         return EXIT_STOPPED, "(stopped)"
+    failed = result is None or result.get("is_error") or result.get("subtype") != "success"
+    if limit is not None and failed:
+        return EXIT_NEEDS_HUMAN, limit_reason(limit)
     if result is None:
         return EXIT_FAILED, "claude ended without a result"
     sub = str(result.get("subtype") or "")
@@ -950,7 +970,7 @@ def agent(md: str) -> int:
         elif resuming:
             notes.append("usage may include earlier runs of this session")
 
-    code, reason = verdict(stop.stopping, fold.result, spec.max_budget_usd)
+    code, reason = verdict(stop.stopping, fold.result, spec.max_budget_usd, fold.limit)
     card = ""
     if code == EXIT_DONE and spec.writes_card:
         card, problem = read_task(run)
@@ -960,6 +980,8 @@ def agent(md: str) -> int:
     summary, decisions = "", ""
     if not stop.stopping and fold.turns() == 0:
         summary = fallback_summary("no assistant turn", fold)
+    elif not stop.stopping and fold.limit is not None:  # the scribe would be refused too
+        summary = fallback_summary("usage limit", fold)
     elif not stop.stopping:
         budget = scribe_budget(env.get("BERIMBAU_TIMEOUT", ""), time.monotonic() - started)
         summary, decisions, spent = scribe(claude, spec, run, fold, budget, stop)
