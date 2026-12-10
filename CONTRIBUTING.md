@@ -126,4 +126,7 @@ release. `--write` puts the answer in `VERSION`; open a pull request with that c
 When it merges, `.github/workflows/release.yml` runs `scripts/release-check`, tags the
 commit and publishes the binaries, `checksums.txt`, `install.sh` and notes grouped by
 type. The owner merges that pull request: publishing reaches everyone who installs.
+Then, on Linux and macOS, `scripts/install-check --published <tag>` installs the
+release with the README's command and no login, checks the version, and takes a card
+to done with it; a red result there means people cannot install what was published.
 The first release, `0.1.0`, is the VERSION already on main: run the workflow by hand.

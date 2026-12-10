@@ -131,9 +131,24 @@ func TestReleasePublishesOnlyAfterTheReleaseCheck(t *testing.T) {
 		"run: sh scripts/release-check",
 		`run: git tag "${{ steps.version.outputs.tag }}" && git push origin "${{ steps.version.outputs.tag }}"`,
 		"run: go run github.com/goreleaser/goreleaser/v2@v2.20.5 release --clean",
+		`run: sh scripts/install-check --published "${{ needs.release.outputs.tag }}"`,
 	}
 	if !slices.Equal(runs, want) {
 		t.Errorf("release run lines %q, want %q", runs, want)
+	}
+}
+
+// After publishing, the release is installed from GitHub on Linux and macOS: the check
+// waits for the release job and runs on both systems.
+func TestReleaseInstallsWhatItPublished(t *testing.T) {
+	var keys []string
+	for _, line := range lines(t, "../.github/workflows/release.yml") {
+		keys = append(keys, strings.TrimPrefix(strings.TrimSpace(line), "- "))
+	}
+	for _, want := range []string{"needs: release", "os: [ubuntu-24.04, macos-15]", "tag: ${{ steps.version.outputs.tag }}"} {
+		if !slices.Contains(keys, want) {
+			t.Errorf("release.yml has no %q", want)
+		}
 	}
 }
 

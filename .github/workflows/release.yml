@@ -21,6 +21,8 @@ jobs:
   release:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -38,3 +40,15 @@ jobs:
       - env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: go run github.com/goreleaser/goreleaser/v2@v2.20.5 release --clean
+
+  # What was published installs with the README's command, with no login, and works.
+  published:
+    needs: release
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: sh scripts/install-check --published "${{ needs.release.outputs.tag }}"
