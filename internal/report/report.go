@@ -1,4 +1,4 @@
-// Package report rebuilds a card's merge-decision record (brief §12) from its history
+// Package report rebuilds a card's merge-decision record from its history
 // alone. It is pure and never reads the board: each visit's role was recorded on the
 // event that opened it. The same history gives the same bytes on any machine.
 package report

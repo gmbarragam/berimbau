@@ -1,4 +1,4 @@
-// Package contract is the agent and check contract (brief §6): the run directory
+// Package contract is the agent and check contract: the run directory
 // files the engine and the supervisor exchange, the environment a run gets, and
 // what an exit means.
 //

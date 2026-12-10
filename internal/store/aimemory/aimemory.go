@@ -37,7 +37,7 @@ var _ store.Pages = (*Store)(nil)
 var client = &http.Client{Timeout: 30 * time.Second}
 
 // ReadKey reads a person's key from file. It refuses anything but an aim_ key: the
-// root token writes pages with no author, and the fold needs one (brief §7).
+// root token writes pages with no author, and the fold needs one.
 //
 // The username must be the person's GitHub login, without "github:". On a server,
 // root makes the user with POST /admin/human-users {"username"} and the key with
