@@ -3,12 +3,42 @@
 # release archives for this machine, serve them on 127.0.0.1, run install.sh, then run
 # scripts/verify's local scenario with the installed binary on a PATH that has no go.
 # CI runs exactly this on Linux and macOS.
+#   scripts/install-check                    the release this checkout would publish
+#   scripts/install-check --published <tag>  the release on GitHub, through the README's
+#                                            command, with no login; the installed
+#                                            berimbau must report <tag>
 set -eu
 cd "$(dirname "$0")/.."
+published=
+case "${1:-}" in
+"") ;;
+--published) published=${2:?usage: scripts/install-check [--published <tag>]} ;;
+*) echo "usage: scripts/install-check [--published <tag>]" >&2; exit 2 ;;
+esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/berimbau-install-check.XXXXXX")
 server=
 cleanup() { [ -n "$server" ] && kill "$server" 2>/dev/null; rm -rf "$work"; }
 trap cleanup EXIT INT TERM
+mkdir "$work/bin" "$work/home" "$work/nogo"
+
+# A go first on PATH that fails: the install and the installed berimbau must need none.
+printf '#!/bin/sh\necho "install-check: go was called: $*" >&2\nexit 127\n' >"$work/nogo/go"
+chmod +x "$work/nogo/go"
+nogo="$work/nogo:$PATH"
+
+if [ -n "$published" ]; then
+  url=$(sed -n 's/^curl -fsSL \(https:[^ ]*install\.sh\) | sh$/\1/p' README.md)
+  [ -n "$url" ] || { echo "install-check: README.md has no curl ... install.sh | sh line" >&2; exit 1; }
+  curl -fsSL "$url" -o "$work/install.sh" || { echo "install-check: cannot download $url (is the repository public?)" >&2; exit 1; }
+  HOME="$work/home" PATH="$nogo" BERIMBAU_BIN_DIR="$work/bin" sh "$work/install.sh"
+  version=$("$work/bin/berimbau" version)
+  case "$version" in
+  "berimbau ${published#v} "*) ;;
+  *) echo "install-check: the published install gives \"$version\", want ${published#v}" >&2; exit 1 ;;
+  esac
+  PATH="$work/bin:$nogo" python3 scripts/verify --binary "$work/bin/berimbau" --scenario local
+  exit 0
+fi
 
 go run github.com/goreleaser/goreleaser/v2@v2.20.5 build --snapshot --clean --single-target --output "$work/berimbau"
 os=$(uname -s | tr '[:upper:]' '[:lower:]')
@@ -22,10 +52,5 @@ python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/release" >"$w
 server=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do curl -fs "http://127.0.0.1:$port/checksums.txt" >/dev/null && break; sleep 0.5; done
 
-# A go first on PATH that fails: the install and the installed berimbau must need none.
-mkdir "$work/bin" "$work/home" "$work/nogo"
-printf '#!/bin/sh\necho "install-check: go was called: $*" >&2\nexit 127\n' >"$work/nogo/go"
-chmod +x "$work/nogo/go"
-nogo="$work/nogo:$PATH"
 HOME="$work/home" PATH="$nogo" BERIMBAU_BIN_DIR="$work/bin" BERIMBAU_RELEASE_URL="http://127.0.0.1:$port" sh install.sh
 PATH="$work/bin:$nogo" python3 scripts/verify --binary "$work/bin/berimbau" --scenario local
