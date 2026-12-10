@@ -1,5 +1,5 @@
 #!/bin/sh
-# Says whether the stop rule of the rung 6 trial (docs/v1-brief.md §10) still holds,
+# Says whether the stop rule of the rung 6 trial (docs/v1-brief.md §3) still holds,
 # from git history alone: it lists every auto-merge reachable from <rev> and every
 # commit that reverts one, oldest first, and ends with the verdict. An auto-merge is a
 # merge with a message line starting "auto-merged: two-way door". It is reverted by a

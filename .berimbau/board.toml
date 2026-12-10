@@ -22,7 +22,7 @@ agents = [{ name = "builder" }]
 exit = [{ check = "tests" }]
 next = "pr"
 
-[[step]]                       # pushes and opens the PR; never in the same call as a check (brief §10)
+[[step]]                       # pushes and opens the PR; never in the same call as a check (brief §3)
 id = "pr"
 role = "execution"
 agents = [{ name = "shipper" }]
@@ -30,7 +30,7 @@ enter = [{ check = "tests" }]
 exit = [{ check = "pr-synced" }]
 next = "review"
 
-[[step]]                       # review ⇄ fix: the reviewer is the fix step's exit check (brief §5)
+[[step]]                       # review ⇄ fix: the reviewer is the fix step's exit check
 id = "review"
 role = "execution"
 agents = [{ name = "fixer" }]
