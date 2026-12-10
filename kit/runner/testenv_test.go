@@ -1,3 +1,3 @@
-package claude_test
+package runner_test
 
 import _ "berimbau/internal/testenv"

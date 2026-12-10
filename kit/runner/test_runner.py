@@ -1,6 +1,6 @@
-"""Tests for kit/claude/runner against the fake claude in testdata/bin.
+"""Tests for kit/runner/runner against the fake claude in testdata/bin.
 
-Run from kit/claude:  python3 -m unittest
+Run from kit/runner:  python3 -m unittest
 UPDATE_GOLDEN=1 rewrites testdata/golden/*.argv.
 """
 

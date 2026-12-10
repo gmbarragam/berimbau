@@ -70,8 +70,8 @@ CHECKS
   check that fails should print what is wrong: that text is the agent's
   feedback. Time limit: check_timeout.
 
-THE CLAUDE KIT (kit/claude in the berimbau repository)
-  kit/claude/runner is one Python file (stdlib only, python3 3.9+). It runs an
+THE CLAUDE KIT (kit/runner in the berimbau repository)
+  kit/runner/runner is one Python file (stdlib only, python3 3.9+). It runs an
   agent .md with `claude -p` in a headless, isolated session: only project
   and local settings, only the MCP servers in .berimbau/mcp.json, only the
   plugins named in the agent file (.berimbau/plugins/<name>), no permission
@@ -79,7 +79,7 @@ THE CLAUDE KIT (kit/claude in the berimbau repository)
   cap. It records usage and git heads and, after the run, a cheap model writes
   a summary and the decisions. Install it into a project by copying:
 
-    cp kit/claude/runner .berimbau/runners/claude
+    cp kit/runner/runner .berimbau/runners/claude
     chmod 755 .berimbau/runners/claude
     # board.toml:  runner = "claude"
 

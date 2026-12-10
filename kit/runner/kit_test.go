@@ -1,4 +1,4 @@
-package claude_test
+package runner_test
 
 import (
 	"encoding/json"
@@ -195,7 +195,7 @@ func TestBerimbauStopEndsRunner(t *testing.T) {
 }
 
 // board is a throwaway git project whose board runs .md agents and checks through
-// kit/claude/runner with the fake claude first on PATH.
+// kit/runner/runner with the fake claude first on PATH.
 type board struct {
 	t        *testing.T
 	dir, bin string

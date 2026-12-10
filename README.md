@@ -12,7 +12,7 @@ under `.berimbau/`, as code.
 ## Features
 
 - Boards as code: `.berimbau/board.toml` holds the flow, steps, gates and checks.
-- Agents per step in headless sessions: the Claude runner kit in `kit/claude`, or `berimbau init --runner none` for agents that only echo.
+- Agents per step in headless sessions: the Claude runner kit in `kit/runner`, or `berimbau init --runner none` for agents that only echo.
 - Checks that stop a card and hand the reason back as feedback: `.berimbau/checks/`.
 - Gates and decisions: `berimbau approve`, `reject`, `move`, `stop`, `cancel` and `inbox`.
 - One service per machine for every registered board, with a shared `wip`: `berimbau serve` and `berimbau service install` (Linux only).

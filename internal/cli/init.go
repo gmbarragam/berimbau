@@ -25,7 +25,7 @@ import (
 // The files `berimbau init` writes. initfiles/shared/ holds what both templates have
 // (all/ for any runner, claude/ and none/ for one), initfiles/local/ and github/
 // hold each platform's board.toml and its own files, and claude-runner is a copy of
-// kit/claude/runner (a test keeps them equal: go:embed cannot reach outside this
+// kit/runner/runner (a test keeps them equal: go:embed cannot reach outside this
 // package). Every file but the runner has its @NAME@ placeholders replaced as plain
 // text, so an agent file keeps {{card_id}} for the kit.
 //
