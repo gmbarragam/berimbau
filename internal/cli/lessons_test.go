@@ -56,6 +56,23 @@ func lessonsBoard(t *testing.T) (*repo, []string) {
 	return r, ids
 }
 
+// pairOrder reads first and last of the first group and requires them to be a and b in
+// either order.
+func pairOrder(t *testing.T, groups any, a, b string) (string, string) {
+	t.Helper()
+	gs, _ := groups.([]any)
+	if len(gs) == 0 {
+		t.Fatalf("no groups: %v", groups)
+	}
+	g, _ := gs[0].(map[string]any)
+	f, _ := g["first"].(string)
+	l, _ := g["last"].(string)
+	if !(f == a && l == b) && !(f == b && l == a) {
+		t.Fatalf("first %s last %s, want %s and %s", f, l, a, b)
+	}
+	return f, l
+}
+
 func TestLessonsNoBoards(t *testing.T) {
 	r := newRepo(t)
 	if out := r.ok("lessons"); out != "no boards registered (berimbau init registers one)\n" {
@@ -72,9 +89,14 @@ func TestLessonsJSONShape(t *testing.T) {
 	if s.Since != "72h0m0s" || len(s.Boards) != 1 || s.Boards[0]["path"] != r.root {
 		t.Fatalf("%+v", s)
 	}
+	// first and last follow the event ids of the two rejections, which are minted in
+	// separate processes and do not sort in the order the test ran them: take the
+	// order from the output and check it is one of the two.
+	first, last := pairOrder(t, s.Boards[0]["groups"], ids[0], ids[1])
+	sha := map[string]string{ids[0]: "4157a24", ids[1]: "eb55bd4"}
 	want := []any{
-		map[string]any{"count": 2.0, "first": ids[0], "last": ids[1], "checks": []any{}, "caught": false,
-			"kinds": map[string]any{"rejected": 2.0}, "sample": "card " + ids[0] + " failed at 4157a24: missing documentation"},
+		map[string]any{"count": 2.0, "first": first, "last": last, "checks": []any{}, "caught": false,
+			"kinds": map[string]any{"rejected": 2.0}, "sample": "card " + first + " failed at " + sha[first] + ": missing documentation"},
 		map[string]any{"count": 1.0, "first": ids[2], "last": ids[2], "checks": []any{"docs"}, "caught": true,
 			"kinds": map[string]any{"rejected": 1.0}, "sample": "it said: " + docsLine},
 	}
@@ -86,8 +108,12 @@ func TestLessonsJSONShape(t *testing.T) {
 func TestLessonsTextShowsNextCheck(t *testing.T) {
 	r, ids := lessonsBoard(t)
 	out := r.ok("lessons", "--since", "72h")
+	first, last := ids[0], ids[1]
+	if !strings.Contains(out, "first "+first[:8]+" last "+last[:8]) {
+		first, last = last, first
+	}
 	for _, want := range []string{
-		"2 x  first " + ids[0][:8] + " last " + ids[1][:8] + "  no check  next check\n",
+		"2 x  first " + first[:8] + " last " + last[:8] + "  no check  next check\n",
 		"1 x  first " + ids[2][:8] + " last " + ids[2][:8] + "  caught by docs\n  it said: " + docsLine + "\n",
 	} {
 		if !strings.Contains(out, want) {
