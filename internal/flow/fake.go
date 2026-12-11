@@ -76,6 +76,16 @@ func (f *Fake) CommitLocal(board string) string {
 	return f.head
 }
 
+// Rewrite replaces the upstream's history with one new root commit whose board.toml is
+// board, and resets this checkout to it, as a history rewrite and a reset --hard would.
+func (f *Fake) Rewrite(board string) string {
+	f.o.mu.Lock()
+	defer f.o.mu.Unlock()
+	f.o.upstream = f.o.commit("", board)
+	f.head = f.o.upstream
+	return f.head
+}
+
 // ResetUpstream moves the upstream to commit, as a force push would.
 func (f *Fake) ResetUpstream(commit string) {
 	f.o.mu.Lock()
@@ -139,6 +149,9 @@ func (f *Fake) IsAncestor(_ context.Context, a, b string) (bool, error) {
 }
 
 func (o *origin) ancestor(a, b string) bool {
+	if _, ok := o.commits[a]; !ok {
+		return false
+	}
 	for c := b; c != ""; c = o.commits[c].parent {
 		if c == a {
 			return true

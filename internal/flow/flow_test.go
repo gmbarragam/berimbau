@@ -46,8 +46,15 @@ func TestPlanUpdate(t *testing.T) {
 			Active: flow.Ref{Commit: c1, Tree: t1}, LocalBehind: true, ActiveBehind: true},
 			flow.Plan{Action: flow.Publish, FastForward: true, From: t1, To: t2}},
 		{"rollback", flow.Facts{Local: clean(t1, c1), Up: flow.Ref{Commit: c1, Tree: t1}, Active: flow.Ref{Commit: c2, Tree: t2},
-			LocalBehind: true},
+			LocalBehind: true, UpBehind: true},
 			flow.Plan{Action: flow.Refuse, Reason: "upstream is behind the active flow: refusing to roll the board back"}},
+		{"rewritten: the active commit is in neither history", flow.Facts{Local: clean(t2, c2), Up: flow.Ref{Commit: c2, Tree: t2},
+			Active: flow.Ref{Commit: c1, Tree: t1}, LocalBehind: true},
+			flow.Plan{Action: flow.Publish, From: t1, To: t2,
+				Reason: "the active flow's commit " + c1[:12] + " is not in upstream's history (rewritten?): publishing replaces it"}},
+		{"active commit not in this clone", flow.Facts{Local: clean(t2, c2), Up: flow.Ref{Commit: c2, Tree: t2},
+			Active: flow.Ref{Commit: c1, Tree: t1}, LocalBehind: true, ActiveGone: true},
+			flow.Plan{Action: flow.Refuse, Reason: "the active flow's commit " + c1[:12] + " is not in this clone: fetch the branch that has it"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := flow.PlanUpdate(tc.f); got != tc.want {
