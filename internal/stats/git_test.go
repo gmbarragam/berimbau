@@ -171,10 +171,22 @@ func TestShallowCloneIsAnError(t *testing.T) {
 	}
 }
 
+func TestNoMainFallsBackToHead(t *testing.T) {
+	w := newWorld(t, gitStart)
+	w.branch("a")
+	w.merge("a", 1, true)
+	w.git("branch", "-m", "trunk")
+	merges, _, err := w.reverts(gitWindow)
+	if err != nil || merges != 1 {
+		t.Fatalf("merges %d, err %v, want 1 from HEAD", merges, err)
+	}
+}
+
 func TestNoMainIsUnknown(t *testing.T) {
 	w := newWorld(t, gitStart)
-	w.git("branch", "-m", "trunk")
-	if _, _, err := w.reverts(gitWindow); err == nil || !strings.Contains(err.Error(), "no main") {
+	empty := t.TempDir()
+	w.git("init", "-q", "-b", "main", empty)
+	if _, _, err := stats.Reverts(context.Background(), empty, gitWindow); err == nil || !strings.Contains(err.Error(), "no main") {
 		t.Fatalf("err %v, want no main", err)
 	}
 	if _, _, err := stats.Reverts(context.Background(), t.TempDir(), gitWindow); err == nil {

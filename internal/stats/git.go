@@ -25,14 +25,14 @@ var (
 // is in w, and the reverts in w of an auto-merge or of a commit one brought in. An
 // auto-merge is a merge commit with a message line starting "auto-merged: two-way door";
 // a revert says "This reverts commit <sha>", unless the merge brought the revert in
-// itself. The history is main of origin, else main, never ordered by date.
+// itself. The history is origin/main, else main, else HEAD, never ordered by date.
 func Reverts(ctx context.Context, root string, w Window) (merges int, reverts []Revert, err error) {
 	g := git{root: root}
 	if _, err := g.run(ctx, "rev-parse", "--git-dir"); err != nil {
 		return 0, nil, errors.New("not a git repository")
 	}
 	rev := ""
-	for _, r := range []string{"origin/main", "main"} {
+	for _, r := range []string{"origin/main", "main", "HEAD"} {
 		if _, err := g.run(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", r+"^{commit}"); err == nil {
 			rev = r
 			break
