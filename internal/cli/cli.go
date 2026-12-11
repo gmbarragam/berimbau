@@ -49,6 +49,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau inbox [-i] [--all] [--json]
   berimbau card <card> [--json]
   berimbau report <card>
+  berimbau stats [--since <duration>] [--json]
   berimbau flow --json
   berimbau graph [--card <card>] [--format mermaid|dot|text]
   berimbau tick [--json]
@@ -77,6 +78,9 @@ reopens a done card. Only the card's owner decides its gates: the card owner,
 else the step's assignee, else the step's owner.
 report prints the card's merge-decision record from its events alone; it reads
 the store and nothing else, writes nothing and may run inside an agent.
+stats counts, for every registered board, what happened in a window (default 7
+days): cards created, done, cancelled, runs, people stepping in, and reverts of
+auto-merges on main. It writes nothing.
 update brings .berimbau/ and the board's active flow to the upstream's.
 inbox lists what waits for you: gates you decide, cards assigned to you, your
 cards that are held, failed or stopped, cards nobody has taken, and cards taken
@@ -130,6 +134,8 @@ type call struct {
 	from                  string        // upgrade's
 	interval              time.Duration // --watch's pause between ticks; 0 until --interval sets it
 	intervalSet           bool
+	since                 time.Duration // stats' window; 0 until --since sets it
+	sinceSet              bool
 	card, format          string // graph's
 	cardSet               bool
 	interactive           bool
@@ -261,6 +267,7 @@ var ownCommands = map[string]func(args []string, stdout, stderr io.Writer, newRe
 	"report": func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printReport(args, stdout, stderr)
 	},
+	"stats":   statsCmd,
 	"flow":    printFlow,
 	"version": printVersion,
 	"upgrade": upgradeCmd,
@@ -668,6 +675,13 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 		fs.Func("card", "", func(v string) error {
 			a.card, a.cardSet = v, true
 			return nil
+		})
+	},
+	"since": func(fs *flag.FlagSet, a *call) {
+		fs.Func("since", "", func(v string) (err error) {
+			a.since, err = parseSince(v)
+			a.sinceSet = true
+			return err
 		})
 	},
 	"from":   func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.from, "from", "", "") },

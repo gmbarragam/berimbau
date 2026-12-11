@@ -91,7 +91,7 @@ print(",".join(v["SCENARIOS"]))
 	if err != nil {
 		t.Fatalf("python3: %v\n%s", err, out)
 	}
-	const all = "local,short-names,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes,lock-during-check,workspace-moved,install"
+	const all = "local,short-names,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes,lock-during-check,workspace-moved,install,stats"
 	want := all + "\nserve\n" + all + "\n"
 	if string(out) != want {
 		t.Errorf("chosen names:\n%s\nwant:\n%s", out, want)
@@ -271,6 +271,14 @@ func TestVerifyInstall(t *testing.T) {
 	out, code := verify(t, nil, "--scenario", "install")
 	if code != 0 || !strings.Contains(out, "[install] passed") {
 		t.Errorf("exit %d, want 0 and [install] passed:\n%s", code, out)
+	}
+}
+
+func TestVerifyStats(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "stats")
+	if code != 0 || !strings.Contains(out, "[stats] passed") {
+		t.Errorf("exit %d, want 0 and [stats] passed:\n%s", code, out)
 	}
 }
 

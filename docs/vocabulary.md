@@ -46,6 +46,27 @@ several roles has one row that lists them in `kind`.
 | `report` | command | a card's merge-decision record, from its events |
 | `flow` | command, concept | the active `.berimbau/` definition; the command prints it as data |
 | `graph` | command | draws the board |
+| `stats` | command | what happened on every registered board in a time window; reads, writes nothing |
+| `--since` | flag | the length of `stats`' window, ending now: `72h`, `7d` |
+| `since` | JSON key of `stats` | the window's length |
+| `from` | JSON key of `stats` | the window's start |
+| `to` | JSON key of `stats` | the window's end |
+| `created` | JSON key of `stats` | cards created in the window |
+| `done` | JSON key of `stats` | cards that went done in the window |
+| `cancelled` | JSON key of `stats` | cards cancelled in the window |
+| `runs` | JSON key of `stats` | runs started in the window |
+| `cards_with_runs` | JSON key of `stats` | cards that started a run in the window |
+| `max_runs_per_card` | JSON key of `stats` | the most runs one card started in the window |
+| `rejections` | JSON key of `stats` | rejects by a person in the window |
+| `moves` | JSON key of `stats` | moves by a person in the window |
+| `stops` | JSON key of `stats` | stops by a person in the window |
+| `attempts_exhausted` | JSON key of `stats` | cards parked for running out of attempts in the window |
+| `auto_merges` | JSON key of `stats` | auto-merges on main in the window |
+| `reverts` | JSON key of `stats` | commits on main that revert an auto-merge in the window |
+| `reverts_error` | JSON key of `stats` | why git history could not say (not a repository, no main, a shallow clone); the other counts stand |
+| `commit` | JSON key of `stats` | the sha of a revert |
+| `of` | JSON key of `stats` | the sha of the auto-merge a revert undoes |
+| `pr` | JSON key of `stats` | the pull request number of that auto-merge, or `?` |
 | `--json` | flag | output as data |
 | `--body` | flag | the text of a new card |
 | `--take` | flag | take the card just created |

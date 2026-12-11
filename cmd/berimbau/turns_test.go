@@ -56,6 +56,11 @@ exit 75`,
 	show("update", "--yes")
 	a := strings.Fields(show("new", "A", "--take"))[0]
 	b := strings.Fields(show("new", "B", "--take"))[0]
+	// Ids made in the same millisecond are not ordered by creation, and the tick serves the
+	// lowest id first: name the cards by that order, not by the order they were made in.
+	if b < a {
+		a, b = b, a
+	}
 
 	var exitJSON string
 	for _, id := range []string{a, b, a, b} {

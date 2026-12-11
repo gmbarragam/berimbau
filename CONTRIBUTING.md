@@ -59,6 +59,7 @@ look at, and `--help` describes each. The scenarios:
 - `lock-during-check`: `new` is not blocked while a tick waits for a check.
 - `workspace-moved`: a card whose workspace was removed is prepared again.
 - `install`: `install.sh` and `upgrade` against a local release, including a bad checksum.
+- `stats`: `berimbau stats` counts a board's window and names the revert of an auto-merge.
 
 An agent whose allow list has no scripts runs it through `go test`:
 
@@ -79,17 +80,17 @@ gives before and after.
 `scripts/two-way-door` says whether a change is cheap to revert. It prints each
 path a person should see before merge: stored records, `.berimbau/`, `.github/`,
 the files `init` copies into projects, the brief and `CLAUDE.md`, the gate itself
-(this script, `trial-report`, the release and install checks CI runs, and their tests) and the rule tests `CLAUDE.md` names.
+(this script, the release and install checks CI runs, and their tests) and the rule tests `CLAUDE.md` names.
 It exits 0 when there is none, and 1 when there is one. During the rung 6 trial
 (`docs/v1-brief.md` §3), the board's `merge` step runs main's copy of it, so a
-pull request cannot change the verdict on itself. `scripts/trial-report`
-lists the trial's auto-merges and their reverts from git history, and exits 0
-while the stop rule holds and 1 once it is broken; run it on `origin/main` after
-a fetch, because a stale local branch can miss a revert.
+pull request cannot change the verdict on itself. `berimbau stats --since <duration>`
+lists the trial's auto-merges and their reverts from git history of `main`, with
+the rest of the board's counts; the stop rule holds while it says `reverts: 0`.
+Fetch first, because a stale local branch can miss a revert.
 
 ```sh
 scripts/two-way-door origin/main HEAD
-git fetch origin && scripts/trial-report origin/main
+git fetch origin && berimbau stats --since 7d
 ```
 
 ## Measuring tests

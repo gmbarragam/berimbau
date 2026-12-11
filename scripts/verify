@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|short-names|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install]... [--keep]
+Usage: scripts/verify [--scenario local|short-names|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install|stats]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -85,6 +85,11 @@ scenarios:
                 the same release (it says "already on" and changes nothing), against
                 a release of another version (the binary is replaced) and against a
                 wrong checksum (refused, non-zero exit).
+
+  stats         a board with a card done and rejected, one stopped, one cancelled
+                and one moved, and a main with an auto-merge and its revert: stats
+                --since 72h and --json give each count, name the revert and its
+                pull request, and --since 0 is refused.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -934,9 +939,52 @@ def install(w):
         raise Failure("install.sh output", "an end with 'berimbau help start'", one_line(done.stdout))
 
 
+def stats(w):
+    """stats counts a board's window from its events and the reverts from main's git history."""
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    done = card_to_done(w, "stats done", "review")
+    w.berimbau("reject", done, "redo it")
+    ids = {t: w.json("new", t, "--json").get("id") for t in ("stats stopped", "stats cancelled", "stats moved")}
+    w.berimbau("stop", ids["stats stopped"], "hold on")
+    w.berimbau("cancel", ids["stats cancelled"], "not needed")
+    w.berimbau("move", ids["stats moved"], "build", "skip the plan")
+    # An auto-merge on main and its revert, as the two-way door trial leaves them.
+    w.git("switch", "-q", "-c", "feature", "main")
+    write(os.path.join(w.repo, "feature.txt"), "a change\n")
+    w.git("add", "feature.txt")
+    w.git("commit", "-q", "-m", "a change")
+    w.git("switch", "-q", "main")
+    w.git("merge", "-q", "--no-ff", "-m", "Merge pull request #7 from x/feature", "-m", "auto-merged: two-way door", "feature")
+    merge = w.git("rev-parse", "HEAD").stdout.strip()
+    w.git("revert", "--no-edit", "-m", "1", merge)
+    revert = w.git("rev-parse", "HEAD").stdout.strip()
+
+    out = w.json("stats", "--since", "72h", "--json")
+    expect("stats --json: since", "72h0m0s", out.get("since"))
+    boards = out.get("boards")
+    if not isinstance(boards, list) or len(boards) != 1:
+        raise Failure("stats --json", "one board", one_line(boards))
+    b = boards[0]
+    for key, value in (("path", w.repo), ("created", 4), ("done", 1), ("cancelled", 1), ("rejections", 1),
+                       ("moves", 1), ("stops", 1), ("attempts_exhausted", 0), ("auto_merges", 1)):
+        expect(f"stats --json: {key}", value, b.get(key))
+    if not (b.get("cards_with_runs") <= b.get("runs") and b.get("max_runs_per_card") <= b.get("runs")):
+        raise Failure("stats --json: runs", "cards_with_runs and max_runs_per_card within runs", one_line(b))
+    expect("stats --json: reverts", [{"commit": revert, "of": merge, "pr": "#7"}], b.get("reverts"))
+    text = w.berimbau("stats", "--since", "72h").stdout
+    for line in ("created: 4", "done: 1", "cancelled: 1", "rejections: 1", "moves: 1", "stops: 1",
+                 "reverts of auto-merges: 1 of 1 auto-merges", f"{revert[:7]} reverts #7 ({merge[:7]})"):
+        if line not in text:
+            raise Failure("stats", f"the line {line!r}", one_line(text))
+    expect("stats --since 0", 1, w.berimbau("stats", "--since", "0", want=None).returncode)
+
+
 SCENARIOS = {"local": local, "short-names": short_names, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
              "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes,
-             "lock-during-check": lock_during_check, "workspace-moved": workspace_moved, "install": install}
+             "lock-during-check": lock_during_check, "workspace-moved": workspace_moved, "install": install,
+             "stats": stats}
 
 
 def arguments(argv):

@@ -1,0 +1,46 @@
+usage: berimbau stats [--since <duration>] [--json]
+
+Counts what happened on every registered board in a window that ends now and
+starts --since earlier (default 7d; 72h and 7d both work; it must be above 0).
+It is the baseline a change to the board is measured against. It reads the
+stores and git, writes no event, takes no lock and never runs gh.
+
+Each count is a number of events whose own time is in the window; a card is
+never counted as a whole, so a card created before the window and done inside
+it counts only as done:
+  created             card_created events
+  done                card_done events
+  cancelled           cancelled events
+  runs                run_started events (a resumed run is not a new run), over
+                      cards_with_runs cards, with the mean and the most
+                      (max_runs_per_card) one card started
+  rejections          rejected events
+  moves               moved events
+  stops               stopped events
+  attempts_exhausted  parked events whose reason is attempts_exhausted
+Rejections, moves and stops are a person stepping in: they count only when the
+fold would accept them, from a human who is the store's author.
+
+reverts of auto-merges come from the git history of main, not from events: the
+board's checkout of origin/main when it has one, else main, else HEAD. An
+auto-merge is a merge commit with a message line starting "auto-merged: two-way
+door". A revert is a commit that says "This reverts commit <sha>" of the merge
+or of a commit the merge brought in, unless that merge brought the revert in
+itself. Dates are the commits' committer times. A shallow clone cannot say:
+run git fetch --unshallow. A board that is no repository, or has no main, shows
+"reverts: unknown (<why>)" and the other boards are not affected.
+
+A board that is gone shows "missing", one that does not read shows "error", and
+the others are still counted.
+
+--json prints {"since","from","to","boards":[{"path","created","done",
+"cancelled","runs","cards_with_runs","max_runs_per_card","rejections","moves",
+"stops","attempts_exhausted","auto_merges","reverts":[{"commit","of","pr"}]}]};
+a bad board has "missing":true or "error" instead of the counts. When git cannot
+say, "reverts" is [] and "reverts_error" tells why.
+
+exit codes: 0 ok, 1 usage error or a board that does not read, 3 store
+unavailable
+
+example:
+  berimbau stats --since 72h
