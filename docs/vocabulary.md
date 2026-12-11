@@ -16,7 +16,8 @@ several roles has one row that lists them in `kind`.
 | `new` | command | creates a card |
 | `take` | command, concept | a person's consent that this checkout runs a card |
 | `approve` | command | passes the gate a card waits at, or answers an agent that needs a person |
-| `reject` | command | sends a card back with a reason |
+| `back` | command | sends a card back to a step with the reason as feedback |
+| `reject` | hidden alias | the old name of `back`; prints that it is now `back` |
 | `assign` | command | sets the owner of a card or of its step |
 | `move` | command | puts a card in a step |
 | `stop` | command | kills a card's run and pauses the card |
@@ -68,7 +69,7 @@ several roles has one row that lists them in `kind`.
 | `--json` | flag | output as data |
 | `--body` | flag | the text of a new card |
 | `--take` | flag | take the card just created |
-| `--to` | flag | the step a rejected card goes back to |
+| `--to` | flag | the step a card sent back goes to |
 | `--step` | flag | assign the owner of the step, not of the card |
 | `--mine` | flag | only the cards taken here |
 | `--all` | flag | every registered board |

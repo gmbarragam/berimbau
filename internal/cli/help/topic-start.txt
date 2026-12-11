@@ -132,7 +132,7 @@ To write a board by hand, this is the smallest one:
   berimbau report <id>
       The merge-decision record of the card, rebuilt from its events.
 
-Other useful commands: inbox (what waits for you), reject (send a card back
+Other useful commands: inbox (what waits for you), back (send a card back
 with a reason), stop, cancel, move, assign, take. berimbau help <command>.
 
 Exit codes: 0 ok, 1 usage or validation error (for tick: a card failed), 3

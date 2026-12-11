@@ -39,7 +39,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau new <title> [--body <text>] [--take] [--json]
   berimbau take <card> [--json]
   berimbau approve <card> [<note>] [--json]
-  berimbau reject <card> <reason> [--to <step>] [--json]
+  berimbau back [<card>] <reason> [--to <step>] [--json]
   berimbau assign <card> <github:login|none> [--step] [--json]
   berimbau move <card> <step> [<reason>] [--json]
   berimbau stop <card> [<reason>] [--json]
@@ -69,9 +69,11 @@ directory that holds .berimbau/board.toml, or one below it.
 
 take says this checkout runs the card; tick runs only the cards taken here.
 approve passes the gate a card waits at, or answers an agent that ended with
-needs_human (the step goes on into its exit checks). reject sends a card back,
-its own step by default, with the reason as the agent's feedback; it also
-reopens a done card. Only the card's owner decides its gates: the card owner,
+needs_human (the step goes on into its exit checks). back sends a card back,
+its own step by default, with the reason as the agent's feedback, whether it is
+running, idle, interrupted, waiting, failed or done; a running agent is stopped
+and starts again. back may leave the card out when exactly one card waits for
+you. Only the card's owner decides its gates: the card owner,
 else the step's assignee, else the step's owner.
 report prints the card's merge-decision record from its events alone; it reads
 the store and nothing else, writes nothing and may run inside an agent.
@@ -166,8 +168,16 @@ var commands = map[string]command{
 	"approve": {"<card> [<note>]", 1, -1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Approve(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
 	}},
-	"reject": {"<card> <reason> [--to <step>]", 2, -1, "to", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
-		return e.Reject(ctx, a.pos[0], strings.Join(a.pos[1:], " "), a.to)
+	"back": {"[<card>] <reason> [--to <step>]", 1, -1, "to", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		// The first word is the card only when it names one and a reason follows.
+		if len(a.pos) >= 2 && e.IsCard(ctx, a.pos[0]) {
+			return e.Back(ctx, a.pos[0], strings.Join(a.pos[1:], " "), a.to)
+		}
+		id, err := e.Waiting(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return e.Back(ctx, id, strings.Join(a.pos, " "), a.to)
 	}},
 	"assign": {"<card> <github:login|none> [--step]", 2, 2, "step", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Assign(ctx, a.pos[0], a.pos[1], a.step)
@@ -263,9 +273,16 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 		return exitInvalid
 	}
 	name := args[0]
+	alias := name == "reject" // hidden: the old name of back
+	if alias {
+		name = "back"
+	}
 	if isHelpFlag(args[1:]) && helpText("cmd-"+name) != "" {
 		fmt.Fprint(stdout, helpText("cmd-"+name))
 		return exitOK
+	}
+	if alias {
+		fmt.Fprintln(stderr, "reject is now back")
 	}
 	switch name {
 	case "-h", "--help":

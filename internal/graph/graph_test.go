@@ -509,7 +509,7 @@ func TestChecksOnlyReject(t *testing.T) {
 	onBoard(t, b, tr)
 	out := graph.Text(b, &tr)
 	fits(t, out)
-	for _, want := range []string{"● awaiting_human: attempts_exhausted", "waits for you → reject --to review\n"} {
+	for _, want := range []string{"● awaiting_human: attempts_exhausted", "waits for you → back --to review\n"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}

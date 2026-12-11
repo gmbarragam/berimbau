@@ -107,7 +107,7 @@ board). All of them pick up new work and your answers without a restart.
   cap a run's size, not a bill.
 - A run that a plan's usage limit refuses waits as `awaiting_human`, with the reset
   time in its summary, and uses no attempt. After the reset, run the step again
-  with `berimbau reject <card> "the usage limit reset"`; `approve` would skip it.
+  with `berimbau back <card> "the usage limit reset"`; `approve` would skip it.
 - Agents run commands on your machine, within the allow lists in `.berimbau/agents/*.md`.
 - Nothing runs until a card is taken.
 
@@ -142,7 +142,7 @@ is known to be missing:
 - The notifier pass still scans every card.
 - Claude Code itself sometimes refuses a command an agent is allowed to run;
   the agent then ends with `needs_human`, and `berimbau approve` or
-  `berimbau reject` moves it on (see `berimbau help cards`).
+  `berimbau back` moves it on (see `berimbau help cards`).
 
 ## Uninstall
 

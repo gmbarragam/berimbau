@@ -1,0 +1,37 @@
+usage: berimbau back [<card>] <reason> [--to <step>] [--json]
+
+Sends a card back and reruns a step, with the reason as the agent's feedback.
+The agent reads it from the file in BERIMBAU_FEEDBACK. Attempts and the
+approvals of that step start over.
+
+The card may be running, idle, interrupted, awaiting_human (at its gate, or
+held for any other reason), failed, or done. A running agent is stopped the way
+stop stops it, then the next tick starts the step again with the reason. A run
+of another checkout is left to that checkout's tick. The reason is required.
+The step that runs again must have an agent.
+
+A done card is reopened: by default into the last step it visited that has
+an agent (a done card usually sits on a last step that only runs checks).
+Use it for a defect found after done, while the work is not merged yet; once
+it is merged, open a new card instead.
+
+The card may be left out when exactly one card waits for you (see inbox). The
+first word is taken as the card only when it is a card id or prefix and a
+reason follows; otherwise every word is the reason.
+
+flags:
+  --to <step>  the step to rerun; by default the card's own step, or for a
+               done card the last visited step with an agent
+  --json       print the card as JSON
+
+Only the card's decider may send it back (the same rule as approve).
+
+back does not work on a stopped or cancelled card ("nothing to send back"):
+use move for a stopped one.
+
+A person's command: refused inside an agent or a check.
+
+example:
+  berimbau back 01m95ybxn "the endpoint must also return the version"
+  berimbau back 01m95ybxn "plan misses the migration" --to plan
+  berimbau back "use the v2 client"

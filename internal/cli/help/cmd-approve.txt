@@ -9,7 +9,7 @@ approve also answers an agent that ended with needs_human (reason
 agent_needs_human): you handled what it asked, so the step goes on as if the
 agent had succeeded. The next tick runs the step's exit checks; a step with
 gate = "human" still stops at its gate after them. To send the agent an
-answer instead, use reject with the answer as the reason.
+answer instead, use back with the answer as the reason.
 
 The approval records which run it judged and that run's fingerprint, and
 agents later read it from the file in BERIMBAU_APPROVALS.
@@ -19,7 +19,7 @@ assignee, else the step's owner; with none of them, anyone. Anyone else is
 refused.
 
 approve fails on every other card: enter_check_fail, attempts_exhausted and
-the other holds. Use `reject`, `move` or `stop` there (see: berimbau help
+the other holds. Use `back`, `move` or `stop` there (see: berimbau help
 cards).
 
 A person's command: refused inside an agent or a check.

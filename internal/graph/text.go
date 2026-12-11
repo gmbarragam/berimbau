@@ -157,11 +157,11 @@ func details(b *board.Board, t *Trail, col int) []string {
 		case c.Feedback == nil:
 			retry = "↺ run ✗"
 		case c.Feedback.Source == "reject":
-			retry = "↺ rejected"
+			retry = "↺ back"
 		default:
 			retry = "↺ " + strings.TrimPrefix(c.Feedback.Source, "check:") + " ✗"
 		}
-		if known && retry != "↺ rejected" {
+		if known && retry != "↺ back" {
 			retry += fmt.Sprintf(" %d/%d", c.Attempts, b.Limits(c.Step).MaxAttempts)
 		}
 		if c.Feedback != nil {
@@ -186,12 +186,12 @@ func details(b *board.Board, t *Trail, col int) []string {
 		}
 		line := "✗ exhausted → " + who
 		if len(st.Agents) > 0 {
-			line += " → reject goes back to " + c.Step
+			line += " → back goes to " + c.Step
 		} else {
-			// `reject` has no default on a checks-only step.
+			// `back` has no default on a checks-only step.
 			for _, id := range slices.Backward(c.Visited) {
 				if s, ok := b.Step(id); ok && len(s.Agents) > 0 {
-					line += " → reject --to " + id
+					line += " → back --to " + id
 					break
 				}
 			}

@@ -594,8 +594,9 @@ func rejected(c *Card, r eventlog.Record, d any) string {
 		return why
 	}
 	switch {
-	case c.Status != AwaitingHuman && c.Status != Failed && c.Status != Done:
-		return "the card is " + string(c.Status) + ": nothing to reject"
+	case c.Status != AwaitingHuman && c.Status != Failed && c.Status != Done &&
+		c.Status != Running && c.Status != Idle && c.Status != Interrupted:
+		return "the card is " + string(c.Status) + ": only a running, idle, interrupted, waiting, failed or done card can be sent back (`move` resumes a stopped one)"
 	case strings.TrimSpace(reason) == "":
 		return "no reason"
 	}

@@ -6,7 +6,7 @@ flowchart LR
   s3["review<br/>fixer<br/>exit: tests · review · pr-synced"]
   s4["validate<br/>checks only<br/>exit: tests · pr-synced"]
   ndone(["done"])
-  nhuman{{"waits for you<br/>reject: plan · build · pr · review"}}
+  nhuman{{"waits for you<br/>back: plan · build · pr · review"}}
   nnew --> s0
   s0 -->|"✓"| s1
   s0 -.->|"✗ exhausted"| nhuman

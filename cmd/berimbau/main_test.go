@@ -322,6 +322,62 @@ func TestHeldCardShowsTheAgentsQuestion(t *testing.T) {
 	}
 }
 
+// TestBackOnARunningCard: the built binary stops a running agent with `back` and the
+// next tick starts it again with the reason in BERIMBAU_FEEDBACK.
+func TestBackOnARunningCard(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skipf("needs git: %v", err)
+	}
+	c := newCLI(t, build(t), config)
+	root := c.root()
+	out := t.TempDir()
+	write(t, filepath.Join(root, ".berimbau", "board.toml"), "[[step]]\nid = \"work\"\nagents = [{ name = \"sleeper\" }]\n")
+	write(t, filepath.Join(root, ".berimbau", ".gitignore"), "runs/\nstore/\n")
+	agent := filepath.Join(root, ".berimbau", "agents", "sleeper")
+	write(t, agent, "#!/bin/sh\nprintf '%s\\n' \"$(cat \"$BERIMBAU_FEEDBACK\" 2>/dev/null)\" >> '"+filepath.Join(out, "seen")+
+		"'\nwhile [ ! -f '"+filepath.Join(out, "go")+"' ]; do sleep 0.05; done\n")
+	if err := os.Chmod(agent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := exec.Command("/bin/sh", "-c", "git init -q -b main && git add -A && git commit -qm board")
+	git.Dir = root
+	git.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com"}
+	if o, err := git.CombinedOutput(); err != nil {
+		t.Fatalf("git: %v\n%s", err, o)
+	}
+	c.ok(&struct{}{}, "update", "--yes")
+	var created card
+	c.ok(&created, "new", "a card", "--take")
+	seen := func(want string) {
+		t.Helper()
+		for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			c.run("tick")
+			if b, _ := os.ReadFile(filepath.Join(out, "seen")); string(b) == want {
+				return
+			}
+			if time.Now().After(end) {
+				b, _ := os.ReadFile(filepath.Join(out, "seen"))
+				t.Fatalf("agent saw %q, want %q", b, want)
+			}
+		}
+	}
+	seen("\n")
+	if _, errOut, code := c.run("back", created.ID, "use X"); code != 0 {
+		t.Fatalf("back: exit %d\n%s", code, errOut)
+	}
+	seen("\nuse X\n")
+	write(t, filepath.Join(out, "go"), "")
+	var view card
+	for end := time.Now().Add(20 * time.Second); view.Status != "done" && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		c.run("tick")
+		c.ok(&view, "card", created.ID)
+	}
+	if view.Status != "done" {
+		t.Fatalf("card %+v", view)
+	}
+}
+
 // TestWatchForeverPicksUpARejectFromAnotherProcess: the built binary's
 // `tick --watch --forever` idles at the gate, ticks the reject another process wrote,
 // and ends with 0 on SIGTERM. `go test -v` prints the session.
@@ -381,11 +437,11 @@ func TestWatchForeverPicksUpARejectFromAnotherProcess(t *testing.T) {
 
 	waitIdle(1)
 	time.Sleep(2500 * time.Millisecond) // two polls that find nothing new
-	out, errOut, code := c.run("reject", created.ID, "redo", "--to", "plan")
+	out, errOut, code := c.run("back", created.ID, "redo", "--to", "plan")
 	if code != 0 {
-		t.Fatalf("reject: exit %d\n%s", code, errOut)
+		t.Fatalf("back: exit %d\n%s", code, errOut)
 	}
-	t.Logf("second process: $ berimbau reject %s redo --to plan\n%s", created.ID, out)
+	t.Logf("second process: $ berimbau back %s redo --to plan\n%s", created.ID, out)
 	waitIdle(2)
 	if err := watch.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)

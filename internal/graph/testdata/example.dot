@@ -8,7 +8,7 @@ digraph berimbau {
   "review" [label="review\nfixer\nexit: tests · review · pr-synced"];
   "validate" [label="validate\nchecks only\nexit: tests · pr-synced"];
   "@done" [label="done", shape=oval];
-  "@human" [label="waits for you\nreject: plan · build · pr · review", shape=hexagon];
+  "@human" [label="waits for you\nback: plan · build · pr · review", shape=hexagon];
   "@new" -> "plan";
   "plan" -> "build" [label="✓"];
   "plan" -> "@human" [label="✗ exhausted", style=dotted];

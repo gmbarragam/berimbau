@@ -29,8 +29,8 @@ ON: what moves the card
   done          the last step passed
   gate_approve  `approve`: past a gate, or back into the step to answer an
                 agent that asked for a person
-  gate_reject   `reject` at the step's gate
-  reject        `reject --to <step>`
+  gate_reject   `back` at the step's gate
+  reject        `back --to <step>`, or `back` of a running card
   enter_fail    an enter or when check did not let the step start
   exit_fail     an exit check failed (a new attempt), or a check or the agent
                 asked for a person
