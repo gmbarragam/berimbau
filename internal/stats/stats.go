@@ -14,7 +14,8 @@ import (
 // Window is the span counted, both ends included. To is now.
 type Window struct{ From, To time.Time }
 
-// Since is the window of length d that ends at now.
+// Since is the window of length d that ends at now. To is what the reader is told;
+// membership reads only From (Window.in).
 func Since(now time.Time, d time.Duration) Window { return Window{From: now.Add(-d), To: now} }
 
 // Counts is what happened in a window. A card is never counted as a whole: each event
@@ -52,11 +53,10 @@ func (c Counts) MaxRunsPerCard() int {
 }
 
 // in reports whether a stored stamp falls inside the window. It is the one place a
-// stored stamp is compared to the clock.
-func (w Window) in(r eventlog.Record) bool {
-	t := r.TS.WallClock()
-	return !t.Before(w.From) && !t.After(w.To)
-}
+// stored stamp is compared to the clock. Only From bounds it: nothing is written after
+// the command reads the clock, but WSL2 steps the wall clock back, so a record written
+// just before can carry a stamp after To.
+func (w Window) in(r eventlog.Record) bool { return inWindow(r.TS.WallClock(), w) }
 
 // Count reads each record's kind and time; a record counts once per event id, only
 // inside w. A people kind counts only from a human who is the store's author, as the

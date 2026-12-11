@@ -100,7 +100,7 @@ func Reverts(ctx context.Context, root string, w Window) (merges int, reverts []
 	return merges, reverts, nil
 }
 
-func inWindow(t time.Time, w Window) bool { return !t.Before(w.From) && !t.After(w.To) }
+func inWindow(t time.Time, w Window) bool { return !t.Before(w.From) }
 
 func contains(shas []string, sha string) bool {
 	for _, s := range shas {
