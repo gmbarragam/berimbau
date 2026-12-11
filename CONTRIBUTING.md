@@ -59,6 +59,7 @@ look at, and `--help` describes each. The scenarios:
 - `workspace-moved`: a card whose workspace was removed is prepared again.
 - `install`: `install.sh` and `upgrade` against a local release, including a bad checksum.
 - `stats`: `berimbau stats` counts a board's window and names the revert of an auto-merge.
+- `lessons`: `berimbau lessons` groups the reasons of rejected cards and marks the group a check already quotes.
 
 An agent whose allow list has no scripts runs it through `go test`:
 

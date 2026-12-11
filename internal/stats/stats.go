@@ -15,7 +15,7 @@ import (
 type Window struct{ From, To time.Time }
 
 // Since is the window of length d that ends at now. To is what the reader is told;
-// membership reads only From (Window.in).
+// membership reads only From (Window.Has).
 func Since(now time.Time, d time.Duration) Window { return Window{From: now.Add(-d), To: now} }
 
 // Counts is what happened in a window. A card is never counted as a whole: each event
@@ -52,11 +52,11 @@ func (c Counts) MaxRunsPerCard() int {
 	return m
 }
 
-// in reports whether a stored stamp falls inside the window. It is the one place a
+// Has reports whether a stored stamp falls inside the window. It is the one place a
 // stored stamp is compared to the clock. Only From bounds it: nothing is written after
 // the command reads the clock, but WSL2 steps the wall clock back, so a record written
 // just before can carry a stamp after To.
-func (w Window) in(r eventlog.Record) bool { return inWindow(r.TS.WallClock(), w) }
+func (w Window) Has(r eventlog.Record) bool { return inWindow(r.TS.WallClock(), w) }
 
 // Count reads each record's kind and time; a record counts once per event id, only
 // inside w. A people kind counts only from a human who is the store's author, as the
@@ -70,7 +70,7 @@ func Count(hs []eventlog.History, w Window) Counts {
 				continue
 			}
 			seen[r.ID] = true
-			if !w.in(r) || (r.Kind.People() && !byPerson(r)) {
+			if !w.Has(r) || (r.Kind.People() && !ByPerson(r)) {
 				continue
 			}
 			switch r.Kind {
@@ -99,8 +99,8 @@ func Count(hs []eventlog.History, w Window) Counts {
 	return c
 }
 
-// byPerson is the fold's rule for a people kind: a human actor who is the store's author.
-func byPerson(r eventlog.Record) bool {
+// ByPerson is the fold's rule for a people kind: a human actor who is the store's author.
+func ByPerson(r eventlog.Record) bool {
 	return r.Actor.Kind == event.ActorHuman && (r.Author == "" || state.SameLogin(r.Actor.ID, r.Author))
 }
 

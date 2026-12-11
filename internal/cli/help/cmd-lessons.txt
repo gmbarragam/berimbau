@@ -1,0 +1,47 @@
+usage: berimbau lessons [--since <duration>] [--json]
+
+Shows, for every registered board, the reasons people gave in a window that ends
+now and starts --since earlier (default 7d; 72h and 7d both work; it must be
+above 0), grouped by what they say, with how often each happened and whether a
+check already catches it. A group that repeats (2 or more) and that no check
+catches is the next check to write. It reads the stores, writes no event, takes
+no lock and makes no model call.
+
+What is read, from a human who is the store's author, as the fold accepts it:
+  the reason of a rejected, moved, stopped or cancelled event
+  the note of an approved that answers an agent that ended with needs_human
+    (the card's latest run_ended or check_result is that run_ended, and no
+    approved or rejected came since); at a plain gate a note is not read
+Empty text is skipped. An event counts once per event id and only when its own
+time is at or after the window's start.
+
+How reasons are grouped: each is normalized, line by line, to lower case with
+shas, card ids, paths and numbers replaced by <sha>, <card>, <path> and <n>. A
+reason joins the first group, in event order, whose first reason it shares a
+normalized line of 12 characters or more with, or whose token sets it overlaps
+with a Jaccard index of 0.6 or more (both with 3 tokens or more). There is no
+model and no fuzzy matching beyond those two rules.
+
+How "caught" works: a group is caught by a check when one of its reasons
+contains a normalized line of 12 characters or more (not only placeholders) of
+that check's failed output, from a check_result event, from any time. Only
+checks that exist now under .berimbau/checks count.
+
+Text output, per board: the path, the window, then per group
+  N x  first <card> last <card>  caught by <check,...>|no check  [next check]
+  and the first line of the first reason, cut at 120 characters.
+Groups are sorted by count, most first; with equal counts the next checks come
+first. A board with no groups ends with "no repeated reasons".
+
+A board that is gone shows "missing", one that does not read shows "error", and
+the others are still read.
+
+--json prints {"since","from","to","boards":[{"path","groups":[{"count","first",
+"last","sample","checks":[],"caught","kinds":{"rejected":n}}]}]}; a bad board
+has "missing":true or "error" instead of "groups". first and last are card ids.
+
+exit codes: 0 ok, 1 usage error or a board that does not read, 3 store
+unavailable
+
+example:
+  berimbau lessons --since 72h

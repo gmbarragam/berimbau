@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install|stats]... [--keep]
+Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install|stats|lessons]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -86,6 +86,13 @@ scenarios:
                 and one moved, and a main with an auto-merge and its revert: stats
                 --since 72h and --json give each count, name the revert and its
                 pull request, and --since 0 is refused.
+
+  lessons       a board whose check fails with a known line and three cards that
+                park for a person: two are rejected with reasons that differ only
+                in a card id and a sha, one with a line of the check's output:
+                lessons --since 72h and --json show one group of 2 with no check
+                (the next check to write) and one group caught by the check, and
+                --since 0 is refused.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -911,10 +918,57 @@ def stats(w):
     expect("stats --since 0", 1, w.berimbau("stats", "--since", "0", want=None).returncode)
 
 
+def lessons(w):
+    """lessons groups the reasons people gave and says which a check already quotes."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[defaults]\nmax_attempts = 1\non_exhausted = "awaiting_human"\n\n'
+          '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\nexit = [{ check = "docs" }]\n')
+    line = "docs check: the README has no usage section"
+    for kind, name, body in (("agents", "ok", "true"), ("checks", "docs", f"echo '{line}'\nexit 1")):
+        os.makedirs(os.path.join(w.repo, ".berimbau", kind), exist_ok=True)
+        write(os.path.join(w.repo, ".berimbau", kind, name), f"#!/bin/sh\n{body}\n", 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    ids = [w.json("new", f"lessons {n}", "--take", "--json").get("id") for n in "abc"]
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while True:
+        w.berimbau("tick")
+        waiting = [c for c in w.cards() if c.get("status") == "awaiting_human"]
+        if len(waiting) == len(ids):
+            break
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"{len(ids)} cards awaiting a person", one_line(w.cards()))
+        time.sleep(0.2)
+    w.berimbau("reject", ids[0], f"card {ids[0]} failed at 4157a24: missing documentation")
+    w.berimbau("reject", ids[1], f"card {ids[1]} failed at eb55bd4: missing documentation")
+    w.berimbau("reject", ids[2], f"it said: {line}")
+
+    out = w.json("lessons", "--since", "72h", "--json")
+    expect("lessons --json: since", "72h0m0s", out.get("since"))
+    boards = out.get("boards")
+    if not isinstance(boards, list) or len(boards) != 1:
+        raise Failure("lessons --json", "one board", one_line(boards))
+    expect("lessons --json: path", w.repo, boards[0].get("path"))
+    expect("lessons --json: groups", [
+        {"count": 2, "first": ids[0], "last": ids[1], "sample": f"card {ids[0]} failed at 4157a24: missing documentation",
+         "checks": [], "caught": False, "kinds": {"rejected": 2}},
+        {"count": 1, "first": ids[2], "last": ids[2], "sample": f"it said: {line}",
+         "checks": ["docs"], "caught": True, "kinds": {"rejected": 1}},
+    ], boards[0].get("groups"))
+    text = w.berimbau("lessons", "--since", "72h").stdout
+    for want in (f"2 x  first {ids[0][:8]} last {ids[1][:8]}  no check  next check",
+                 f"1 x  first {ids[2][:8]} last {ids[2][:8]}  caught by docs"):
+        if want not in text:
+            raise Failure("lessons", f"the line {want!r}", one_line(text))
+    expect("lessons --since 0", 1, w.berimbau("lessons", "--since", "0", want=None).returncode)
+
+
 SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
              "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes,
              "lock-during-check": lock_during_check, "workspace-moved": workspace_moved, "install": install,
-             "stats": stats}
+             "stats": stats, "lessons": lessons}
 
 
 def arguments(argv):

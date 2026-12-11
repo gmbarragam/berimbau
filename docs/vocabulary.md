@@ -45,7 +45,15 @@ several roles has one row that lists them in `kind`.
 | `flow` | command, concept | the active `.berimbau/` definition; the command prints it as data |
 | `graph` | command | draws the board |
 | `stats` | command | what happened on every registered board in a time window; reads, writes nothing |
-| `--since` | flag | the length of `stats`' window, ending now: `72h`, `7d` |
+| `lessons` | command | the reasons people gave in a window on every registered board, grouped, and whether a check already quotes each; reads, writes nothing |
+| `groups` | JSON key of `lessons` | the groups of reasons of a board |
+| `count` | JSON key of `lessons` | how many reasons are in a group |
+| `first` | JSON key of `lessons` | the card of a group's first reason |
+| `last` | JSON key of `lessons` | the card of a group's last reason |
+| `sample` | JSON key of `lessons` | the first reason of a group |
+| `checks` | JSON key of `lessons` | the names of the checks whose failed output a group quotes |
+| `caught` | JSON key of `lessons` | whether some check is in `checks` |
+| `--since` | flag | the length of the window of `stats` and `lessons`, ending now: `72h`, `7d` |
 | `since` | JSON key of `stats` | the window's length |
 | `from` | JSON key of `stats` | the window's start |
 | `to` | JSON key of `stats` | the window's end |
@@ -163,7 +171,7 @@ several roles has one row that lists them in `kind`.
 | `env` | `config.toml` key | environment variables passed through |
 | `notifier` | `config.toml` key, concept | a program told about the events that concern you |
 | `argv` | `config.toml` key | the command of a notifier |
-| `kinds` | `config.toml` key | the event kinds a notifier wants |
+| `kinds` | `config.toml` key; JSON key of `lessons` | the event kinds a notifier wants; in `lessons`, a group's reasons counted by the kind of event that carried them |
 | `about` | `config.toml` key | whose events a notifier gets |
 | `self` | `config.toml` key | also send the events you wrote |
 | `agent` | concept | a program that does the work of a step |

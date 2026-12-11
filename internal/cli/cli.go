@@ -49,6 +49,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau card <card> [--json]
   berimbau report <card>
   berimbau stats [--since <duration>] [--json]
+  berimbau lessons [--since <duration>] [--json]
   berimbau flow --json
   berimbau graph [--card <card>] [--format mermaid|dot|text]
   berimbau tick [--json]
@@ -78,6 +79,11 @@ the store and nothing else, writes nothing and may run inside an agent.
 stats counts, for every registered board, what happened in a window (default 7
 days): cards created, done, cancelled, runs, people stepping in, and reverts of
 auto-merges on main. It writes nothing.
+lessons reads the reasons people gave in a window (reject, move, stop, cancel and
+the answers to an agent's needs_human) on every registered board, groups the ones
+that say the same, and shows how often each happened and whether a check already
+quotes it. A group that repeats with no check is the next check to write. It
+writes nothing.
 update brings .berimbau/ and the board's active flow to the upstream's.
 inbox lists what waits for you: gates you decide, cards assigned to you, your
 cards that are held, failed or stopped, cards nobody has taken, and cards taken
@@ -205,6 +211,7 @@ var ownCommands = map[string]func(args []string, stdout, stderr io.Writer, newRe
 		return printReport(args, stdout, stderr)
 	},
 	"stats":   statsCmd,
+	"lessons": lessonsCmd,
 	"flow":    printFlow,
 	"version": printVersion,
 	"upgrade": upgradeCmd,
