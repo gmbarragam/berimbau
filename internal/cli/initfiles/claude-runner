@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-# berimbau-kit claude 0.1.0
+# berimbau-kit claude 0.2.0
 """Run a berimbau .md agent with the agent CLI its `harness` key names: claude or pi.
+
+`harness` may be a comma list, a chain in order of preference: the agent runs on the first
+harness this machine has (its preflight passes) and that is not out of usage quota.
 
     runner agent <agent.md>     run the agent once (berimbau contract v1)
     runner hook <run_dir>       claude's SessionEnd hook
@@ -25,10 +28,10 @@ import sys
 import tempfile
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Tuple
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 EXIT_DONE, EXIT_FAILED, EXIT_NOT_YET, EXIT_NEEDS_HUMAN, EXIT_STOPPED = 0, 1, 75, 76, 143
 
@@ -64,6 +67,14 @@ class Spec:
     scribe: str = "haiku"
     writes_card: bool = False
     intent: str = ""
+    chain: List[str] = field(default_factory=list)          # the harnesses, in order of preference
+    models: Dict[str, str] = field(default_factory=dict)    # model per harness in the chain
+    scribes: Dict[str, str] = field(default_factory=dict)   # scribe per harness in the chain
+
+    def on(self, name: str) -> "Spec":
+        """This spec as one run on harness `name`: harness, model and scribe set for it."""
+        return replace(self, harness=name, model=self.models.get(name, self.model),
+                       scribe=self.scribes.get(name, self.scribe))
 
 
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$")
@@ -94,6 +105,35 @@ def split_list(value: str) -> List[str]:
     return items
 
 
+def per_harness(key: str, value: str, chain: List[str], bad: str, complete: bool = False,
+                off: bool = False) -> Dict[str, str]:
+    """A `model` or `scribe` value per harness of the chain: one value for every harness, or an
+    inline map {claude: sonnet, pi: local/qwen}. Each value must match its own harness's
+    model_re (`off` is also a scribe). A map must name every harness when `complete`."""
+    if value.startswith("{") and value.endswith("}"):
+        given: Dict[str, str] = {}
+        for item in split_list(value[1:-1]):
+            name, sep, v = item.partition(":")
+            name, v = name.strip(), v.strip()
+            if not sep or not v:
+                raise Refusal("%s map item %r is not name: value" % (key, item))
+            if name not in chain:
+                raise Refusal("%s map names harness %r, which is not in the harness list" % (key, name))
+            if name in given:
+                raise Refusal("%s map names harness %r twice" % (key, name))
+            given[name] = v
+        if complete:
+            for name in chain:
+                if name not in given:
+                    raise Refusal("%s map has no entry for harness %r" % (key, name))
+    else:
+        given = {name: value for name in chain}
+    for name, v in given.items():
+        if not (off and v == "off") and not HARNESSES[name].model_re.match(v):
+            raise Refusal(bad % v)
+    return given
+
+
 def parse_agent(text: str) -> Spec:
     lines = text.split("\n")
     if not lines or lines[0].rstrip("\r") != "---":
@@ -117,18 +157,20 @@ def parse_agent(text: str) -> Spec:
         raw[key] = value.strip()
     else:
         raise Refusal("agent.md frontmatter has no closing --- line")
-    harness = raw.get("harness", "")
-    if harness not in HARNESSES:
-        raise Refusal("%s: harness must be one of %s" % (
-            "unknown harness %r" % harness if harness else "missing required key 'harness'", ", ".join(HARNESSES)))
-    h = HARNESSES[harness]
+    chain = split_list(raw.get("harness", ""))
+    if not chain:
+        raise Refusal("missing required key 'harness': harness must be one of %s" % ", ".join(HARNESSES))
+    for name in chain:
+        if name not in HARNESSES:
+            raise Refusal("unknown harness %r: harness must be one of %s" % (name, ", ".join(HARNESSES)))
+    for name in chain:
+        if chain.count(name) > 1:
+            raise Refusal("harness %r given twice" % name)
     for key in REQUIRED:
         if not raw.get(key):
             raise Refusal("missing required key %r" % key)
 
-    model = raw["model"]
-    if not h.model_re.match(model):
-        raise Refusal("bad model %r" % model)
+    models = per_harness("model", raw["model"], chain, "bad model %r", complete=True)
     tools = [] if raw["tools"] == "none" else split_list(raw["tools"])
     if not tools and raw["tools"] != "none":
         raise Refusal("tools is empty; write tools: none")
@@ -151,14 +193,15 @@ def parse_agent(text: str) -> Spec:
     for p in plugins:
         if not NAME_RE.match(p) or ".." in p:
             raise Refusal("bad plugin name %r" % p)
-    scribe = raw.get("scribe", h.default_scribe or model)
-    if scribe != "off" and not h.model_re.match(scribe):
-        raise Refusal("bad scribe %r" % scribe)
+    scribes = per_harness("scribe", raw["scribe"], chain, "bad scribe %r", off=True) if "scribe" in raw else {}
+    for name in chain:
+        scribes.setdefault(name, HARNESSES[name].default_scribe or models[name])
     wc = raw.get("writes_card", "false")
     if wc not in ("true", "false"):
         raise Refusal("writes_card must be true or false, not %r" % wc)
-    return Spec(harness=harness, model=model, tools=tools, max_budget_usd=budget, allow=allow, deny=deny,
-                plugins=plugins, scribe=scribe, writes_card=wc == "true", intent=body)
+    return Spec(harness=chain[0], model=models[chain[0]], tools=tools, max_budget_usd=budget, allow=allow,
+                deny=deny, plugins=plugins, scribe=scribes[chain[0]], writes_card=wc == "true", intent=body,
+                chain=chain, models=models, scribes=scribes)
 
 
 # ---------------------------------------------------------------- run context
@@ -928,7 +971,25 @@ def wait_claude(proc: subprocess.Popen, stop: Stop, tick=lambda: None) -> None:
             return
 
 
+def split_token(token: str) -> Tuple[str, str]:
+    """(harness, session id) of a resume token: `pi:<sid>` for pi, a bare `<sid>` for claude."""
+    name, sep, sid = token.partition(":")
+    if sep and name in HARNESSES:
+        return name, sid
+    return "claude", token
+
+
+def make_token(harness: str, sid: str) -> str:
+    return sid if harness == "claude" else "%s:%s" % (harness, sid)
+
+
+def refusal_text(refused: List[Tuple[str, str]], chain: bool) -> str:
+    """The reasons of every refused harness; a one-harness agent has no `<harness>: ` prefix."""
+    return "; ".join(("%s: %s" % r) if chain else r[1] for r in refused)
+
+
 def refuse(run_dir: str, why: str) -> int:
+    """Exit 76 with `why` as the summary; for a harness chain, why lists every harness's reason."""
     print("runner refused: " + why, file=sys.stderr)
     if run_dir and os.path.isdir(run_dir):
         write_json(os.path.join(run_dir, "meta.json"), {"text": {"summary": "runner refused: " + why}}, sync=True)
@@ -946,46 +1007,82 @@ def agent(md: str) -> int:
                 spec = parse_agent(f.read())
         except (OSError, UnicodeDecodeError) as e:
             raise Refusal("cannot read %s: %s" % (md, e))
-        h = HARNESSES[spec.harness]
-        binary = h.preflight(spec, run)
     except Refusal as e:
         return refuse(env.get("BERIMBAU_RUN_DIR", ""), str(e))
 
+    token = env.get("BERIMBAU_RESUME", "")
+    token_harness, token_sid = split_token(token) if token else ("", "")
+    names = list(spec.chain)
+    resuming = bool(token) and token_harness in names  # a token of a harness not in the chain: start fresh
+    if resuming:
+        names = [token_harness] + [n for n in names if n != token_harness]
+
+    refused: List[Tuple[str, str]] = []  # (harness, reason) of each preflight refusal so far
+
+    def next_candidate(start: int):
+        """(index, harness, binary) of the first harness from `start` whose preflight passes."""
+        for i in range(start, len(names)):
+            try:
+                return i, names[i], HARNESSES[names[i]].preflight(spec.on(names[i]), run)
+            except Refusal as e:
+                refused.append((names[i], str(e)))
+        return None
+
+    cur = next_candidate(0)
+    if cur is None:
+        return refuse(env.get("BERIMBAU_RUN_DIR", ""), refusal_text(refused, len(spec.chain) > 1))
+
     before = head(run)
-    resuming = bool(env.get("BERIMBAU_RESUME"))
-    sid = env["BERIMBAU_RESUME"] if resuming else str(uuid.uuid4())
-    meta = {"resume": h.resume_hint(run, sid), "resume_token": sid}
-    write_meta(run, meta)  # early, so that even a KILL leaves the resume token
+    skipped: List[str] = []  # notes for the final summary: harnesses that were passed over
+    while True:
+        idx, name, binary = cur
+        h, one = HARNESSES[name], spec.on(name)
+        resume_now = resuming and idx == 0
+        sid = token_sid if resume_now else str(uuid.uuid4())
+        meta = {"resume": h.resume_hint(run, sid), "resume_token": make_token(name, sid),
+                "harness": name, "model": one.model}
+        write_meta(run, meta)  # early, so that even a KILL leaves the resume token
 
-    write_atomic(run.path("system.md"), system_prompt(spec, run).encode())
-    write_atomic(run.path("prompt.md"), user_prompt(run, resuming).encode())
-    argv, child_env = h.agent_start(binary, spec, run, sid, resuming)
+        write_atomic(run.path("system.md"), system_prompt(one, run).encode())
+        write_atomic(run.path("prompt.md"), user_prompt(run, resume_now).encode())
+        argv, child_env = h.agent_start(binary, one, run, sid, resume_now)
 
-    fold = h.Fold()
-    reader = StreamReader(run.path("stream.jsonl"), fold)
-    write_json(run.path("progress.json"), progress(fold, "starting"))
-    out = os.open(run.path("stream.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-    try:
-        with open(run.path("prompt.md"), "rb") as stdin:
-            proc = subprocess.Popen(argv, cwd=run.project, stdin=stdin, stdout=out, env=child_env)
-    except OSError as e:
+        fold = h.Fold()
+        reader = StreamReader(run.path("stream.jsonl"), fold)
+        write_json(run.path("progress.json"), progress(fold, "starting"))
+        out = os.open(run.path("stream.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try:
+            with open(run.path("prompt.md"), "rb") as stdin:
+                proc = subprocess.Popen(argv, cwd=run.project, stdin=stdin, stdout=out, env=child_env)
+        except OSError as e:
+            os.close(out)
+            meta["text"] = {"summary": "cannot start %s: %s" % (h.name, e)}
+            write_meta(run, meta)
+            return EXIT_FAILED
         os.close(out)
-        meta["text"] = {"summary": "cannot start %s: %s" % (h.name, e)}
-        write_meta(run, meta)
-        return EXIT_FAILED
-    os.close(out)
 
-    def tick():
+        def tick():
+            reader.poll()
+            write_json(run.path("progress.json"), progress(fold, "running"))
+
+        wait_claude(proc, stop, tick)
         reader.poll()
-        write_json(run.path("progress.json"), progress(fold, "running"))
 
-    wait_claude(proc, stop, tick)
-    reader.poll()
+        # Only a usage limit that refused the run moves on to the next harness, never a work failure.
+        if h.limited(fold) and not stop.stopping:
+            nxt = next_candidate(idx + 1)
+            if nxt is not None:
+                skipped.append("%s skipped: %s" % (name, h.verdict(False, fold, one.max_budget_usd)[1]))
+                os.replace(run.path("stream.jsonl"), run.path("stream-%s.jsonl" % name))
+                cur, resuming = nxt, False
+                continue
+        break
+    skipped += ["%s skipped: %s" % r for r in refused]
 
-    rows, cost, approx, notes = h.usage(run, fold, sid, resuming, stop.stopping)
-    code, reason = h.verdict(stop.stopping, fold, spec.max_budget_usd)
+    rows, cost, approx, notes = h.usage(run, fold, sid, resume_now, stop.stopping)
+    code, reason = h.verdict(stop.stopping, fold, one.max_budget_usd)
     card = ""
-    if code == EXIT_DONE and spec.writes_card:
+    if code == EXIT_DONE and one.writes_card:
         card, problem = read_task(run)
         if problem:
             notes.append(problem)
@@ -997,20 +1094,20 @@ def agent(md: str) -> int:
         summary = fallback_summary("usage limit", fold)
     elif not stop.stopping:
         budget = scribe_budget(env.get("BERIMBAU_TIMEOUT", ""), time.monotonic() - started)
-        summary, decisions, spent = scribe(binary, spec, run, fold, budget, stop)
+        summary, decisions, spent = scribe(binary, one, run, fold, budget, stop)
         rows = sorted(rows + spent, key=lambda r: (r["model"], r.get("role", "")))
         if cost is not None:
             cost += sum(r["cost"] for r in spent)
     if stop.stopping:  # a stop during the scribe is still a stop
-        code, reason = h.verdict(True, fold, spec.max_budget_usd)
+        code, reason = h.verdict(True, fold, one.max_budget_usd)
         summary, decisions, card = "", "", ""
     if approx:
         notes.append("usage approximate")
-    summary = "\n".join(s for s in [reason, summary] + notes if s)
+    summary = "\n".join(s for s in [reason, summary] + notes + skipped if s)
 
     meta.update({
         "fingerprint": fingerprint(run),
-        "usage": total(rows, fold.model or spec.model, cost),
+        "usage": total(rows, fold.model or one.model, cost),
         "models": rows,
         "text": {"summary": summary, "decisions": decisions, "changes": changes(run, before), "card": card},
     })
@@ -1132,8 +1229,16 @@ def check(md: str) -> int:
                     spec = parse_agent(f.read())
             except (OSError, UnicodeDecodeError) as e:
                 raise Refusal("cannot read %s: %s" % (md, e))
-            h = HARNESSES[spec.harness]
-            binary = h.preflight(spec, run)
+            refused: List[Tuple[str, str]] = []
+            for name in spec.chain:
+                try:
+                    binary = HARNESSES[name].preflight(spec.on(name), run)
+                    break
+                except Refusal as e:
+                    refused.append((name, str(e)))
+            else:
+                raise Refusal(refusal_text(refused, len(spec.chain) > 1))
+            h, spec = HARNESSES[name], spec.on(name)
         except Refusal as e:
             print("runner refused: %s" % e, file=sys.stderr)
             return EXIT_NEEDS_HUMAN
@@ -1588,6 +1693,7 @@ class Harness:
     scribe_start: Callable              # (binary, spec, run) -> (argv, env)
     check_start: Callable               # (binary, spec, run) -> (argv, env)
     answer: Callable                    # (stdout bytes of a scribe or check call) -> Answer or None
+    limited: Callable                   # (fold) -> the run ended refused by a usage limit
 
 
 HARNESSES = {
@@ -1597,13 +1703,16 @@ HARNESSES = {
         agent_start=claude_agent_start, usage=claude_usage,
         verdict=lambda stopping, fold, budget: verdict(stopping, fold.result, budget, fold.limit),
         digest=digest, scribe_start=lambda claude, spec, run: (scribe_argv(claude, spec, run), claude_env(run)),
-        check_start=claude_check_start, answer=claude_answer),
+        check_start=claude_check_start, answer=claude_answer,
+        limited=lambda fold: fold.limited() and (
+            fold.result is None or bool(fold.result.get("is_error")) or fold.result.get("subtype") != "success")),
     "pi": Harness(
         name="pi", model_re=PI_MODEL_RE, default_scribe="", Fold=PiFold, preflight=pi_preflight,
         resume_hint=lambda run, sid: "pi --agent-dir %s --session-dir %s --session %s" % (
             shell_quote(os.path.join(run.board, "pi")), shell_quote(pi_sessions(run)), sid),
         agent_start=pi_agent_start, usage=pi_usage, verdict=pi_verdict, digest=pi_digest,
-        scribe_start=pi_scribe_start, check_start=pi_check_start, answer=pi_answer),
+        scribe_start=pi_scribe_start, check_start=pi_check_start, answer=pi_answer,
+        limited=lambda fold: False),  # pi has no usage-limit event
 }
 
 
