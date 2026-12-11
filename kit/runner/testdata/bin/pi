@@ -33,7 +33,7 @@ FORBIDDEN = {"--approve", "-a", "--continue", "-c", "--resume", "-r", "--session
 REQUIRED = ("-p", "--no-extensions", "-e", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-mcp",
             "--no-approve", "--offline", "--append-system-prompt", "--model")
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.realpath(__file__))   # a test may put a symlink to this file on PATH
 
 
 def die(msg):
