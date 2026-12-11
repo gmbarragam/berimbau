@@ -14,7 +14,7 @@ under `.berimbau/`, as code.
 - Boards as code: `.berimbau/board.toml` holds the flow, steps, gates and checks.
 - Agents per step in headless sessions: the runner kit in `kit/runner` runs each agent on the harness it names (claude, or pi with a local model), or `berimbau init --runner none` for agents that only echo.
 - Checks that stop a card and hand the reason back as feedback: `.berimbau/checks/`.
-- Gates and decisions: `berimbau approve`, `reject`, `move`, `stop`, `cancel` and `inbox`.
+- Gates and decisions: `berimbau approve`, `back`, `move`, `stop`, `cancel` and `inbox`.
 - One service per machine for every registered board, with a shared `wip`: `berimbau serve` and `berimbau service install` (Linux only).
 - Events as the record: `berimbau report`, `card`, `status`, `stats`, `flow --json` and `graph`.
 - A file store by default, an ai-memory store for a shared board: `[store]` in `config.toml`.

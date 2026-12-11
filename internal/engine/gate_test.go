@@ -518,6 +518,37 @@ func TestBackFromIdle(t *testing.T) {
 	b.until(c.ID, "done", is(state.Done))
 }
 
+func TestBackFromInterrupted(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"long\" }]\n", map[string]string{"agents/long": `
+[ -n "$BERIMBAU_FEEDBACK" ] && cat "$BERIMBAU_FEEDBACK" >> "$OUT/seen"
+[ -n "$BERIMBAU_FEEDBACK" ] && exit 0
+printf '{"resume_token":"tok-1","resume":"agent --resume tok-1"}' > "$BERIMBAU_RUN_DIR/meta.json"
+echo ready > "$OUT/ready"
+exec sleep 30`})
+	c := b.newCard("")
+	b.until(c.ID, "a running agent", agentRunning)
+	b.waitFor("ready")
+	if _, err := b.engine().Stop(ctx, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.until(c.ID, "the stopped run closed", func(c state.Card) bool { return c.Status == state.Stopped && len(c.Open) == 0 })
+	if took := b.take(c.ID); took.Status != state.Interrupted {
+		t.Fatalf("setup: %s", took.Status)
+	}
+	back, err := b.engine().Back(ctx, c.ID, "use Z", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Status != state.Idle || back.Active != nil || back.Attempts != 0 || back.Feedback == nil || back.Feedback.Text != "use Z" {
+		t.Fatalf("after back: %+v", back)
+	}
+	b.until(c.ID, "done", is(state.Done))
+	if got := b.read("seen"); !strings.Contains(got, "use Z") {
+		t.Fatalf("the agent never saw the reason: %q", got)
+	}
+}
+
 func TestBackToAnotherStepFromRunning(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, `
