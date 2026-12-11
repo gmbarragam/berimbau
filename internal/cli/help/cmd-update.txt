@@ -12,9 +12,11 @@ flags:
   --json  print the result as JSON; the diff and the question go to stderr
 
 update refuses when .berimbau/ is not committed or has uncommitted changes,
-when the branch diverged from its upstream, and when the upstream is behind the
-board's active flow. When there is nothing to do it says the flow is up to
-date.
+when the branch diverged from its upstream, when the upstream is behind the
+board's active flow, and when the active flow's commit is not in this clone.
+When the active flow's commit is in neither history (the upstream's history was
+rewritten), it says so, shows the diff from the active flow and asks as for any
+publish. When there is nothing to do it says the flow is up to date.
 
 After a confirmed update (--yes, or y), the open cards you run in this checkout
 continue on the new flow at the next tick, with no take. A card keeps its phase

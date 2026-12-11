@@ -53,6 +53,8 @@ type Facts struct {
 	Active       Ref  // zero: no active version
 	LocalBehind  bool // Local.Commit == Up.Commit, or IsAncestor(Local.Commit, Up.Commit)
 	ActiveBehind bool // IsAncestor(Active.Commit, Up.Commit)
+	UpBehind     bool // IsAncestor(Up.Commit, Active.Commit): the board runs a newer flow
+	ActiveGone   bool // Active.Commit is not in this clone
 }
 
 // What a plan does.
@@ -67,7 +69,7 @@ type Plan struct {
 	Action      string // None | Pull | Publish | Refuse
 	FastForward bool
 	From, To    string // trees: the diff shown; From "" is the empty tree
-	Reason      string // why None or Refuse
+	Reason      string // why None or Refuse; for a Publish, what the person confirming must know
 }
 
 // PlanUpdate decides what `update` does: the first rule below that matches.
@@ -91,8 +93,16 @@ func PlanUpdate(f Facts) Plan {
 		return Plan{Action: Pull, FastForward: true, From: f.Local.Tree, To: f.Up.Tree}
 	case f.ActiveBehind:
 		return Plan{Action: Publish, FastForward: ff, From: f.Active.Tree, To: f.Up.Tree}
+	case f.ActiveGone:
+		return refuse("the active flow's commit " + Short(f.Active.Commit) + " is not in this clone: fetch the branch that has it")
+	case f.UpBehind:
+		return refuse("upstream is behind the active flow: refusing to roll the board back")
 	}
-	return refuse("upstream is behind the active flow: refusing to roll the board back")
+	// Neither is an ancestor of the other: upstream's history was rewritten, or the
+	// board ran a flow from a branch that never reached upstream. update shows the diff
+	// from the active tree and asks before it replaces it.
+	return Plan{Action: Publish, FastForward: ff, From: f.Active.Tree, To: f.Up.Tree,
+		Reason: "the active flow's commit " + Short(f.Active.Commit) + " is not in upstream's history (rewritten?): publishing replaces it"}
 }
 
 func refuse(why string) Plan { return Plan{Action: Refuse, Reason: why} }

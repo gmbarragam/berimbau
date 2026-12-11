@@ -123,7 +123,18 @@ func (e *Engine) updateFacts(ctx context.Context, l *eventlog.Log) (f flow.Facts
 		}
 	}
 	if active != nil {
+		// An unknown commit is no ancestor, not even of itself.
+		known, err := repo.IsAncestor(ctx, active.Commit, active.Commit)
+		if err != nil {
+			return f, "", err
+		}
+		if f.ActiveGone = !known; f.ActiveGone {
+			return f, lastBoard, nil
+		}
 		if f.ActiveBehind, err = repo.IsAncestor(ctx, active.Commit, f.Up.Commit); err != nil {
+			return f, "", err
+		}
+		if f.UpBehind, err = repo.IsAncestor(ctx, f.Up.Commit, active.Commit); err != nil {
 			return f, "", err
 		}
 	}

@@ -154,6 +154,25 @@ func TestUpdateRefusesARollback(t *testing.T) {
 	})
 }
 
+// TestUpdateAfterAHistoryRewrite: the upstream's history was rewritten, so the active
+// flow's commit is in neither history. update says so and publishes the upstream's flow
+// once the person confirms, instead of refusing forever (seen 2026-12-11 on this board).
+func TestUpdateAfterAHistoryRewrite(t *testing.T) {
+	p := newProject(t)
+	p.update(t)
+	old := p.active(t).Commit
+	rewritten := p.fake.Rewrite(board2)
+	rep := p.update(t)
+	want := flow.Plan{Action: flow.Publish, From: flow.FakeTree(board1), To: flow.FakeTree(board2),
+		Reason: "the active flow's commit " + flow.Short(old) + " is not in upstream's history (rewritten?): publishing replaces it"}
+	if rep.Plan != want || rep.Event == "" {
+		t.Fatalf("report %+v", rep)
+	}
+	if got := p.active(t); got.Commit != rewritten || got.Tree != flow.FakeTree(board2) {
+		t.Fatalf("active %+v", got)
+	}
+}
+
 func TestUpdateDeclinedChangesNothing(t *testing.T) {
 	p := newProject(t)
 	p.update(t)

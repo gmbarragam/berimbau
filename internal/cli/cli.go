@@ -212,6 +212,9 @@ var ownCommands = map[string]func(args []string, stdout, stderr io.Writer, newRe
 // terminal to ask on, it refuses.
 func (a call) confirm(r engine.UpdateReport) (bool, error) {
 	fmt.Fprint(a.out, r.Diff)
+	if r.Plan.Reason != "" {
+		fmt.Fprintln(a.out, r.Plan.Reason)
+	}
 	fmt.Fprintln(a.out, verdict(r))
 	if a.yes {
 		return true, nil
