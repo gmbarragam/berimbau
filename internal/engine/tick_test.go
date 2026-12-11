@@ -76,9 +76,11 @@ type bench struct {
 	hook  func(point string)
 }
 
-// inOrder mints each id that has no bound, as a new card's, above the one before.
-// Tests rely on cards sorting by creation, and the wall clock can step back between
-// two of them (WSL2 resyncs it).
+// inOrder mints every id above the one before it, across every checkout of a bench
+// (they share it), and above its bound when it has one. Tests rely on ids sorting in
+// the order they were minted: cards by creation, and two writes after the same head
+// (a take racing a cancel) by which came first. Two real-clock ids minted within one
+// millisecond, or after the wall clock stepped back (WSL2 resyncs it), sort at random.
 type inOrder struct {
 	gen  ids.IDGen
 	mu   sync.Mutex
@@ -86,12 +88,9 @@ type inOrder struct {
 }
 
 func (g *inOrder) New(after string) string {
-	if after != "" {
-		return g.gen.New(after)
-	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.last = g.gen.New(g.last)
+	g.last = g.gen.New(max(after, g.last))
 	return g.last
 }
 
@@ -103,6 +102,21 @@ func TestBenchCardsSortByCreationWhenTheClockStepsBack(t *testing.T) {
 	clock.Advance(-2 * time.Second)
 	if second := g.New(""); second <= first {
 		t.Fatalf("the second card %s sorts before the first %s", second, first)
+	}
+}
+
+// Two writes after the same head, minted in the same millisecond, sort in the order
+// they were minted (a take racing a cancel in TestUpdateReportsAnIgnoredTakeAndGoesOn).
+func TestBenchWritesAfterOneHeadSortByMinting(t *testing.T) {
+	t.Parallel()
+	clock := ids.NewFakeClock(time.Now())
+	g := &inOrder{gen: ids.NewGen(clock, rand.Reader)}
+	head := g.New("")
+	for range 200 {
+		first := g.New(head)
+		if second := g.New(head); second <= first || first <= head {
+			t.Fatalf("after %s: the second write %s does not sort after the first %s", head, second, first)
+		}
 	}
 }
 
