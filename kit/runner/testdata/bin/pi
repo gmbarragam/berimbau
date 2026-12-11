@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""A fake pi for the kit's tests. It never calls a model and never opens a socket.
+
+It checks argv against the option shapes the runner may use (no positional argument,
+no unknown or forbidden flag, every isolation flag present, --agent-dir always given
+so it never falls back to ~/.pi), logs one JSON line per call (argv, env var names,
+stdin, the --append-system-prompt file's text, the guard's CONFIG) to $FAKE_PI_LOG,
+and replays testdata/streams/pi_<scenario>.jsonl to stdout.
+
+With --append-system-prompt <dir>/scribe.md it plays the scribe instead (see scribe()).
+
+Scenario: $FAKE_PI_SCENARIO, else a `fake-scenario: <name>` line in stdin or the
+system prompt file, else `done`. Stream lines may hold {{SESSION}} and {{MODEL}} (the
+model id after its provider/); lines {"fake": ...} are directives, not output:
+  {"fake":"sleep","s":N}                         sleep N seconds
+  {"fake":"write","run":"task.md","text":T}      write T next to the system prompt file
+  {"fake":"exit","code":N}                       exit code at the end (default 0)
+"""
+
+import json
+import os
+import re
+import signal
+import sys
+import time
+
+FLAGS = {"-p", "--print", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-mcp",
+         "--no-approve", "--offline", "--no-tools", "--no-session", "--no-context-files"}
+VALUED = {"--mode", "--agent-dir", "-e", "--session-dir", "--session-id", "--model", "--tools",
+          "--append-system-prompt"}
+FORBIDDEN = {"--approve", "-a", "--continue", "-c", "--resume", "-r", "--session", "--fork", "--api-key",
+             "--system-prompt", "--extension", "--skill", "--prompt-template", "--theme"}
+REQUIRED = ("-p", "--no-extensions", "-e", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-mcp",
+            "--no-approve", "--offline", "--append-system-prompt", "--model")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def die(msg):
+    sys.stderr.write("fake pi: %s\n" % msg)
+    sys.exit(9)
+
+
+def parse(argv):
+    """Return (opts, problems). opts maps an option to its list of values."""
+    opts, problems, i = {}, [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a in FORBIDDEN:
+            problems.append("forbidden flag " + a)
+        elif a in FLAGS:
+            opts.setdefault(a, []).append("")
+        elif a in VALUED:
+            if i + 1 >= len(argv) or argv[i + 1].startswith("-"):
+                problems.append("option %s needs a value" % a)
+            else:
+                i += 1
+                opts.setdefault(a, []).append(argv[i])
+        elif a.startswith("-"):
+            problems.append("unknown option " + a)
+        else:
+            problems.append("positional argument %r" % a)
+        i += 1
+    return opts, problems
+
+
+def one(opts, name):
+    v = opts.get(name)
+    return v[-1] if v else ""
+
+
+def check(opts, problems):
+    for r in REQUIRED:
+        if r not in opts:
+            problems.append("missing %s" % r)
+    if not one(opts, "--agent-dir"):
+        problems.append("no --agent-dir: pi would read ~/.pi/agent")
+    elif not os.path.isdir(one(opts, "--agent-dir")):
+        problems.append("--agent-dir is not a directory")
+    if one(opts, "--mode") != "json":
+        problems.append("--mode is not json")
+    if ("--tools" in opts) == ("--no-tools" in opts):
+        problems.append("give exactly one of --tools and --no-tools")
+    if ("--session-id" in opts) == ("--no-session" in opts):
+        problems.append("give exactly one of --session-id and --no-session")
+    if "--session-id" in opts and not one(opts, "--session-dir"):
+        problems.append("--session-id without --session-dir: pi would keep the session under ~/.pi")
+    for k, v in opts.items():
+        if len(v) > 1:
+            problems.append("%s given %d times" % (k, len(v)))
+
+
+def guard_config(path, problems):
+    try:
+        with open(path) as f:
+            first = f.readline()
+    except OSError:
+        problems.append("cannot read the -e extension")
+        return None
+    m = re.match(r"^const CONFIG = (.*);$", first.rstrip("\n"))
+    if not m:
+        problems.append("the -e extension does not start with const CONFIG")
+        return None
+    return json.loads(m.group(1))
+
+
+def main():
+    argv = sys.argv[1:]
+    opts, problems = parse(argv)
+    check(opts, problems)
+    stdin = sys.stdin.buffer.read().decode("utf-8", "replace")
+    system_path = one(opts, "--append-system-prompt")
+    system = ""
+    if system_path:
+        try:
+            with open(system_path) as f:
+                system = f.read()
+        except OSError:
+            problems.append("cannot read --append-system-prompt")
+    config = guard_config(one(opts, "-e"), problems) if one(opts, "-e") else None
+    scenario = os.environ.get("FAKE_PI_SCENARIO", "")
+    if not scenario:
+        m = re.search(r"^fake-scenario: *([a-z_]+) *$", stdin + "\n" + system, re.M)
+        scenario = m.group(1) if m else "done"
+    session = one(opts, "--session-id")
+    scribing = os.path.basename(system_path) == "scribe.md"
+    log = os.environ.get("FAKE_PI_LOG", "")
+    if log:
+        with open(log, "a") as f:
+            f.write(json.dumps({"argv": sys.argv, "env": sorted(os.environ), "stdin": stdin, "system": system,
+                                "cwd": os.getcwd(), "scenario": scenario, "session": session, "guard": config,
+                                "scribe": scribing, "problems": problems}) + "\n")
+    if problems:
+        die("; ".join(problems))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    model = one(opts, "--model").split("/")[-1]
+    if scribing:
+        scribe(os.environ.get("FAKE_PI_SCRIBE", "ok"), model)
+    code = 0
+    for line in load_stream(scenario):
+        if not line.strip():
+            continue
+        ev = json.loads(line.replace("{{SESSION}}", session or "ephemeral").replace("{{MODEL}}", model))
+        d = ev.get("fake")
+        if d is None:
+            sys.stdout.write(json.dumps(ev) + "\n")
+            sys.stdout.flush()
+        elif d == "sleep":
+            time.sleep(float(ev["s"]))
+        elif d == "write":
+            with open(os.path.join(os.path.dirname(system_path), ev["run"]), "w") as f:
+                f.write(ev["text"])
+        elif d == "exit":
+            code = int(ev["code"])
+    sys.exit(code)
+
+
+SCRIBE_TEXT = "The agent ran git status.\nIt changed nothing.\n===DECISIONS===\n- left the tree as it was\n"
+
+
+def scribe(mode, model):
+    """Play the scribe: one assistant message, then agent_settled. Modes (FAKE_PI_SCRIBE):
+    ok, fail (stopReason error), cap (stopReason aborted), garbage (no events)."""
+    if mode == "garbage":
+        sys.stdout.write("not json\n")
+        sys.exit(1)
+    stop = {"fail": "error", "cap": "aborted"}.get(mode, "stop")
+    msg = {"role": "assistant", "content": [{"type": "text", "text": SCRIBE_TEXT if mode == "ok" else ""}],
+           "api": "openai-completions", "provider": "local", "model": model, "stopReason": stop,
+           "usage": {"input": 900, "output": 60, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 960,
+                     "cost": {"input": 0.0009, "output": 0.0006, "cacheRead": 0, "cacheWrite": 0, "total": 0.0015}},
+           "timestamp": 1}
+    if stop == "error":
+        msg["errorMessage"] = "connection refused"
+    for ev in ({"type": "session", "version": 3, "id": "ephemeral", "cwd": os.getcwd()}, {"type": "agent_start"},
+               {"type": "message_end", "message": msg}, {"type": "agent_end", "messages": [], "willRetry": False},
+               {"type": "agent_settled", "aborted": stop == "aborted"}):
+        sys.stdout.write(json.dumps(ev) + "\n")
+    sys.exit(0)
+
+
+def load_stream(scenario):
+    try:
+        with open(os.path.join(HERE, "..", "streams", "pi_" + scenario + ".jsonl")) as f:
+            return f.read().splitlines()
+    except OSError:
+        die("no stream for scenario %r" % scenario)
+
+
+if __name__ == "__main__":
+    main()

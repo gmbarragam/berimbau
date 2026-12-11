@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Manual smoke test of the claude kit against the REAL claude CLI.
 
-    kit/claude/smoke                      print what it would do; spend nothing
-    BERIMBAU_SMOKE=1 kit/claude/smoke     run it: real claude, model haiku, at most $0.50
+    kit/runner/smoke                      print what it would do; spend nothing
+    BERIMBAU_SMOKE=1 kit/runner/smoke     run it: real claude, model haiku, at most $0.50
 
 It builds berimbau from this repo, makes a throwaway git project under a fresh temp dir
 with its own BERIMBAU_CONFIG and file store, and prints PASS, FAIL or SKIP for each
@@ -88,6 +88,7 @@ PREDICATES = [
 ]
 
 AGENT_A = """---
+harness: claude
 model: haiku
 tools: Read,Bash
 allow: Read,Bash(sleep *),Bash(cat *)
@@ -103,6 +104,7 @@ Then end your final message with the line BERIMBAU: done
 """ % AGENT_CAP
 
 REVIEW = """---
+harness: claude
 model: haiku
 tools: Read
 max_budget_usd: %s
@@ -112,6 +114,7 @@ Write one line `Verdict word: <verdict>`, then the VERDICT line with the same wo
 """ % AGENT_CAP
 
 AGENT_B = """---
+harness: claude
 model: haiku
 tools: Read
 max_budget_usd: %s
@@ -334,7 +337,7 @@ class Smoke:
         if not claude:
             raise Abort("claude is not on PATH")
         elif os.path.realpath(claude) == os.path.realpath(fake):
-            raise Abort("claude on PATH is the kit's fake (%s); take kit/claude/testdata/bin off PATH" % claude)
+            raise Abort("claude on PATH is the kit's fake (%s); take kit/runner/testdata/bin off PATH" % claude)
         self.say("claude: %s" % claude)
         self.say("work dir: %s" % self.tmp)
 
@@ -735,7 +738,7 @@ class Smoke:
         return 1 if failed else 0
 
 
-PLAN = """kit/claude/smoke: manual smoke test of the claude kit.
+PLAN = """kit/runner/smoke: manual smoke test of the claude kit.
 Nothing was run. Set BERIMBAU_SMOKE=1 to run it against the real claude.
 
 It would:

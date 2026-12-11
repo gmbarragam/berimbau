@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # berimbau-kit claude 0.1.0
-"""Run a berimbau .md agent with the claude CLI.
+"""Run a berimbau .md agent with the agent CLI its `harness` key names: claude or pi.
 
     runner agent <agent.md>     run the agent once (berimbau contract v1)
     runner hook <run_dir>       claude's SessionEnd hook
@@ -8,6 +8,7 @@
     runner check <check.md>     run a .md check
 
 Stdlib only, Python >= 3.9. A project copies this file to .berimbau/runners/claude.
+A pi agent also needs pi on PATH and .berimbau/pi, the board's pi agent dir.
 """
 
 import hashlib
@@ -25,7 +26,7 @@ import tempfile
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 VERSION = "0.1.0"
 
@@ -53,6 +54,7 @@ class Refusal(Exception):
 
 @dataclass
 class Spec:
+    harness: str
     model: str
     tools: List[str]
     max_budget_usd: str
@@ -67,7 +69,7 @@ class Spec:
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$")
 TOOL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_:.*-]{0,199}$")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
-KEYS = {"model", "tools", "max_budget_usd", "allow", "deny", "plugins", "scribe", "writes_card"}
+KEYS = {"harness", "model", "tools", "max_budget_usd", "allow", "deny", "plugins", "scribe", "writes_card"}
 REQUIRED = ("model", "tools", "max_budget_usd")
 
 
@@ -115,12 +117,17 @@ def parse_agent(text: str) -> Spec:
         raw[key] = value.strip()
     else:
         raise Refusal("agent.md frontmatter has no closing --- line")
+    harness = raw.get("harness", "")
+    if harness not in HARNESSES:
+        raise Refusal("%s: harness must be one of %s" % (
+            "unknown harness %r" % harness if harness else "missing required key 'harness'", ", ".join(HARNESSES)))
+    h = HARNESSES[harness]
     for key in REQUIRED:
         if not raw.get(key):
             raise Refusal("missing required key %r" % key)
 
     model = raw["model"]
-    if not MODEL_RE.match(model):
+    if not h.model_re.match(model):
         raise Refusal("bad model %r" % model)
     tools = [] if raw["tools"] == "none" else split_list(raw["tools"])
     if not tools and raw["tools"] != "none":
@@ -144,13 +151,13 @@ def parse_agent(text: str) -> Spec:
     for p in plugins:
         if not NAME_RE.match(p) or ".." in p:
             raise Refusal("bad plugin name %r" % p)
-    scribe = raw.get("scribe", "haiku")
-    if scribe != "off" and not MODEL_RE.match(scribe):
+    scribe = raw.get("scribe", h.default_scribe or model)
+    if scribe != "off" and not h.model_re.match(scribe):
         raise Refusal("bad scribe %r" % scribe)
     wc = raw.get("writes_card", "false")
     if wc not in ("true", "false"):
         raise Refusal("writes_card must be true or false, not %r" % wc)
-    return Spec(model=model, tools=tools, max_budget_usd=budget, allow=allow, deny=deny,
+    return Spec(harness=harness, model=model, tools=tools, max_budget_usd=budget, allow=allow, deny=deny,
                 plugins=plugins, scribe=scribe, writes_card=wc == "true", intent=body)
 
 
@@ -426,6 +433,20 @@ class Fold:
         r = self.result or {}
         return r.get("result") if isinstance(r.get("result"), str) else ""
 
+    def ended(self) -> bool:
+        return self.result is not None
+
+    def limited(self) -> bool:
+        return self.limit is not None
+
+    def final_tokens(self) -> Optional[Tuple[int, int]]:
+        """(tokens in, tokens out) from the result line, which counts the whole run."""
+        u = (self.result or {}).get("usage")
+        if not isinstance(u, dict):
+            return None
+        return (sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")),
+                int(u.get("output_tokens") or 0))
+
 
 class StreamReader:
     """Reads whole new lines of stream.jsonl; a torn last line waits for the next read."""
@@ -469,13 +490,8 @@ def progress(fold: Fold, phase: str) -> dict:
     tok = {k: sum(r[k2] for r in rows) for k, k2 in
            (("in", "tokens_in"), ("out", "tokens_out"), ("cache_read", "cache_read"),
             ("cache_write", "cache_write"))}
-    approx = fold.result is None
-    tin, tout = tok["in"] + tok["cache_read"] + tok["cache_write"], tok["out"]
-    if fold.result is not None and isinstance(fold.result.get("usage"), dict):
-        u = fold.result["usage"]
-        tin = sum(int(u.get(k) or 0) for k in
-                  ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
-        tout = int(u.get("output_tokens") or 0)
+    approx = not fold.ended()
+    tin, tout = fold.final_tokens() or (tok["in"] + tok["cache_read"] + tok["cache_write"], tok["out"])
     parts = ["turn %d" % fold.turns()]
     if fold.last_tool:
         parts.append(fold.last_tool)
@@ -693,7 +709,11 @@ def verdict(stopping: bool, result: Optional[dict], budget: str,
         return EXIT_NEEDS_HUMAN, "spend cap $%s reached" % budget
     if sub != "success" or result.get("is_error"):
         return EXIT_FAILED, "claude failed: %s" % (sub or "error")
-    text = result.get("result") if isinstance(result.get("result"), str) else ""
+    return marker_verdict(result.get("result") if isinstance(result.get("result"), str) else "")
+
+
+def marker_verdict(text: str) -> Tuple[int, str]:
+    """The exit the last non-empty line of the agent's final message asks for."""
     last = next((l.strip() for l in reversed(text.splitlines()) if l.strip()), "")
     m = MARKER_RE.match(last)
     if m and m.group(1) == "needs_human":
@@ -785,7 +805,12 @@ def digest(stream: str, home: str, project: str) -> str:
         elif kind == "result":
             text = ev.get("result") if isinstance(ev.get("result"), str) else ""
             out.append("result (%s): %s" % (ev.get("subtype"), text))
-    text = "\n".join(out)
+    return shorten("\n".join(out), home, project)
+
+
+def shorten(text: str, home: str, project: str) -> str:
+    """A digest with the project shown as . and $HOME as ~, at most DIGEST_MAX bytes
+    keeping the head and mostly the tail."""
     for path, short in ((project, "."), (home, "~")):
         if path and path != "/":
             text = text.replace(path, short)
@@ -797,30 +822,39 @@ def digest(stream: str, home: str, project: str) -> str:
     return text
 
 
+@dataclass
+class Answer:
+    """What a one-shot harness call (the scribe, a check) answered."""
+    text: str
+    rows: List[dict]
+    failure: str = ""     # why the call failed, "" when it succeeded
+    capped: bool = False  # it stopped at its spend cap
+
+
 def scribe_argv(claude: str, spec: Spec, run: Run) -> List[str]:
     return [claude, "-p", "--safe-mode", "--model", spec.scribe, "--tools=", "--strict-mcp-config",
             "--mcp-config=" + NO_MCP, "--no-session-persistence", "--max-budget-usd", SCRIBE_BUDGET_USD,
             "--output-format", "json", "--append-system-prompt-file", run.path("scribe.md")]
 
 
-def scribe(claude: str, spec: Spec, run: Run, fold: Fold, budget: float, stop) -> Tuple[str, str, List[dict]]:
+def scribe(binary: str, spec: Spec, run: Run, fold, budget: float, stop) -> Tuple[str, str, List[dict]]:
     """(summary, decisions, usage rows) from one scribe call, or the fallback summary when
     it is off, has no time, fails, times out, hits its cap or is stopped. The rows are
     whatever the call spent, even when its text is not used.
 
     It runs inside the runner, before the final meta.json, so its record lands in the
-    run's one run_ended. It reads a digest of stream.jsonl and never the transcript,
-    which holds the account email."""
+    run's one run_ended. It runs on the agent's own harness and reads a digest of
+    stream.jsonl, never the transcript, which holds the account email."""
     if spec.scribe == "off":
         return fallback_summary("off", fold), "", []
     if not budget:
         return fallback_summary("no time left", fold), "", []
+    h = HARNESSES[spec.harness]
     write_atomic(run.path("scribe.md"), (SCRIBE_PROMPT + "\n").encode())
-    data = digest(read_text(run.path("stream.jsonl")), run.env.get("HOME", ""), run.project)
-    env = dict(run.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
+    data = h.digest(read_text(run.path("stream.jsonl")), run.env.get("HOME", ""), run.project)
+    argv, env = h.scribe_start(binary, spec, run)
     try:
-        proc = subprocess.Popen(scribe_argv(claude, spec, run), cwd=run.run_dir, env=env,
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        proc = subprocess.Popen(argv, cwd=run.run_dir, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     except OSError as e:
         return fallback_summary("cannot start: %s" % e, fold), "", []
     out, why = b"", ""
@@ -834,25 +868,21 @@ def scribe(claude: str, spec: Spec, run: Run, fold: Fold, budget: float, stop) -
         proc.kill()
         proc.communicate()
         return fallback_summary(why, fold), "", []
-    try:
-        res = json.loads(out)
-        if not isinstance(res, dict):
-            raise ValueError
-    except ValueError:
+    ans = h.answer(out)
+    if ans is None:
         return fallback_summary("exit %d, no JSON result" % proc.returncode, fold), "", []
-    rows = [dict(r, role="scribe") for r in usage_from_result(res) or []]
-    if res.get("subtype") == "error_max_budget_usd":
+    rows = [dict(r, role="scribe") for r in ans.rows]
+    if ans.capped:
         return fallback_summary("spend cap $%s reached" % SCRIBE_BUDGET_USD, fold), "", rows
-    text = res.get("result") if isinstance(res.get("result"), str) else ""
-    if res.get("is_error") or res.get("subtype") != "success":
-        return fallback_summary("failed: %s" % (res.get("subtype") or "error"), fold), "", rows
-    summary, decisions = (DECISIONS_RE.split(text, maxsplit=1) + [""])[:2]
+    if ans.failure:
+        return fallback_summary("failed: %s" % ans.failure, fold), "", rows
+    summary, decisions = (DECISIONS_RE.split(ans.text, maxsplit=1) + [""])[:2]
     if not summary.strip():
         return fallback_summary("empty output", fold), "", rows
     return summary.strip(), decisions.strip(), rows
 
 
-def fallback_summary(why: str, fold: Fold) -> str:
+def fallback_summary(why: str, fold) -> str:
     text = fold.result_text().encode()[:FALLBACK_MAX].decode("utf-8", "ignore")
     return "(no scribe: %s)" % why + ("\n" + text if text else "")
 
@@ -916,32 +946,31 @@ def agent(md: str) -> int:
                 spec = parse_agent(f.read())
         except (OSError, UnicodeDecodeError) as e:
             raise Refusal("cannot read %s: %s" % (md, e))
-        claude = preflight(spec, run)
+        h = HARNESSES[spec.harness]
+        binary = h.preflight(spec, run)
     except Refusal as e:
         return refuse(env.get("BERIMBAU_RUN_DIR", ""), str(e))
 
     before = head(run)
     resuming = bool(env.get("BERIMBAU_RESUME"))
     sid = env["BERIMBAU_RESUME"] if resuming else str(uuid.uuid4())
-    meta = {"resume": "claude --resume " + sid, "resume_token": sid}
+    meta = {"resume": h.resume_hint(run, sid), "resume_token": sid}
     write_meta(run, meta)  # early, so that even a KILL leaves the resume token
 
     write_atomic(run.path("system.md"), system_prompt(spec, run).encode())
     write_atomic(run.path("prompt.md"), user_prompt(run, resuming).encode())
-    write_json(run.path("settings.json"), settings(run))
-    argv = agent_argv(claude, spec, run, sid, resuming)
+    argv, child_env = h.agent_start(binary, spec, run, sid, resuming)
 
-    fold = Fold()
+    fold = h.Fold()
     reader = StreamReader(run.path("stream.jsonl"), fold)
     write_json(run.path("progress.json"), progress(fold, "starting"))
-    child_env = dict(env, CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
     out = os.open(run.path("stream.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
     try:
         with open(run.path("prompt.md"), "rb") as stdin:
             proc = subprocess.Popen(argv, cwd=run.project, stdin=stdin, stdout=out, env=child_env)
     except OSError as e:
         os.close(out)
-        meta["text"] = {"summary": "cannot start claude: %s" % e}
+        meta["text"] = {"summary": "cannot start %s: %s" % (h.name, e)}
         write_meta(run, meta)
         return EXIT_FAILED
     os.close(out)
@@ -953,24 +982,8 @@ def agent(md: str) -> int:
     wait_claude(proc, stop, tick)
     reader.poll()
 
-    rows = usage_from_result(fold.result)
-    approx = False
-    cost = float(fold.result.get("total_cost_usd") or 0) if rows is not None else None
-    if rows is None:
-        rows = read_capture(run, STOP_CAPTURE_WAIT if stop.stopping else CAPTURE_WAIT)
-    notes = []
-    if rows is None:
-        rows, approx = fold.approx_rows(), True
-    else:  # claude counts the whole session, earlier runs of it included
-        write_json(run.path("session.json"), {"session": sid, "models": rows})
-        base = baseline(run, sid) if resuming else None
-        if base is not None:
-            rows = subtract(rows, base)
-            cost = None if cost is None else max(0.0, cost - sum(b["cost"] for b in base))
-        elif resuming:
-            notes.append("usage may include earlier runs of this session")
-
-    code, reason = verdict(stop.stopping, fold.result, spec.max_budget_usd, fold.limit)
+    rows, cost, approx, notes = h.usage(run, fold, sid, resuming, stop.stopping)
+    code, reason = h.verdict(stop.stopping, fold, spec.max_budget_usd)
     card = ""
     if code == EXIT_DONE and spec.writes_card:
         card, problem = read_task(run)
@@ -980,16 +993,16 @@ def agent(md: str) -> int:
     summary, decisions = "", ""
     if not stop.stopping and fold.turns() == 0:
         summary = fallback_summary("no assistant turn", fold)
-    elif not stop.stopping and fold.limit is not None:  # the scribe would be refused too
+    elif not stop.stopping and fold.limited():  # the scribe would be refused too
         summary = fallback_summary("usage limit", fold)
     elif not stop.stopping:
         budget = scribe_budget(env.get("BERIMBAU_TIMEOUT", ""), time.monotonic() - started)
-        summary, decisions, spent = scribe(claude, spec, run, fold, budget, stop)
+        summary, decisions, spent = scribe(binary, spec, run, fold, budget, stop)
         rows = sorted(rows + spent, key=lambda r: (r["model"], r.get("role", "")))
         if cost is not None:
             cost += sum(r["cost"] for r in spent)
     if stop.stopping:  # a stop during the scribe is still a stop
-        code, reason = verdict(True, fold.result, spec.max_budget_usd)
+        code, reason = h.verdict(True, fold, spec.max_budget_usd)
         summary, decisions, card = "", "", ""
     if approx:
         notes.append("usage approximate")
@@ -1073,13 +1086,13 @@ VERDICT_RE = re.compile(r"^VERDICT:\s*(pass|fail|not_yet|needs_human)\s*$")
 VERDICT_EXIT = {"pass": EXIT_DONE, "fail": EXIT_FAILED, "not_yet": EXIT_NOT_YET, "needs_human": EXIT_NEEDS_HUMAN}
 
 
-def check_verdict(result: Optional[dict]) -> Tuple[int, str, str]:
-    """(exit, findings for stdout, problem for stderr) from claude's json result."""
-    if result is None:
-        return EXIT_NEEDS_HUMAN, "", "claude gave no result"
-    text = result.get("result") if isinstance(result.get("result"), str) else ""
-    if result.get("is_error") or result.get("subtype") != "success":
-        return EXIT_NEEDS_HUMAN, text, "claude failed: %s" % (result.get("subtype") or "error")
+def check_verdict(harness: str, ans: Optional[Answer]) -> Tuple[int, str, str]:
+    """(exit, findings for stdout, problem for stderr) from the harness's answer."""
+    if ans is None:
+        return EXIT_NEEDS_HUMAN, "", "%s gave no result" % harness
+    text = ans.text
+    if ans.failure:
+        return EXIT_NEEDS_HUMAN, text, "%s failed: %s" % (harness, ans.failure)
     lines = text.rstrip().split("\n")
     m = VERDICT_RE.match(lines[-1].strip())
     if not m:
@@ -1087,11 +1100,11 @@ def check_verdict(result: Optional[dict]) -> Tuple[int, str, str]:
     return VERDICT_EXIT[m.group(1)], "\n".join(lines[:-1]).strip("\n"), ""
 
 
-def write_check_usage(job_dir: str, result: Optional[dict]) -> None:
-    """usage.json in the check's own job directory: what the claude call spent, in meta.json's
-    models row shape. No BERIMBAU_JOB_DIR, no usage in the result, or a failed write: nothing
+def write_check_usage(job_dir: str, ans: Optional[Answer]) -> None:
+    """usage.json in the check's own job directory: what the harness call spent, in meta.json's
+    models row shape. No BERIMBAU_JOB_DIR, no usage in the answer, or a failed write: nothing
     is recorded, and the verdict stands."""
-    rows = usage_from_result(result)
+    rows = ans.rows if ans is not None else []
     if not job_dir or not rows:
         return
     try:
@@ -1101,7 +1114,7 @@ def write_check_usage(job_dir: str, result: Optional[dict]) -> None:
 
 
 def check(md: str) -> int:
-    """Run a .md check: one claude call, its findings on stdout, its VERDICT as the exit.
+    """Run a .md check: one harness call, its findings on stdout, its VERDICT as the exit.
     It writes only in a temporary directory it removes and usage.json in BERIMBAU_JOB_DIR;
     BERIMBAU_RUN_DIR is the agent's."""
     env = dict(os.environ)
@@ -1119,7 +1132,8 @@ def check(md: str) -> int:
                     spec = parse_agent(f.read())
             except (OSError, UnicodeDecodeError) as e:
                 raise Refusal("cannot read %s: %s" % (md, e))
-            claude = preflight(spec, run)
+            h = HARNESSES[spec.harness]
+            binary = h.preflight(spec, run)
         except Refusal as e:
             print("runner refused: %s" % e, file=sys.stderr)
             return EXIT_NEEDS_HUMAN
@@ -1128,27 +1142,19 @@ def check(md: str) -> int:
                   + fill_intent(spec.intent, card_id, step, "") + "\n")
         write_atomic(run.path("system.md"), system.encode())
         write_atomic(run.path("prompt.md"), user_prompt(run, False).encode())
-        write_json(run.path("settings.json"), {"autoMemoryEnabled": False})
-        argv = ([claude, "-p", "--output-format", "json", "--no-session-persistence"] + isolation_argv(spec, run)
-                + ["--settings", run.path("settings.json")] + permission_argv(spec)
-                + ["--append-system-prompt-file", run.path("system.md")])
+        argv, child_env = h.check_start(binary, spec, run)
         with open(run.path("prompt.md"), "rb") as stdin, open(run.path("out.json"), "wb") as out:
             try:
-                proc = subprocess.Popen(argv, cwd=run.project, stdin=stdin, stdout=out,
-                                        env=dict(env, CLAUDE_CODE_DISABLE_AUTO_MEMORY="1"))
+                proc = subprocess.Popen(argv, cwd=run.project, stdin=stdin, stdout=out, env=child_env)
             except OSError as e:
-                print("check: cannot start claude: %s" % e, file=sys.stderr)
+                print("check: cannot start %s: %s" % (h.name, e), file=sys.stderr)
                 return EXIT_NEEDS_HUMAN
             wait_claude(proc, stop)
         if stop.stopping:
             return EXIT_STOPPED
-        try:
-            result = json.loads(read_text(run.path("out.json")))
-            result = result if isinstance(result, dict) else None
-        except ValueError:
-            result = None
-        write_check_usage(env.get("BERIMBAU_JOB_DIR", ""), result)
-        code, findings, problem = check_verdict(result)
+        ans = h.answer(read_text(run.path("out.json")).encode())
+        write_check_usage(env.get("BERIMBAU_JOB_DIR", ""), ans)
+        code, findings, problem = check_verdict(h.name, ans)
         if findings:
             sys.stdout.write(findings.rstrip("\n") + "\n")
         if problem:
@@ -1156,6 +1162,449 @@ def check(md: str) -> int:
         return code
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- harness: claude
+
+def claude_answer(out: bytes) -> Optional[Answer]:
+    """claude's --output-format json result line as an Answer; None when it is not one."""
+    try:
+        res = json.loads(out)
+    except ValueError:
+        return None
+    if not isinstance(res, dict):
+        return None
+    sub = res.get("subtype")
+    failed = res.get("is_error") or sub != "success"
+    return Answer(text=res.get("result") if isinstance(res.get("result"), str) else "",
+                  rows=usage_from_result(res) or [], failure=(sub or "error") if failed else "",
+                  capped=sub == "error_max_budget_usd")
+
+
+def claude_env(run: Run) -> Dict[str, str]:
+    return dict(run.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
+
+
+def claude_usage(run: Run, fold: Fold, sid: str, resuming: bool, stopping: bool):
+    """(rows, cost or None, approximate?, notes): the result line, else the hook's
+    capture.json, else the stream's own numbers. claude counts the whole session, so a
+    resumed run subtracts what an earlier run of the session recorded."""
+    rows = usage_from_result(fold.result)
+    approx = False
+    cost = float(fold.result.get("total_cost_usd") or 0) if rows is not None else None
+    if rows is None:
+        rows = read_capture(run, STOP_CAPTURE_WAIT if stopping else CAPTURE_WAIT)
+    notes = []
+    if rows is None:
+        rows, approx = fold.approx_rows(), True
+    else:
+        write_json(run.path("session.json"), {"session": sid, "models": rows})
+        base = baseline(run, sid) if resuming else None
+        if base is not None:
+            rows = subtract(rows, base)
+            cost = None if cost is None else max(0.0, cost - sum(b["cost"] for b in base))
+        elif resuming:
+            notes.append("usage may include earlier runs of this session")
+    return rows, cost, approx, notes
+
+
+def claude_agent_start(claude: str, spec: Spec, run: Run, sid: str, resuming: bool):
+    write_json(run.path("settings.json"), settings(run))
+    return agent_argv(claude, spec, run, sid, resuming), claude_env(run)
+
+
+def claude_check_start(claude: str, spec: Spec, run: Run):
+    write_json(run.path("settings.json"), {"autoMemoryEnabled": False})
+    return ([claude, "-p", "--output-format", "json", "--no-session-persistence"] + isolation_argv(spec, run)
+            + ["--settings", run.path("settings.json")] + permission_argv(spec)
+            + ["--append-system-prompt-file", run.path("system.md")]), claude_env(run)
+
+
+# ---------------------------------------------------------------- harness: pi
+
+PI_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,199}$")  # provider/id[:thinking]
+PI_TOOLS = {"Read": "read", "Edit": "edit", "Write": "write", "Bash": "bash", "Grep": "grep", "Glob": "find", "LS": "ls"}
+BASH_RULE_RE = re.compile(r"^Bash\((.*)\)$", re.S)
+GUARD_TAG = "berimbau guard: "
+
+# guard.js: a pi extension the runner writes into the run dir, after a first line
+# `const CONFIG = {...};`. pi has no permission system of its own: every tool call
+# passes its tool_call handler, which blocks what the agent file does not allow, and
+# its message handlers abort the run once it spends more than the cap.
+GUARD_JS = r"""
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+const TAG = "berimbau guard: ";
+const glob = (p) => new RegExp("^" + p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$", "s");
+const allow = CONFIG.allow.map(glob);
+const deny = CONFIG.deny.map(glob);
+const tools = new Set(CONFIG.tools);
+// 2>&1, >/dev/null, 2>/dev/null, &>/dev/null, </dev/null: the only redirections allowed.
+const HARMLESS = /(^|[^<>&|\w])(?:\d*>&\d+|(?:\d*|&)>>?[ \t]*\/dev\/null|<[ \t]*\/dev\/null)(?=$|[\s;&|)])/g;
+
+export function bashProblem(cmd) {
+  if (CONFIG.any_bash && deny.length === 0) return "";
+  if (/\$\(|`|<\(|>\(/.test(cmd)) return "no command substitution";
+  const plain = cmd.replace(HARMLESS, "$1");
+  if (/[<>]/.test(plain)) return "no redirection to or from a file";
+  const parts = plain.split(/&&|\|\||[;|&\n\r]/).map((s) => s.trim()).filter((s) => s !== "");
+  if (parts.length === 0) return "empty command";
+  for (const part of parts) {
+    if (deny.some((r) => r.test(part))) return "denied: " + part;
+    if (!CONFIG.any_bash && !allow.some((r) => r.test(part))) return "not in the allow list: " + part;
+  }
+  return "";
+}
+
+function real(p) {
+  let head = p, tail = "";
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(head), tail);
+    } catch (e) {
+      const up = path.dirname(head);
+      if (up === head) return p;
+      tail = path.join(path.basename(head), tail);
+      head = up;
+    }
+  }
+}
+
+export function pathProblem(file, cwd) {
+  if (typeof file !== "string" || file === "") return "no path";
+  const f = file.startsWith("@") ? file.slice(1) : file;
+  const p = real(f === "~" || f.startsWith("~/") ? path.join(os.homedir(), f.slice(1)) : path.resolve(cwd, f));
+  const inside = CONFIG.roots.some((r) => { const root = real(r); return p === root || p.startsWith(root + path.sep); });
+  return inside ? "" : "outside the work tree: " + file;
+}
+
+const cost = (m) => {
+  const c = m && m.usage && m.usage.cost ? m.usage.cost.total : 0;
+  return typeof c === "number" && Number.isFinite(c) ? c : 0;
+};
+
+export default function (pi) {
+  let spent = 0, over = false;
+  const charge = (total, ctx) => {
+    if (!over && total > CONFIG.budget) {
+      over = true;
+      ctx.abort();
+    }
+  };
+  pi.on("message_update", (event, ctx) => {
+    if (event.message && event.message.role === "assistant") charge(spent + cost(event.message), ctx);
+  });
+  pi.on("message_end", (event, ctx) => {
+    if (event.message && event.message.role === "assistant") {
+      spent += cost(event.message);
+      charge(spent, ctx);
+    }
+  });
+  pi.on("tool_call", (event, ctx) => {
+    const block = (why) => ({ block: true, reason: TAG + why });
+    if (over) return { block: true, reason: TAG + "spend cap reached", terminate: true };
+    if (!tools.has(event.toolName)) return block("tool " + event.toolName + " is not allowed");
+    const input = event.input || {};
+    const why = event.toolName === "bash" ? bashProblem(String(input.command ?? ""))
+      : event.toolName === "write" || event.toolName === "edit" ? pathProblem(input.path, (ctx && ctx.cwd) || process.cwd())
+      : "";
+    return why ? block(why) : undefined;
+  });
+}
+"""
+
+
+@dataclass
+class PiPermissions:
+    tools: List[str]      # pi tool names for --tools
+    any_bash: bool        # a bare Bash in allow: every command
+    allow: List[str]      # Bash(<glob>) patterns
+    deny: List[str]
+
+
+def pi_permissions(spec: Spec) -> PiPermissions:
+    """The agent's Claude-style tools, allow and deny as pi tools and guard patterns.
+    What the guard cannot enforce refuses the run."""
+    for t in spec.tools:
+        if t not in PI_TOOLS:
+            raise Refusal("tool %r has no pi equivalent (pi has %s)" % (t, ", ".join(PI_TOOLS)))
+    allow, any_bash = [], False
+    for rule in spec.allow:
+        m = BASH_RULE_RE.match(rule)
+        if m:
+            allow.append(m.group(1))
+        elif rule == "Bash":
+            any_bash = True
+        elif rule not in PI_TOOLS:
+            raise Refusal("allow rule %r cannot be enforced on pi" % rule)
+    deny, off = [], set()
+    for rule in spec.deny:
+        m = BASH_RULE_RE.match(rule)
+        if m:
+            deny.append(m.group(1))
+        elif rule in PI_TOOLS:
+            off.add(rule)
+        elif "(" in rule:
+            raise Refusal("deny rule %r cannot be enforced on pi" % rule)
+    tools = [PI_TOOLS[t] for t in spec.tools if t not in off]
+    return PiPermissions(tools=tools, any_bash=any_bash, allow=allow, deny=deny)
+
+
+def pi_preflight(spec: Spec, run: Run) -> str:
+    pi = shutil.which("pi", path=run.env.get("PATH", ""))
+    if not pi:
+        raise Refusal("pi is not on PATH")
+    if spec.plugins:
+        raise Refusal("plugins are claude plugins; a pi agent cannot load them")
+    if not os.path.isdir(os.path.join(run.board, "pi")):
+        raise Refusal(".berimbau/pi does not exist: it is the board's pi agent dir (models.json for its providers)")
+    pi_permissions(spec)
+    return pi
+
+
+def write_guard(path: str, perms: PiPermissions, budget: str, roots: List[str]) -> None:
+    config = {"tools": perms.tools, "any_bash": perms.any_bash, "allow": perms.allow, "deny": perms.deny,
+              "budget": float(budget), "roots": roots}
+    write_atomic(path, ("const CONFIG = %s;\n" % json.dumps(config, ensure_ascii=False) + GUARD_JS).encode())
+
+
+def pi_isolation(run: Run, guard: str) -> List[str]:
+    """No personal config: the board's agent dir, no discovered extensions, skills, prompt
+    templates, themes or MCP, no project .pi files, no startup network. Context files
+    (AGENTS.md, CLAUDE.md) stay on, as claude keeps project settings."""
+    return ["--agent-dir", os.path.join(run.board, "pi"), "--no-extensions", "-e", guard, "--no-skills",
+            "--no-prompt-templates", "--no-themes", "--no-mcp", "--no-approve", "--offline"]
+
+
+def pi_tools_argv(tools: List[str]) -> List[str]:
+    return ["--tools", ",".join(tools)] if tools else ["--no-tools"]
+
+
+def pi_sessions(run: Run) -> str:
+    """Where pi keeps the board's sessions, so a resumed run finds its own."""
+    return os.path.join(run.board, "runs", "pi-sessions")
+
+
+def pi_agent_start(pi: str, spec: Spec, run: Run, sid: str, resuming: bool):
+    perms = pi_permissions(spec)
+    write_guard(run.path("guard.js"), perms, spec.max_budget_usd, [run.project, run.run_dir])
+    os.makedirs(pi_sessions(run), exist_ok=True)
+    return ([pi, "-p", "--mode", "json"] + pi_isolation(run, run.path("guard.js"))
+            + ["--session-dir", pi_sessions(run), "--session-id", sid, "--model", spec.model]
+            + pi_tools_argv(perms.tools) + ["--append-system-prompt", run.path("system.md")]), dict(run.env)
+
+
+def pi_scribe_start(pi: str, spec: Spec, run: Run):
+    write_guard(run.path("scribe-guard.js"), PiPermissions([], False, [], []), SCRIBE_BUDGET_USD, [])
+    return ([pi, "-p", "--mode", "json"] + pi_isolation(run, run.path("scribe-guard.js"))
+            + ["--no-session", "--no-context-files", "--model", spec.scribe, "--no-tools",
+               "--append-system-prompt", run.path("scribe.md")]), dict(run.env)
+
+
+def pi_check_start(pi: str, spec: Spec, run: Run):
+    perms = pi_permissions(spec)
+    write_guard(run.path("guard.js"), perms, spec.max_budget_usd, [run.project])
+    return ([pi, "-p", "--mode", "json"] + pi_isolation(run, run.path("guard.js"))
+            + ["--no-session", "--model", spec.model] + pi_tools_argv(perms.tools)
+            + ["--append-system-prompt", run.path("system.md")]), dict(run.env)
+
+
+def message_text(msg: dict) -> str:
+    content = msg.get("content")
+    if isinstance(content, str):
+        return content
+    return "".join(b["text"] for b in content or [] if isinstance(b, dict) and b.get("type") == "text"
+                   and isinstance(b.get("text"), str))
+
+
+class PiFold:
+    """What the runner knows from pi's --mode json stream so far."""
+
+    def __init__(self):
+        self.session = ""
+        self.model = ""
+        self.last_tool = ""
+        self.lines = 0
+        self.assistant: List[dict] = []    # finished assistant messages, from message_end
+        self.settled: Optional[dict] = None  # agent_settled: pi will not go on by itself
+
+    def add(self, ev: dict) -> None:
+        self.lines += 1
+        kind = ev.get("type")
+        if kind == "session":
+            self.session = str(ev.get("id") or "")
+        elif kind == "message_end":
+            msg = ev.get("message")
+            if isinstance(msg, dict) and msg.get("role") == "assistant":
+                self.assistant.append(msg)
+                self.model = str(msg.get("model") or self.model)
+        elif kind == "tool_execution_start":
+            self.last_tool = str(ev.get("toolName") or "")
+        elif kind == "agent_settled":
+            self.settled = ev
+
+    def turns(self) -> int:
+        return len(self.assistant)
+
+    def last(self) -> Optional[dict]:
+        return self.assistant[-1] if self.settled is not None and self.assistant else None
+
+    def approx_rows(self) -> List[dict]:
+        """Usage per model from each finished assistant message: exact, not approximate."""
+        rows: Dict[str, dict] = {}
+        for m in self.assistant:
+            u = m.get("usage") if isinstance(m.get("usage"), dict) else {}
+            c = u.get("cost") if isinstance(u.get("cost"), dict) else {}
+            name = model_name(str(m.get("model") or ""))
+            r = rows.setdefault(name, usage_row(name))
+            r["tokens_in"] += number(u.get("input"))
+            r["tokens_out"] += number(u.get("output"))
+            r["cache_read"] += number(u.get("cacheRead"))
+            r["cache_write"] += number(u.get("cacheWrite"))
+            r["cost"] = round(r["cost"] + number(c.get("total"), float), 10)
+        return [rows[k] for k in sorted(rows)]
+
+    def cost(self) -> float:
+        return sum(r["cost"] for r in self.approx_rows())
+
+    def result_text(self) -> str:
+        last = self.last()
+        return message_text(last) if last else ""
+
+    def ended(self) -> bool:
+        return self.settled is not None
+
+    def limited(self) -> bool:
+        return False
+
+    def final_tokens(self) -> Optional[Tuple[int, int]]:
+        return None
+
+
+def pi_failure(msg: dict) -> str:
+    """Why an assistant message did not end normally: its stop reason and error, or ""."""
+    stop = str(msg.get("stopReason") or "")
+    if stop == "stop":
+        return ""
+    err = msg.get("errorMessage")
+    return (stop or "error") + (": " + clip(err, 200) if isinstance(err, str) and err else "")
+
+
+def pi_usage(run: Run, fold: PiFold, sid: str, resuming: bool, stopping: bool):
+    """pi's stream holds this run's own messages, each with its usage and cost."""
+    return fold.approx_rows(), None, False, []
+
+
+def pi_verdict(stopping: bool, fold: PiFold, budget: str) -> Tuple[int, str]:
+    """The exit mapping, first match. A run the guard aborted at the cap asks for a person,
+    as claude's spend cap does."""
+    if stopping:
+        return EXIT_STOPPED, "(stopped)"
+    last = fold.last()
+    if last is None:
+        return EXIT_FAILED, "pi ended without a result"
+    if last.get("stopReason") == "aborted" and fold.cost() > float(budget):
+        return EXIT_NEEDS_HUMAN, "spend cap $%s reached" % budget
+    if pi_failure(last):
+        return EXIT_FAILED, "pi failed: %s" % pi_failure(last)
+    return marker_verdict(message_text(last))
+
+
+def pi_events(stream) -> List[dict]:
+    events = []
+    for line in stream.splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict):
+            events.append(ev)
+    return events
+
+
+def pi_answer(out: bytes) -> Optional[Answer]:
+    """A one-shot pi call's json stream as an Answer; None when pi did not settle with a message."""
+    fold = PiFold()
+    for ev in pi_events(out.decode("utf-8", "replace")):
+        fold.add(ev)
+    last = fold.last()
+    if last is None:
+        return None
+    return Answer(text=message_text(last), rows=fold.approx_rows(), failure=pi_failure(last),
+                  capped=last.get("stopReason") == "aborted")
+
+
+def pi_digest(stream: str, home: str, project: str) -> str:
+    """The scribe's digest of a pi stream, in the claude digest's shape: assistant texts,
+    each tool call once with its outcome and input, error texts and the final result."""
+    events = pi_events(stream)
+    ends = {}
+    for ev in events:
+        if ev.get("type") == "tool_execution_end":
+            ends[ev.get("toolCallId")] = ev
+    out, last = [], None
+    for ev in events:
+        msg = ev.get("message")
+        if ev.get("type") != "message_end" or not isinstance(msg, dict) or msg.get("role") != "assistant":
+            continue
+        last = msg
+        for b in msg.get("content") or []:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "text" and isinstance(b.get("text"), str):
+                out.append("assistant: " + b["text"])
+            elif b.get("type") == "toolCall":
+                end = ends.get(b.get("id"))
+                text = message_text(end.get("result") or {}) if isinstance(end, dict) and isinstance(end.get("result"), dict) else ""
+                outcome = ("no result" if end is None else "denied" if text.startswith(GUARD_TAG)
+                           else "error" if end.get("isError") else "ok")
+                out.append("tool %s [%s]: %s" % (b.get("name"), outcome,
+                                                 clip(json.dumps(b.get("arguments"), ensure_ascii=False))))
+                if outcome == "error":
+                    out.append("error: " + clip(text))
+    if last is not None:
+        out.append("result (%s): %s" % (last.get("stopReason"), message_text(last)))
+    return shorten("\n".join(out), home, project)
+
+
+# ---------------------------------------------------------------- harnesses
+
+@dataclass(frozen=True)
+class Harness:
+    """One agent CLI. Each *_start writes the files its call needs and returns (argv, env);
+    the call reads the prompt on stdin and writes its output on stdout."""
+    name: str
+    model_re: "re.Pattern"
+    default_scribe: str                 # "" means the agent's own model
+    Fold: type                          # folds the agent's stream.jsonl
+    preflight: Callable                 # (spec, run) -> binary, or Refusal
+    resume_hint: Callable               # (run, sid) -> text a person can copy
+    agent_start: Callable               # (binary, spec, run, sid, resuming) -> (argv, env)
+    usage: Callable                     # (run, fold, sid, resuming, stopping) -> (rows, cost, approx, notes)
+    verdict: Callable                   # (stopping, fold, budget) -> (exit code, reason)
+    digest: Callable                    # (stream text, home, project) -> the scribe's input
+    scribe_start: Callable              # (binary, spec, run) -> (argv, env)
+    check_start: Callable               # (binary, spec, run) -> (argv, env)
+    answer: Callable                    # (stdout bytes of a scribe or check call) -> Answer or None
+
+
+HARNESSES = {
+    "claude": Harness(
+        name="claude", model_re=MODEL_RE, default_scribe="haiku", Fold=Fold, preflight=preflight,
+        resume_hint=lambda run, sid: "claude --resume " + sid,
+        agent_start=claude_agent_start, usage=claude_usage,
+        verdict=lambda stopping, fold, budget: verdict(stopping, fold.result, budget, fold.limit),
+        digest=digest, scribe_start=lambda claude, spec, run: (scribe_argv(claude, spec, run), claude_env(run)),
+        check_start=claude_check_start, answer=claude_answer),
+    "pi": Harness(
+        name="pi", model_re=PI_MODEL_RE, default_scribe="", Fold=PiFold, preflight=pi_preflight,
+        resume_hint=lambda run, sid: "pi --agent-dir %s --session-dir %s --session %s" % (
+            shell_quote(os.path.join(run.board, "pi")), shell_quote(pi_sessions(run)), sid),
+        agent_start=pi_agent_start, usage=pi_usage, verdict=pi_verdict, digest=pi_digest,
+        scribe_start=pi_scribe_start, check_start=pi_check_start, answer=pi_answer),
+}
 
 
 def main(argv: List[str]) -> int:

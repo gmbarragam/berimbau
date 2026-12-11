@@ -1,6 +1,6 @@
-"""Tests for kit/claude/runner against the fake claude in testdata/bin.
+"""Tests for kit/runner/runner against the fake claude in testdata/bin.
 
-Run from kit/claude:  python3 -m unittest
+Run from kit/runner:  python3 -m unittest
 UPDATE_GOLDEN=1 rewrites testdata/golden/*.argv.
 """
 
@@ -162,18 +162,22 @@ class Kit(unittest.TestCase):
     # ------------------------------------------------------------ refusals
 
     def test_refusals_call_no_claude(self):
-        ok = "---\nmodel: opus\ntools: Read\nmax_budget_usd: 1\n%s---\nintent\n"
+        ok = "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 1\n%s---\nintent\n"
         cases = [
             ("unknown key", ok % "colour: red\n", {}, "unknown key 'colour'"),
-            ("missing model", "---\ntools: Read\nmax_budget_usd: 1\n---\n", {}, "missing required key 'model'"),
-            ("missing tools", "---\nmodel: opus\nmax_budget_usd: 1\n---\n", {}, "missing required key 'tools'"),
-            ("zero budget", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 0\n---\n", {}, "max_budget_usd must be > 0"),
-            ("nan budget", "---\nmodel: opus\ntools: Read\nmax_budget_usd: nan\n---\n", {}, "max_budget_usd must be > 0"),
+            ("missing harness", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 1\n---\n", {},
+             "missing required key 'harness': harness must be one of claude"),
+            ("unknown harness", ok.replace("harness: claude", "harness: codex") % "", {},
+             "unknown harness 'codex': harness must be one of claude"),
+            ("missing model", "---\nharness: claude\ntools: Read\nmax_budget_usd: 1\n---\n", {}, "missing required key 'model'"),
+            ("missing tools", "---\nharness: claude\nmodel: opus\nmax_budget_usd: 1\n---\n", {}, "missing required key 'tools'"),
+            ("zero budget", "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 0\n---\n", {}, "max_budget_usd must be > 0"),
+            ("nan budget", "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: nan\n---\n", {}, "max_budget_usd must be > 0"),
             ("bad bool", ok % "writes_card: yes\n", {}, "writes_card must be true or false"),
-            ("bad tool", "---\nmodel: opus\ntools: Read; rm\nmax_budget_usd: 1\n---\n", {}, "bad tool"),
+            ("bad tool", "---\nharness: claude\nmodel: opus\ntools: Read; rm\nmax_budget_usd: 1\n---\n", {}, "bad tool"),
             ("duplicate", ok % "model: haiku\n", {}, "given twice"),
             ("no frontmatter", "just text\n", {}, "must start with a --- line"),
-            ("unclosed", "---\nmodel: opus\n", {}, "no closing --- line"),
+            ("unclosed", "---\nharness: claude\nmodel: opus\n", {}, "no closing --- line"),
             ("missing plugin", ok % "plugins: nope\n", {}, "plugins/nope does not exist"),
             ("no claude", ok % "", {"PATH": "/usr/bin:/bin"}, "claude is not on PATH"),
             ("isolated without token", ok % "", {"HOME": "<RUN>/home"}, "isolated_home needs"),
@@ -246,7 +250,7 @@ class Kit(unittest.TestCase):
         self.assertTrue(system.rstrip().endswith("Plan the card. Write the task."))
 
     def test_intent_placeholders_take_the_contract_values(self):
-        self.write_agent("named.md", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 0.50\n---\n"
+        self.write_agent("named.md", "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 0.50\n---\n"
                                      "Branch card/{{card_id}} for {{step}}, attempt {{attempt}}. "
                                      "Keep {{card}}, {{ step }} and {{STEP}}.\n")
         card = "Name the branch card/{{card_id}}; {{step}} and {{attempt}} too.\n"
@@ -597,7 +601,7 @@ class Kit(unittest.TestCase):
         self.assertNotIn("Permission to use", r.scribes[0]["stdin"])
 
     def test_scribe_fallbacks_keep_the_exit(self):
-        self.write_agent("off.md", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 1\nscribe: off\n---\nx\n")
+        self.write_agent("off.md", "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 1\nscribe: off\n---\nx\n")
         cases = [  # agent, scribe mode, scenario, extra env, exit, why, scribe calls, scribe row
             ("basic.md", "fail", "done", {}, 0, "failed: error_during_execution", 1, True),
             ("basic.md", "cap", "done", {}, 0, "spend cap $0.05 reached", 1, True),
@@ -748,7 +752,7 @@ class Kit(unittest.TestCase):
         self.assertRegex(call["stdin"], r"^<<<card [0-9a-f]{16}>>>\nMake the thing.\n<<<end card [0-9a-f]{16}>>>\n$")
 
     def test_check_intent_placeholders(self):
-        self.write_agent("basic.md", "---\nmodel: opus\ntools: Read\nmax_budget_usd: 0.50\n---\n"
+        self.write_agent("basic.md", "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 0.50\n---\n"
                                      "Review card/{{card_id}} at {{step}}, attempt [{{attempt}}], {{other}}.\n")
         _, _, _, calls, _, _ = self.run_check("check_pass", extra={"BERIMBAU_CARD_ID": "01m90yhkxac3yhp22exqagkdr8"})
         self.assertTrue(calls[0]["system"].endswith(
@@ -764,7 +768,7 @@ class Kit(unittest.TestCase):
         self.assertEqual(after, before)
 
     def test_check_refusal(self):
-        md = self.write_agent("bad.md", "---\nmodel: opus\n---\n")
+        md = self.write_agent("bad.md", "---\nharness: claude\nmodel: opus\n---\n")
         env = self.env(self.new_run_dir())
         p = subprocess.run([RUNNER, "check", os.path.join(self.board, "agents", md)], env=env,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
@@ -800,6 +804,362 @@ def load_fake():
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
+
+
+# ---------------------------------------------------------------- harness: pi
+
+FAKE_PI = os.path.join(BIN, "pi")
+PI_AGENTS = os.path.join(KIT, "testdata", "pi_agents")
+
+
+class PiResult:
+    def __init__(self, code, run_dir, log):
+        self.code, self.run_dir = code, run_dir
+        p = os.path.join(run_dir, "meta.json")
+        self.meta = json.loads(read(p)) if os.path.exists(p) else None
+        entries = [json.loads(l) for l in read(log).splitlines()] if os.path.exists(log) else []
+        self.calls = [e for e in entries if not e["scribe"]]
+        self.scribes = [e for e in entries if e["scribe"]]
+
+    @property
+    def summary(self):
+        return ((self.meta or {}).get("text") or {}).get("summary", "")
+
+
+class PiKit(unittest.TestCase):
+    """The runner with `harness: pi`, against the fake pi in testdata/bin."""
+
+    env, new_run_dir, write_agent = Kit.env, Kit.new_run_dir, Kit.write_agent
+
+    def setUp(self):
+        Kit.setUp(self)
+        self.assertEqual(shutil.which("pi", path=PATH), FAKE_PI, "tests must only ever run the fake pi")
+        os.makedirs(os.path.join(self.board, "pi"))
+        for name in os.listdir(PI_AGENTS):
+            shutil.copy(os.path.join(PI_AGENTS, name), os.path.join(self.board, "agents", "pi_" + name))
+
+    def run_agent(self, agent="pi_basic.md", scenario="done", extra=None):
+        run_dir = self.new_run_dir()
+        log = os.path.join(self.tmp, os.path.basename(run_dir) + ".pi.log")
+        env = self.env(run_dir, extra=dict({"FAKE_PI_SCENARIO": scenario, "FAKE_PI_LOG": log}, **(extra or {})))
+        p = subprocess.run([RUNNER, "agent", os.path.join(self.board, "agents", agent)], cwd=self.project,
+                           env=env, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+        return PiResult(p.returncode, run_dir, log)
+
+    def test_golden_argv(self):
+        for name in ("basic", "full", "none"):
+            with self.subTest(agent=name):
+                r = self.run_agent("pi_%s.md" % name)
+                self.assertEqual(r.code, 0, r.summary)
+                self.assertEqual(len(r.calls), 1)
+                call = r.calls[0]
+                self.assertEqual(call["problems"], [], "the fake pi rejected argv")
+                self.assertEqual(call["argv"][0], FAKE_PI)
+                got = "\n".join(["pi"] + call["argv"][1:]).replace(r.run_dir, "<RUN>").replace(
+                    self.project, "<PROJECT>").replace(call["session"], "<SID>") + "\n"
+                path = os.path.join(GOLDEN, "pi_%s.argv" % name)
+                if os.environ.get("UPDATE_GOLDEN"):
+                    with open(path, "w") as f:
+                        f.write(got)
+                self.assertEqual(got, read(path))
+                self.assertEqual(call["cwd"], self.project)
+                self.assertEqual(call["stdin"], read(os.path.join(r.run_dir, "prompt.md")), "the prompt goes on stdin")
+                self.assertIn("BERIMBAU: needs_human: <why>", call["system"])
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".pi")), "pi config stays out of $HOME")
+
+    def test_guard_config_follows_the_agent_file(self):
+        guard = self.run_agent("pi_full.md").calls[0]["guard"]
+        self.assertEqual(guard, {"tools": ["read", "edit", "write", "grep", "find", "bash"], "any_bash": False,
+                                 "allow": ["git log, -n *", "sleep *"], "deny": ["rm *"], "budget": 1.25,
+                                 "roots": [self.project, os.path.join(self.board, "runs", "r1")]})
+
+    def test_refusals_call_no_pi(self):
+        ok = "---\nharness: pi\nmodel: local/m\ntools: Read, Bash\nmax_budget_usd: 1\n%s---\nintent\n"
+        cases = [
+            ("unmappable tool", "---\nharness: pi\nmodel: local/m\ntools: Read, WebFetch\nmax_budget_usd: 1\n---\n",
+             "tool 'WebFetch' has no pi equivalent"),
+            ("narrowed read", ok % "allow: Read(src/*), Bash\n", "allow rule 'Read(src/*)' cannot be enforced on pi"),
+            ("narrowed deny", ok % "deny: Edit(secrets/*)\n", "deny rule 'Edit(secrets/*)' cannot be enforced on pi"),
+            ("plugins", ok % "plugins: lint\n", "plugins are claude plugins"),
+            ("no agent dir", ok % "", ".berimbau/pi does not exist"),
+            ("no pi", ok % "", "pi is not on PATH"),
+        ]
+        for label, md, want in cases:
+            with self.subTest(label):
+                if label == "no agent dir":
+                    os.rmdir(os.path.join(self.board, "pi"))
+                name = self.write_agent("x.md", md)
+                extra = {"PATH": "/usr/bin:/bin"} if label == "no pi" else {}
+                r = self.run_agent(name, extra=extra)
+                self.assertEqual(r.code, 76)
+                self.assertTrue(r.summary.startswith("runner refused: "), r.summary)
+                self.assertIn(want, r.summary)
+                self.assertEqual(r.calls, [], "a refusal must not call pi")
+                if label == "no agent dir":
+                    os.makedirs(os.path.join(self.board, "pi"))
+
+    def test_fake_pi_refuses_to_fall_back_to_home(self):
+        """Without --agent-dir the real pi reads ~/.pi/agent: the fake fails such a call."""
+        log = os.path.join(self.tmp, "fallback.log")
+        argv = [FAKE_PI, "-p", "--mode", "json", "--no-extensions", "-e", "/nonexistent", "--no-skills",
+                "--no-prompt-templates", "--no-themes", "--no-mcp", "--no-approve", "--offline", "--no-session",
+                "--model", "m", "--no-tools", "--append-system-prompt", "/nonexistent"]
+        p = subprocess.run(argv, env={"PATH": PATH, "HOME": self.home, "FAKE_PI_LOG": log},
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(p.returncode, 9)
+        self.assertIn("no --agent-dir: pi would read ~/.pi/agent", json.loads(read(log))["problems"])
+        self.assertEqual(p.stdout, b"")
+
+    def test_exit_rows(self):
+        rows = [  # scenario, exit, summary first line
+            ("done", 0, "The agent ran git status."),
+            ("not_yet", 75, "CI pending"),
+            ("needs_human", 76, "which database?"),
+            ("budget", 76, "spend cap $0.50 reached"),
+            ("aborted", 1, "pi failed: aborted: Request was aborted"),
+            ("error", 1, "pi failed: error: connect ECONNREFUSED 127.0.0.1:9931"),
+            ("length", 1, "pi failed: length"),
+            ("noresult", 1, "pi ended without a result"),
+        ]
+        for scenario, code, first in rows:
+            with self.subTest(scenario):
+                r = self.run_agent(scenario=scenario)
+                self.assertEqual(r.code, code, r.summary)
+                self.assertEqual(r.summary.split("\n")[0], first)
+                self.assertEqual(r.meta["resume_token"], r.calls[0]["session"])
+
+    def test_done_meta(self):
+        r = self.run_agent()
+        m, sid = r.meta, r.calls[0]["session"]
+        sessions = os.path.join(self.board, "runs", "pi-sessions")
+        self.assertEqual(m["resume"], "pi --agent-dir '%s' --session-dir '%s' --session %s" % (
+            os.path.join(self.board, "pi"), sessions, sid))
+        self.assertEqual(m["models"], [
+            {"tokens_in": 300, "tokens_out": 50, "cache_read": 50, "cache_write": 10, "cost": 0.003,
+             "model": "qwen3-coder-30b"},
+            {"tokens_in": 900, "tokens_out": 60, "cache_read": 0, "cache_write": 0, "cost": 0.0015,
+             "model": "qwen3-coder-30b", "role": "scribe"}])
+        self.assertEqual(m["usage"], {"tokens_in": 1200, "tokens_out": 110, "cache_read": 50, "cache_write": 10,
+                                      "cost": 0.0045, "model": "qwen3-coder-30b"},
+                         "the agent's messages plus the scribe")
+        self.assertEqual(m["text"]["summary"], "The agent ran git status.\nIt changed nothing.")
+        self.assertEqual(m["text"]["decisions"], "- left the tree as it was")
+        self.assertRegex(m["fingerprint"], r"^git:[0-9a-f]{40}")
+        prog = json.loads(read(os.path.join(r.run_dir, "progress.json")))
+        self.assertEqual((prog["phase"], prog["turns"], prog["last_tool"], prog["approx"]), ("ended", 2, "bash", False))
+
+    def test_scribe_runs_on_pi_with_no_tools(self):
+        r = self.run_agent()
+        self.assertEqual(len(r.scribes), 1)
+        s = r.scribes[0]
+        self.assertEqual(s["problems"], [])
+        argv = s["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "local/qwen3-coder-30b", "default: the agent's own model")
+        self.assertIn("--no-tools", argv)
+        self.assertIn("--no-session", argv)
+        self.assertEqual(s["guard"]["tools"], [])
+        self.assertEqual(s["guard"]["budget"], 0.05)
+        self.assertIn("tool bash [ok]: {\"command\": \"git status\"}", s["stdin"])
+        named = self.run_agent("pi_full.md").scribes[0]["argv"]
+        self.assertEqual(named[named.index("--model") + 1], "local/qwen3-4b", "full.md names its own scribe")
+        self.assertEqual(self.run_agent("pi_none.md").scribes, [], "none.md turns it off")
+
+    def test_scribe_digest_marks_denied_calls(self):
+        r = self.run_agent(scenario="denied")
+        digest = r.scribes[0]["stdin"]
+        self.assertIn('tool bash [denied]: {"command": "rm -rf build"}', digest)
+        self.assertIn('tool read [error]: {"path": "missing.txt"}', digest)
+        self.assertIn("error: ENOENT: missing.txt", digest)
+        self.assertNotIn("error: berimbau guard", digest)
+
+    def test_scribe_fallbacks(self):
+        for mode, want in [("fail", "(no scribe: failed: error: connection refused)"),
+                           ("cap", "(no scribe: spend cap $0.05 reached)"),
+                           ("garbage", "(no scribe: exit 1, no JSON result)")]:
+            with self.subTest(mode):
+                r = self.run_agent(extra={"FAKE_PI_SCRIBE": mode})
+                self.assertEqual(r.code, 0)
+                self.assertEqual(r.summary.split("\n")[0], want)
+
+    def test_resume_uses_the_same_session(self):
+        sid = "11111111-2222-3333-4444-555555555555"
+        r = self.run_agent(extra={"BERIMBAU_RESUME": sid})
+        argv = r.calls[0]["argv"]
+        self.assertEqual(argv[argv.index("--session-id") + 1], sid)
+        self.assertEqual(r.calls[0]["stdin"], load_runner().RESUME_PROMPT)
+
+    def test_writes_card(self):
+        r = self.run_agent("pi_full.md", scenario="writes_card")
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(r.meta["text"]["card"], "# Task\nDo X.\n")
+
+    def test_term_stops(self):
+        run_dir = self.new_run_dir()
+        log = os.path.join(self.tmp, "term.log")
+        env = self.env(run_dir, extra={"FAKE_PI_SCENARIO": "slow", "FAKE_PI_LOG": log})
+        p = subprocess.Popen([RUNNER, "agent", os.path.join(self.board, "agents", "pi_basic.md")], env=env,
+                             cwd=self.project, stdin=subprocess.DEVNULL, start_new_session=True)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and '"turns": 1' not in read_or_empty(os.path.join(run_dir, "progress.json")):
+            time.sleep(0.1)
+        os.killpg(p.pid, signal.SIGTERM)
+        code = p.wait(timeout=20)
+        r = PiResult(code, run_dir, log)
+        self.assertEqual(r.code, 143)
+        self.assertEqual(r.summary, "(stopped)")
+        self.assertEqual(r.scribes, [], "no scribe on a stop")
+
+    def run_check(self, scenario):
+        job = os.path.join(self.tmp, "job")
+        os.makedirs(job, exist_ok=True)
+        log = os.path.join(job, "fake.log")
+        env = self.env(job, extra={"FAKE_PI_SCENARIO": scenario, "FAKE_PI_LOG": log, "BERIMBAU_JOB_DIR": job})
+        p = subprocess.run([RUNNER, "check", os.path.join(self.board, "agents", "pi_basic.md")], env=env,
+                           cwd=self.project, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, timeout=60)
+        return p, [json.loads(l) for l in read(log).splitlines()], job
+
+    def test_check(self):
+        for scenario, code, out, err in [("check_pass", 0, "The change is there.\n", ""),
+                                         ("check_fail", 1, "README.md lacks the section.\n", ""),
+                                         ("check_error", 76, "", "check: pi failed: error: model not found\n"),
+                                         ("noresult", 76, "", "check: pi gave no result\n")]:
+            with self.subTest(scenario):
+                p, calls, job = self.run_check(scenario)
+                self.assertEqual((p.returncode, p.stdout.decode(), p.stderr.decode()), (code, out, err))
+                self.assertEqual(calls[-1]["problems"], [])
+                argv = calls[-1]["argv"]
+                self.assertIn("--no-session", argv)
+                self.assertEqual(argv[argv.index("--tools") + 1], "read,bash")
+        p, calls, job = self.run_check("check_pass")
+        self.assertEqual(json.loads(read(os.path.join(job, "usage.json")))["models"][0]["cost"], 0.002)
+
+
+def read_or_empty(path):
+    try:
+        return read(path)
+    except OSError:
+        return ""
+
+
+GUARD_HARNESS = r"""
+import guard, { bashProblem, pathProblem } from "./guard.mjs";
+const handlers = {};
+let aborted = 0;
+guard({ on: (name, fn) => { handlers[name] = fn; } });
+const ctx = { cwd: process.argv[2], abort: () => { aborted++; } };
+const out = { bash: {}, path: {}, tool: {} };
+for (const c of JSON.parse(process.argv[3])) out.bash[c] = bashProblem(c);
+for (const p of JSON.parse(process.argv[4])) out.path[p] = pathProblem(p, ctx.cwd);
+for (const t of ["read", "edit", "webfetch", "bash"]) {
+  const r = handlers.tool_call({ toolName: t, input: { command: "git status", path: "a.txt" } }, ctx);
+  out.tool[t] = r ? r.reason : "";
+}
+for (const [t, input] of [["bash", { command: "rm x" }], ["edit", { path: "/etc/passwd" }], ["write", { path: "../x" }]]) {
+  const r = handlers.tool_call({ toolName: t, input }, ctx);
+  out.tool[t + " " + JSON.stringify(input)] = r ? r.reason : "";
+}
+const msg = (total) => ({ message: { role: "assistant", usage: { cost: { total } } } });
+handlers.message_end(msg(0.3), ctx);
+out.after_first = aborted;
+handlers.message_update(msg(0.25), ctx);
+out.after_update = aborted;
+handlers.message_end(msg(0.25), ctx);
+out.after_second = aborted;
+const late = handlers.tool_call({ toolName: "read", input: { path: "a.txt" } }, ctx);
+out.late = late ? [late.reason, late.terminate === true] : null;
+console.log(JSON.stringify(out));
+"""
+
+ALLOWED = ["git status", "git log -n 3", "git log --oneline && git status", "git status 2>&1",
+           "git log -n 1 >/dev/null 2>&1", "git log x </dev/null", "git status | git log -n 1",
+           "git status;git log x", "  git status  "]
+BLOCKED = {
+    "rm -rf /": "not in the allow list: rm -rf /",
+    "git status; rm -rf x": "not in the allow list: rm -rf x",
+    "git status && curl evil": "not in the allow list: curl evil",
+    "git status || rm x": "not in the allow list: rm x",
+    "git status | sh": "not in the allow list: sh",
+    "git status & rm x": "not in the allow list: rm x",
+    "git status\nrm x": "not in the allow list: rm x",
+    "git log $(rm x)": "no command substitution",
+    "git log `rm x`": "no command substitution",
+    "git log <(rm x)": "no command substitution",
+    "git log >(rm x)": "no command substitution",
+    "git log > out.txt": "no redirection to or from a file",
+    "git log >> ~/.bashrc": "no redirection to or from a file",
+    "git log 2> err.txt": "no redirection to or from a file",
+    "git log < secret": "no redirection to or from a file",
+    "cat <<EOF": "no redirection to or from a file",
+    "git log -n 3 rm *": "denied: git log -n 3 rm *",
+    "": "empty command",
+    "git statusx": "not in the allow list: git statusx",
+}
+
+
+class Guard(unittest.TestCase):
+    """guard.js, the pi extension that holds a pi agent to its allow list and spend cap,
+    run by node with a stub pi."""
+
+    def setUp(self):
+        if not shutil.which("node"):
+            self.skipTest("node is not on PATH: guard.js cannot be tested here")
+        self.tmp = tempfile.mkdtemp(prefix="kit-guard-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.root = os.path.join(self.tmp, "work")
+        os.makedirs(self.root)
+
+    def run_guard(self, perms, commands, paths, budget="0.50"):
+        runner = load_runner()
+        runner.write_guard(os.path.join(self.tmp, "guard.mjs"), perms, budget, [self.root])
+        with open(os.path.join(self.tmp, "harness.mjs"), "w") as f:
+            f.write(GUARD_HARNESS)
+        p = subprocess.run(["node", os.path.join(self.tmp, "harness.mjs"), self.root, json.dumps(commands),
+                            json.dumps(paths)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr.decode())
+        return json.loads(p.stdout)
+
+    def perms(self, allow, deny=(), any_bash=False):
+        return load_runner().PiPermissions(tools=["read", "edit", "bash"], any_bash=any_bash,
+                                           allow=list(allow), deny=list(deny))
+
+    def test_bash_allow_list(self):
+        out = self.run_guard(self.perms(["git status", "git log *"], ["* rm *"]),
+                             ALLOWED + list(BLOCKED), [])
+        for c in ALLOWED:
+            self.assertEqual(out["bash"][c], "", "allowed: %r" % c)
+        for c, why in BLOCKED.items():
+            self.assertEqual(out["bash"][c], why, "blocked: %r" % c)
+
+    def test_bare_bash_allows_any_command_unless_denied(self):
+        out = self.run_guard(self.perms([], any_bash=True), ["rm -rf x", "echo $(date) > f"], [])
+        self.assertEqual(out["bash"], {"rm -rf x": "", "echo $(date) > f": ""})
+        out = self.run_guard(self.perms([], ["rm *"], any_bash=True), ["ls", "ls; rm -rf x", "ls $(rm x)"], [])
+        self.assertEqual(out["bash"], {"ls": "", "ls; rm -rf x": "denied: rm -rf x",
+                                       "ls $(rm x)": "no command substitution"})
+
+    def test_edits_stay_in_the_work_tree(self):
+        os.symlink("/etc", os.path.join(self.root, "etc-link"))
+        out = self.run_guard(self.perms([]), [], ["a.txt", "sub/new/b.txt", os.path.join(self.root, "c"),
+                                                  "../x", "/etc/passwd", "~/.bashrc", "etc-link/passwd", "@a.txt"])
+        self.assertEqual(out["path"], {
+            "a.txt": "", "sub/new/b.txt": "", os.path.join(self.root, "c"): "", "@a.txt": "",
+            "../x": "outside the work tree: ../x", "/etc/passwd": "outside the work tree: /etc/passwd",
+            "~/.bashrc": "outside the work tree: ~/.bashrc",
+            "etc-link/passwd": "outside the work tree: etc-link/passwd"})
+
+    def test_every_tool_call_passes_the_guard(self):
+        out = self.run_guard(self.perms(["git status"]), [], [])
+        self.assertEqual(out["tool"], {
+            "read": "", "edit": "", "bash": "", "webfetch": "berimbau guard: tool webfetch is not allowed",
+            'bash {"command":"rm x"}': "berimbau guard: not in the allow list: rm x",
+            'edit {"path":"/etc/passwd"}': "berimbau guard: outside the work tree: /etc/passwd",
+            'write {"path":"../x"}': "berimbau guard: tool write is not allowed"})
+
+    def test_spend_cap_aborts_once_and_blocks_later_calls(self):
+        out = self.run_guard(self.perms([]), [], [], budget="0.50")
+        self.assertEqual((out["after_first"], out["after_update"], out["after_second"]), (0, 1, 1))
+        self.assertEqual(out["late"], ["berimbau guard: spend cap reached", True])
 
 
 if __name__ == "__main__":

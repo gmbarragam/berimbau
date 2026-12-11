@@ -1,4 +1,5 @@
 ---
+harness: claude
 model: sonnet
 tools: Read, Grep, Glob, Write
 allow: Read, Grep, Glob, Write

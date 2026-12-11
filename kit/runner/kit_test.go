@@ -1,4 +1,4 @@
-package claude_test
+package runner_test
 
 import (
 	"encoding/json"
@@ -50,8 +50,8 @@ func TestRunnerMetaReadsAsContract(t *testing.T) {
 	}
 	project := t.TempDir()
 	board := filepath.Join(project, ".berimbau")
-	mustWrite(t, filepath.Join(board, "agents", "a.md"), "---\nmodel: opus\ntools: Read,Bash\nmax_budget_usd: 0.5\n---\nwork\n")
-	mustWrite(t, filepath.Join(board, "agents", "bad.md"), "---\nmodel: opus\n---\n")
+	mustWrite(t, filepath.Join(board, "agents", "a.md"), "---\nharness: claude\nmodel: opus\ntools: Read,Bash\nmax_budget_usd: 0.5\n---\nwork\n")
+	mustWrite(t, filepath.Join(board, "agents", "bad.md"), "---\nharness: claude\nmodel: opus\n---\n")
 	mustWrite(t, filepath.Join(project, "README.md"), "hi\n")
 	gitEnv := []string{"PATH=/usr/bin:/bin", "HOME=" + project, "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com"}
@@ -128,7 +128,7 @@ func TestRunnerMetaReadsAsContract(t *testing.T) {
 // hook's capture.json, nothing is left in its process group, and no run-dir file holds
 // the transcript's email.
 func TestBerimbauStopEndsRunner(t *testing.T) {
-	bp := newBoard(t, "---\nmodel: opus\ntools: Read,Bash\nmax_budget_usd: 0.5\n---\nfake-scenario: slow\nwork\n")
+	bp := newBoard(t, "---\nharness: claude\nmodel: opus\ntools: Read,Bash\nmax_budget_usd: 0.5\n---\nfake-scenario: slow\nwork\n")
 	card := bp.newCard()
 	runDir := bp.waitFor(func() string {
 		for _, p := range bp.glob(".berimbau/runs/*/*/progress.json") {
@@ -195,7 +195,7 @@ func TestBerimbauStopEndsRunner(t *testing.T) {
 }
 
 // board is a throwaway git project whose board runs .md agents and checks through
-// kit/claude/runner with the fake claude first on PATH.
+// kit/runner/runner with the fake claude first on PATH.
 type board struct {
 	t        *testing.T
 	dir, bin string
@@ -405,7 +405,7 @@ func launching(dir string) bool {
 // TestCleanupEndsASlowAgent: when killRuns returns, a run's supervisor and agent group
 // are gone. Calling it again, or on a board with no runs, does nothing.
 func TestCleanupEndsASlowAgent(t *testing.T) {
-	b := newBoard(t, "---\nmodel: opus\ntools: Read,Bash\nmax_budget_usd: 0.5\n---\nfake-scenario: slow\nwork\n")
+	b := newBoard(t, "---\nharness: claude\nmodel: opus\ntools: Read,Bash\nmax_budget_usd: 0.5\n---\nfake-scenario: slow\nwork\n")
 	(&board{t: t, dir: b.dir}).killRuns() // no runs/ directory yet
 	b.newCard()
 	dir := b.waitFor(func() string {
@@ -424,8 +424,8 @@ func TestCleanupEndsASlowAgent(t *testing.T) {
 func TestCleanupEndsASlowCheck(t *testing.T) {
 	b := newProject(t, map[string]string{
 		"board.toml":       "runner = \"claude\"\n\n[[step]]\nid = \"work\"\nagents = [{ name = \"a\" }]\nexit = [{ check = \"review\" }]\n",
-		"agents/a.md":      "---\nmodel: opus\ntools: Read\nmax_budget_usd: 0.5\n---\nwork\n",
-		"checks/review.md": "---\nmodel: opus\ntools: Read\nmax_budget_usd: 0.2\n---\nfake-scenario: check_slow\nreview\n",
+		"agents/a.md":      "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 0.5\n---\nwork\n",
+		"checks/review.md": "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 0.2\n---\nfake-scenario: check_slow\nreview\n",
 	})
 	b.newCard()
 	dir := b.waitFor(func() string {

@@ -1,4 +1,5 @@
 ---
+harness: claude
 model: sonnet
 tools: Read, Edit, Write, Grep, Glob, Bash
 allow: Read, Edit, Write, Grep, Glob, Bash(sh .berimbau/checks/tests), Bash(sh .berimbau/bin/evidence *), Bash(git add *), Bash(git rm *), Bash(git commit *), Bash(git status), Bash(git status *), Bash(git diff), Bash(git diff *), Bash(git log), Bash(git log *), Bash(git show *), Bash(git branch), Bash(git branch *)

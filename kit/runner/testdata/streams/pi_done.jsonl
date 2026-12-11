@@ -1,0 +1,17 @@
+{"type": "session", "version": 3, "id": "{{SESSION}}", "timestamp": "2026-12-10T00:00:00.000Z", "cwd": "/w"}
+{"type": "agent_start"}
+{"type": "turn_start"}
+{"type": "message_start", "message": {"role": "user", "content": "<card>", "timestamp": 1765324800000}}
+{"type": "message_end", "message": {"role": "user", "content": "<card>", "timestamp": 1765324800000}}
+{"type": "message_start", "message": {"role": "assistant", "content": [], "api": "openai-completions", "provider": "local", "model": "{{MODEL}}", "usage": {"input": 100, "output": 20, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 120, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0.001}}, "stopReason": "pending", "timestamp": 1765324800000}}
+{"type": "message_update", "usage": {"input": 100, "output": 1, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 101, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}}, "assistantMessageEvent": {"type": "toolcall_start", "contentIndex": 1, "id": "c1", "toolName": "bash"}}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Looking."}, {"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "git status"}}], "api": "openai-completions", "provider": "local", "model": "{{MODEL}}", "usage": {"input": 100, "output": 20, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 120, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0.001}}, "stopReason": "toolUse", "timestamp": 1765324800000}}
+{"type": "tool_execution_start", "toolCallId": "c1", "toolName": "bash", "args": {"command": "git status"}}
+{"type": "tool_execution_end", "toolCallId": "c1", "toolName": "bash", "result": {"content": [{"type": "text", "text": "On branch main"}], "details": {}}, "isError": false, "durationMs": 5}
+{"type": "message_end", "message": {"role": "toolResult", "toolCallId": "c1", "toolName": "bash", "content": [{"type": "text", "text": "On branch main"}], "isError": false, "timestamp": 1}}
+{"type": "turn_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Looking."}, {"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "git status"}}], "api": "openai-completions", "provider": "local", "model": "{{MODEL}}", "usage": {"input": 100, "output": 20, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 120, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0.001}}, "stopReason": "toolUse", "timestamp": 1765324800000}, "toolResults": []}
+{"type": "turn_start"}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Did it.\nBERIMBAU: done"}], "api": "openai-completions", "provider": "local", "model": "{{MODEL}}", "usage": {"input": 200, "output": 30, "cacheRead": 50, "cacheWrite": 10, "totalTokens": 290, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0.002}}, "stopReason": "stop", "timestamp": 1765324800000}}
+{"type": "turn_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Did it.\nBERIMBAU: done"}], "api": "openai-completions", "provider": "local", "model": "{{MODEL}}", "usage": {"input": 200, "output": 30, "cacheRead": 50, "cacheWrite": 10, "totalTokens": 290, "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0.002}}, "stopReason": "stop", "timestamp": 1765324800000}, "toolResults": []}
+{"type": "agent_end", "messages": [], "willRetry": false}
+{"type": "agent_settled", "aborted": false}

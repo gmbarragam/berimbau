@@ -254,13 +254,13 @@ func TestInitBoardsLoad(t *testing.T) {
 }
 
 func TestInitClaudeBoardLoads(t *testing.T) {
-	kit, err := os.ReadFile("../../kit/claude/runner")
+	kit, err := os.ReadFile("../../kit/runner/runner")
 	if err != nil {
 		t.Fatal(err)
 	}
 	keys := regexp.MustCompile(`(?m)^KEYS = \{(.*)\}`).FindSubmatch(kit)
 	if keys == nil {
-		t.Fatal("kit/claude/runner has no KEYS")
+		t.Fatal("kit/runner/runner has no KEYS")
 	}
 	placeholder := regexp.MustCompile(`@[A-Z_]+@`)
 	for _, flow := range []string{"local", "github"} {
@@ -271,7 +271,7 @@ func TestInitClaudeBoardLoads(t *testing.T) {
 				t.Fatalf("the board init wrote does not load: %v", err)
 			}
 			if r.read(".berimbau/runners/claude") != string(kit) {
-				t.Error("runners/claude differs from kit/claude/runner: copy the kit over internal/cli/initfiles/claude-runner")
+				t.Error("runners/claude differs from kit/runner/runner: copy the kit over internal/cli/initfiles/claude-runner")
 			}
 			var mds int
 			err := filepath.WalkDir(filepath.Join(r.root, ".berimbau"), func(p string, d fs.DirEntry, err error) error {
@@ -311,7 +311,7 @@ func TestInitClaudeBoardLoads(t *testing.T) {
 						t.Errorf("%s: the kit does not read the key %q", rel, k)
 					}
 				}
-				for _, k := range []string{"model", "tools", "max_budget_usd"} {
+				for _, k := range []string{"harness", "model", "tools", "max_budget_usd"} {
 					if !seen[k] {
 						t.Errorf("%s lacks the required key %s", rel, k)
 					}

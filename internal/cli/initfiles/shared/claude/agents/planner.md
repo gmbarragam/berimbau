@@ -1,4 +1,5 @@
 ---
+harness: claude
 model: sonnet
 tools: Read, Grep, Glob, Write
 max_budget_usd: 0.60

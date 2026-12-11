@@ -1,4 +1,5 @@
 ---
+harness: claude
 model: claude-sonnet-5
 tools: Read,Edit,Bash
 allow: Read, Edit, Bash(git log, -n *), Bash(sleep *)
