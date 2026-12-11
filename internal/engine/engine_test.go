@@ -308,8 +308,14 @@ func holdLock(t *testing.T, path string) func() {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { f.Close() })
-	return func() { f.Close() }
+	// LOCK_UN before Close, as lock.go releases: a child that a parallel test forks
+	// shares the open file until it execs, and Close alone leaves the lock held by it.
+	release := func() {
+		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+	}
+	t.Cleanup(release)
+	return release
 }
 
 type signals struct {
