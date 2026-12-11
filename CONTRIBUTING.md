@@ -48,6 +48,7 @@ only that one (repeat it for more), `--keep` leaves the temporary directory to
 look at, and `--help` describes each. The scenarios:
 
 - `local`: a git-only repository, init picks the local platform, a card walks to done.
+- `short-names`: `add` and `ok` on a board with a human gate, and the deprecated `approve` notice.
 - `github`: the same walk with a stand-in origin and a fake `gh`, platform github.
 - `store-switch`: a done card is gone after `[store] root` changes.
 - `serve`: `serve --once` ticks two boards, `service` runs against a fake `systemctl`.

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install]... [--keep]
+Usage: scripts/verify [--scenario local|short-names|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -29,6 +29,10 @@ scenarios:
   local         a repository with only git: init --runner none must choose platform
                 local; a card is taken and ticked to done, then read back with
                 status --json and card --json.
+  short-names   a local board whose first step has a human gate: add "title\nbody"
+                creates and takes a card (card shows title and body); ok with no
+                card approves the one at the gate; with two cards waiting ok fails
+                naming both; approve <id> prints the notice on stderr and works.
   github        an origin on github.com (a local bare repository stands in for it,
                 and a fake gh answers): init --runner none must choose platform
                 github; the same card walk and checks.
@@ -278,6 +282,72 @@ def local(w):
     init(w, "local")
     commit_board(w)
     return card_to_done(w, f"verify {w.name}", "review")
+
+
+def at_gate(w, card):
+    """Tick until the card waits at the board's human gate."""
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while True:
+        w.berimbau("tick")
+        now = next((c for c in w.cards() if c.get("id") == card), None)
+        if now is not None and now.get("status") == "awaiting_human":
+            return
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"card {card} at the gate within {DONE_TIMEOUT}s", one_line(now))
+
+
+def short_names(w):
+    first_commit(w)
+    init(w, "local")
+    board = os.path.join(w.repo, ".berimbau", "board.toml")
+    with open(board, encoding="utf-8") as f:
+        text = f.read()
+    marker = 'next = "build"'
+    if text.count(marker) != 1:
+        raise Failure("board.toml", "one plan step to put a gate on", f"{text.count(marker)} matches")
+    write(board, text.replace(marker, 'gate = "human"\n' + marker))
+    commit_board(w)
+    w.berimbau("update", "--yes")
+
+    # add creates and takes; the first line is the title, the rest the body.
+    added = w.berimbau("add", "short title\nthe body words")
+    if "is now" in added.stderr:
+        raise Failure("add", "no deprecation notice", one_line(added.stderr))
+    first = w.cards()[0]["id"]
+    mine = [c.get("id") for c in w.json("status", "--mine", "--json").get("cards", [])]
+    expect("status --mine: the card add took", [first], mine)
+    view = w.json("card", first, "--json")
+    expect("card --json: title", "short title", view.get("title"))
+    if "the body words" not in json.dumps(view):
+        raise Failure("card --json", "the body words", one_line(view))
+
+    # ok with no card approves the only card at the gate.
+    at_gate(w, first)
+    w.berimbau("ok")
+    expect("card --json: status after ok", True, w.json("card", first, "--json").get("status") != "awaiting_human")
+
+    # two cards at gates: ok must fail and name both.
+    ids = []
+    for title in ("second card", "third card"):
+        card = w.json("add", title, "--json").get("id")
+        if not card:
+            raise Failure("add --json", "the id of the card", "none")
+        ids.append(card)
+        at_gate(w, card)
+    refused = w.berimbau("ok", want=1)
+    for card, title in zip(ids, ("second card", "third card")):
+        if card not in refused.stderr or title not in refused.stderr:
+            raise Failure("ok", f"both cards named, missing {card} {title!r}", one_line(refused.stderr))
+    if "berimbau ok <card>" not in refused.stderr:
+        raise Failure("ok", "a hint to name one card", one_line(refused.stderr))
+
+    # the old name still works, and says the new one on stderr.
+    old = w.berimbau("approve", ids[0])
+    if '"approve" is now "ok"' not in old.stderr:
+        raise Failure("approve", "a notice naming ok on stderr", one_line(old.stderr))
+    if "is now" in old.stdout:
+        raise Failure("approve", "the notice on stderr only", one_line(old.stdout))
+    expect("card --json: status after approve", True, w.json("card", ids[0], "--json").get("status") != "awaiting_human")
 
 
 def github(w):
@@ -864,7 +934,7 @@ def install(w):
         raise Failure("install.sh output", "an end with 'berimbau help start'", one_line(done.stdout))
 
 
-SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
+SCENARIOS = {"local": local, "short-names": short_names, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
              "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes,
              "lock-during-check": lock_during_check, "workspace-moved": workspace_moved, "install": install}
 

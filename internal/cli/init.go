@@ -426,7 +426,7 @@ func nextSteps(o initOptions) string {
 next:
   %s
   berimbau update --yes           make the committed board the active flow
-  berimbau new "<title>" --take   create a card and run it from this checkout
+  berimbau add "<title>"          create a card and run it from this checkout
   berimbau tick --watch           keep it moving until it is done or waits for you
 
 %s`, commit, after)

@@ -92,7 +92,7 @@ To write a board by hand, this is the smallest one:
       once per project, and again after every flow change you commit. Without
       it, cards wait with the hold no_active_flow.
 
-  berimbau new --take "Add a health endpoint"
+  berimbau add "Add a health endpoint"
       Creates the card in the first step and takes it: this checkout now runs
       it. Prints the card id. Later commands take the id or a unique prefix.
 
@@ -121,7 +121,7 @@ To write a board by hand, this is the smallest one:
   berimbau card <id>
       The card in full, with every event. Use it to learn why a card waits.
 
-  berimbau approve <id>
+  berimbau ok [<id>]
       Only on a board with a gate (gate = "human", like the one above), or for
       a card parked with needs_human. It passes the gate. The next tick moves
       the card to the step's next, or to done when there is none: run
