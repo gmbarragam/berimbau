@@ -27,6 +27,7 @@ var wallClockUses = map[string]string{
 	"internal/supervise/supervise.go:Main":     "launch_by fallback for a spec.json without launch_by_mono",
 	"internal/engine/reserve.go:recordWaiting": "reserve_after is a wall-clock wait across ticks",
 	"internal/engine/reserve.go:reserves":      "reserve_after is a wall-clock wait across ticks",
+	"internal/stats/stats.go:Window.in":        "window membership: the one use that compares a stored stamp to the clock",
 }
 
 // recordDirs hold the types that are stored.
