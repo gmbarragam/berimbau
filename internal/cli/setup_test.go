@@ -3,7 +3,9 @@ package cli
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -199,14 +201,65 @@ func TestSetupGuideAsksForTheTestCommand(t *testing.T) {
 	guideSays(t, real, "Never finish setup with the tests check unwired without saying so in your final report")
 }
 
+func TestSetupGuideRunsTheTestCommand(t *testing.T) {
+	before, _, ok := strings.Cut(flat(guideSection(t, 5)), "```sh berimbau init")
+	if !ok {
+		t.Fatal("section 5 has no init block")
+	}
+	guideSays(t, before, "run it once", "exits 0", "blocks every card")
+}
+
+func TestSetupGuideMissingHarness(t *testing.T) {
+	guideSays(t, guideSection(t, 3), "exit 127", "tell the person", "log in first", "cards fail until",
+		"`--runner none`", "stop before the real setup")
+}
+
 func TestSetupGuideSaysReadAllOfInit(t *testing.T) {
 	guideSays(t, guideSection(t, 4), "read all of init's output",
 		"`platform`", "`test command:`", "`registered`", "the config line", "every `warning:`")
 }
 
+const updateLine = `out=$(mktemp); berimbau update --yes >"$out" 2>&1; code=$?; tail -n 3 "$out"; rm -f "$out"; echo "update exit $code"`
+
 func TestSetupGuideShortensUpdate(t *testing.T) {
 	for _, n := range []int{4, 5} {
-		guideSays(t, guideSection(t, n), "berimbau update --yes | tail -n 3", "is active")
+		guideSays(t, guideSection(t, n), updateLine, "update exit 0", "is active")
+	}
+	// A pipeline's status is its last command's: a failed update would read as success.
+	if strings.Contains(flat(readSetupGuide(t)), "update --yes | tail") {
+		t.Error("the guide pipes update into tail, which hides its exit code")
+	}
+}
+
+func TestSetupGuideUpdateKeepsExitCode(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on PATH")
+	}
+	var lines []string
+	for _, c := range codeOf(readSetupGuide(t)) {
+		if strings.Contains(c, "berimbau update --yes >") {
+			lines = append(lines, c)
+		}
+	}
+	if len(lines) == 0 {
+		t.Fatal("the guide's code has no line that runs `berimbau update --yes >`")
+	}
+	for _, status := range []int{3, 0} {
+		bin := t.TempDir()
+		fake := fmt.Sprintf("#!/bin/sh\nprintf 'one\\ntwo\\nthree\\n'\nprintf 'four\\nfive\\n' >&2\nexit %d\n", status)
+		if err := os.WriteFile(filepath.Join(bin, "berimbau"), []byte(fake), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range lines {
+			cmd := exec.Command(sh, "-c", line)
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "TMPDIR="+t.TempDir())
+			out, err := cmd.CombinedOutput()
+			want := fmt.Sprintf("three\nfour\nfive\nupdate exit %d\n", status)
+			if err != nil || string(out) != want {
+				t.Errorf("update exits %d: %q printed %q (%v), want %q", status, line, out, err, want)
+			}
+		}
 	}
 }
 
@@ -242,7 +295,9 @@ func TestSetupGuideRemovesOneBoardTable(t *testing.T) {
 }
 
 func TestSetupGuideNamesTrialLeftovers(t *testing.T) {
-	guideSays(t, guideSection(t, 4), "XDG_STATE_HOME", "launch.lock", "`wake`", "trees/", "rmdir", "no command to remove them")
+	guideSays(t, guideSection(t, 4), "XDG_STATE_HOME", "launch.lock", "`wake`", "trees/", "rmdir", "no command to remove them",
+		"The empty directory is expected", "safe to remove",
+		"`created .gitignore`: delete the file", "`added ... to .gitignore`: delete only the lines it names", "`not changed`: leave the file")
 }
 
 func TestSetupGuideNamesReleaseURL(t *testing.T) {
