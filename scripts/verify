@@ -106,7 +106,9 @@ scenarios:
                 berimbau help start. The installed copy then runs upgrade against
                 the same release (it says "already on" and changes nothing), against
                 a release of another version (the binary is replaced) and against a
-                wrong checksum (refused, non-zero exit).
+                wrong checksum (refused, non-zero exit). With a unit file and a fake
+                systemctl saying active, only the upgrade that replaces the binary
+                restarts the service.
 
   stats         a board with a card done and rejected, one stopped, one cancelled
                 and one moved, and a main with an auto-merge and its revert: stats
@@ -1042,6 +1044,19 @@ def install(w):
         env = w.env()
         env["BERIMBAU_BIN_DIR"] = target
         env["BERIMBAU_RELEASE_URL"] = url
+        # An active service as upgrade sees it: a unit file and a fake systemctl.
+        systemctl_log = os.path.join(w.dir, "systemctl.log")
+        write(os.path.join(w.bin, "systemctl"),
+              f'#!/bin/sh\necho "$*" >> {shlex.quote(systemctl_log)}\n'
+              'case "$2" in\nis-active) echo active;;\nesac\n', 0o755)
+        os.makedirs(os.path.join(w.xdg, "systemd", "user"))
+        write(os.path.join(w.xdg, "systemd", "user", "berimbau.service"), "[Service]\n")
+
+        def systemctl_calls():
+            if not os.path.exists(systemctl_log):
+                return ""
+            with open(systemctl_log, encoding="utf-8") as f:
+                return f.read()
         done = run(w.name, ["sh", os.path.join(CHECKOUT, "install.sh")], w.repo, env)
         installed = os.path.join(target, "berimbau")
         version = run(w.name, [w.binary, "version"], w.repo, env).stdout.strip()
@@ -1072,9 +1087,17 @@ def install(w):
         with open(archive, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
         write(os.path.join(release, "checksums.txt"), f"{digest}  {name}\n")
+        if "restart" in systemctl_calls():
+            raise Failure("upgrade that changed nothing", "no restart", one_line(systemctl_calls()))
         moved = run(w.name, [installed, "upgrade"], w.repo, env).stdout
         if "9.9.9" not in moved:
             raise Failure("upgrade, new release", "the output to name 9.9.9", one_line(moved))
+        if goos == "linux":
+            if "--user restart berimbau.service" not in systemctl_calls():
+                raise Failure("upgrade, active service", "systemctl --user restart", one_line(systemctl_calls()))
+            if "restarted berimbau.service" not in moved:
+                raise Failure("upgrade, active service", "the output to say it restarted", one_line(moved))
+            say(f"[{w.name}] upgrade: the active service is restarted")
         expect("the upgraded binary's version", "berimbau 9.9.9 (commit other)",
                run(w.name, [installed, "version"], w.repo, env).stdout.strip())
         say(f"[{w.name}] upgrade: same release is current, another replaces the binary, a bad checksum is refused")

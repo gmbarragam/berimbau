@@ -242,6 +242,25 @@ func installFirst(t *testing.T) {
 	}
 }
 
+func TestRestart(t *testing.T) {
+	log := fake(t)
+	ctx := context.Background()
+	if err := systemd.Restart(ctx, systemd.UnitName); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := calls(t, log), []string{"--user restart berimbau.service"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("calls %q, want %q", got, want)
+	}
+	t.Setenv("FAKE_FAIL", "restart")
+	t.Setenv("FAKE_FAIL_CODE", "6")
+	if err := systemd.Restart(ctx, systemd.UnitName); err == nil || !strings.Contains(err.Error(), "exit 6") {
+		t.Errorf("a failing restart: %v", err)
+	}
+	if got, want := systemd.RestartCommand(systemd.UnitName), "systemctl --user restart berimbau.service"; got != want {
+		t.Errorf("RestartCommand = %q, want %q", got, want)
+	}
+}
+
 func TestDirResolution(t *testing.T) {
 	t.Run("xdg", func(t *testing.T) {
 		t.Setenv("XDG_CONFIG_HOME", "/xdg")

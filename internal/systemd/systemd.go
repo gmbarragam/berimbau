@@ -180,11 +180,21 @@ func Install(ctx context.Context, u Unit) (changed bool, err error) {
 		return changed, err
 	}
 	if wasActive {
-		if err := must(ctx, "restart", u.Name); err != nil {
+		if err := Restart(ctx, u.Name); err != nil {
 			return changed, err
 		}
 	}
 	return changed, nil
+}
+
+// Restart restarts the unit called name.
+func Restart(ctx context.Context, name string) error {
+	return must(ctx, "restart", name)
+}
+
+// RestartCommand is what a person types to do what Restart does.
+func RestartCommand(name string) string {
+	return "systemctl --user restart " + name
 }
 
 // writeAtomic writes text to path through a temp file in the same directory.

@@ -11,6 +11,7 @@ import (
 
 	"berimbau/internal/config"
 	"berimbau/internal/engine"
+	"berimbau/internal/systemd"
 	"berimbau/internal/upgrade"
 )
 
@@ -72,6 +73,38 @@ func upgradeCmd(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 	fmt.Fprintf(stdout, "from: %s (commit %s)\n", oldVersion, oldCommit)
 	fmt.Fprintf(stdout, "to:   %s (commit %s)\n", res.Version, res.Commit)
 	fmt.Fprintf(stdout, "installed: %s\n", res.Installed)
+	err = restartService(context.Background(), stdout)
 	fmt.Fprintln(stdout, "a running 'tick --watch' keeps the old version until you restart it")
-	return exitOK
+	return exitCode(stderr, "upgrade", err)
+}
+
+// restartService restarts the service `service install` wrote, if it is active, so that
+// it runs the binary upgrade has just installed. With no unit file it runs nothing.
+func restartService(ctx context.Context, stdout io.Writer) error {
+	if goos == "darwin" {
+		return nil
+	}
+	notRestarted := func(err error) error {
+		return fmt.Errorf("the new binary is installed, but the service was not restarted: %w\nrun: %s",
+			err, systemd.RestartCommand(systemd.UnitName))
+	}
+	installed, err := systemd.Installed(systemd.UnitName)
+	if err != nil {
+		return notRestarted(err)
+	}
+	if !installed {
+		return nil
+	}
+	state, err := systemd.Active(ctx, systemd.UnitName)
+	if err != nil {
+		return notRestarted(err)
+	}
+	if state != "active" {
+		return nil
+	}
+	if err := systemd.Restart(ctx, systemd.UnitName); err != nil {
+		return notRestarted(err)
+	}
+	fmt.Fprintf(stdout, "restarted %s: it runs the new version\n", systemd.UnitName)
+	return nil
 }

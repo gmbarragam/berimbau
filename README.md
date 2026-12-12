@@ -52,6 +52,9 @@ To upgrade an `install.sh` install, no checkout needed:
 berimbau upgrade
 ```
 
+`berimbau upgrade` restarts an active service (the one `berimbau service
+install` wrote) so that it runs the new version.
+
 To build from source (Go 1.27 or newer; `berimbau upgrade --from <checkout>`
 builds a checkout the same way):
 
