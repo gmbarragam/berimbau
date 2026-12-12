@@ -14,7 +14,7 @@ under `.berimbau/`, as code.
 - Boards as code: `.berimbau/board.toml` holds the flow, steps, gates and checks.
 - Agents per step in headless sessions: the runner kit in `kit/runner` runs each agent on the first harness of its `harness` list that this machine has (claude, or pi with a local model), or `berimbau init --runner none` for agents that only echo.
 - Checks that stop a card and hand the reason back as feedback: `.berimbau/checks/`.
-- Gates and decisions: `berimbau approve`, `reject`, `move`, `stop`, `cancel` and `inbox`.
+- Gates and decisions: `berimbau ok`, `reject`, `move`, `stop`, `cancel` and `inbox`.
 - One service per machine for every registered board, with a shared `wip`: `berimbau serve` and `berimbau service install` (Linux only).
 - Events as the record: `berimbau report`, `card`, `status`, `stats`, `flow --json` and `graph`.
 - A file store by default, an ai-memory store for a shared board: `[store]` in `config.toml`.
@@ -82,7 +82,7 @@ In any git repository:
 berimbau init --runner none            # a board whose agents only echo
 git add .berimbau .gitignore && git commit -m "add the board"
 berimbau update --yes                  # make the committed board active
-berimbau new "first card" --take       # create a card, run it here
+berimbau add "first card"              # create a card, run it here
 berimbau tick --watch                  # plan, build, review, done
 berimbau report <card>                 # what happened, from the events
 ```
@@ -110,7 +110,7 @@ board). All of them pick up new work and your answers without a restart.
   cap a run's size, not a bill.
 - A run that a plan's usage limit refuses waits as `awaiting_human`, with the reset
   time in its summary, and uses no attempt. After the reset, run the step again
-  with `berimbau reject <card> "the usage limit reset"`; `approve` would skip it.
+  with `berimbau reject <card> "the usage limit reset"`; `ok` would skip it.
 - Agents run commands on your machine, within the allow lists in `.berimbau/agents/*.md`.
 - Nothing runs until a card is taken.
 
@@ -145,7 +145,7 @@ is known to be missing:
   whole board on each pass.
 - The notifier pass still scans every card.
 - Claude Code itself sometimes refuses a command an agent is allowed to run;
-  the agent then ends with `needs_human`, and `berimbau approve` or
+  the agent then ends with `needs_human`, and `berimbau ok` or
   `berimbau reject` moves it on (see `berimbau help cards`).
 
 ## Uninstall

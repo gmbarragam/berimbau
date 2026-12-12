@@ -28,6 +28,7 @@ import (
 	"berimbau/internal/ids"
 	"berimbau/internal/machine"
 	"berimbau/internal/report"
+	"berimbau/internal/state"
 	"berimbau/internal/store"
 	"berimbau/internal/store/aimemory"
 	"berimbau/internal/store/filestore"
@@ -37,9 +38,9 @@ import (
 // commandList is the usage lines, shared by the usage error and the help overview.
 const commandList = `  berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>]
                 [--evidence <cmd> --evidence-paths <paths>]
-  berimbau new <title> [--body <text>] [--take] [--json]
+  berimbau add <words> [--json]
   berimbau take <card> [--json]
-  berimbau approve <card> [<note>] [--json]
+  berimbau ok [<card>] [<note>] [--json]
   berimbau reject <card> <reason> [--to <step>] [--json]
   berimbau assign <card> <github:login|none> [--step] [--json]
   berimbau move <card> <step> [<reason>] [--json]
@@ -69,8 +70,10 @@ usage:
 directory that holds .berimbau/board.toml, or one below it.
 
 take says this checkout runs the card; tick runs only the cards taken here.
-approve passes the gate a card waits at, or answers an agent that ended with
-needs_human (the step goes on into its exit checks). reject sends a card back,
+add creates a card from the words (the first line is the title, the rest the body)
+and takes it here. ok passes the gate a card waits at, or answers an agent that
+ended with needs_human (the step goes on into its exit checks); with no card it
+takes the one that waits for you. reject sends a card back,
 its own step by default, with the reason as the agent's feedback; it also
 reopens a done card. Only the card's owner decides its gates: the card owner,
 else the step's assignee, else the step's owner.
@@ -155,11 +158,29 @@ var commands = map[string]command{
 			}
 			return c, nil
 		}
-		took, err := e.Take(ctx, c.ID)
-		if err != nil {
-			return nil, fmt.Errorf("card %s is created, but not taken: %w", c.ID, err)
+		return takeNew(ctx, e, c)
+	}},
+	"add": {"<words>", 1, -1, "", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		title, body, _ := strings.Cut(strings.Join(a.pos, " "), "\n")
+		title, body = strings.TrimSpace(title), strings.TrimSpace(body)
+		if title == "" {
+			return nil, errors.New("the title is empty: the first line of the words is the title")
 		}
-		return took, nil
+		c, err := e.New(ctx, title, body)
+		if err != nil {
+			return c, err
+		}
+		return takeNew(ctx, e, c)
+	}},
+	"ok": {"[<card>] [<note>]", 0, -1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		if len(a.pos) > 0 {
+			return e.Approve(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
+		}
+		id, err := theOneWaiting(ctx, e)
+		if err != nil {
+			return nil, err
+		}
+		return e.Approve(ctx, id, "")
 	}},
 	"take": {"<card>", 1, 1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Take(ctx, a.pos[0])
@@ -195,6 +216,48 @@ var commands = map[string]command{
 		return e.Update(ctx, a.confirm)
 	}},
 }
+
+// takeNew takes a card just created. The card exists either way, and the error says so.
+func takeNew(ctx context.Context, e *engine.Engine, c state.Card) (any, error) {
+	took, err := e.Take(ctx, c.ID)
+	if err != nil {
+		return nil, fmt.Errorf("card %s is created, but not taken: %w", c.ID, err)
+	}
+	return took, nil
+}
+
+// theOneWaiting is the card id ok approves when none is named: the only card in the
+// inbox at a gate or held (what approve can pass).
+func theOneWaiting(ctx context.Context, e *engine.Engine) (string, error) {
+	items, err := e.Inbox(ctx)
+	if err != nil {
+		return "", err
+	}
+	var waiting []engine.InboxItem
+	seen := map[string]bool{}
+	for _, it := range items {
+		if (it.Kind == "gate" || it.Kind == "held") && !seen[it.Card] {
+			seen[it.Card] = true
+			waiting = append(waiting, it)
+		}
+	}
+	switch len(waiting) {
+	case 0:
+		return "", errors.New("nothing waits for you to approve")
+	case 1:
+		return waiting[0].Card, nil
+	}
+	var b strings.Builder
+	b.WriteString("several cards wait for you:\n")
+	for _, it := range waiting {
+		fmt.Fprintf(&b, "%s  %s  (%s, step %s)\n", it.Card, it.Title, it.Kind, it.Step)
+	}
+	b.WriteString("name one: berimbau ok <card>")
+	return "", errors.New(b.String())
+}
+
+// renamed are the old command names, kept one version as aliases of the new ones.
+var renamed = map[string]string{"new": "add", "approve": "ok"}
 
 // ownCommands are the commands that do not run on an opened engine as commands do:
 // each reads its own arguments.
@@ -285,6 +348,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 	if !ok {
 		fmt.Fprintf(stderr, "berimbau: unknown command %q\n\n%s", name, usage)
 		return exitInvalid
+	}
+	if now, isOld := renamed[name]; isOld {
+		fmt.Fprintf(stderr, "berimbau: %q is now %q; the old name stops working in the next version\n", name, now)
 	}
 	a, err := parse(name, cmd, args[1:])
 	if err != nil {

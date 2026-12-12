@@ -91,7 +91,7 @@ print(",".join(v["SCENARIOS"]))
 	if err != nil {
 		t.Fatalf("python3: %v\n%s", err, out)
 	}
-	const all = "agent-setup,local,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes,lock-during-check,workspace-moved,install,stats,board-config,harness-chain"
+	const all = "agent-setup,local,short-names,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes,lock-during-check,workspace-moved,install,stats,board-config,harness-chain"
 	want := all + "\nserve\n" + all + "\n"
 	if string(out) != want {
 		t.Errorf("chosen names:\n%s\nwant:\n%s", out, want)
@@ -221,12 +221,12 @@ func TestVerifyIgnoresContractEnv(t *testing.T) {
 			t.Errorf("the transcript has no %q", want)
 		}
 	}
-	for _, name := range []string{"store-switch", "serve", "capacity", "neighbour"} {
+	for _, name := range []string{"short-names", "store-switch", "serve", "capacity", "neighbour"} {
 		if !strings.Contains(out, "["+name+"] passed") {
 			t.Errorf("the bare run has no [%s] passed", name)
 		}
 	}
-	const final = "verify: passed: agent-setup, local, github, store-switch, serve, capacity, neighbour"
+	const final = "verify: passed: agent-setup, local, short-names, github, store-switch, serve, capacity, neighbour"
 	if !strings.Contains(out, final) {
 		t.Errorf("the transcript has no %q", final)
 	}
@@ -251,6 +251,14 @@ func TestVerifyStoreSwitch(t *testing.T) {
 	out, code := verify(t, nil, "--scenario", "store-switch")
 	if code != 0 || !strings.Contains(out, "[store-switch] passed") {
 		t.Errorf("exit %d, want 0 and [store-switch] passed", code)
+	}
+}
+
+func TestVerifyShortNames(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "short-names")
+	if code != 0 || !strings.Contains(out, "[short-names] passed") {
+		t.Errorf("exit %d, want 0 and [short-names] passed\n%s", code, out)
 	}
 }
 

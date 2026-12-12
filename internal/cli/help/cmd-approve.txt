@@ -1,3 +1,5 @@
+Deprecated: use `berimbau ok`; this name is removed in the next version.
+
 usage: berimbau approve <card> [<note>] [--json]
 
 Passes the human gate a card waits at. The card must be awaiting_human with

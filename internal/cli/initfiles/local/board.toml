@@ -15,7 +15,7 @@ timeout       = "20m"            # time limit of one agent run
 check_timeout = "10m"            # time limit of one check
 on_exhausted  = "awaiting_human" # when attempts run out: park for a person (or "failed")
 
-[[step]]                         # the first step is where `berimbau new` puts a card
+[[step]]                         # the first step is where `berimbau add` puts a card
 id = "plan"                      # a name: lowercase letters, digits, - and _
 role = "plan"                    # plan | execution | validation; labels the step in reports
 agents = [{ name = "planner" }]  # .berimbau/agents/planner@MD@

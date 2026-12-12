@@ -1,0 +1,22 @@
+usage: berimbau add <words> [--json]
+
+Creates a card in the board's first step and takes it in this checkout, as
+`berimbau take` does. The words are joined with spaces, so quoting is optional.
+The first line of the words is the title; the rest, after the first newline, is
+the card's body (an agent in the first step, a planner, may replace it with the
+task it writes). An empty title is a usage error.
+
+If the take fails the card still exists, and the error says so. The first take
+of a project needs an active flow version: run `berimbau update` once (see:
+berimbau help flow).
+
+A person's command: refused inside an agent or a check. A board that does not
+load makes it fail.
+
+flags:
+  --json  print the card as JSON
+
+example:
+  berimbau add "Add a health endpoint"
+  berimbau add "Add a health endpoint
+  GET /health returns 200 and the version"

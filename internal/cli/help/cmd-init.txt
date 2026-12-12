@@ -85,5 +85,5 @@ example:
   berimbau init --runner none
   git add .berimbau .gitignore && git commit -m "add berimbau board"
   berimbau update --yes
-  berimbau new "hello" --take
+  berimbau add "hello"
   berimbau tick --watch
