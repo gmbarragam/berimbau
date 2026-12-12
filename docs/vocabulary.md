@@ -47,10 +47,20 @@ several roles has one row that lists them in `kind`.
 | `flow` | command, concept | the active `.berimbau/` definition; the command prints it as data |
 | `graph` | command | draws the board |
 | `stats` | command | what happened on every registered board in a time window; reads, writes nothing |
-| `--since` | flag | the length of `stats`' window, ending now: `72h`, `7d` |
-| `since` | JSON key of `stats` | the window's length |
-| `from` | JSON key of `stats` | the window's start |
-| `to` | JSON key of `stats` | the window's end |
+| `lessons` | command | the reasons people gave in a window on every registered board, grouped, and whether a check already quotes each; reads, writes nothing |
+| `groups` | JSON key of `lessons` | the groups of reasons of a board |
+| `count` | JSON key of `lessons` | how many reasons are in a group |
+| `first` | JSON key of `lessons` | the card of a group's first reason |
+| `last` | JSON key of `lessons` | the card of a group's last reason |
+| `sample` | JSON key of `lessons` | the first reason of a group |
+| `checks` | JSON key of `lessons` | the names of the checks whose failed output a group quotes |
+| `caught` | JSON key of `lessons` | whether some check is in `checks` |
+| `--since` | flag | the length of the window of `stats` and `lessons`, ending now: `72h`, `7d` |
+| `since` | JSON key of `stats` and `lessons` | the window's length |
+| `from` | JSON key of `stats` and `lessons` | the window's start |
+| `to` | JSON key of `stats` and `lessons` | the window's end |
+| `missing` | JSON key of `stats` and `lessons` | the registered path has no `.berimbau/` |
+| `error` | JSON key of `stats` and `lessons` | why a registered board does not read |
 | `created` | JSON key of `stats` | cards created in the window |
 | `done` | JSON key of `stats` | cards that went done in the window |
 | `cancelled` | JSON key of `stats` | cards cancelled in the window |
@@ -77,7 +87,7 @@ several roles has one row that lists them in `kind`.
 | `setup` | help topic | `berimbau help setup`: the guide a coding agent follows to install and set up berimbau, `docs/agent-setup.md` |
 | `boards.toml` | file | next to `config.toml`: the registry of the boards on this machine |
 | `[[board]]` | TOML table | one registered board in `boards.toml` |
-| `path` | TOML key of `boards.toml` | the absolute project root of a registered board |
+| `path` | TOML key of `boards.toml`; JSON key of `stats` and `lessons` | the absolute project root of a registered board |
 | `config` | TOML key of `boards.toml` | optional absolute path of the `config.toml` this board runs with, for `serve` and `--all`; default the machine's |
 | `max_wip` | TOML key of `boards.toml` | optional cap of the board's units of the machine's `wip` |
 | `launch.lock` | file | in the state directory (`$XDG_STATE_HOME/berimbau`): the machine lock a tick holds while it counts the other boards and launches |
@@ -166,7 +176,7 @@ several roles has one row that lists them in `kind`.
 | `env` | `config.toml` key | environment variables passed through |
 | `notifier` | `config.toml` key, concept | a program told about the events that concern you |
 | `argv` | `config.toml` key | the command of a notifier |
-| `kinds` | `config.toml` key | the event kinds a notifier wants |
+| `kinds` | `config.toml` key; JSON key of `lessons` | the event kinds a notifier wants; in `lessons`, a group's reasons counted by the kind of event that carried them |
 | `about` | `config.toml` key | whose events a notifier gets |
 | `self` | `config.toml` key | also send the events you wrote |
 | `agent` | concept | a program that does the work of a step |

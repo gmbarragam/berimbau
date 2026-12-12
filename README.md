@@ -16,7 +16,7 @@ under `.berimbau/`, as code.
 - Checks that stop a card and hand the reason back as feedback: `.berimbau/checks/`.
 - Gates and decisions: `berimbau ok`, `reject`, `move`, `stop`, `cancel` and `inbox`.
 - One service per machine for every registered board, with a shared `wip`: `berimbau serve` and `berimbau service install` (Linux only).
-- Events as the record: `berimbau report`, `card`, `status`, `stats`, `flow --json` and `graph`.
+- Events as the record: `berimbau report`, `card`, `status`, `stats`, `lessons`, `flow --json` and `graph`.
 - A file store by default, an ai-memory store for a shared board: `[store]` in `config.toml`.
 - Upgrades from a release: `upgrade` (see Install).
 
