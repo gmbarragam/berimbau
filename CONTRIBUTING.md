@@ -60,6 +60,7 @@ look at, and `--help` describes each. The scenarios:
 - `install`: `install.sh` and `upgrade` against a local release, including a bad checksum.
 - `stats`: `berimbau stats` counts a board's window and names the revert of an auto-merge.
 - `lessons`: `berimbau lessons` groups the reasons of rejected cards and marks the group a check already quotes.
+- `board-config`: a command run in a registered board uses that board's config; `BERIMBAU_CONFIG` still wins.
 
 An agent whose allow list has no scripts runs it through `go test`:
 

@@ -77,3 +77,17 @@ func TestLastBoundsTheIDsOfItsMillisecond(t *testing.T) {
 		}
 	}
 }
+
+// Two generators on the real clock, minting in turn within one millisecond, give ids
+// that sort in minting order: cards created by two commands in one process
+// (TestInboxScrollsAndCuts) listed at random before.
+func TestNewGeneratorsSortInMintingOrder(t *testing.T) {
+	prev := ""
+	for i := range 2000 {
+		id := New().New("")
+		if id <= prev {
+			t.Fatalf("id %d %s does not sort after %s", i, id, prev)
+		}
+		prev = id
+	}
+}
