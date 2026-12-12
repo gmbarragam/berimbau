@@ -138,6 +138,12 @@ scenarios:
                 retried on claude, with pi never called; no claude on PATH and pi runs.
                 Each card's status and the harness in its runs' meta.json are printed.
 
+  agy-harness   the kit runner and the fake agy and claude of kit/runner/testdata/bin, an
+                agent with `harness: agy, claude`, three cards through `new --take`, `tick`
+                and `card`: done on agy; a command denied by the guard hook, then done on
+                agy; agy signed out, so never called with -p, and done on claude. No
+                .agents/hooks.json is left.
+
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
 HOME, where the harness keeps its login, and moves only berimbau's own files to
@@ -1305,6 +1311,99 @@ def harness_chain(w):
     case("limit then pi", "limit", "done", "done", "pi", 1, 1)
     case("work failure stays", "error", "done", "awaiting_human", "claude", 2, 0)
     case("no claude", None, "done", "done", "pi", 0, 1)
+AGY_AGENT = ("---\nharness: agy, claude\nmodel: {agy: gemini-3-pro, claude: sonnet}\ntools: Read, Bash\n"
+             "allow: Read, Bash(git status)\nmax_budget_usd: 0.5\n---\nDo the card's work in this repository.\n")
+
+
+def agy_harness(w):
+    """An agent with `harness: agy, claude` runs on agy, goes on after a denied command, and
+    falls back to claude when agy is signed out (kit runner, fake agy and claude)."""
+    fakes = os.path.join(CHECKOUT, "kit", "runner", "testdata", "bin")
+    path = w.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
+    logs = {n: os.path.join(w.dir, f"{n}.log") for n in ("agy", "claude")}
+
+    def fake(name, scenario):
+        var = f"FAKE_{name.upper()}"
+        if os.path.lexists(logs[name]):
+            os.remove(logs[name])
+        write(os.path.join(w.bin, name), f"#!/bin/sh\nexport {var}_SCENARIO={scenario} {var}_LOG={shlex.quote(logs[name])}\n"
+              f"exec {shlex.quote(os.path.join(fakes, name))} \"$@\"\n", 0o755)
+
+    def agent_calls(name):
+        """Agent calls only: not the scribe's, not --version or login."""
+        if not os.path.exists(logs[name]):
+            return 0
+        with open(logs[name], encoding="utf-8") as f:
+            entries = [json.loads(line) for line in f if line.strip()]
+        return sum(1 for e in entries if "stream-json" in e.get("argv", []))
+
+    first_commit(w)
+    w.berimbau("init", "--runner", "claude", "--platform", "local")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          'runner = "claude"\n\n[defaults]\nmax_attempts = 2\ntimeout = "5m"\n\n'
+          '[[step]]\nid = "work"\nagents = [{ name = "agy" }]\n')
+    write(os.path.join(w.repo, ".berimbau", "agents", "agy.md"), AGY_AGENT)
+    commit_board(w)
+    env = w.env()
+    env["PATH"] = path
+
+    def quiet(*args, show=False):
+        done = subprocess.run([w.binary, *args], cwd=w.repo, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, errors="replace", timeout=COMMAND_TIMEOUT)
+        if show:
+            say(f"[{w.name}] $ berimbau {shlex.join(args)}\n{done.stdout.rstrip()}")
+        if done.returncode != 0:
+            raise Failure(shlex.join(args), "exit 0", f"exit {done.returncode}: {one_line(done.stderr)}")
+        return done.stdout
+
+    say(f"[{w.name}] $ berimbau update --yes  (output not shown)")
+    quiet("update", "--yes")
+
+    def case(label, scenario, harness, agy_calls, claude_calls, summary):
+        fake("agy", scenario)
+        fake("claude", "done")
+        expect(f"{label}: agy on PATH is the fake's wrapper", os.path.join(w.bin, "agy"), shutil.which("agy", path=path))
+        card = json.loads(quiet("new", label, "--take", "--json", show=True)).get("id")
+        say(f"[{w.name}] $ berimbau tick  (until the card settles)")
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            quiet("tick")
+            now = json.loads(quiet("card", card, "--json"))
+            if now.get("status") in ("done", "awaiting_human", "failed"):
+                break
+            if time.monotonic() > deadline:
+                raise Failure(label, "the card settled", one_line(now))
+            time.sleep(0.2)
+        quiet("card", card, show=True)
+        metas = []
+        for meta in sorted(glob.glob(os.path.join(w.repo, ".berimbau", "runs", card, "**", "meta.json"), recursive=True)):
+            with open(meta, encoding="utf-8") as f:
+                metas.append(json.load(f))
+        seen = [m.get("harness") for m in metas]
+        line = (metas[-1].get("text") or {}).get("summary", "").replace("\n", " | ") if metas else ""
+        say(f"[{w.name}] {label}: meta.json harness {seen}, agy_version {[m.get('agy_version') for m in metas]}, "
+            f"agy calls {agent_calls('agy')}, claude calls {agent_calls('claude')}; summary: {one_line(line)}")
+        expect(f"{label}: status", "done", now.get("status"))
+        expect(f"{label}: harness", [harness], seen)
+        expect(f"{label}: agy calls", agy_calls, agent_calls("agy"))
+        expect(f"{label}: claude calls", claude_calls, agent_calls("claude"))
+        if summary not in line:
+            raise Failure(label, f"{summary!r} in the summary", one_line(line))
+        decisions = []
+        for name in glob.glob(os.path.join(w.repo, ".berimbau", "runs", card, "**", "guard.log"), recursive=True):
+            with open(name, encoding="utf-8") as f:
+                decisions += [f"{e['decision']} {e['subject']}" for e in map(json.loads, f)]
+        say(f"[{w.name}] {label}: guard.log {decisions}")
+        expect(f"{label}: guard.log", {"done": ["allow git status"], "denied": ["deny curl http://example.invalid/x"],
+                                       "signed_out": []}[scenario], decisions)
+        expect(f"{label}: hooks.json left", [],
+               glob.glob(os.path.join(w.repo, "**", ".agents", "hooks.json"), recursive=True))
+
+    case("agy done", "done", "agy", 1, 0, "Ran it.")
+    case("agy denied then done", "denied", "agy", 1, 0, "Ran it.")
+    case("agy signed out", "signed_out", "claude", 0, 1, "agy skipped: agy is not signed in: run agy login --no-browser")
+
+
 def agent_setup(w):
     """`help setup` is the guide, and its trial (step 4) runs and is removed without a trace."""
     with open(os.path.join(CHECKOUT, "docs", "agent-setup.md"), encoding="utf-8") as f:
@@ -1642,6 +1741,7 @@ SCENARIOS = {
     "lessons": lessons,
     "board-config": board_config,
     "harness-chain": harness_chain,
+    "agy-harness": agy_harness,
 }
 
 

@@ -12,7 +12,7 @@ under `.berimbau/`, as code.
 ## Features
 
 - Boards as code: `.berimbau/board.toml` holds the flow, steps, gates and checks.
-- Agents per step in headless sessions: the runner kit in `kit/runner` runs each agent on the first harness of its `harness` list that this machine has (claude, or pi with a local model), or `berimbau init --runner none` for agents that only echo.
+- Agents per step in headless sessions: the runner kit in `kit/runner` runs each agent on the first harness of its `harness` list that this machine has (claude, pi with a local model, or Antigravity's agy), or `berimbau init --runner none` for agents that only echo.
 - Checks that stop a card and hand the reason back as feedback: `.berimbau/checks/`.
 - Gates and decisions: `berimbau ok`, `back`, `move`, `stop`, `cancel` and `inbox`.
 - One service per machine for every registered board, with a shared `wip`: `berimbau serve` and `berimbau service install` (Linux only).
@@ -70,6 +70,7 @@ The engine needs only `git`. The rest depends on what you use:
 | `git` | required: the board, cards and branches |
 | `python3` 3.9+ and the `claude` CLI | the Claude runner kit, the default agents of `berimbau init`; `berimbau init --runner none` needs neither |
 | the `pi` CLI and `.berimbau/pi/` (its agent dir, with `models.json` for a local model) | agents with `harness: pi`; their guard runs inside pi, on pi's own Node |
+| the `agy` CLI, signed in, and `python3` 3.9+ | agents with `harness: agy`; their guard is a hook that runs on `python3` |
 | `gh`, logged in | the github template only |
 | systemd user services | `berimbau service`; macOS has no service yet (launchd), run boards with `berimbau serve` in a terminal |
 | an ai-memory server | only a board that several people or machines share (`[store] kind = "ai-memory"`); the default store is local files |

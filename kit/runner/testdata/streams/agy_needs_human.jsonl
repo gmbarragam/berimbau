@@ -1,0 +1,3 @@
+{"type":"init","cwd":"{{CWD}}","tools":["run_command"],"permission_mode":"default"}
+{"type":"step_update","step_index":0,"step_type":"agent_response","text_delta":"BERIMBAU: needs_human: which database?"}
+{"type":"result","status":"SUCCESS","response":"BERIMBAU: needs_human: which database?","num_turns":1,"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}

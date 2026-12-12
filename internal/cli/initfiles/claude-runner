@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # berimbau-kit claude 0.2.0
-"""Run a berimbau .md agent with the agent CLI its `harness` key names: claude or pi.
+"""Run a berimbau .md agent with the agent CLI its `harness` key names: claude, pi or agy.
 
 `harness` may be a comma list, a chain in order of preference: the agent runs on the first
 harness this machine has (its preflight passes) and that is not out of usage quota.
@@ -9,11 +9,14 @@ harness this machine has (its preflight passes) and that is not out of usage quo
     runner hook <run_dir>       claude's SessionEnd hook
     runner fingerprint          print the work tree's fingerprint
     runner check <check.md>     run a .md check
+    runner guard <run_dir>      agy's PreToolUse hook
 
 Stdlib only, Python >= 3.9. A project copies this file to .berimbau/runners/claude.
-A pi agent also needs pi on PATH and .berimbau/pi, the board's pi agent dir.
+A pi agent also needs pi on PATH and .berimbau/pi, the board's pi agent dir. An agy
+agent needs agy on PATH, signed in.
 """
 
+import fcntl
 import hashlib
 import json
 import math
@@ -214,6 +217,14 @@ class Run:
     board: str    # BERIMBAU_PROJECT/.berimbau
     run_dir: str
     env: Dict[str, str]
+    started: float = 0.0                 # time.monotonic() when the runner began
+    stop: Optional["Stop"] = None
+    model: str = ""                      # the model of the call, for a harness whose stream names none
+    cleanup: List[Callable] = field(default_factory=list)  # what the current call must undo
+
+    def clean(self) -> None:
+        while self.cleanup:
+            self.cleanup.pop()()
 
     def path(self, name: str) -> str:
         return os.path.join(self.run_dir, name)
@@ -894,24 +905,29 @@ def scribe(binary: str, spec: Spec, run: Run, fold, budget: float, stop) -> Tupl
         return fallback_summary("no time left", fold), "", []
     h = HARNESSES[spec.harness]
     write_atomic(run.path("scribe.md"), (SCRIBE_PROMPT + "\n").encode())
-    data = h.digest(read_text(run.path("stream.jsonl")), run.env.get("HOME", ""), run.project)
-    argv, env = h.scribe_start(binary, spec, run)
-    try:
-        proc = subprocess.Popen(argv, cwd=run.run_dir, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    except OSError as e:
-        return fallback_summary("cannot start: %s" % e, fold), "", []
+    data = render_blocks([("digest", h.digest(read_text(run.path("stream.jsonl")), run.env.get("HOME", ""),
+                                              run.project))])
     out, why = b"", ""
     try:
-        out, _ = proc.communicate(render_blocks([("digest", data)]).encode(), timeout=budget)
-    except subprocess.TimeoutExpired:
-        why = "timed out after %ds" % budget
-    if stop.stopping and not why:
-        why = "stopped"
-    if why:
-        proc.kill()
-        proc.communicate()
-        return fallback_summary(why, fold), "", []
-    ans = h.answer(out)
+        try:
+            argv, env, cwd = h.scribe_start(binary, spec, run, data)
+            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                                    stdin=subprocess.PIPE if h.stdin_prompt else subprocess.DEVNULL)
+        except OSError as e:
+            return fallback_summary("cannot start: %s" % e, fold), "", []
+        try:
+            out, _ = proc.communicate(data.encode() if h.stdin_prompt else None, timeout=budget)
+        except subprocess.TimeoutExpired:
+            why = "timed out after %ds" % budget
+        if stop.stopping and not why:
+            why = "stopped"
+        if why:
+            proc.kill()
+            proc.communicate()
+            return fallback_summary(why, fold), "", []
+    finally:
+        run.clean()
+    ans = h.answer(out, spec.scribe, SCRIBE_BUDGET_USD)
     if ans is None:
         return fallback_summary("exit %d, no JSON result" % proc.returncode, fold), "", []
     rows = [dict(r, role="scribe") for r in ans.rows]
@@ -931,6 +947,10 @@ def fallback_summary(why: str, fold) -> str:
 
 
 # ---------------------------------------------------------------- agent mode
+
+class Stopped(Exception):
+    """A stop arrived before the harness was called."""
+
 
 class Stop:
     """TERM handling: the first TERM sets stopping, a second exits at once."""
@@ -1009,6 +1029,7 @@ def agent(md: str) -> int:
             raise Refusal("cannot read %s: %s" % (md, e))
     except Refusal as e:
         return refuse(env.get("BERIMBAU_RUN_DIR", ""), str(e))
+    run.started, run.stop = started, stop
 
     token = env.get("BERIMBAU_RESUME", "")
     token_harness, token_sid = split_token(token) if token else ("", "")
@@ -1037,35 +1058,50 @@ def agent(md: str) -> int:
     while True:
         idx, name, binary = cur
         h, one = HARNESSES[name], spec.on(name)
-        resume_now = resuming and idx == 0
+        resume_now = resuming and idx == 0 and h.resumable
         sid = token_sid if resume_now else str(uuid.uuid4())
         meta = {"resume": h.resume_hint(run, sid), "resume_token": make_token(name, sid),
                 "harness": name, "model": one.model}
+        meta.update(h.meta(binary, run))
         write_meta(run, meta)  # early, so that even a KILL leaves the resume token
 
         write_atomic(run.path("system.md"), system_prompt(one, run).encode())
         write_atomic(run.path("prompt.md"), user_prompt(run, resume_now).encode())
-        argv, child_env = h.agent_start(binary, one, run, sid, resume_now)
-
         fold = h.Fold()
         reader = StreamReader(run.path("stream.jsonl"), fold)
-        write_json(run.path("progress.json"), progress(fold, "starting"))
-        out = os.open(run.path("stream.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-        try:
-            with open(run.path("prompt.md"), "rb") as stdin:
-                proc = subprocess.Popen(argv, cwd=run.project, stdin=stdin, stdout=out, env=child_env)
-        except OSError as e:
-            os.close(out)
-            meta["text"] = {"summary": "cannot start %s: %s" % (h.name, e)}
-            write_meta(run, meta)
-            return EXIT_FAILED
-        os.close(out)
 
         def tick():
             reader.poll()
             write_json(run.path("progress.json"), progress(fold, "running"))
 
-        wait_claude(proc, stop, tick)
+        try:
+            try:
+                argv, child_env = h.agent_start(binary, one, run, sid, resume_now)
+                write_json(run.path("progress.json"), progress(fold, "starting"))
+                out = os.open(run.path("stream.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+                try:
+                    with open(run.path("prompt.md") if h.stdin_prompt else os.devnull, "rb") as stdin:
+                        proc = subprocess.Popen(argv, cwd=run.project, stdin=stdin, stdout=out, env=child_env)
+                finally:
+                    os.close(out)
+            except OSError as e:
+                meta["text"] = {"summary": "cannot start %s: %s" % (h.name, e)}
+                write_meta(run, meta)
+                return EXIT_FAILED
+            try:
+                wait_claude(proc, stop, tick)
+            finally:
+                if run.cleanup and proc.poll() is None:  # it must not outlive its guard
+                    proc.kill()
+                    proc.wait()
+        except Refusal as e:
+            return refuse(run.run_dir, str(e))
+        except Stopped:
+            meta["text"] = {"summary": "(stopped)"}
+            write_meta(run, meta)
+            return EXIT_STOPPED
+        finally:
+            run.clean()
         reader.poll()
 
         # Only a usage limit that refused the run moves on to the next harness, never a work failure.
@@ -1081,6 +1117,9 @@ def agent(md: str) -> int:
 
     rows, cost, approx, notes = h.usage(run, fold, sid, resume_now, stop.stopping)
     code, reason = h.verdict(stop.stopping, fold, one.max_budget_usd)
+    ran_outside = "" if stop.stopping else h.audit(run, fold)
+    if ran_outside:
+        code, reason = EXIT_FAILED, ran_outside
     card = ""
     if code == EXIT_DONE and one.writes_card:
         card, problem = read_task(run)
@@ -1223,7 +1262,8 @@ def check(md: str) -> int:
             if not project or not os.path.isdir(project):
                 raise Refusal("BERIMBAU_PROJECT is not a directory")
             run = Run(runner=os.path.realpath(__file__), md=os.path.abspath(md), project=work_tree(env, project),
-                      board=os.path.join(os.path.abspath(project), ".berimbau"), run_dir=tmp, env=env)
+                      board=os.path.join(os.path.abspath(project), ".berimbau"), run_dir=tmp, env=env,
+                      started=time.monotonic(), stop=stop)
             try:
                 with open(run.md, "r", encoding="utf-8") as f:
                     spec = parse_agent(f.read())
@@ -1247,17 +1287,34 @@ def check(md: str) -> int:
                   + fill_intent(spec.intent, card_id, step, "") + "\n")
         write_atomic(run.path("system.md"), system.encode())
         write_atomic(run.path("prompt.md"), user_prompt(run, False).encode())
-        argv, child_env = h.check_start(binary, spec, run)
-        with open(run.path("prompt.md"), "rb") as stdin, open(run.path("out.json"), "wb") as out:
-            try:
-                proc = subprocess.Popen(argv, cwd=run.project, stdin=stdin, stdout=out, env=child_env)
-            except OSError as e:
-                print("check: cannot start %s: %s" % (h.name, e), file=sys.stderr)
-                return EXIT_NEEDS_HUMAN
-            wait_claude(proc, stop)
+        stdin_path = run.path("prompt.md") if h.stdin_prompt else os.devnull
+        try:
+            argv, child_env = h.check_start(binary, spec, run)
+            with open(stdin_path, "rb") as stdin, open(run.path("out.json"), "wb") as out:
+                try:
+                    proc = subprocess.Popen(argv, cwd=run.project, stdin=stdin, stdout=out, env=child_env)
+                except OSError as e:
+                    print("check: cannot start %s: %s" % (h.name, e), file=sys.stderr)
+                    return EXIT_NEEDS_HUMAN
+                try:
+                    wait_claude(proc, stop)
+                finally:
+                    if run.cleanup and proc.poll() is None:  # it must not outlive its guard
+                        proc.kill()
+                        proc.wait()
+        except Refusal as e:
+            print("runner refused: %s" % e, file=sys.stderr)
+            return EXIT_NEEDS_HUMAN
+        except Stopped:
+            return EXIT_STOPPED
+        except OSError as e:  # the start could not write its files
+            print("check: cannot start %s: %s" % (h.name, e), file=sys.stderr)
+            return EXIT_NEEDS_HUMAN
+        finally:
+            run.clean()
         if stop.stopping:
             return EXIT_STOPPED
-        ans = h.answer(read_text(run.path("out.json")).encode())
+        ans = h.answer(read_text(run.path("out.json")).encode(), spec.model, spec.max_budget_usd)
         write_check_usage(env.get("BERIMBAU_JOB_DIR", ""), ans)
         code, findings, problem = check_verdict(h.name, ans)
         if findings:
@@ -1429,12 +1486,13 @@ class PiPermissions:
     deny: List[str]
 
 
-def pi_permissions(spec: Spec) -> PiPermissions:
-    """The agent's Claude-style tools, allow and deny as pi tools and guard patterns.
-    What the guard cannot enforce refuses the run."""
+def guard_permissions(spec: Spec, known: dict, harness: str) -> Tuple[List[str], bool, List[str], List[str]]:
+    """The agent's Claude-style tools (less the denied ones), any_bash, and the Bash(...)
+    bodies of allow and deny, for a harness whose guard enforces them. What the guard
+    cannot enforce refuses the run."""
     for t in spec.tools:
-        if t not in PI_TOOLS:
-            raise Refusal("tool %r has no pi equivalent (pi has %s)" % (t, ", ".join(PI_TOOLS)))
+        if t not in known:
+            raise Refusal("tool %r has no %s equivalent (%s has %s)" % (t, harness, harness, ", ".join(known)))
     allow, any_bash = [], False
     for rule in spec.allow:
         m = BASH_RULE_RE.match(rule)
@@ -1442,19 +1500,24 @@ def pi_permissions(spec: Spec) -> PiPermissions:
             allow.append(m.group(1))
         elif rule == "Bash":
             any_bash = True
-        elif rule not in PI_TOOLS:
-            raise Refusal("allow rule %r cannot be enforced on pi" % rule)
+        elif rule not in known:
+            raise Refusal("allow rule %r cannot be enforced on %s" % (rule, harness))
     deny, off = [], set()
     for rule in spec.deny:
         m = BASH_RULE_RE.match(rule)
         if m:
             deny.append(m.group(1))
-        elif rule in PI_TOOLS:
+        elif rule in known:
             off.add(rule)
         elif "(" in rule:
-            raise Refusal("deny rule %r cannot be enforced on pi" % rule)
-    tools = [PI_TOOLS[t] for t in spec.tools if t not in off]
-    return PiPermissions(tools=tools, any_bash=any_bash, allow=allow, deny=deny)
+            raise Refusal("deny rule %r cannot be enforced on %s" % (rule, harness))
+    return [t for t in spec.tools if t not in off], any_bash, allow, deny
+
+
+def pi_permissions(spec: Spec) -> PiPermissions:
+    """The agent's tools, allow and deny as pi tools and guard patterns."""
+    tools, any_bash, allow, deny = guard_permissions(spec, PI_TOOLS, "pi")
+    return PiPermissions(tools=[PI_TOOLS[t] for t in tools], any_bash=any_bash, allow=allow, deny=deny)
 
 
 def pi_preflight(spec: Spec, run: Run) -> str:
@@ -1674,12 +1737,518 @@ def pi_digest(stream: str, home: str, project: str) -> str:
     return shorten("\n".join(out), home, project)
 
 
+# ---------------------------------------------------------------- harness: agy
+
+# agy has no permission system that holds in -p mode, so a PreToolUse hook in the work tree
+# calls `runner guard <dir>` before every tool call. A hook that crashes lets the call run,
+# hence three layers: the guard denies on any error of its own, preflight runs the hook
+# command once and wants a deny, and after an agent run the audit puts every tool step of
+# the stream through the same rules. The names below are agy's; one not listed is denied.
+AGY_TOOLS = {"Bash": ["run_command"], "Read": ["view_file"],
+             "Edit": ["replace_file_content", "multi_replace_file_content"], "Write": ["write_to_file"],
+             "Grep": ["grep_search"], "Glob": ["find_by_name"], "LS": ["list_dir"]}
+AGY_WRITES = AGY_TOOLS["Edit"] + AGY_TOOLS["Write"]
+AGY_PATH_KEYS = ("TargetFile", "AbsolutePath", "FilePath", "file_path", "path")
+AGY_HOOK = "berimbau-guard"
+AGY_PROTECTED = (".agents", ".berimbau")
+AGY_GUARD_REASON = "berimbau: "
+AGY_PROMPT_MAX = (128 << 10) - 1  # one argv item, with its NUL
+AGY_TOKENS_PER_USD = 1000000
+AGY_DEFAULT_TIMEOUT_S, AGY_MIN_TIMEOUT_S = 1800, 60
+AGY_VERSION_WAIT, AGY_LOGIN_WAIT, AGY_PROBE_WAIT = 10, 30, 10
+AGY_SIGNED_OUT = "agy is not signed in: run agy login --no-browser"
+# 2>&1, >/dev/null, 2>/dev/null, &>/dev/null, </dev/null: the only redirections allowed (as on pi).
+HARMLESS_RE = re.compile(
+    r"(^|[^<>&|\w])(?:\d*>&\d+|(?:\d*|&)>>?[ \t]*/dev/null|<[ \t]*/dev/null)(?=$|[\s;&|)])", re.A)
+
+
+def rule_matches(rule: str, command: str) -> bool:
+    """A Bash(...) body against one command: * is any text, a trailing :* is a prefix."""
+    if rule.endswith(":*"):
+        prefix = rule[:-2]
+        return command == prefix or command.startswith(prefix + " ")
+    return re.fullmatch(".*".join(re.escape(s) for s in rule.split("*")), command, re.S) is not None
+
+
+def bash_problem(config: dict, command: str) -> str:
+    """pi's bashProblem (GUARD_JS) in Python."""
+    if config["any_bash"] and not config["deny"]:
+        return ""
+    if re.search(r"\$\(|`|<\(|>\(", command):
+        return "no command substitution"
+    plain = HARMLESS_RE.sub(r"\1", command)
+    if re.search(r"[<>]", plain):
+        return "no redirection to or from a file"
+    parts = [p.strip() for p in re.split(r"&&|\|\||[;|&\n\r]", plain) if p.strip()]
+    if not parts:
+        return "empty command"
+    for part in parts:
+        if any(rule_matches(r, part) for r in config["deny"]):
+            return "denied: " + part
+        if not config["any_bash"] and not any(rule_matches(r, part) for r in config["allow"]):
+            return "not in the allow list: " + part
+    return ""
+
+
+def protected(path: str) -> bool:
+    """path (already real) is inside, or is, a directory the agent must not touch."""
+    return any(part.lower() in AGY_PROTECTED for part in path.split(os.sep))
+
+
+def write_problem(config: dict, path, cwd: str) -> str:
+    if not isinstance(path, str) or not path or "\0" in path:
+        return "no path"
+    if "://" in path or path.startswith("~"):
+        return "not a plain path: " + path
+    real = os.path.realpath(os.path.join(cwd, path))
+    if config["task_md"]:
+        # exactly task.md: a link there that leads elsewhere is not it
+        task = os.path.join(os.path.realpath(os.path.dirname(config["task_md"])),
+                            os.path.basename(config["task_md"]))
+        if real == task:
+            return ""
+    if protected(real):
+        return ".agents and .berimbau are off limits: " + path
+    for root in config["roots"]:
+        r = os.path.realpath(root)
+        if real == r or real.startswith(r + os.sep):
+            return ""
+    return "outside the work tree: " + path
+
+
+def guard_decision(config: dict, name: str, args, cwd: str) -> str:
+    """Why this agy tool call is not allowed, or "". The guard hook and the audit share it."""
+    if name not in config["tools"]:
+        return "tool %s is not allowed" % name
+    if not isinstance(args, dict):
+        return "no arguments"
+    if args.get("BypassSandbox") not in (None, False, "false"):
+        return "BypassSandbox is not allowed"
+    if name == "run_command":
+        command = args.get("CommandLine")
+        if not isinstance(command, str):
+            return "no CommandLine"
+        cwd_arg = args.get("Cwd")
+        if any(p in command.lower() for p in AGY_PROTECTED) or (
+                isinstance(cwd_arg, str) and protected(os.path.realpath(os.path.join(cwd, cwd_arg)))):
+            return ".agents and .berimbau are off limits"
+        return bash_problem(config, command)
+    if name in AGY_WRITES:
+        paths = [args[k] for k in AGY_PATH_KEYS if k in args]
+        if not paths:
+            return "no path"
+        for path in paths:
+            why = write_problem(config, path, cwd)
+            if why:
+                return why
+    return ""
+
+
+def guard_subject(args) -> str:
+    """What a call acts on, as guard.log and the audit name it: the command or the path."""
+    if isinstance(args, dict):
+        for key in ("CommandLine",) + AGY_PATH_KEYS:
+            if isinstance(args.get(key), str):
+                return args[key]
+    return ""
+
+
+def guard_hook(run_dir: str) -> int:
+    """agy's PreToolUse hook. Whatever goes wrong it prints deny and exits 0: a hook that
+    fails lets the call run. It ignores TERM for the same reason."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    try:
+        call = json.loads(sys.stdin.buffer.read(8 << 20))["toolCall"]
+        name, args = str(call["name"]), call.get("args")
+        with open(os.path.join(run_dir, "guard.json"), "rb") as f:
+            config = json.load(f)
+        why = guard_decision(config, name, args, config["roots"][0])
+        line = {"tool": name, "subject": guard_subject(args), "decision": "deny" if why else "allow"}
+        with open(os.path.join(run_dir, "guard.log"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(line) + "\n")
+    except BaseException as e:
+        why = "the guard failed (%s)" % type(e).__name__
+    answer = {"decision": "deny", "reason": AGY_GUARD_REASON + why} if why else {"decision": "allow"}
+    print(json.dumps(answer))
+    return 0
+
+
+def agy_permissions(spec: Spec) -> Tuple[List[str], bool, List[str], List[str]]:
+    """(agy tool names, any_bash, allow, deny); what the guard cannot enforce refuses the run."""
+    tools, any_bash, allow, deny = guard_permissions(spec, AGY_TOOLS, "agy")
+    return [a for t in tools for a in AGY_TOOLS[t]], any_bash, allow, deny
+
+
+def agy_config(spec: Spec, roots: List[str], task_md: str = "") -> dict:
+    tools, any_bash, allow, deny = agy_permissions(spec)
+    return {"tools": tools, "any_bash": any_bash, "allow": allow, "deny": deny, "roots": roots, "task_md": task_md}
+
+
+DENY_ALL = {"tools": [], "any_bash": False, "allow": [], "deny": [], "task_md": ""}
+
+
+def agy_hook_command(run: Run, guard_dir: str) -> str:
+    return "python3 -I %s guard %s" % (shell_quote(run.runner), shell_quote(guard_dir))
+
+
+def agy_hooks(run: Run, guard_dir: str) -> dict:
+    hook = {"type": "command", "command": agy_hook_command(run, guard_dir), "timeout": 10}
+    return {AGY_HOOK: {"PreToolUse": [{"matcher": "*", "hooks": [hook]}]}}
+
+
+def agy_probe(run: Run) -> None:
+    """Run the exact hook command on a call it must deny, and refuse unless it does."""
+    tmp = tempfile.mkdtemp(prefix="berimbau-probe-")
+    try:
+        write_json(os.path.join(tmp, "guard.json"), dict(DENY_ALL, tools=["run_command"], roots=[tmp]))
+        call = {"toolCall": {"name": "run_command", "args": {"CommandLine": "berimbau-probe"}}}
+        try:
+            p = subprocess.run(agy_hook_command(run, tmp), shell=True, cwd=tmp, env=run.env,
+                               input=json.dumps(call).encode(), stdout=subprocess.PIPE, timeout=AGY_PROBE_WAIT)
+            denied = p.returncode == 0 and json.loads(p.stdout)["decision"] == "deny"
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
+            denied = False
+        if not denied:
+            raise Refusal("the agy guard hook does not deny: its command must exit 0 and print decision deny")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def agy_hooks_path(tree: str) -> str:
+    return os.path.join(tree, ".agents", "hooks.json")
+
+
+def only_our_hooks(path: str) -> bool:
+    try:
+        with open(path, "rb") as f:
+            hooks = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return isinstance(hooks, dict) and list(hooks) == [AGY_HOOK]
+
+
+def agy_preflight(spec: Spec, run: Run) -> str:
+    agy = shutil.which("agy", path=run.env.get("PATH", ""))
+    if not agy:
+        raise Refusal("agy is not on PATH")
+    home = os.path.realpath(run.env.get("HOME", "") or "/")
+    rd = os.path.realpath(run.run_dir)
+    if home == rd or home.startswith(rd + os.sep):
+        raise Refusal("agy cannot run with isolated_home: it has no login there")
+    agy_permissions(spec)
+    if spec.plugins:
+        raise Refusal("plugins are claude plugins; an agy agent cannot load them")
+    hooks = agy_hooks_path(run.project)
+    if git(run, "ls-files", "--error-unmatch", "--", ".agents/hooks.json")[0] == 0:
+        raise Refusal(".agents/hooks.json is tracked: the runner never overwrites the project's hooks")
+    if os.path.islink(os.path.dirname(hooks)) or os.path.islink(hooks) or (
+            os.path.exists(hooks) and not only_our_hooks(hooks)):
+        raise Refusal(".agents/hooks.json is the project's: the runner never overwrites it")
+    agy_probe(run)
+    try:
+        p = subprocess.run([agy, "login", "--status"], cwd=run.project, env=run.env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=AGY_LOGIN_WAIT)
+    except subprocess.TimeoutExpired:
+        raise Refusal("agy login --status did not end in %ds" % AGY_LOGIN_WAIT)
+    except OSError as e:
+        raise Refusal("agy login --status cannot start: %s" % e)
+    if p.returncode == 1:
+        raise Refusal(AGY_SIGNED_OUT)
+    if p.returncode != 0:
+        raise Refusal("agy login --status failed: exit %d" % p.returncode)
+    return agy
+
+
+def agy_meta(binary: str, run: Run) -> dict:
+    try:
+        p = subprocess.run([binary, "--version"], env=run.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, timeout=AGY_VERSION_WAIT)
+    except (OSError, subprocess.TimeoutExpired):
+        return {"agy_version": ""}
+    return {"agy_version": p.stdout.decode("utf-8", "replace").strip()[:100]}
+
+
+def exclude_agents(run: Run) -> None:
+    """.agents/ once in info/exclude, so the hook never shows as the card's work."""
+    rc, out = git(run, "rev-parse", "--git-path", "info/exclude")
+    if rc != 0:
+        return
+    path = os.path.join(run.project, out.decode().strip())
+    text = read_text(path)
+    if ".agents/" in text.splitlines():
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(("\n" if text and not text.endswith("\n") else "") + ".agents/\n")
+
+
+def agy_hook_tree(run: Run, config: dict) -> None:
+    """Guard the work tree for one call: take its lock (two runs would overwrite each other's
+    hook), write guard.json and hooks.json. run.cleanup removes the hook and frees the lock."""
+    agents = os.path.dirname(agy_hooks_path(run.project))
+    os.makedirs(agents, exist_ok=True)
+    lock = os.open(os.path.join(agents, "berimbau.lock"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if run.stop is not None and run.stop.stopping:
+                os.close(lock)
+                raise Stopped()
+            time.sleep(0.1)
+
+    def release():
+        try:
+            if only_our_hooks(agy_hooks_path(run.project)):
+                os.remove(agy_hooks_path(run.project))
+        finally:
+            os.close(lock)
+
+    run.cleanup.append(release)
+    exclude_agents(run)
+    write_json(run.path("guard.json"), config)
+    write_json(agy_hooks_path(run.project), agy_hooks(run, run.run_dir))
+
+
+def agy_prompt(run: Run) -> str:
+    """agy has no system prompt flag: -p carries both."""
+    prompt = (read_text(run.path("system.md")) + "\n" + read_text(run.path("prompt.md"))).replace("\0", "")
+    size = len(prompt.encode())
+    if size > AGY_PROMPT_MAX:
+        raise Refusal("the prompt is %d bytes, over the %d one argument holds on agy" % (size, AGY_PROMPT_MAX))
+    return prompt
+
+
+def agy_print_timeout(run: Run, reserve: float) -> int:
+    """Seconds for --print-timeout: what is left of the step's time less a reserve."""
+    try:
+        budget = float(run.env.get("BERIMBAU_TIMEOUT", ""))
+    except ValueError:
+        return AGY_DEFAULT_TIMEOUT_S
+    spent = time.monotonic() - run.started if run.started else 0
+    return max(AGY_MIN_TIMEOUT_S, int(budget - spent - reserve))
+
+
+def agy_argv(agy: str, prompt: str, fmt: str, seconds: int, model: str) -> List[str]:
+    return [agy, "-p", prompt, "--output-format", fmt, "--print-timeout", "%ds" % seconds, "--model", model]
+
+
+def agy_agent_start(agy: str, spec: Spec, run: Run, sid: str, resuming: bool):
+    prompt = agy_prompt(run)
+    run.model = spec.model
+    task_md = run.path("task.md") if spec.writes_card else ""
+    agy_hook_tree(run, agy_config(spec, [run.project, run.run_dir], task_md))
+    seconds = agy_print_timeout(run, SCRIBE_MAX_S + SCRIBE_MARGIN_S)
+    return agy_argv(agy, prompt, "stream-json", seconds, spec.model), dict(run.env)
+
+
+def agy_check_start(agy: str, spec: Spec, run: Run):
+    prompt = agy_prompt(run)
+    agy_hook_tree(run, agy_config(spec, [run.project]))
+    return agy_argv(agy, prompt, "json", agy_print_timeout(run, SCRIBE_MARGIN_S), spec.model), dict(run.env)
+
+
+def agy_scribe_start(agy: str, spec: Spec, run: Run, prompt: str):
+    """The scribe runs in a directory of its own under a guard that denies everything."""
+    tmp = tempfile.mkdtemp(prefix="berimbau-scribe-")
+    run.cleanup.append(lambda: shutil.rmtree(tmp, ignore_errors=True))
+    write_json(os.path.join(tmp, "guard.json"), dict(DENY_ALL, roots=[tmp]))
+    os.makedirs(os.path.join(tmp, ".agents"))
+    write_json(agy_hooks_path(tmp), agy_hooks(run, tmp))
+    full = SCRIBE_PROMPT + "\n" + prompt
+    return agy_argv(agy, full.replace("\0", ""), "json", int(SCRIBE_MAX_S), spec.scribe), dict(run.env), tmp
+
+
+def agy_total_tokens(usage: dict) -> int:
+    parts = sum(number(usage.get(k)) for k in ("input_tokens", "output_tokens", "thinking_tokens"))
+    return max(number(usage.get("total_tokens")), parts)
+
+
+def agy_row(model: str, usage) -> List[dict]:
+    """agy has no per-token price: cost is 0."""
+    if not isinstance(usage, dict):
+        return []
+    return [usage_row(model_name(model), number(usage.get("input_tokens")),
+                      number(usage.get("output_tokens")) + number(usage.get("thinking_tokens")),
+                      number(usage.get("cache_read_tokens")))]
+
+
+def agy_over_cap(usage, budget: str) -> str:
+    """The reason line when usage passed max_budget_usd at the fixed tokens-per-dollar ratio."""
+    used = agy_total_tokens(usage) if isinstance(usage, dict) else 0
+    cap = int(float(budget) * AGY_TOKENS_PER_USD)
+    return "spend cap $%s reached: %d tokens, the cap is %d" % (budget, used, cap) if used > cap else ""
+
+
+class AgyFold:
+    """What the runner knows from agy's stream-json so far."""
+
+    def __init__(self):
+        self.session = ""
+        self.model = ""
+        self.last_tool = ""
+        self.lines = 0
+        self.result: Optional[dict] = None
+        self.steps: Dict[str, Tuple[str, dict]] = {}  # step -> (tool name, tool_info)
+        self.texts: Dict[str, str] = {}               # step -> the agent's text
+        self.order: List[Tuple[str, str]] = []        # ("tool" | "text", step) as first seen
+
+    def add(self, ev: dict) -> None:
+        self.lines += 1
+        kind = ev.get("type")
+        if kind == "init":
+            self.session = str(ev.get("session_id") or ev.get("conversation_id") or "")
+            self.model = str(ev.get("model") or "")
+        elif kind == "result":
+            self.result = ev
+        elif kind == "step_update":
+            # updates of one step share its index; without one, each line is its own step
+            step = ev.get("step_index", ev.get("step_id"))
+            key = "line-%d" % self.lines if step is None else str(step)
+            what = ev.get("step_type")
+            if what == "tool":
+                if key not in self.steps:
+                    self.order.append(("tool", key))
+                info = ev.get("tool_info") if isinstance(ev.get("tool_info"), dict) else {}
+                name = str(ev.get("tool_name") or "")
+                self.steps[key] = (name, dict(self.steps.get(key, ("", {}))[1], **info))
+                self.last_tool = name
+            elif what == "agent_response":
+                delta = str(ev.get("text_delta") or "")
+                if step is None and self.order and self.order[-1][0] == "text":
+                    key = self.order[-1][1]
+                if key not in self.texts:
+                    self.order.append(("text", key))
+                self.texts[key] = self.texts.get(key, "") + delta
+
+    def turns(self) -> int:
+        return number((self.result or {}).get("num_turns")) or len(self.texts)
+
+    def approx_rows(self) -> List[dict]:
+        return agy_row(self.model, (self.result or {}).get("usage"))
+
+    def result_text(self) -> str:
+        r = (self.result or {}).get("response")
+        return r if isinstance(r, str) else ""
+
+    def ended(self) -> bool:
+        return self.result is not None
+
+    def limited(self) -> bool:
+        return False  # no usage-limit event is known
+
+    def final_tokens(self) -> Optional[Tuple[int, int]]:
+        return None
+
+
+def agy_usage(run: Run, fold: AgyFold, sid: str, resuming: bool, stopping: bool):
+    return agy_row(fold.model or run.model, (fold.result or {}).get("usage")), 0.0, False, []
+
+
+def agy_failure(result: dict) -> str:
+    status = str(result.get("status") or "no status")
+    if status == "SUCCESS":
+        return ""
+    error = result.get("error")
+    return status + (": " + clip(str(error), 200) if error else "")
+
+
+def agy_verdict(stopping: bool, fold: AgyFold, budget: str) -> Tuple[int, str]:
+    if stopping:
+        return EXIT_STOPPED, "(stopped)"
+    if fold.result is None:
+        return EXIT_FAILED, "agy ended without a result"
+    if agy_failure(fold.result):
+        return EXIT_FAILED, "agy failed: %s" % agy_failure(fold.result)
+    if not fold.result_text().strip():
+        return EXIT_NEEDS_HUMAN, "empty response; a call may have been denied"
+    over = agy_over_cap(fold.result.get("usage"), budget)
+    if over:
+        return EXIT_NEEDS_HUMAN, over
+    return marker_verdict(fold.result_text())
+
+
+def agy_audit(run: Run, fold: AgyFold) -> str:
+    """Every tool step the rules deny must have its deny line in guard.log, each used once;
+    one without ran outside the list. A file tool whose step names no path is judged by
+    its name alone."""
+    if not fold.steps:
+        return ""
+    try:
+        with open(run.path("guard.json"), "rb") as f:
+            config = json.load(f)
+    except (OSError, ValueError):
+        config = dict(DENY_ALL, roots=[run.project])
+    denied: List[Tuple[str, str]] = []
+    for line in read_text(run.path("guard.log")).splitlines():
+        try:
+            entry = json.loads(line)
+            if entry["decision"] == "deny":
+                denied.append((entry["tool"], entry["subject"]))
+        except (ValueError, KeyError, TypeError):
+            continue
+    ran = []
+    for name, args in fold.steps.values():
+        subject = guard_subject(args)
+        if name != "run_command" and not subject and name in config["tools"]:
+            continue
+        if not guard_decision(config, name, args, run.project):
+            continue
+        match = next((d for d in denied if d[0] == name and (d[1] == subject or (
+            not subject and name != "run_command"))), None)
+        if match is not None:
+            denied.remove(match)
+            continue
+        ran.append("%s %s" % (name, clip(" ".join(subject.split()))))
+    return "agy ran outside the allow list: " + "; ".join(ran) if ran else ""
+
+
+def agy_answer(out: bytes, model: str, budget: str) -> Optional[Answer]:
+    """agy's --output-format json line as an Answer; None when it is not one."""
+    try:
+        res = json.loads(out)
+    except ValueError:
+        return None
+    if not isinstance(res, dict):
+        return None
+    text = res.get("response") if isinstance(res.get("response"), str) else ""
+    capped = bool(agy_over_cap(res.get("usage"), budget))
+    failure = agy_failure(res) or ("" if text.strip() else "empty response")
+    if capped:
+        failure = failure or agy_over_cap(res.get("usage"), budget)
+    return Answer(text=text, rows=agy_row(model, res.get("usage")), failure=failure, capped=capped)
+
+
+def agy_digest(stream: str, home: str, project: str) -> str:
+    """The scribe's digest of an agy stream, in the claude digest's shape."""
+    fold = AgyFold()
+    for ev in pi_events(stream):
+        fold.add(ev)
+    out = []
+    for kind, key in fold.order:
+        if kind == "text":
+            out.append("assistant: " + fold.texts[key])
+            continue
+        name, info = fold.steps[key]
+        said = str(info.get("error") or "") + str(info.get("output") or "")
+        outcome = "denied" if AGY_GUARD_REASON in said else "error" if info.get("error") else "ok"
+        args = {k: v for k, v in info.items() if k not in ("output", "error")}
+        out.append("tool %s [%s]: %s" % (name, outcome, clip(json.dumps(args, ensure_ascii=False))))
+        if outcome == "error":
+            out.append("error: " + clip(str(info["error"])))
+    if fold.result is not None:
+        out.append("result (%s): %s" % (fold.result.get("status"), fold.result_text()))
+    return shorten("\n".join(out), home, project)
+
+
 # ---------------------------------------------------------------- harnesses
 
 @dataclass(frozen=True)
 class Harness:
-    """One agent CLI. Each *_start writes the files its call needs and returns (argv, env);
-    the call reads the prompt on stdin and writes its output on stdout."""
+    """One agent CLI. Each *_start writes the files its call needs and returns (argv, env)
+    (the scribe's also its directory); the call writes its output on stdout. What a start
+    must undo when the call ends goes in run.cleanup."""
     name: str
     model_re: "re.Pattern"
     default_scribe: str                 # "" means the agent's own model
@@ -1690,10 +2259,14 @@ class Harness:
     usage: Callable                     # (run, fold, sid, resuming, stopping) -> (rows, cost, approx, notes)
     verdict: Callable                   # (stopping, fold, budget) -> (exit code, reason)
     digest: Callable                    # (stream text, home, project) -> the scribe's input
-    scribe_start: Callable              # (binary, spec, run) -> (argv, env)
+    scribe_start: Callable              # (binary, spec, run, prompt) -> (argv, env, cwd)
     check_start: Callable               # (binary, spec, run) -> (argv, env)
-    answer: Callable                    # (stdout bytes of a scribe or check call) -> Answer or None
+    answer: Callable                    # (stdout bytes, model, budget) of a scribe or check call -> Answer or None
     limited: Callable                   # (fold) -> the run ended refused by a usage limit
+    stdin_prompt: bool = True           # the call reads the prompt on stdin, else stdin is /dev/null
+    resumable: bool = True              # a resume token continues its session
+    meta: Callable = lambda binary, run: {}  # (binary, run) -> more keys for meta.json
+    audit: Callable = lambda run, fold: ""   # (run, fold) -> why the run fails whatever it claims
 
 
 HARNESSES = {
@@ -1702,8 +2275,9 @@ HARNESSES = {
         resume_hint=lambda run, sid: "claude --resume " + sid,
         agent_start=claude_agent_start, usage=claude_usage,
         verdict=lambda stopping, fold, budget: verdict(stopping, fold.result, budget, fold.limit),
-        digest=digest, scribe_start=lambda claude, spec, run: (scribe_argv(claude, spec, run), claude_env(run)),
-        check_start=claude_check_start, answer=claude_answer,
+        digest=digest,
+        scribe_start=lambda claude, spec, run, prompt: (scribe_argv(claude, spec, run), claude_env(run), run.run_dir),
+        check_start=claude_check_start, answer=lambda out, model, budget: claude_answer(out),
         limited=lambda fold: fold.limited() and (
             fold.result is None or bool(fold.result.get("is_error")) or fold.result.get("subtype") != "success")),
     "pi": Harness(
@@ -1711,8 +2285,15 @@ HARNESSES = {
         resume_hint=lambda run, sid: "pi --agent-dir %s --session-dir %s --session %s" % (
             shell_quote(os.path.join(run.board, "pi")), shell_quote(pi_sessions(run)), sid),
         agent_start=pi_agent_start, usage=pi_usage, verdict=pi_verdict, digest=pi_digest,
-        scribe_start=pi_scribe_start, check_start=pi_check_start, answer=pi_answer,
+        scribe_start=lambda pi, spec, run, prompt: pi_scribe_start(pi, spec, run) + (run.run_dir,),
+        check_start=pi_check_start, answer=lambda out, model, budget: pi_answer(out),
         limited=lambda fold: False),  # pi has no usage-limit event
+    "agy": Harness(
+        name="agy", model_re=MODEL_RE, default_scribe="", Fold=AgyFold, preflight=agy_preflight,
+        resume_hint=lambda run, sid: "agy cannot resume a run: the next one starts fresh",
+        agent_start=agy_agent_start, usage=agy_usage, verdict=agy_verdict, digest=agy_digest,
+        scribe_start=agy_scribe_start, check_start=agy_check_start, answer=agy_answer,
+        limited=lambda fold: False, stdin_prompt=False, resumable=False, meta=agy_meta, audit=agy_audit),
 }
 
 
@@ -1723,6 +2304,8 @@ def main(argv: List[str]) -> int:
         return hook(argv[2])
     if len(argv) == 3 and argv[1] == "check":
         return check(argv[2])
+    if len(argv) == 3 and argv[1] == "guard":
+        return guard_hook(argv[2])
     if len(argv) == 2 and argv[1] == "fingerprint":
         project = os.environ.get("BERIMBAU_WORKSPACE") or os.environ.get("BERIMBAU_PROJECT") or os.getcwd()
         print(fingerprint(Run("", "", project, "", "", {})))
