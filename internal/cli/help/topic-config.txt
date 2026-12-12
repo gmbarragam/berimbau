@@ -45,7 +45,7 @@ TOP-LEVEL KEYS
                holds, and wake, whose mtime serve wakes on. Above 1,
                board.toml must name a workspace hook, so
                each card works in a directory of its own (berimbau help
-               flow, WORKSPACES); without one, tick, new, move and back
+               flow, WORKSPACES); without one, tick, add, move and back
                refuse.
   reserve_after
                default "10m". How long a card waits for room before it

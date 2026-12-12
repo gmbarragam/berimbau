@@ -64,7 +64,7 @@ It stops by itself, with exit 0, when no card taken in this checkout waits on
 the engine. A card does while it is idle, running or interrupted and has no
 hold. A card done, cancelled, failed, stopped, parked awaiting_human (a gate,
 exhausted attempts, needs_human) or held (needs_take, no_active_flow...) waits
-on a person, so the watch ends and says so. After berimbau approve the card is
+on a person, so the watch ends and says so. After berimbau ok the card is
 running again, so run tick --watch again. Cards created or taken after the
 watch ended need a new watch too. With --forever neither does.
 
@@ -83,7 +83,7 @@ it says, on stderr,
 
   berimbau tick: resuming: a card taken here waits on the engine again
 
-and ticks at once. What wakes it: back, approve, take or move; a hold cleared
+and ticks at once. What wakes it: back, ok, take or move; a hold cleared
 by update or by a commit; a card whose run is still going here, held or not,
 which is ticked every interval and never counts as idle. A change that leaves
 nothing to do, such as cancel on a parked card, still gets one tick (which

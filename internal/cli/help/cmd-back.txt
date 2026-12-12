@@ -24,7 +24,7 @@ flags:
                done card the last visited step with an agent
   --json       print the card as JSON
 
-Only the card's decider may send it back (the same rule as approve).
+Only the card's decider may send it back (the same rule as ok).
 
 back does not work on a stopped or cancelled card ("nothing to send back"):
 use move for a stopped one.

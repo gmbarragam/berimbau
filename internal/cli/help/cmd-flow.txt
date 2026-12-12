@@ -27,7 +27,7 @@ ON: what moves the card
   new           `new` creates the card in the first step
   exit_pass     the step passed: to the next step, or to its gate
   done          the last step passed
-  gate_approve  `approve`: past a gate, or back into the step to answer an
+  gate_approve  `ok`: past a gate, or back into the step to answer an
                 agent that asked for a person
   gate_reject   `back` at the step's gate
   reject        `back --to <step>`, or `back` of a running card

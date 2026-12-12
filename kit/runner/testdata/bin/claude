@@ -41,7 +41,7 @@ VARIADIC = {"--mcp-config", "--plugin-dir", "--tools", "--allowedTools", "--disa
 FORBIDDEN = {"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--bare", "--continue", "-c"}
 FAKE_EMAIL = "fake.person@example.com"
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.realpath(__file__))   # a test may put a symlink to this file on PATH
 
 
 def die(msg):

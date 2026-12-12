@@ -189,7 +189,7 @@ func TestCLIExitCodes(t *testing.T) {
 			t.Errorf("berimbau %v: exit %d, stderr %q; want exit %d mentioning %q", tc.args, code, errOut, tc.code, tc.want)
 		}
 	}
-	if out, _, code := c.run("help"); code != 0 || !strings.Contains(out, "berimbau new <title>") {
+	if out, _, code := c.run("help"); code != 0 || !strings.Contains(out, "berimbau add <words>") {
 		t.Errorf("help: exit %d\n%s", code, out)
 	}
 
@@ -378,8 +378,55 @@ func TestBackOnARunningCard(t *testing.T) {
 	}
 }
 
+// TestAddThenOkRoundTrip: the built binary's add creates and takes a card, an agent
+// holds it with a question, and ok with no card answers it.
+func TestAddThenOkRoundTrip(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skipf("needs git: %v", err)
+	}
+	c := newCLI(t, build(t), config)
+	root := c.root()
+	write(t, filepath.Join(root, ".berimbau", "board.toml"), "[[step]]\nid = \"build\"\nagents = [{ name = \"ask\" }]\n")
+	write(t, filepath.Join(root, ".berimbau", ".gitignore"), "runs/\nstore/\n")
+	agent := filepath.Join(root, ".berimbau", "agents", "ask")
+	write(t, agent, "#!/bin/sh\nexit 76\n")
+	if err := os.Chmod(agent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := exec.Command("/bin/sh", "-c", "git init -q -b main && git add -A && git commit -qm board")
+	git.Dir = root
+	git.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com"}
+	if out, err := git.CombinedOutput(); err != nil {
+		t.Fatalf("git: %v\n%s", err, out)
+	}
+	if _, errOut, code := c.run("update", "--yes"); code != 0 {
+		t.Fatalf("update: exit %d\n%s", code, errOut)
+	}
+	var created, view card
+	c.ok(&created, "add", "cadastro\nclientes")
+	if created.Title != "cadastro" {
+		t.Fatalf("add = %+v", created)
+	}
+	for end := time.Now().Add(20 * time.Second); view.Status != "awaiting_human" && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		c.run("tick")
+		c.ok(&view, "card", created.ID)
+	}
+	if view.Status != "awaiting_human" || view.Body != "clientes" {
+		t.Fatalf("the card was not held with its body: %+v", view)
+	}
+	var answered card
+	c.ok(&answered, "ok")
+	if answered.ID != created.ID {
+		t.Fatalf("ok = %+v", answered)
+	}
+	if _, errOut, code := c.run("ok"); code != 1 || !strings.Contains(errOut, "nothing waits for you to approve") {
+		t.Errorf("a second ok: exit %d, %q", code, errOut)
+	}
+}
+
 // TestWatchForeverPicksUpARejectFromAnotherProcess: the built binary's
-// `tick --watch --forever` idles at the gate, ticks the reject another process wrote,
+// `tick --watch --forever` idles at the gate, ticks the back another process wrote,
 // and ends with 0 on SIGTERM. `go test -v` prints the session.
 func TestWatchForeverPicksUpARejectFromAnotherProcess(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {

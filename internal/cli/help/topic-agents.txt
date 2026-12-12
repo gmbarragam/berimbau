@@ -103,9 +103,12 @@ THE CLAUDE KIT (kit/runner in the berimbau repository)
 THE AGENT FILE (read by the runner, not by the engine)
   Frontmatter between two lines of ---, one `key: value` per line, no nesting.
   Lists are comma separated; a comma inside parentheses stays in its item.
-    harness          required. The agent CLI that runs it: claude or pi
+    harness          required. The agent CLI that runs it: claude or pi, or a
+                     comma list of them in order of preference
     model            required. The model name or alias, for example sonnet;
-                     on pi, provider/id, for example local/qwen3-coder
+                     on pi, provider/id, for example local/qwen3-coder. With
+                     a harness list: one value for every harness, or a map
+                     {claude: sonnet, pi: local/qwen3-coder} naming each
     tools            required. The tools the agent may use, or `none`
     max_budget_usd   required. Spend cap for one run, a number above 0
     allow            permission rules; default: the same as tools. A call
@@ -117,6 +120,16 @@ THE AGENT FILE (read by the runner, not by the engine)
                      runs on the agent's harness
     writes_card      true | false (default false): the agent must write the
                      task to $BERIMBAU_RUN_DIR/task.md, and it becomes the card
+  A harness list runs the agent on its first harness that this machine has.
+  The runner moves on to the next only when a harness's preflight refuses
+  (not on PATH, no .berimbau/pi) or a usage limit refuses the run; a failed
+  run, not_yet, needs_human and a spend cap end the run on the harness that
+  ran. The run's meta.json says which harness and model ran. A resume stays
+  on the harness that started the run; if that one is unavailable or limited,
+  the run starts fresh on the next. When no harness can run, the runner exits
+  76 and the summary lists every harness's reason. A limited run's stream is
+  kept as stream-<harness>.jsonl in the run's directory.
+  scribe takes a map the same way and may leave a harness out.
   An unknown key, a repeated key or a missing required key refuses the run:
   the runner exits 76, so the card parks awaiting_human (agent_needs_human).
   The reason is in the run's summary and its stderr, and it is the card's
@@ -151,4 +164,12 @@ EXAMPLE agents/fixer.md
   ---
   You fix the findings on this card's change. The `feedback` block lists
   them. With no feedback, end at once with `BERIMBAU: done`.
+
+EXAMPLE agents/builder.md, on claude or else pi
+  ---
+  harness: claude, pi
+  model: {claude: sonnet, pi: local/qwen3-coder}
+  tools: Read, Edit, Write, Grep, Glob, Bash
+  max_budget_usd: 1.50
+  ---
   If you cannot fix one, end with `BERIMBAU: needs_human: <why>`.

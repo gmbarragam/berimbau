@@ -10,10 +10,10 @@ lock, writes nothing and may run inside an agent.
 
 EDGES (mermaid and dot)
   Always drawn: new, each step to its next or to done, a gate (step to you, and
-  approve onwards), the retry of a failed exit check, exhausted, and for a step
+  ok onwards), the retry of a failed exit check, exhausted, and for a step
   with no agent, its failing check to you. Dotted edges are failures.
   Drawn only when the card took them: stopped, timeout, a failed enter check, an
-  agent or check asking for you, back, and approve back into a step. The node
+  agent or check asking for you, back, and ok back into a step. The node
   "waits for you" lists the steps back can send a card to.
 
 WITH --card

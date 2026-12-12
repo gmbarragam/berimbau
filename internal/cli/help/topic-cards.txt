@@ -7,7 +7,7 @@ a fact about this checkout, not about the card; tick does nothing for the card
 until it is fixed, and it clears itself once fixed.
 
 Entries below are in the form "name, then what to do". Commands that decide
-a card are a person's: `approve`, `back`, `move`, `assign`, `take`.
+a card are a person's: `ok`, `back`, `move`, `assign`, `take`.
 
 STATUSES
 
@@ -25,7 +25,7 @@ STATUSES
 
   awaiting_human
       The engine will not move the card until a person acts. The reason in
-      parentheses says why: see REASONS below. `approve` only works when the
+      parentheses says why: see REASONS below. `ok` only works when the
       reason is gate.
 
   interrupted
@@ -60,14 +60,14 @@ REASONS (the reason of awaiting_human, or of failed)
 
   gate
       The step passed its checks and has gate = "human".
-      Do: approve <card> to go on; back <card> <reason> [--to <step>] to
+      Do: ok <card> to go on; back <card> <reason> [--to <step>] to
       rerun a step with the reason as feedback; or move.
 
   agent_needs_human
       The agent ended with exit 76 (BERIMBAU: needs_human). It needs an
       answer or a decision. The agent's question is the card's detail; read it
       with `berimbau card <card>`.
-      Do: if you handled it yourself, approve <card>: the step goes on into
+      Do: if you handled it yourself, ok <card>: the step goes on into
       its exit checks. To answer the agent, back <card> <answer>: the step
       reruns and the agent reads it as feedback. Or move, stop or cancel.
 
@@ -189,5 +189,5 @@ TRAPS
 
 (b) A done card whose work is merged is history. back would reopen it on
     a branch that is gone; open a new card that names the fix and the old one:
-      berimbau new --take --body "Follow-up to 01m95ybxn: the health endpoint
-      must also return the version" "Fix the health endpoint"
+      berimbau add "Fix the health endpoint
+      Follow-up to 01m95ybxn: the health endpoint must also return the version"

@@ -283,7 +283,7 @@ func TestGateCommands(t *testing.T) {
 
 	p.as("bob")
 	before := p.pages()
-	if _, errOut, code := p.run("approve", c.ID); code != 1 || errOut != "berimbau approve: the gate of step review belongs to github:ana; you are github:bob\n" || p.pages() != before {
+	if _, errOut, code := p.run("approve", c.ID); code != 1 || errOut != approveNotice+"berimbau approve: the gate of step review belongs to github:ana; you are github:bob\n" || p.pages() != before {
 		t.Fatalf("bob's approve: exit %d, %q, %d new pages", code, errOut, p.pages()-before)
 	}
 

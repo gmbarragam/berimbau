@@ -1,0 +1,37 @@
+usage: berimbau ok [<card>] [<note>] [--json]
+
+Passes the human gate a card waits at. The card must be awaiting_human with
+reason gate; the next tick then moves it to the step's `next`, or marks it
+done when the step has none. The words after the card are an optional note
+that is kept in the event.
+
+ok also answers an agent that ended with needs_human (reason
+agent_needs_human): you handled what it asked, so the step goes on as if the
+agent had succeeded. The next tick runs the step's exit checks; a step with
+gate = "human" still stops at its gate after them. To send the agent an
+answer instead, use back with the answer as the reason.
+
+Leave the card out when exactly one card waits for you at a gate or held for an
+answer (the gate and held items of `berimbau inbox`): ok takes that one. With
+none it fails, saying nothing waits; with several it fails and lists them, one
+per line, so you can name one. A note needs the card named.
+
+The approval records which run it judged and that run's fingerprint, and
+agents later read it from the file in BERIMBAU_APPROVALS.
+
+Only the gate's owner may approve: the card's owner, else this visit's
+assignee, else the step's owner; with none of them, anyone. Anyone else is
+refused.
+
+ok fails on every other card: enter_check_fail, attempts_exhausted and
+the other holds. Use `back`, `move` or `stop` there (see: berimbau help
+cards).
+
+A person's command: refused inside an agent or a check.
+
+flags:
+  --json  print the card as JSON
+
+example:
+  berimbau ok
+  berimbau ok 01m95ybxn "looks good"

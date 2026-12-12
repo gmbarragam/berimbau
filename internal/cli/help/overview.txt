@@ -8,6 +8,7 @@ commands:
 {commands}
 
 topics (berimbau help <topic>):
+  setup   for a coding agent: install berimbau and set it up in a project
   start   from zero to a first card: install, project layout, a first run
   flow    steps, owners, gates, checks, routing, limits, flow versions
   cards   every card status and hold reason, and what to do next

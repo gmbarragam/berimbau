@@ -1,0 +1,424 @@
+# Set up berimbau in a project: a guide for coding agents
+
+You are a coding agent and a person asked you to install berimbau and set it up
+in their project. This page is all you need. Follow the steps in order. Ask the
+person only for the decisions that are theirs (step 3 and step 6). Once
+berimbau is installed, `berimbau help setup` prints this page.
+
+berimbau moves "cards" (pieces of work) across the steps of a board (plan,
+build, review). Agents run each step in headless sessions, checks decide when
+the work may move on, and the board lives in the project under `.berimbau/`.
+
+## 0. Rules
+
+- Never read, print or copy a harness's credential files (Claude, pi, agy, gh).
+- Never delete or overwrite a `.berimbau/` that was there before you came.
+- Ask before anything outward-facing: a `git push`, a system package install, a
+  service.
+- No tokens are spent without the person's consent (step 6).
+- If `.berimbau/board.toml` already exists, skip the trial (step 4) and
+  `berimbau init`: init refuses over an existing `.berimbau/`, here or in a
+  directory above. Do steps 1 to 3, then go to step 6, and run
+  `berimbau update --yes` only if the person wants this checkout on the
+  committed board. `serve` and the service tick only the boards listed in
+  `boards.toml`; init adds that entry, so a board set up elsewhere may need one
+  (`berimbau help config`).
+
+## 1. Detect
+
+Run these from the project's directory and note the answers.
+
+```sh
+uname -s
+uname -m
+git --version
+git rev-parse --is-inside-work-tree
+python3 --version
+claude --version
+pi --version
+ls .berimbau
+agy login --status
+gh auth status
+```
+
+- `uname -s` is `Linux` or `Darwin` (WSL is Linux). `uname -m` is `x86_64` or
+  `amd64`, or `aarch64` or `arm64`. Anything else is unsupported: stop and say
+  so.
+- `git --version` must work. If the directory is not in a git repository, ask
+  before you run `git init`. A repository with no commit yet needs a first one:
+  ask the person to make it.
+- `python3 --version` must be 3.9 or newer for agents that run a model. Without
+  it only `--runner none` works.
+- `claude --version` and `pi --version` prove a harness is installed, not that
+  it is logged in. Ask the person whether it is, and say that a first run that
+  fails for login uses an attempt and, once the attempts are used up, parks the
+  card for them.
+- `.berimbau/pi/` is pi's agent directory for this board. It exists only on a
+  board set up before, or once step 5 creates it.
+- `agy login --status` exits 0 when agy is signed in.
+- `gh auth status` matters only for the github template, and for your identity.
+
+berimbau's runner runs agents on `claude` or `pi` only. Report an `agy` login
+to the person, and do not name it in an agent file. With neither claude nor pi,
+offer `--runner none`: a board whose agents only echo.
+
+## 2. Install
+
+If `berimbau version` already works, skip the download.
+
+```sh
+curl -fsSL https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh | sh
+```
+
+It downloads the release for this system, checks its sha256 and puts
+`berimbau` in `~/.local/bin`, or in `BERIMBAU_BIN_DIR` when that is set. It
+ends with the version and a `Next:` line. Then check:
+
+```sh
+berimbau version
+```
+
+If the installer said the directory is not on your PATH, give the person the
+line for their shell profile, for example
+`export PATH="$HOME/.local/bin:$PATH"`, and use the full path meanwhile, for
+example `~/.local/bin/berimbau version`.
+
+For a mirror or an offline install, set `BERIMBAU_RELEASE_URL` to the base URL
+that serves `berimbau_<os>_<arch>.tar.gz`, `checksums.txt` and `install.sh`:
+
+```sh
+curl -fsSL <url>/install.sh | BERIMBAU_RELEASE_URL=<url> sh
+```
+
+`<url>` is `https://` or `http://`, or, with curl only, `file://` followed by
+the directory that holds the three files (wget does not read `file://`).
+
+Failures:
+
+- No curl: with wget, `wget -qO- <the same URL> | sh`. With neither, ask the
+  person to install one.
+- `install: could not download`: no network, or no release for this system.
+  Report it.
+- `install: checksum mismatch`: stop and report it. Do not bypass the check.
+- `install: unsupported`: this OS or CPU has no release. Stop.
+
+A berimbau that a package manager installed (`/usr/bin/berimbau`) is upgraded
+with a newer package, not with `berimbau upgrade`, which refuses it.
+
+`berimbau upgrade --from <checkout>` builds from source. If it fails because
+`go` is not found, put go on PATH, or use `install.sh` instead.
+
+## 3. Ask the person
+
+Ask these together, each with its choices and a default.
+
+1. Platform. Default: the choice of `berimbau init` itself. It picks `github`
+   when the `origin` remote is on github.com and `gh repo view` works (a card
+   ends with a green pull request), else `local` (a card ends with a branch
+   `card/<id8>` to merge). Say which one that would be here, and why. To force
+   one: `--platform local` or `--platform github`.
+2. Harness, among `claude` and `pi` as found in step 1. Default: claude.
+   If the person picks one step 1 did not find (`claude --version` or
+   `pi --version` gave exit 127), tell the person. The choices are: install it and log in first; set up with
+   that harness anyway, knowing that cards fail until it is installed and
+   logged in (the attempts are used up and the card parks); or use
+   `--runner none`. Default: tell the person and stop before the real setup
+   (step 5). The trial (step 4) needs no harness.
+3. How the board keeps running. Default: by hand, with
+   `berimbau tick --watch`. Or `berimbau service install` (Linux, needs systemd
+   user services), or `berimbau serve` in a terminal the person keeps open
+   (macOS).
+4. `auto_take`: should each tick take free cards by itself and spend tokens?
+   Default: off.
+5. Only when there is no logged-in `gh`: their GitHub login. berimbau needs an
+   identity, the line `identity = "github:<login>"` in its config file.
+
+The config file is `$BERIMBAU_CONFIG` if set, else
+`$XDG_CONFIG_HOME/berimbau/config.toml`, else `~/.config/berimbau/config.toml`.
+Inside a project whose `boards.toml` entry names a `config`, commands use that
+file instead, unless `$BERIMBAU_CONFIG` is set.
+With a logged-in `gh`, berimbau writes the identity there itself on first use.
+
+Otherwise you add the line, before the first command that needs it:
+`berimbau update`, which fails with `identity is not set` without it, as
+`berimbau new` and the rest do. `init` does not need it. In a file with tables,
+the line goes above the first `[table]` line. Before:
+
+```toml
+auto_take = false
+
+[store]
+kind = "file"
+```
+
+After:
+
+```toml
+auto_take = false
+identity = "github:<login>"
+
+[store]
+kind = "file"
+```
+
+In a file with no table, the line goes at the end. Before:
+
+```toml
+auto_take = false
+```
+
+After:
+
+```toml
+auto_take = false
+identity = "github:<login>"
+```
+
+In a file that `init` just wrote, replacing
+`# identity = "github:your-login"` with the person's line is enough. If there is
+no file and `init` will not run (step 0, an existing board), create it with that
+one line.
+
+## 4. Trial with no tokens
+
+This runs one card to done with agents that only echo, so it costs nothing and
+shows that berimbau works here.
+
+Before you start:
+
+- Check `git status`. The trial commits `.berimbau` and `.gitignore`. If
+  `.gitignore` has uncommitted changes, or something is already staged, ask the
+  person to commit it first.
+- `berimbau update` compares with the branch's upstream. If
+  `git rev-parse --abbrev-ref "@{upstream}"` prints a name, an unpushed trial
+  commit makes `update` fail with `has no .berimbau/`. Note the current branch
+  and work on a new one, which has no upstream: `git switch -c berimbau-trial`.
+- If the config file already has a `[store]` table, the trial's events go to
+  that store, which may be shared. Ask before you run the trial.
+
+```sh
+berimbau init --runner none --platform local
+```
+
+Then read all of init's output; it is short. Note these lines:
+
+- `platform`: the template it chose, and why.
+- `test command:`: what the tests check runs. With `--runner none` it only
+  echoes.
+- `registered`: `registered <path> in <file>`. Keep it: `<file>` is
+  `boards.toml`.
+- the config line: what it did with the config file.
+- the `.gitignore` line: `created .gitignore`, `added ... to .gitignore` or
+  `not changed`. The removal below follows it.
+- every `warning:` line: tell the person about each.
+
+Now settle `auto_take`:
+
+- init wrote a new config with auto_take = true: there was no config file. Edit
+  it to `auto_take = false` right away, unless the person chose it on.
+- `exists and was not changed`: do not change it without asking. If it says
+  auto-take is on, tell the person that ticks will take free cards by
+  themselves and spend tokens.
+
+Settle the identity now too. If step 3 needed the line, add it to the config
+file as shown there, before the commands below: `update` already fails without
+it.
+
+```sh
+git add .berimbau .gitignore
+git commit -m "berimbau trial" -- .berimbau .gitignore
+out=$(mktemp); berimbau update --yes >"$out" 2>&1; code=$?; tail -n 3 "$out"; rm -f "$out"; echo "update exit $code"
+```
+
+It must print `update exit 0`, and the line before that reads
+`flow <id> is active (<event id>)`. If not, run `berimbau update --yes` alone
+and read all of it, and do not go on. Then:
+
+```sh
+berimbau new "trial card" --take
+berimbau tick --watch
+berimbau status
+```
+
+- `update --yes` makes the committed board the active flow: it shows the diff of
+  `.berimbau/` and records the version. It has no quiet or summary flag, and on
+  a board init just made the diff is every file init wrote, hence the `tail`. A
+  pipe into `tail` would hide the exit code of `update`, hence the file.
+- `new "trial card" --take` creates the card, takes it for this checkout and
+  prints its id. `<id8>` below is the first 8 characters of that id.
+- `tick --watch` prints each act (`launch ...`) and stops by itself when the
+  card is done. It usually takes seconds.
+- `status` shows the card as `done`. `berimbau report <card>` tells what
+  happened.
+
+Failures:
+
+- The card has the hold `no_active_flow`: `update` has not run. Run
+  `berimbau update --yes`.
+- `update` fails with `the project lock is held`: a tick is running. Try again.
+- `tick already running`: another tick or `serve` is at work. Wait and tick
+  again.
+- `identity is not set`: see step 3.
+
+Then ask the person: keep the trial board, or remove it? Remove it before a
+real setup, because `berimbau init` refuses over it.
+
+To remove, delete only what the trial made:
+
+1. Undo the trial commit, never with a hard reset. When it is still `HEAD` and
+   not pushed, `git reset HEAD~1`. Otherwise `git revert <commit>`.
+2. Delete `.berimbau/` with `rm -rf .berimbau`.
+3. Follow init's `.gitignore` line. `created .gitignore`: delete the file.
+   `added ... to .gitignore`: delete only the lines it names. `not changed`:
+   leave the file.
+4. If `git branch --list "card/*"` shows `card/<id8>` of the trial card, delete
+   that branch. If `git worktree list` shows a leftover worktree of it, remove
+   it with `git worktree remove <path>`.
+5. In the `boards.toml` named in init's `registered` line, remove this
+   project's table with your file-editing tool (no `sed` to the end of the
+   file): delete the `[[board]]` line above this project's `path =` line and
+   every line after it up to, not including, the next `[[board]]` line, or the
+   end of the file if there is none. Leave every other table and the header. If
+   the line said `already registered`, leave it. With two boards, to remove
+   `/home/ana/trial`, this:
+
+   ```toml
+   [[board]]
+   path = "/home/ana/trial"
+
+   [[board]]
+   path = "/home/ana/other"
+   ```
+
+   becomes this:
+
+   ```toml
+   [[board]]
+   path = "/home/ana/other"
+   ```
+
+6. If you made the branch `berimbau-trial`: `git switch <branch>` back, then
+   `git branch -d berimbau-trial`.
+
+`git status` is then as it was before the trial. Outside the project the trial
+leaves:
+
+- `launch.lock` and `wake` in `$XDG_STATE_HOME/berimbau`, else
+  `~/.local/state/berimbau`. All boards share them: leave them.
+- An empty `~/.local/state/berimbau/trees/<repository>/`, where `<repository>`
+  is the name of the repository's directory. The workspace hook gets only
+  `PATH` and `HOME`, so neither `XDG_STATE_HOME` nor `BERIMBAU_TREES` moves it.
+  The empty directory is expected: the workspace hook creates it for a card's
+  tree and removes only the tree, not its parent. It is safe to remove with `rmdir ~/.local/state/berimbau/trees/<repository>`, which
+  refuses if another card's tree is there: then leave it.
+- The trial's events, only when the config has a `[store]` table: they stay in
+  that store, and berimbau has no command to remove them. The default store is
+  `.berimbau/store`, gone with `.berimbau/`.
+- A config file that init created: it stays.
+
+## 5. Real setup
+
+Only with the person's go-ahead for this setup.
+
+First, before you run init, find the command that tests the project: look in the
+README, the CI config, the Makefile and the package files. Pass it as
+`--test "<command>"`. If you find none, ask the person.
+
+Then run it once in the project and check that it exits 0 before you pass it to
+`--test`: a command that fails on a clean tree blocks every card. If it fails,
+tell the person and do not wire it until it passes or they give another.
+Without `--test`, run the command init reports in `test command:` the same way.
+
+```sh
+berimbau init --test "<command>"
+```
+
+Add `--platform local` or `--platform github` if the person chose one, or
+`--runner none` when there is neither claude nor pi (then skip the pi part and
+the model; the tests check only echoes, whatever `--test` says). Run it on the
+branch cards should start from: unless `origin` names a default branch, init
+takes the current one as the base. Read all of the output, as in step 4:
+
+- `test command:` is what the tests check runs. If it says `not detected`, the
+  check passes without testing: ask the person for the command and put it in
+  `.berimbau/checks/tests`.
+- Never finish setup with the tests check unwired without saying so in your
+  final report to the person.
+- Settle `auto_take` and the identity again, as in step 4.
+
+The agents run `claude`, as written. For pi:
+
+- In every `.berimbau/agents/*.md` and every `.berimbau/checks/*.md` set
+  `harness: pi` and `model: <provider>/<id>`. Changing `harness:` alone leaves a
+  Claude model name.
+- Create `.berimbau/pi/` with the `models.json` that the person provides (see
+  `berimbau help agents`), and follow that topic's limits on tools and plugins.
+  A run without the directory is refused.
+- The person does any login. Copy nothing from `~/.pi`.
+- `.berimbau/pi/` is part of the board: berimbau counts its files that are not
+  ignored as uncommitted changes. Ignore everything there except what you mean
+  to commit, with these two lines in `.gitignore`:
+
+```
+.berimbau/pi/*
+!.berimbau/pi/models.json
+```
+
+- Commit `models.json` only if it holds no key or token. If it does, leave out
+  the second line. Never commit a credential file.
+
+Commit the board, then make it active:
+
+```sh
+git add .berimbau .gitignore
+git commit -m "add berimbau board"
+out=$(mktemp); berimbau update --yes >"$out" 2>&1; code=$?; tail -n 3 "$out"; rm -f "$out"; echo "update exit $code"
+```
+
+As in step 4, it must print `update exit 0`, and the line before that reads
+`flow <id> is active (<event id>)`. If not, run `berimbau update --yes` alone
+and read all of it, and do not go on.
+
+`update` follows the branch's upstream. On `github`, and on any branch with an
+upstream, the commit must be pushed before `update` sees it: ask before you
+push. A repository rule may ask for a pull request instead; then run `update`
+after it is merged.
+
+Last, the choice of step 3 to keep the board running: `berimbau service install`
+(it ticks every registered board, and agents get the PATH of this shell), or
+tell the person to run `berimbau serve` in a terminal, or nothing.
+
+## 6. Consent
+
+A card spends tokens only after the person agrees.
+
+- You may create cards: `berimbau new "<title>"`, without `--take`.
+- Take or tick a real card only when the person says so: `berimbau take <card>`
+  and then `berimbau tick --watch`.
+- With `auto_take` on, `tick`, `serve` and the service take free cards by
+  themselves, and then `new` is enough to spend tokens: ask before you create
+  one. `serve` and the service tick every registered board.
+
+## 7. Next
+
+To learn more:
+
+```sh
+berimbau help start
+berimbau help flow
+berimbau help cards
+berimbau help agents
+berimbau help config
+```
+
+When a card waits for the person:
+
+```sh
+berimbau inbox
+berimbau card <card>
+berimbau ok <card>
+berimbau back <card> <reason>
+```
+
+Show them what `inbox` and `card` say. `ok` and `back` are their
+decisions.

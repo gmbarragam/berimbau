@@ -28,6 +28,7 @@ import (
 	"berimbau/internal/ids"
 	"berimbau/internal/machine"
 	"berimbau/internal/report"
+	"berimbau/internal/state"
 	"berimbau/internal/store"
 	"berimbau/internal/store/aimemory"
 	"berimbau/internal/store/filestore"
@@ -37,9 +38,9 @@ import (
 // commandList is the usage lines, shared by the usage error and the help overview.
 const commandList = `  berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>]
                 [--evidence <cmd> --evidence-paths <paths>]
-  berimbau new <title> [--body <text>] [--take] [--json]
+  berimbau add <words> [--json]
   berimbau take <card> [--json]
-  berimbau approve <card> [<note>] [--json]
+  berimbau ok [<card>] [<note>] [--json]
   berimbau back [<card>] <reason> [--to <step>] [--json]
   berimbau assign <card> <github:login|none> [--step] [--json]
   berimbau move <card> <step> [<reason>] [--json]
@@ -50,6 +51,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau card <card> [--json]
   berimbau report <card>
   berimbau stats [--since <duration>] [--json]
+  berimbau lessons [--since <duration>] [--json]
   berimbau flow --json
   berimbau graph [--card <card>] [--format mermaid|dot|text]
   berimbau tick [--json]
@@ -69,18 +71,25 @@ usage:
 directory that holds .berimbau/board.toml, or one below it.
 
 take says this checkout runs the card; tick runs only the cards taken here.
-approve passes the gate a card waits at, or answers an agent that ended with
-needs_human (the step goes on into its exit checks). back sends a card back,
-its own step by default, with the reason as the agent's feedback, whether it is
-running, idle, interrupted, waiting, failed or done; a running agent is stopped
-and starts again. back may leave the card out when exactly one card waits for
-you. Only the card's owner decides its gates: the card owner,
+add creates a card from the words (the first line is the title, the rest the body)
+and takes it here. ok passes the gate a card waits at, or answers an agent that
+ended with needs_human (the step goes on into its exit checks); with no card it
+takes the one that waits for you. back sends a card back, its own step by
+default, with the reason as the agent's feedback, whether it is running, idle,
+interrupted, waiting, failed or done; a running agent is stopped and starts
+again. back may leave the card out when exactly one card waits for you.
+Only the card's owner decides its gates: the card owner,
 else the step's assignee, else the step's owner.
 report prints the card's merge-decision record from its events alone; it reads
 the store and nothing else, writes nothing and may run inside an agent.
 stats counts, for every registered board, what happened in a window (default 7
 days): cards created, done, cancelled, runs, people stepping in, and reverts of
 auto-merges on main. It writes nothing.
+lessons reads the reasons people gave in a window (back, move, stop, cancel and
+the answers to an agent's needs_human) on every registered board, groups the ones
+that say the same, and shows how often each happened and whether a check already
+quotes it. A group that repeats with no check is the next check to write. It
+writes nothing.
 update brings .berimbau/ and the board's active flow to the upstream's.
 inbox lists what waits for you: gates you decide, cards assigned to you, your
 cards that are held, failed or stopped, cards nobody has taken, and cards taken
@@ -96,8 +105,8 @@ by hand or from a timer, to see them through.
 exit codes: 0 ok, 1 usage or validation error (for tick: a card failed), 3 store
 unavailable
 
-berimbau help explains the topics (start, flow, cards, agents, config) and every
-command; berimbau <command> --help shows one command.
+berimbau help explains the topics (setup, start, flow, cards, agents, config) and
+every command; berimbau <command> --help shows one command.
 `
 
 const (
@@ -157,11 +166,29 @@ var commands = map[string]command{
 			}
 			return c, nil
 		}
-		took, err := e.Take(ctx, c.ID)
-		if err != nil {
-			return nil, fmt.Errorf("card %s is created, but not taken: %w", c.ID, err)
+		return takeNew(ctx, e, c)
+	}},
+	"add": {"<words>", 1, -1, "", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		title, body, _ := strings.Cut(strings.Join(a.pos, " "), "\n")
+		title, body = strings.TrimSpace(title), strings.TrimSpace(body)
+		if title == "" {
+			return nil, errors.New("the title is empty: the first line of the words is the title")
 		}
-		return took, nil
+		c, err := e.New(ctx, title, body)
+		if err != nil {
+			return c, err
+		}
+		return takeNew(ctx, e, c)
+	}},
+	"ok": {"[<card>] [<note>]", 0, -1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		if len(a.pos) > 0 {
+			return e.Approve(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
+		}
+		id, err := theOneWaiting(ctx, e)
+		if err != nil {
+			return nil, err
+		}
+		return e.Approve(ctx, id, "")
 	}},
 	"take": {"<card>", 1, 1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Take(ctx, a.pos[0])
@@ -206,6 +233,48 @@ var commands = map[string]command{
 	}},
 }
 
+// takeNew takes a card just created. The card exists either way, and the error says so.
+func takeNew(ctx context.Context, e *engine.Engine, c state.Card) (any, error) {
+	took, err := e.Take(ctx, c.ID)
+	if err != nil {
+		return nil, fmt.Errorf("card %s is created, but not taken: %w", c.ID, err)
+	}
+	return took, nil
+}
+
+// theOneWaiting is the card id ok approves when none is named: the only card in the
+// inbox at a gate or held (what approve can pass).
+func theOneWaiting(ctx context.Context, e *engine.Engine) (string, error) {
+	items, err := e.Inbox(ctx)
+	if err != nil {
+		return "", err
+	}
+	var waiting []engine.InboxItem
+	seen := map[string]bool{}
+	for _, it := range items {
+		if (it.Kind == "gate" || it.Kind == "held") && !seen[it.Card] {
+			seen[it.Card] = true
+			waiting = append(waiting, it)
+		}
+	}
+	switch len(waiting) {
+	case 0:
+		return "", errors.New("nothing waits for you to approve")
+	case 1:
+		return waiting[0].Card, nil
+	}
+	var b strings.Builder
+	b.WriteString("several cards wait for you:\n")
+	for _, it := range waiting {
+		fmt.Fprintf(&b, "%s  %s  (%s, step %s)\n", it.Card, it.Title, it.Kind, it.Step)
+	}
+	b.WriteString("name one: berimbau ok <card>")
+	return "", errors.New(b.String())
+}
+
+// renamed are the old command names, kept one version as aliases of the new ones.
+var renamed = map[string]string{"new": "add", "approve": "ok"}
+
 // ownCommands are the commands that do not run on an opened engine as commands do:
 // each reads its own arguments.
 var ownCommands = map[string]func(args []string, stdout, stderr io.Writer, newRepo NewRepo) int{
@@ -216,6 +285,7 @@ var ownCommands = map[string]func(args []string, stdout, stderr io.Writer, newRe
 		return printReport(args, stdout, stderr)
 	},
 	"stats":   statsCmd,
+	"lessons": lessonsCmd,
 	"flow":    printFlow,
 	"version": printVersion,
 	"upgrade": upgradeCmd,
@@ -302,6 +372,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 	if !ok {
 		fmt.Fprintf(stderr, "berimbau: unknown command %q\n\n%s", name, usage)
 		return exitInvalid
+	}
+	if now, isOld := renamed[name]; isOld {
+		fmt.Fprintf(stderr, "berimbau: %q is now %q; the old name stops working in the next version\n", name, now)
 	}
 	a, err := parse(name, cmd, args[1:])
 	if err != nil {
@@ -420,7 +493,9 @@ func pollOnce(newRepo NewRepo, stderr io.Writer) tickPass {
 }
 
 // tickOnce runs one tick against the project as it is now and reports each card it
-// failed on. With wantLive it also looks at the board afterwards (see look).
+// failed on. With wantLive, which is how a watch calls it, it also looks at the board
+// afterwards (see look); without it, it warns of a card whose turn was cut short, since
+// only a watch is sure to run the next tick.
 func tickOnce(asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo NewRepo) tickPass {
 	e, boardErr, err := open(newRepo)
 	if err == nil {
@@ -431,6 +506,11 @@ func tickOnce(asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo 
 	}
 	res, err := e.Tick(context.Background())
 	if err == nil {
+		for i := range res.Cards {
+			if c := &res.Cards[i]; c.CutShort && !wantLive {
+				c.Warnings = append(c.Warnings, fmt.Sprintf("stopped after %d acts; the next tick goes on", engine.MaxActs))
+			}
+		}
 		err = render(stdout, res, asJSON)
 	}
 	notifyPass(stderr, "tick", e)
