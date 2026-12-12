@@ -1540,10 +1540,26 @@ def run_harness(args, tmp, binary):
         say("[installed] unchanged")
 
 
-SCENARIOS = {"agent-setup": agent_setup, "local": local, "short-names": short_names, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
-             "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes,
-             "lock-during-check": lock_during_check, "workspace-moved": workspace_moved, "install": install,
-             "stats": stats, "back": back, "lessons": lessons, "board-config": board_config, "harness-chain": harness_chain}
+SCENARIOS = {
+    "agent-setup": agent_setup,
+    "local": local,
+    "short-names": short_names,
+    "github": github,
+    "store-switch": store_switch,
+    "serve": serve,
+    "capacity": capacity,
+    "neighbour": neighbour,
+    "boards-symlink": boards_symlink,
+    "watch-wakes": watch_wakes,
+    "lock-during-check": lock_during_check,
+    "workspace-moved": workspace_moved,
+    "install": install,
+    "stats": stats,
+    "back": back,
+    "lessons": lessons,
+    "board-config": board_config,
+    "harness-chain": harness_chain,
+}
 
 
 def arguments(argv):
