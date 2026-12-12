@@ -112,7 +112,8 @@ a command.
 
 boards.toml  the boards on this machine, in the directory of config.toml
 (so BERIMBAU_CONFIG moves it too). berimbau init adds the project it writes;
-status --all and inbox --all read it. It is a list of tables:
+serve and status/inbox --all read it, and so does every command run inside a
+registered project, to find that board's config. It is a list of tables:
 
   [[board]]
   path = "/abs/clean/project/root"
@@ -122,8 +123,11 @@ status --all and inbox --all read it. It is a list of tables:
   path      required. Absolute and clean, listed once. A board whose
             .berimbau/ is gone shows as missing; edit the file to drop it.
   config    optional. Absolute and clean. The config.toml this board runs
-            with under serve and status/inbox --all (its store, identity,
-            wip...); without it, the machine's config.toml.
+            with: every command run inside the board (take, status, report...),
+            serve and status/inbox --all use it (its store, identity,
+            machine, wip...). BERIMBAU_CONFIG, when set, overrides it. A
+            project not registered, or with no config, uses the machine's
+            config.toml.
   max_wip   optional, at least 1. Caps this board's units within the machine's
             wip; with max_wip = 1 the board needs no workspace hook.
 A project listed twice through a symlink counts as one board; the first entry

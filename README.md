@@ -12,7 +12,7 @@ under `.berimbau/`, as code.
 ## Features
 
 - Boards as code: `.berimbau/board.toml` holds the flow, steps, gates and checks.
-- Agents per step in headless sessions: the runner kit in `kit/runner` runs each agent on the harness it names (claude, or pi with a local model), or `berimbau init --runner none` for agents that only echo.
+- Agents per step in headless sessions: the runner kit in `kit/runner` runs each agent on the first harness of its `harness` list that this machine has (claude, or pi with a local model), or `berimbau init --runner none` for agents that only echo.
 - Checks that stop a card and hand the reason back as feedback: `.berimbau/checks/`.
 - Gates and decisions: `berimbau ok`, `reject`, `move`, `stop`, `cancel` and `inbox`.
 - One service per machine for every registered board, with a shared `wip`: `berimbau serve` and `berimbau service install` (Linux only).
@@ -30,6 +30,9 @@ This downloads the release binary for your system (linux or darwin, amd64 or
 arm64), checks its sha256 against the release's `checksums.txt`, refuses to
 install on a mismatch and puts `berimbau` in `~/.local/bin`. Set
 `BERIMBAU_BIN_DIR` to install somewhere else.
+
+To have your coding agent do it, give it
+https://raw.githubusercontent.com/gmbarragam/berimbau/main/docs/agent-setup.md
 
 On Debian, Ubuntu, Fedora and other distributions with `apt` or `dnf`, the
 release also has packages, which put `berimbau` in `/usr/bin` and pull in `git`
@@ -115,6 +118,7 @@ board). All of them pick up new work and your answers without a restart.
 
 ```sh
 berimbau help            # overview, commands, topics
+berimbau help setup      # for a coding agent: install and set up a project
 berimbau help start      # from zero to a first card
 berimbau help flow       # board.toml: steps, gates, checks, limits
 berimbau help cards      # every status and hold, and what to do next
