@@ -1,0 +1,2 @@
+{"type":"init","cwd":"{{CWD}}","tools":["run_command"],"permission_mode":"default"}
+{"type":"step_update","step_index":0,"step_type":"agent_response","text_delta":"BERIMBAU: done"}

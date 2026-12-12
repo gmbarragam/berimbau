@@ -37,6 +37,7 @@ python3 --version
 claude --version
 pi --version
 ls .berimbau
+agy --version
 agy login --status
 gh auth status
 ```
@@ -55,12 +56,13 @@ gh auth status
   card for them.
 - `.berimbau/pi/` is pi's agent directory for this board. It exists only on a
   board set up before, or once step 5 creates it.
-- `agy login --status` exits 0 when agy is signed in.
+- `agy --version` proves agy is installed; `agy login --status` exits 0 when it
+  is signed in and 1 when it is not. The person signs in with
+  `agy login --no-browser`.
 - `gh auth status` matters only for the github template, and for your identity.
 
-berimbau's runner runs agents on `claude` or `pi` only. Report an `agy` login
-to the person, and do not name it in an agent file. With neither claude nor pi,
-offer `--runner none`: a board whose agents only echo.
+berimbau's runner runs agents on `claude`, `pi` or `agy`. With none of the
+three, offer `--runner none`: a board whose agents only echo.
 
 ## 2. Install
 
@@ -117,9 +119,9 @@ Ask these together, each with its choices and a default.
    ends with a green pull request), else `local` (a card ends with a branch
    `card/<id8>` to merge). Say which one that would be here, and why. To force
    one: `--platform local` or `--platform github`.
-2. Harness, among `claude` and `pi` as found in step 1. Default: claude.
-   If the person picks one step 1 did not find (`claude --version` or
-   `pi --version` gave exit 127), tell the person. The choices are: install it and log in first; set up with
+2. Harness, among `claude`, `pi` and `agy` as found in step 1. Default: claude.
+   If the person picks one step 1 did not find (`claude --version`,
+   `pi --version` or `agy --version` gave exit 127), tell the person. The choices are: install it and log in first; set up with
    that harness anyway, knowing that cards fail until it is installed and
    logged in (the attempts are used up and the card parks); or use
    `--runner none`. Default: tell the person and stop before the real setup
@@ -334,8 +336,8 @@ berimbau init --test "<command>"
 ```
 
 Add `--platform local` or `--platform github` if the person chose one, or
-`--runner none` when there is neither claude nor pi (then skip the pi part and
-the model; the tests check only echoes, whatever `--test` says). Run it on the
+`--runner none` when there is no claude, pi or agy (then skip the pi and agy
+parts and the model; the tests check only echoes, whatever `--test` says). Run it on the
 branch cards should start from: unless `origin` names a default branch, init
 takes the current one as the base. Read all of the output, as in step 4:
 
@@ -346,7 +348,15 @@ takes the current one as the base. Read all of the output, as in step 4:
   final report to the person.
 - Settle `auto_take` and the identity again, as in step 4.
 
-The agents run `claude`, as written. For pi:
+The agents run `claude`, as written. For agy:
+
+- In every `.berimbau/agents/*.md` and `.berimbau/checks/*.md` set
+  `harness: agy` and `model:` to an agy model name, and follow the limits on
+  tools, plugins and spend in `berimbau help agents`.
+- The person does any login (`agy login --no-browser`). Never read anything
+  under `~/.gemini`.
+
+For pi:
 
 - In every `.berimbau/agents/*.md` and every `.berimbau/checks/*.md` set
   `harness: pi` and `model: <provider>/<id>`. Changing `harness:` alone leaves a

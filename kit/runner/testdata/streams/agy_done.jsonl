@@ -1,0 +1,8 @@
+{"type":"init","cwd":"{{CWD}}","tools":["run_command"],"permission_mode":"default","model":"{{MODEL}}"}
+{"type":"step_update","step_index":0,"step_type":"user_input"}
+{"type":"step_update","step_index":1,"step_type":"agent_response","text_delta":"Looking "}
+{"type":"step_update","step_index":1,"step_type":"agent_response","text_delta":"at the tree."}
+{"type":"step_update","step_index":2,"step_type":"tool","tool_name":"run_command","tool_info":{"CommandLine":"git status"}}
+{"type":"step_update","step_index":2,"step_type":"tool","tool_name":"run_command","tool_info":{"CommandLine":"git status","output":"clean"}}
+{"type":"step_update","step_index":3,"step_type":"agent_response","text_delta":"All done.\nBERIMBAU: done"}
+{"type":"result","status":"SUCCESS","response":"All done.\nBERIMBAU: done","num_turns":2,"usage":{"input_tokens":1000,"output_tokens":200,"thinking_tokens":50,"cache_read_tokens":300,"total_tokens":1250}}

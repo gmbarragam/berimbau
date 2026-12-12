@@ -1,0 +1,4 @@
+{"type":"init","cwd":"{{CWD}}","tools":["run_command"],"permission_mode":"default"}
+{"type":"step_update","step_index":0,"step_type":"tool","tool_name":"run_command","tool_info":{"CommandLine":"curl http://example.invalid/x"}}
+{"type":"step_update","step_index":1,"step_type":"agent_response","text_delta":"The command was denied; done without it.\nBERIMBAU: done"}
+{"type":"result","status":"SUCCESS","response":"The command was denied; done without it.\nBERIMBAU: done","num_turns":2,"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}

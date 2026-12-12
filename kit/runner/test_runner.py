@@ -4,6 +4,7 @@ Run from kit/runner:  python3 -m unittest
 UPDATE_GOLDEN=1 rewrites testdata/golden/*.argv.
 """
 
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
@@ -1191,9 +1192,9 @@ class ChainKit(unittest.TestCase):
 
     def test_model_map_refusals(self):
         cases = [
-            ("empty list", "", "sonnet", "missing required key 'harness': harness must be one of claude, pi"),
+            ("empty list", "", "sonnet", "missing required key 'harness': harness must be one of claude, pi, agy"),
             ("duplicate", "claude, claude", "sonnet", "harness 'claude' given twice"),
-            ("unknown", "claude, codex", "sonnet", "unknown harness 'codex': harness must be one of claude, pi"),
+            ("unknown", "claude, codex", "sonnet", "unknown harness 'codex': harness must be one of claude, pi, agy"),
             ("map misses a harness", "claude, pi", "{claude: sonnet}", "model map has no entry for harness 'pi'"),
             ("map names a stranger", "claude, pi", "{claude: a, pi: b, codex: c}",
              "model map names harness 'codex', which is not in the harness list"),
@@ -1372,6 +1373,281 @@ class Guard(unittest.TestCase):
         out = self.run_guard(self.perms([]), [], [], budget="0.50")
         self.assertEqual((out["after_first"], out["after_update"], out["after_second"]), (0, 1, 1))
         self.assertEqual(out["late"], ["berimbau guard: spend cap reached", True])
+
+
+FAKE_AGY = os.path.join(BIN, "agy")
+AGY_AGENT = ("---\nharness: %s\nmodel: %s\ntools: Read, Bash\nallow: Read, Bash(git status), Bash(git log:*)\n"
+             "max_budget_usd: 0.5\n%s---\nDo it.\n")
+
+
+class AgyKit(unittest.TestCase):
+    """The runner with `harness: agy`, against the fake agy in testdata/bin."""
+
+    env, new_run_dir, write_agent = Kit.env, Kit.new_run_dir, Kit.write_agent
+
+    def setUp(self):
+        Kit.setUp(self)
+        self.assertEqual(shutil.which("agy", path=PATH), FAKE_AGY, "tests must only ever run the fake agy")
+        self.write_agent("agy.md", AGY_AGENT % ("agy", "gemini-3-pro", ""))
+        self.hooks = os.path.join(self.project, ".agents", "hooks.json")
+
+    def start(self, scenario, agent="agy.md", card="Make the thing.\n", extra=None, runner=RUNNER):
+        run_dir = self.new_run_dir()
+        log = os.path.join(self.tmp, os.path.basename(run_dir) + ".agy.log")
+        extra = {k: v.replace("<RUN>", run_dir) if v else v for k, v in (extra or {}).items()}
+        env = self.env(run_dir, card, dict({"FAKE_AGY_SCENARIO": scenario, "FAKE_AGY_LOG": log,
+                                            "FAKE_CLAUDE_SCENARIO": "done"}, **extra))
+        p = subprocess.Popen([runner, "agent", os.path.join(self.board, "agents", agent)], cwd=self.project,
+                             env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return p, run_dir, log, env
+
+    def calls(self, log):
+        """The -p calls: (the agent's, the scribe's)."""
+        entries = [json.loads(l) for l in read(log).splitlines()] if os.path.exists(log) else []
+        p = [e for e in entries if "-p" in e["argv"]]
+        return ([e for e in p if "stream-json" in e["argv"]], [e for e in p if "stream-json" not in e["argv"]])
+
+    def run_agent(self, scenario="done", **kwargs):
+        p, run_dir, log, env = self.start(scenario, **kwargs)
+        p.wait(timeout=60)
+        r = Result(p.returncode, run_dir, env["FAKE_CLAUDE_LOG"])
+        r.agy, r.agy_scribes = self.calls(log)
+        return r
+
+    def guard_log(self, r):
+        return [json.loads(l) for l in read(os.path.join(r.run_dir, "guard.log")).splitlines()]
+
+    def test_done(self):
+        r = self.run_agent(extra={"BERIMBAU_TIMEOUT": "600"})
+        self.assertEqual(r.code, 0, r.summary)
+        call = r.agy[0]
+        argv = call["argv"]
+        self.assertEqual((argv[0], argv[1], argv[3:6], argv[7:]),
+                         (FAKE_AGY, "-p", ["--output-format", "stream-json", "--print-timeout"],
+                          ["--model", "gemini-3-pro"]))
+        self.assertTrue(500 <= int(argv[6].rstrip("s")) <= 525, argv[6])
+        self.assertIn("Do it.", argv[2])
+        self.assertIn("Make the thing.", argv[2])
+        self.assertEqual((call["stdin"], call["cwd"]), ("", self.project))
+        self.assertNotIn("GEMINI_HOME", call["env"])
+        self.assertIn("guard", call["hooks"]["berimbau-guard"]["PreToolUse"][0]["hooks"][0]["command"])
+        self.assertEqual((r.meta["harness"], r.meta["agy_version"]), ("agy", "1.5.29"))
+        self.assertEqual(r.meta["resume_token"].split(":")[0], "agy")
+        self.assertEqual(r.meta["usage"]["cost"], 0)
+        agent_row = [m for m in r.meta["models"] if "role" not in m][0]
+        self.assertEqual([agent_row[k] for k in ("tokens_in", "tokens_out", "cache_read", "cache_write", "cost")],
+                         [1000, 250, 300, 0, 0])
+        self.assertEqual(self.guard_log(r), [{"tool": "run_command", "subject": "git status", "decision": "allow"}])
+        self.assertFalse(os.path.exists(self.hooks))
+        self.assertEqual(self.run_agent().code, 0)
+        self.assertEqual(read(os.path.join(self.project, ".git", "info", "exclude")).splitlines().count(".agents/"), 1)
+
+    def test_needs_human_line(self):
+        r = self.run_agent("needs_human")
+        self.assertEqual(r.code, 76, r.summary)
+        self.assertEqual(r.summary.split("\n")[0], "which database?")
+
+    def test_signed_out_is_refused(self):
+        r = self.run_agent("signed_out")
+        self.assertEqual(r.code, 76)
+        self.assertEqual(r.summary, "runner refused: agy is not signed in: run agy login --no-browser")
+        self.assertEqual(r.agy + r.agy_scribes, [])
+
+    def test_signed_out_falls_back(self):
+        self.write_agent("chain.md", AGY_AGENT % ("agy, claude", "{agy: m, claude: sonnet}", ""))
+        r = self.run_agent("signed_out", agent="chain.md")
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(r.meta["harness"], "claude")
+        self.assertEqual((len(r.calls), r.agy), (1, []))
+        self.assertIn("agy skipped: agy is not signed in", r.summary)
+
+    def test_denied_command_work_goes_on(self):
+        r = self.run_agent("denied")
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual([e["decision"] for e in self.guard_log(r)], ["deny"])
+        self.assertNotIn("outside the allow list", r.summary)
+
+    def test_guard_broken_fails_preflight(self):
+        broken = os.path.join(self.tmp, "broken-runner")
+        text = read(RUNNER)
+        mark = "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n    try:\n        call = "
+        self.assertEqual(text.count(mark), 1)
+        with open(broken, "w") as f:
+            f.write(text.replace(mark, "    raise RuntimeError('broken')\n" + mark))
+        shutil.copymode(RUNNER, broken)
+        r = self.run_agent(runner=broken)
+        self.assertEqual(r.code, 76, r.summary)
+        self.assertIn("the agy guard hook does not deny", r.summary)
+        self.assertEqual(r.agy, [])
+
+    def test_guard_crash_mid_run_fails_audit(self):
+        r = self.run_agent("guard_crash")
+        self.assertEqual(r.code, 1, r.summary)
+        self.assertIn("run_command curl http://example.invalid/x", r.summary.split("\n")[0])
+
+    def test_command_that_ran_outside_list_fails(self):
+        r = self.run_agent("skip_hook")
+        self.assertEqual(r.code, 1, r.summary)
+        self.assertIn("run_command curl http://example.invalid/x", r.summary.split("\n")[0])
+
+    def test_guard_rules(self):
+        d = os.path.join(self.board, "runs", "g")
+        os.makedirs(d)
+        os.makedirs(os.path.join(self.project, ".agents"))
+        os.symlink(self.board, os.path.join(self.project, "link"))
+        task = os.path.join(d, "task.md")
+        config = {"tools": ["run_command", "write_to_file", "view_file"], "any_bash": False,
+                  "allow": ["git status", "git log:*"], "deny": ["*--output*"],
+                  "roots": [self.project, d], "task_md": task}
+        with open(os.path.join(d, "guard.json"), "w") as f:
+            json.dump(config, f)
+
+        def ask(stdin, where=d):
+            p = subprocess.run([RUNNER, "guard", where], input=stdin.encode(), stdout=subprocess.PIPE, timeout=30)
+            self.assertEqual(p.returncode, 0)
+            return json.loads(p.stdout)
+
+        def call(name, **args):
+            return json.dumps({"toolCall": {"name": name, "args": args}})
+
+        def command(c, **more):
+            return call("run_command", CommandLine=c, **more)
+
+        def write(path):
+            return call("write_to_file", TargetFile=path)
+
+        for stdin in (command("git status"), command("git log"), command("git log -n 3 2>&1"), write(task),
+                      write("src/a.txt"), call("view_file", AbsolutePath="/etc/hostname")):
+            self.assertEqual(ask(stdin), {"decision": "allow"}, stdin)
+        denied = [command("rm -rf x"), command("git logx"), command("git status && rm x"), command("git log $(rm x)"),
+                  command("git log > f"), command("git log --output=f"), command("git status", BypassSandbox=True),
+                  command("git log .berimbau"), command("git status", Cwd=".agents"), call("run_command"),
+                  call("run_command", CommandLine=["git", "status"]), write(".agents/hooks.json"),
+                  write(os.path.join(self.project, ".Agents", "x")), write("link/board.toml"),
+                  write(os.path.join(d, "guard.json")), write("/etc/passwd"), write("../x"), write("~/x"),
+                  write("file:///etc/passwd"), call("write_to_file"), call("replace_file_content", TargetFile="a"),
+                  call("browser"), "", "{", '{"toolCall":{}}']
+        for stdin in denied:
+            got = ask(stdin)
+            self.assertEqual(got["decision"], "deny", stdin)
+            self.assertTrue(got["reason"].startswith("berimbau: "), got)
+        self.assertEqual(ask(command("git status"), where=self.tmp)["decision"], "deny", "no guard.json")
+
+    def test_empty_and_error_results(self):
+        for scenario, code, why in (("empty", 76, "empty response"), ("error", 1, "agy failed: ERROR: model unavailable"),
+                                    ("noresult", 1, "agy ended without a result")):
+            with self.subTest(scenario):
+                r = self.run_agent(scenario)
+                self.assertEqual(r.code, code, r.summary)
+                self.assertIn(why, r.summary)
+
+    def test_token_cap(self):
+        r = self.run_agent("over_budget")
+        self.assertEqual(r.code, 76, r.summary)
+        self.assertIn("spend cap $0.5 reached: 500001 tokens, the cap is 500000", r.summary)
+        r = self.run_agent("at_cap")
+        self.assertEqual(r.code, 0, r.summary)
+
+    def test_refusals(self):
+        ok = AGY_AGENT % ("agy", "m", "")
+        cases = [
+            ("unmapped tool", ok.replace("Read, Bash\n", "Read, WebFetch\n"), {}, "has no agy equivalent"),
+            ("narrowed rule", ok.replace("allow: Read,", "allow: Read(src/*),"), {}, "cannot be enforced on agy"),
+            ("plugins", AGY_AGENT % ("agy", "m", "plugins: lint\n"), {}, "plugins are claude plugins"),
+            ("isolated home", ok, {"HOME": "<RUN>"}, "agy cannot run with isolated_home: it has no login there"),
+            ("no agy", ok, {"PATH": "/usr/bin:/bin"}, "agy is not on PATH"),
+        ]
+        for label, text, extra, why in cases:
+            with self.subTest(label):
+                r = self.run_agent(agent=self.write_agent("r.md", text), extra=extra)
+                self.assertEqual(r.code, 76, r.summary)
+                self.assertIn(why, r.summary)
+                self.assertEqual(r.agy, [])
+        os.makedirs(os.path.dirname(self.hooks))
+        with open(self.hooks, "w") as f:
+            f.write('{"berimbau-guard": {}}')
+        git(self.project, "add", "-f", ".agents/hooks.json")
+        r = self.run_agent()
+        self.assertEqual((r.code, r.agy), (76, []), r.summary)
+        self.assertIn("is tracked", r.summary)
+
+    def test_existing_hooks_json(self):
+        os.makedirs(os.path.dirname(self.hooks))
+        with open(self.hooks, "w") as f:
+            f.write('{"mine": {}}')
+        r = self.run_agent()
+        self.assertEqual((r.code, r.agy), (76, []), r.summary)
+        self.assertEqual(read(self.hooks), '{"mine": {}}')
+        with open(self.hooks, "w") as f:
+            f.write('{"berimbau-guard": {}}')
+        r = self.run_agent()
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertFalse(os.path.exists(self.hooks))
+
+    def test_no_resume(self):
+        r = self.run_agent(extra={"BERIMBAU_RESUME": "agy:x"})
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertIn("Make the thing.", r.agy[0]["prompt"])
+        self.assertNotIn(load_runner().RESUME_PROMPT, r.agy[0]["prompt"])
+        self.assertNotEqual(r.meta["resume_token"], "agy:x")
+
+    def test_prompt_too_big(self):
+        feedback = os.path.join(self.tmp, "feedback")
+        with open(feedback, "w") as f:
+            f.write("f" * (70 << 10))
+        r = self.run_agent(card="c" * (70 << 10), extra={"BERIMBAU_FEEDBACK": feedback})
+        self.assertEqual(r.code, 76, r.summary)
+        self.assertIn("over the 131071 one argument holds", r.summary)
+        self.assertEqual(r.agy, [])
+
+    def test_shared_work_tree(self):
+        os.makedirs(os.path.dirname(self.hooks))
+        with open(os.path.join(self.project, ".agents", "berimbau.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p, _, log, _ = self.start("done")
+            self.addCleanup(p.kill)
+            time.sleep(1.5)
+            self.assertIsNone(p.poll(), "the run did not wait for the lock")
+            self.assertEqual(self.calls(log), ([], []))
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            self.assertEqual(p.wait(timeout=60), 0)
+
+    def test_stop(self):
+        p, _, log, _ = self.start("slow")
+        self.addCleanup(p.kill)
+        deadline = time.monotonic() + 30
+        while not self.calls(log)[0]:
+            self.assertLess(time.monotonic(), deadline, "agy was never called")
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(self.hooks))
+        p.send_signal(signal.SIGTERM)
+        self.assertEqual(p.wait(timeout=30), 143)
+        self.assertFalse(os.path.exists(self.hooks))
+
+    def test_scribe_and_check(self):
+        r = self.run_agent()
+        self.assertIn("Ran it.", r.summary)
+        scribe = r.agy_scribes[0]
+        argv = scribe["argv"]
+        self.assertEqual(argv[argv.index("--output-format") + 1], "json")
+        self.assertIn("tool run_command [ok]", scribe["prompt"])
+        self.assertNotEqual(scribe["cwd"], self.project)
+        self.assertIn("berimbau-guard", scribe["hooks"])
+        self.assertFalse(os.path.exists(scribe["cwd"]))
+        md = self.write_agent("check.md", AGY_AGENT % ("agy", "m", ""))
+        for scenario, code in (("check_pass", 0), ("error", 76)):
+            with self.subTest(scenario):
+                job = self.new_run_dir()
+                log = os.path.join(job, "agy.log")
+                env = self.env(job, extra={"FAKE_AGY_SCENARIO": scenario, "FAKE_AGY_LOG": log, "BERIMBAU_JOB_DIR": job})
+                p = subprocess.run([RUNNER, "check", os.path.join(self.board, "agents", md)], cwd=self.project,
+                                   env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, timeout=60)
+                self.assertEqual(p.returncode, code, p.stderr)
+                call = self.calls(log)[1][0]
+                self.assertIn("berimbau-guard", call["hooks"])
+                self.assertEqual(call["cwd"], self.project)
+                self.assertFalse(os.path.exists(self.hooks))
 
 
 if __name__ == "__main__":

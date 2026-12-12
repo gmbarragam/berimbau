@@ -1,0 +1,2 @@
+{"type":"init","cwd":"{{CWD}}","tools":["run_command"],"permission_mode":"default"}
+{"type":"result","status":"ERROR","response":"VERDICT: pass","error":"model unavailable","num_turns":0}

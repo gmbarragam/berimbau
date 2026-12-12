@@ -91,7 +91,7 @@ print(",".join(v["SCENARIOS"]))
 	if err != nil {
 		t.Fatalf("python3: %v\n%s", err, out)
 	}
-	const all = "agent-setup,local,short-names,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes,lock-during-check,workspace-moved,install,stats,back,lessons,board-config,harness-chain"
+	const all = "agent-setup,local,short-names,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes,lock-during-check,workspace-moved,install,stats,back,lessons,board-config,harness-chain,agy-harness"
 	want := all + "\nserve\n" + all + "\n"
 	if string(out) != want {
 		t.Errorf("chosen names:\n%s\nwant:\n%s", out, want)
@@ -347,6 +347,14 @@ func TestVerifyHarnessChain(t *testing.T) {
 	out, code := verify(t, nil, "--scenario", "harness-chain")
 	if code != 0 || !strings.Contains(out, "[harness-chain] passed") {
 		t.Errorf("exit %d, want 0 and [harness-chain] passed:\n%s", code, out)
+	}
+}
+
+func TestVerifyAgyHarness(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "agy-harness")
+	if code != 0 || !strings.Contains(out, "[agy-harness] passed") {
+		t.Errorf("exit %d, want 0 and [agy-harness] passed:\n%s", code, out)
 	}
 }
 

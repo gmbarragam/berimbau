@@ -64,6 +64,7 @@ look at, and `--help` describes each. The scenarios:
 - `back`: `berimbau back` stops a running agent and starts it again with the reason as its feedback.
 - `lessons`: `berimbau lessons` groups the reasons of cards sent back and marks the group a check already quotes.
 - `harness-chain`: an agent with `harness: claude, pi` moves to pi on a usage limit or a missing claude, and stays on claude after a work failure.
+- `agy-harness`: an agent with `harness: agy, claude` is done on agy, also after a command the guard hook denies, and on claude when agy is signed out.
 - `board-config`: a command run in a registered board uses that board's config; `BERIMBAU_CONFIG` still wins.
 
 An agent whose allow list has no scripts runs it through `go test`:
