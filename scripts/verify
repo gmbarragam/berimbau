@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario agent-setup|local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install|stats]... [--keep]
+Usage: scripts/verify [--scenario agent-setup|local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install|stats|board-config]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -16,6 +16,8 @@ ORIGIN = "https://github.com/example/verify.git"
 BUILD_TIMEOUT = 600  # seconds; a cold build compiles the dependencies
 COMMAND_TIMEOUT = 60
 DONE_TIMEOUT = 60  # for the ticks that take one card to done
+HARNESS_TIMEOUT = 1800  # a real agent plans, builds and reviews
+HARNESSES = ("claude",)
 
 HELP = """\
 Builds berimbau once from this checkout (go build) and runs it in throwaway
@@ -91,6 +93,22 @@ scenarios:
                 and one moved, and a main with an auto-merge and its revert: stats
                 --since 72h and --json give each count, name the revert and its
                 pull request, and --since 0 is refused.
+
+  board-config  a board registered in boards.toml with a config of machine
+                "laptop", the machine config saying "pc": with BERIMBAU_CONFIG
+                unset (XDG_CONFIG_HOME finds boards.toml), new + take record
+                machine laptop and its checkout; with BERIMBAU_CONFIG set to
+                the machine config, a second take records pc and its checkout.
+
+--harness NAME runs one card on a real agent harness instead of the scenarios
+(claude only today; agy and pi come with their runners, #18). It keeps your
+HOME, where the harness keeps its login, and moves only berimbau's own files to
+the throwaway directory: BERIMBAU_CONFIG (so boards.toml too) and
+XDG_STATE_HOME (launch.lock, wake, capacity). It runs init --runner claude
+--platform local, takes one tiny card through plan, build and review, and
+ticks it by hand: no service. It spends tokens on your account. Before and
+after, it hashes the installed berimbau: the config and boards.toml it would
+use, ~/.local/bin/berimbau and the systemd unit. Any change fails the run.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -981,10 +999,149 @@ def agent_setup(w):
         raise Failure("status --all", "the project no longer listed", one_line(listed))
 
 
+def board_config(w):
+    """A command run in a registered board uses that board's config; BERIMBAU_CONFIG still wins."""
+    first_commit(w)
+    store = json.dumps(os.path.join(w.dir, "store"))
+    write(w.config, f'identity = "github:verify"\nmachine = "pc"\n\n[store]\nkind = "file"\nroot = {store}\n')
+    other = os.path.join(w.dir, "other.toml")
+    write(other, f'identity = "github:verify"\nmachine = "laptop"\n\n[store]\nkind = "file"\nroot = {store}\n')
+    w.berimbau("init", "--runner", "none")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    # boards.toml sits beside the machine config, which XDG_CONFIG_HOME finds without BERIMBAU_CONFIG.
+    boards_file = os.path.join(os.path.dirname(w.config), "boards.toml")
+    write(boards_file, f"[[board]]\npath = {json.dumps(os.path.realpath(w.repo))}\nconfig = {json.dumps(other)}\n")
+    unset = without(w.env(), "BERIMBAU_")
+    machine_env = w.env()
+
+    def took(env, title):
+        card = json.loads(run(w.name, [w.binary, "new", title, "--json"], w.repo, env).stdout).get("id")
+        run(w.name, [w.binary, "take", card], w.repo, env)
+        out = json.loads(run(w.name, [w.binary, "card", card, "--json"], w.repo, env).stdout)
+        return out["consent"]["machine"], out["consent"]["checkout"]
+
+    laptop, laptop_checkout = took(unset, "from the board")
+    expect("take in the board, no BERIMBAU_CONFIG: machine", "laptop", laptop)
+    pc, pc_checkout = took(machine_env, "from the env")
+    expect("take with BERIMBAU_CONFIG: machine", "pc", pc)
+    if not laptop_checkout or not pc_checkout or laptop_checkout == pc_checkout:
+        raise Failure("take", "two different checkouts", f"{laptop_checkout!r} and {pc_checkout!r}")
+    say(f"[{w.name}] board config: laptop {laptop_checkout}; BERIMBAU_CONFIG: pc {pc_checkout}")
+
+
+class HarnessWorld(World):
+    """A World whose children keep the caller's HOME (a harness's login lives there):
+    only berimbau's own config, registry, state and temp are moved into the world."""
+
+    def __init__(self, name, path, binary, caller):
+        self.caller = caller
+        super().__init__(name, path, binary)
+
+    def env(self):
+        env = without(without(dict(self.caller), "BERIMBAU_"), "GIT_")
+        env["BERIMBAU_CONFIG"] = self.config  # boards.toml sits beside it
+        env["XDG_STATE_HOME"] = os.path.join(self.dir, "state")
+        env["TMPDIR"] = self.tmp
+        return env
+
+
+def installed_paths(env):
+    """What an installed berimbau reads or runs: the config this caller would use and the
+    default one, the boards.toml beside each, the binary and the systemd unit."""
+    home = env.get("HOME", "")
+    configs = {os.path.join(env.get("XDG_CONFIG_HOME") or os.path.join(home, ".config"), "berimbau", "config.toml")}
+    if env.get("BERIMBAU_CONFIG"):
+        configs.add(env["BERIMBAU_CONFIG"])
+    paths = set()
+    for c in configs:
+        paths |= {c, os.path.join(os.path.dirname(c), "boards.toml")}
+    paths |= {os.path.join(home, ".local", "bin", "berimbau"),
+              os.path.join(home, ".config", "systemd", "user", "berimbau.service")}
+    return sorted(os.path.realpath(p) for p in paths)
+
+
+def fingerprint(paths):
+    import hashlib
+    out = {}
+    for p in paths:
+        try:
+            with open(p, "rb") as f:
+                out[p] = hashlib.sha256(f.read()).hexdigest()
+        except FileNotFoundError:
+            out[p] = "absent"
+    return out
+
+
+def harness(w, name):
+    w.git("init", "-q", "-b", "main")
+    for key, value in (("user.name", "berimbau verify"), ("user.email", "verify@example.invalid"),
+                       ("commit.gpgsign", "false")):  # this repository only: the caller's HOME is real
+        w.git("config", key, value)
+    write(os.path.join(w.repo, "README.md"), "a throwaway project of scripts/verify\n")
+    w.git("add", "README.md")
+    w.git("commit", "-q", "-m", "first commit")
+    out = w.berimbau("init", "--runner", name, "--platform", "local", "--test", "true").stdout
+    if not out.startswith("platform local:"):
+        raise Failure("init", "output starting 'platform local:'", repr(one_line(out.split("\n")[0])))
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    title = "README says verified"
+    body = ("Append one line that says verified to the end of README.md.\n\n"
+            "Expected result: README.md keeps its first line and gains a second line, verified. "
+            "No other file changes. There are no tests to add: the project has none.")
+    card = w.json("new", title, "--body", body, "--take", "--json").get("id")
+    if not card:
+        raise Failure("new", "the id of the new card", "none")
+    deadline = time.monotonic() + HARNESS_TIMEOUT
+    while True:
+        w.berimbau("tick", timeout=300)
+        now = next((c for c in w.cards() if c.get("id") == card), None)
+        if now is None:
+            raise Failure("tick", f"card {card} in status", "no such card")
+        if now.get("status") == "done":
+            break
+        if now.get("hold") or now.get("status") in ("awaiting_human", "failed", "stopped", "cancelled"):
+            w.berimbau("card", card, want=None)  # its history, into the transcript
+            raise Failure("tick", f"card {card} done", ", ".join(
+                f"{k} {one_line(now.get(k))!r}" for k in ("status", "step", "hold", "reason", "detail")))
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"card {card} done within {HARNESS_TIMEOUT}s", one_line(now))
+        time.sleep(5)
+    view = w.json("card", card, "--json")
+    expect("card --json: step", "review", view.get("step"))
+    branch = w.git("branch", "--list", "card/*", "--format=%(refname:short)").stdout.split()
+    if len(branch) != 1:
+        raise Failure("branches", "one card branch", repr(branch))
+    readme = w.git("show", f"{branch[0]}:README.md").stdout
+    if "verified" not in readme.lower():
+        raise Failure(f"{branch[0]}:README.md", "a line saying verified", repr(one_line(readme)))
+    state = os.path.join(w.dir, "state", "berimbau")
+    if not os.path.isdir(state):
+        raise Failure("state", f"berimbau's state in {state}", "no such directory")
+    say(f"[{w.name}] card {card} done on {branch[0]}; state in the throwaway directory")
+
+
+def run_harness(args, tmp, binary):
+    caller = dict(os.environ)
+    paths = installed_paths(caller)
+    before = fingerprint(paths)
+    for p, h in before.items():
+        say(f"[installed] {p} {h[:12]}")
+    try:
+        harness(HarnessWorld(f"harness-{args.harness}", os.path.join(tmp, "harness"), binary, caller), args.harness)
+    finally:
+        after = fingerprint(paths)
+        changed = [p for p in paths if before[p] != after[p]]
+        if changed:
+            raise Failure("installed berimbau", "no change", ", ".join(changed))
+        say("[installed] unchanged")
+
+
 SCENARIOS = {"agent-setup": agent_setup, "local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
              "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes,
              "lock-during-check": lock_during_check, "workspace-moved": workspace_moved, "install": install,
-             "stats": stats}
+             "stats": stats, "board-config": board_config}
 
 
 def arguments(argv):
@@ -992,13 +1149,20 @@ def arguments(argv):
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--scenario", action="append", choices=list(SCENARIOS),
                    help="run this scenario; repeat for more (default: all of them)")
+    p.add_argument("--harness", choices=HARNESSES,
+                   help="take one card to done on this real harness, keeping HOME (spends tokens)")
     p.add_argument("--keep", action="store_true", help="keep the temporary directory and print its path")
     p.add_argument("--binary", metavar="PATH",
                    help="run this installed berimbau instead of building one (no go needed)")
-    return p.parse_args(argv)  # exits 2 on a bad command line
+    args = p.parse_args(argv)  # exits 2 on a bad command line
+    if args.harness and args.scenario:
+        p.error("--harness runs alone: drop --scenario")
+    return args
 
 
 def chosen(args):
+    if args.harness:
+        return [f"harness-{args.harness}"]
     return args.scenario or list(SCENARIOS)
 
 
@@ -1026,7 +1190,11 @@ def main(argv):
         tmp = os.path.realpath(tempfile.mkdtemp(prefix="berimbau-verify-"))
         where = "build"
         binary = os.path.realpath(args.binary) if args.binary else build(tmp)
-        for i, name in enumerate(names, 1):
+        if args.harness:
+            where = names[0]
+            run_harness(args, tmp, binary)
+            say(f"[{where}] passed")
+        for i, name in enumerate([] if args.harness else names, 1):
             where = name
             SCENARIOS[name](World(name, os.path.join(tmp, f"{i}-{name}"), binary))
             say(f"[{name}] passed")

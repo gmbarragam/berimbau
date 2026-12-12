@@ -91,7 +91,7 @@ print(",".join(v["SCENARIOS"]))
 	if err != nil {
 		t.Fatalf("python3: %v\n%s", err, out)
 	}
-	const all = "agent-setup,local,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes,lock-during-check,workspace-moved,install,stats"
+	const all = "agent-setup,local,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes,lock-during-check,workspace-moved,install,stats,board-config"
 	want := all + "\nserve\n" + all + "\n"
 	if string(out) != want {
 		t.Errorf("chosen names:\n%s\nwant:\n%s", out, want)
@@ -106,6 +106,8 @@ func TestVerifyBadArguments(t *testing.T) {
 		{[]string{"--scenario", "nope"}, "'nope'"},
 		{[]string{"--scenario", ""}, "''"},
 		{[]string{"--bogus"}, "--bogus"},
+		{[]string{"--harness", "pi"}, "'pi'"},
+		{[]string{"--harness", "claude", "--scenario", "local"}, "--harness runs alone"},
 	} {
 		path, built := fakeGo(t)
 		tmp := t.TempDir()
@@ -117,6 +119,40 @@ func TestVerifyBadArguments(t *testing.T) {
 			t.Errorf("%q: go ran (%v), want nothing built", c.args, err)
 		}
 		wantEmpty(t, tmp)
+	}
+}
+
+// The harness mode keeps the caller's HOME, so it guards the installed berimbau by hashing
+// what that would read or run: a changed, created or removed file fails the run.
+func TestVerifyHarnessFingerprintsTheInstall(t *testing.T) {
+	home, other := t.TempDir(), t.TempDir()
+	const code = `
+import os, runpy, sys
+v = runpy.run_path("verify")
+home, other = sys.argv[1], sys.argv[2]
+cfg = os.path.join(home, ".config", "berimbau")
+os.makedirs(cfg)
+open(os.path.join(cfg, "config.toml"), "w").write("a")
+paths = v["installed_paths"]({"HOME": home, "BERIMBAU_CONFIG": os.path.join(other, "config.toml")})
+for want in (os.path.join(cfg, "config.toml"), os.path.join(cfg, "boards.toml"),
+             os.path.join(other, "config.toml"), os.path.join(other, "boards.toml"),
+             os.path.join(home, ".local", "bin", "berimbau"),
+             os.path.join(home, ".config", "systemd", "user", "berimbau.service")):
+    assert os.path.realpath(want) in paths, (want, paths)
+before = v["fingerprint"](paths)
+assert before[os.path.realpath(os.path.join(cfg, "boards.toml"))] == "absent"
+open(os.path.join(cfg, "config.toml"), "w").write("b")
+open(os.path.join(cfg, "boards.toml"), "w").write("")
+after = v["fingerprint"](paths)
+changed = sorted(os.path.basename(p) for p in paths if before[p] != after[p])
+print(",".join(changed))
+`
+	out, err := exec.Command("python3", "-c", code, home, other).CombinedOutput()
+	if err != nil {
+		t.Fatalf("python3: %v\n%s", err, out)
+	}
+	if got := strings.TrimSpace(string(out)); got != "boards.toml,config.toml" {
+		t.Errorf("changed files %q, want boards.toml,config.toml", got)
 	}
 }
 
@@ -279,6 +315,14 @@ func TestVerifyStats(t *testing.T) {
 	out, code := verify(t, nil, "--scenario", "stats")
 	if code != 0 || !strings.Contains(out, "[stats] passed") {
 		t.Errorf("exit %d, want 0 and [stats] passed:\n%s", code, out)
+	}
+}
+
+func TestVerifyBoardConfig(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "board-config")
+	if code != 0 || !strings.Contains(out, "[board-config] passed") {
+		t.Errorf("exit %d, want 0 and [board-config] passed:\n%s", code, out)
 	}
 }
 

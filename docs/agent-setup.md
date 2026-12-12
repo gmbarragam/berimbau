@@ -119,6 +119,8 @@ Ask these together, each with its choices and a default.
 
 The config file is `$BERIMBAU_CONFIG` if set, else
 `$XDG_CONFIG_HOME/berimbau/config.toml`, else `~/.config/berimbau/config.toml`.
+Inside a project whose `boards.toml` entry names a `config`, commands use that
+file instead, unless `$BERIMBAU_CONFIG` is set.
 With a logged-in `gh`, berimbau writes the identity there itself on first use.
 Otherwise add the line above the first `[table]` line of that file, or at its
 end when it has none. Without it, commands fail with `identity is not set`.
