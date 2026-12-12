@@ -984,6 +984,55 @@ func TestChecksOnlyStepLeavesNoJobDirectories(t *testing.T) {
 	}
 }
 
+// checkChain is a board of n steps, each entered through the check "ready".
+func checkChain(n int) string {
+	var s strings.Builder
+	for i := range n {
+		fmt.Fprintf(&s, "[[step]]\nid = \"s%d\"\nenter = [{ check = \"ready\" }]\n", i)
+		if i < n-1 {
+			fmt.Fprintf(&s, "next = \"s%d\"\n", i+1)
+		}
+	}
+	return s.String()
+}
+
+// TestTickMarksACutShortTurn: a turn that stops at MaxActs says so in CutShort and
+// warns of nothing, and the later ticks end the card.
+func TestTickMarksACutShortTurn(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, checkChain(7), map[string]string{"checks/ready": "true"})
+	id := b.newCard("").ID
+	first := b.tick()
+	if len(first.Cards) != 1 || !first.Cards[0].CutShort || len(first.Cards[0].Warnings) != 0 {
+		t.Fatalf("first tick = %+v, want one card cut short with no warning", first.Cards)
+	}
+	// A step is 3 or 4 acts (whether a check is still running when asked is timing), so
+	// MaxActs ends the turn part of the way down the chain.
+	if got := b.view(id).Card; got.Status == state.Done || got.Step == "s0" {
+		t.Errorf("after the first tick the card is %s at %s, want part of the way", got.Status, got.Step)
+	}
+	for range 10 {
+		if b.view(id).Card.Status == state.Done {
+			break
+		}
+		b.tick()
+	}
+	if got := b.view(id).Card.Status; got != state.Done {
+		t.Fatalf("status = %s, want done", got)
+	}
+	for _, c := range b.tick().Cards {
+		if c.CutShort {
+			t.Errorf("a tick on the done card = %+v, want it not cut short", c)
+		}
+	}
+
+	short := newBench(t, checkChain(2), map[string]string{"checks/ready": "true"})
+	short.newCard("")
+	if res := short.tick(); len(res.Cards) != 1 || res.Cards[0].CutShort {
+		t.Errorf("a short chain's tick = %+v, want it not cut short", res.Cards)
+	}
+}
+
 // TestEpochOpeningEventsCarryTheStepOwner: new, tick's advance, reject and move each
 // record the board's owner and role of the step they enter.
 func TestEpochOpeningEventsCarryTheStepOwner(t *testing.T) {

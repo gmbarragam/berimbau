@@ -72,6 +72,7 @@ several roles has one row that lists them in `kind`.
 | `--step` | flag | assign the owner of the step, not of the card |
 | `--mine` | flag | only the cards taken here |
 | `--all` | flag | every registered board |
+| `setup` | help topic | `berimbau help setup`: the guide a coding agent follows to install and set up berimbau, `docs/agent-setup.md` |
 | `boards.toml` | file | next to `config.toml`: the registry of the boards on this machine |
 | `[[board]]` | TOML table | one registered board in `boards.toml` |
 | `path` | TOML key of `boards.toml` | the absolute project root of a registered board |

@@ -47,6 +47,7 @@ network and no model, and prints every command it runs. `--scenario <name>` runs
 only that one (repeat it for more), `--keep` leaves the temporary directory to
 look at, and `--help` describes each. The scenarios:
 
+- `agent-setup`: the trial and removal steps of `docs/agent-setup.md` leave no trace.
 - `local`: a git-only repository, init picks the local platform, a card walks to done.
 - `github`: the same walk with a stand-in origin and a fake `gh`, platform github.
 - `store-switch`: a done card is gone after `[store] root` changes.
@@ -60,6 +61,7 @@ look at, and `--help` describes each. The scenarios:
 - `install`: `install.sh` and `upgrade` against a local release, including a bad checksum.
 - `stats`: `berimbau stats` counts a board's window and names the revert of an auto-merge.
 - `harness-chain`: an agent with `harness: claude, pi` moves to pi on a usage limit or a missing claude, and stays on claude after a work failure.
+- `board-config`: a command run in a registered board uses that board's config; `BERIMBAU_CONFIG` still wins.
 
 An agent whose allow list has no scripts runs it through `go test`:
 

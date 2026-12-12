@@ -31,6 +31,9 @@ arm64), checks its sha256 against the release's `checksums.txt`, refuses to
 install on a mismatch and puts `berimbau` in `~/.local/bin`. Set
 `BERIMBAU_BIN_DIR` to install somewhere else.
 
+To have your coding agent do it, give it
+https://raw.githubusercontent.com/gmbarragam/berimbau/main/docs/agent-setup.md
+
 On Debian, Ubuntu, Fedora and other distributions with `apt` or `dnf`, the
 release also has packages, which put `berimbau` in `/usr/bin` and pull in `git`
 (`arm64` for ARM machines):
@@ -115,6 +118,7 @@ board). All of them pick up new work and your answers without a restart.
 
 ```sh
 berimbau help            # overview, commands, topics
+berimbau help setup      # for a coding agent: install and set up a project
 berimbau help start      # from zero to a first card
 berimbau help flow       # board.toml: steps, gates, checks, limits
 berimbau help cards      # every status and hold, and what to do next

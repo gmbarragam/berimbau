@@ -371,6 +371,7 @@ func TestInitBaseBranch(t *testing.T) {
 
 func TestInitDetectsTests(t *testing.T) {
 	npm := `{"scripts":{"test":"jest"}}`
+	unittestFile := "import unittest\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(2, 1 + 1)\n"
 	for _, c := range []struct {
 		name    string
 		files   map[string]string
@@ -387,6 +388,14 @@ func TestInitDetectsTests(t *testing.T) {
 		{"pyproject", map[string]string{"pyproject.toml": "[tool.pytest.ini_options]\n"}, nil, "pytest", "pyproject.toml"},
 		{"empty", nil, nil, "", ""},
 		{"--test wins", map[string]string{"scripts/test": ""}, []string{"--test", "make check"}, "make check", "--test"},
+		{"unittest", map[string]string{"test_calc.py": unittestFile}, nil, "python3 -m unittest", "test_calc.py"},
+		{"first unittest file by name", map[string]string{"test_a.py": "", "test_c.py": unittestFile, "test_b.py": unittestFile}, nil, "python3 -m unittest", "test_b.py"},
+		{"pytest-style functions", map[string]string{"test_calc.py": "def test_add():\n    assert 1 + 1 == 2\n"}, nil, "", ""},
+		{"empty test file", map[string]string{"test_calc.py": ""}, nil, "", ""},
+		{"unittest only under tests/", map[string]string{"tests/test_calc.py": unittestFile}, nil, "", ""},
+		{"conftest over unittest", map[string]string{"test_calc.py": unittestFile, "conftest.py": ""}, nil, "pytest", "conftest.py"},
+		{"scripts/test over unittest", map[string]string{"test_calc.py": unittestFile, "scripts/test": ""}, nil, "sh scripts/test", "scripts/test"},
+		{"--test over unittest", map[string]string{"test_calc.py": unittestFile}, []string{"--test", "make check"}, "make check", "--test"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRepo(t)
@@ -784,12 +793,87 @@ func TestInitRefusesOutsideGitAndBadRunner(t *testing.T) {
 	}
 }
 
-func TestInitGitignore(t *testing.T) {
-	r := newRepo(t)
-	write(t, filepath.Join(r.root, ".gitignore"), "node_modules/\n.berimbau/runs/", 0o644)
-	r.ok("init", "--runner", "none")
-	got, _ := os.ReadFile(filepath.Join(r.root, ".gitignore"))
-	if string(got) != "node_modules/\n.berimbau/runs/\n.berimbau/store/\n" {
-		t.Errorf(".gitignore = %q", got)
+func TestInitIdentityAdvice(t *testing.T) {
+	const (
+		advice  = "first, say who you are: "
+		promise = "will be taken from gh"
+	)
+	init := func(t *testing.T, config, gh string) (out, file string, asked bool) {
+		t.Helper()
+		r := newRepo(t)
+		file = os.Getenv("BERIMBAU_CONFIG")
+		write(t, file, config, 0o644)
+		log := filepath.Join(t.TempDir(), "gh.log")
+		t.Setenv("GH_LOG", log)
+		if gh != "" {
+			gh = "echo \"$@\" >> \"$GH_LOG\"\n" + gh
+		}
+		fakeGH(t, gh)
+		out = r.ok("init", "--runner", "none", "--platform", "local")
+		_, err := os.Stat(log)
+		return out, file, err == nil
+	}
+	const none = "machine = \"laptop\"\n"
+	for _, c := range []struct{ name, gh string }{
+		{"gh not installed", ""},
+		{"gh not logged in", "exit 1\n"},
+		{"gh prints nothing", "exit 0\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out, file, _ := init(t, none, c.gh)
+			if !strings.Contains(out, advice+file+" needs the line\n  identity = \"github:your-login\"") || strings.Contains(out, promise) {
+				t.Errorf("want the advice naming %s:\n%s", file, out)
+			}
+		})
+	}
+	t.Run("gh logged in", func(t *testing.T) {
+		out, file, _ := init(t, none, "echo ana\n")
+		if !strings.Contains(out, promise) || strings.Contains(out, advice) {
+			t.Errorf("want the identity promised from gh:\n%s", out)
+		}
+		if data, err := os.ReadFile(file); err != nil || string(data) != none {
+			t.Errorf("init changed the config: %q, %v", data, err)
+		}
+	})
+	t.Run("identity in the config", func(t *testing.T) {
+		out, _, asked := init(t, "identity = \"github:ana\"\n"+none, "echo ana\n")
+		if strings.Contains(out, promise) || strings.Contains(out, advice) || asked {
+			t.Errorf("gh asked=%v, want neither message and no call:\n%s", asked, out)
+		}
+	})
+}
+
+func TestInitSaysWhatItDidToGitignore(t *testing.T) {
+	const (
+		both  = ".berimbau/runs/\n.berimbau/store/\n"
+		added = "added .berimbau/runs/ and .berimbau/store/ to .gitignore."
+	)
+	file := func(s string) *string { return &s }
+	for _, c := range []struct {
+		name   string
+		before *string // nil: no .gitignore
+		line   string
+		after  string
+	}{
+		{"no file", nil, "created .gitignore with .berimbau/runs/ and .berimbau/store/.", both},
+		{"other lines, no final newline", file("node_modules/\n*.log"), added, "node_modules/\n*.log\n" + both},
+		{"empty file", file(""), added, both},
+		{"has one", file("node_modules/\n.berimbau/runs/"), "added .berimbau/store/ to .gitignore.", "node_modules/\n" + both},
+		{"has both", file(".berimbau/store/\n.berimbau/runs/"),
+			".gitignore already ignores .berimbau/runs/ and .berimbau/store/: not changed.", ".berimbau/store/\n.berimbau/runs/"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRepo(t)
+			if c.before != nil {
+				write(t, filepath.Join(r.root, ".gitignore"), *c.before, 0o644)
+			}
+			out := r.ok("init", "--runner", "none")
+			if !strings.Contains(out, "\n"+c.line+"\n") {
+				t.Errorf("want the line %q:\n%s", c.line, out)
+			}
+			if got := r.read(".gitignore"); got != c.after {
+				t.Errorf(".gitignore = %q, want %q", got, c.after)
+			}
+		})
 	}
 }

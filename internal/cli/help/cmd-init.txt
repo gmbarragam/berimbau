@@ -4,8 +4,9 @@ usage: berimbau init [--platform local|github] [--runner claude|none]
 Starts a board in the current directory, which must be inside a git
 repository. It writes a .berimbau/ that loads and runs, adds .berimbau/runs/
 and .berimbau/store/ to .gitignore, and prints the commands to run next. It
-never overwrites: it refuses when this directory or one above it already has a
-.berimbau/, and outside a git repository.
+says whether it created .gitignore, added lines to it (and which) or left it
+unchanged. It never overwrites: it refuses when this directory or one above it
+already has a .berimbau/, and outside a git repository.
 
 THE TWO TEMPLATES
 
@@ -57,8 +58,10 @@ flags:
           the test command. Without it: sh scripts/test if scripts/test
           exists, else go test ./... (go.mod), npm test (package.json with a
           test script), pytest (pytest.ini, conftest.py or [tool.pytest in
-          pyproject.toml). If none applies, checks/tests says so in a comment
-          and passes without checking until you edit it.
+          pyproject.toml), python3 -m unittest (a test_*.py at the top level
+          with a TestCase class; one only under tests/ does not count). If none
+          applies, checks/tests says so in a comment and passes without
+          checking until you edit it.
   --evidence <cmd>, --evidence-paths <paths>
           wire the evidence check into build and review: <paths> is a space
           separated list, and a change under one needs a passing run of
@@ -73,8 +76,8 @@ read (berimbau help config). It prints the line "registered <path> in <file>".
 init does not need config.toml, but every other command does. If it is missing,
 init writes it with auto_take = true, so each tick takes free cards that fit,
 and each one spends tokens; auto_take = false turns that off. identity comes
-from gh on first use, or you add the line; init says which. An existing
-config.toml is never changed: init says whether auto-take is on there
+from a logged-in gh on first use, or you add the line; init says which. An
+existing config.toml is never changed: init says whether auto-take is on there
 (berimbau help config).
 
 example:
