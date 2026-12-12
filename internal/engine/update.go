@@ -192,6 +192,9 @@ func (e *Engine) repin(ctx context.Context, l *eventlog.Log, local flow.Local, d
 			continue
 		}
 		why, gone, moved := e.mayNotMove(c, ff), uncarried(c, b, tree), false
+		if c.NewerEvent != "" {
+			gone = "" // it says to move the card, which is refused
+		}
 		switch {
 		case why != "" && gone != "":
 			why += "; also " + gone
@@ -220,6 +223,8 @@ func (e *Engine) repin(ctx context.Context, l *eventlog.Log, local flow.Local, d
 func (e *Engine) mayNotMove(c state.Card, ff FlowFacts) string {
 	take := fmt.Sprintf("`berimbau take %s`", c.ID)
 	switch valid, elsewhere := c.ConsentFor(e.d.Actor.Checkout); {
+	case c.NewerEvent != "":
+		return state.NewerMessage
 	case !valid && elsewhere:
 		return fmt.Sprintf("taken by %s on %s in another checkout: %s there, or here to run it here", c.Consent.By, c.Consent.Machine, take)
 	case !valid:

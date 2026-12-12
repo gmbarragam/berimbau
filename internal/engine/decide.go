@@ -286,6 +286,11 @@ func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) A
 }
 
 func decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
+	// Before every row: a fold that skipped an event may name a job, run or workspace
+	// as over when it is not.
+	if c.NewerEvent != "" {
+		return *HoldFor(c, env)
+	}
 	// Row 0: drop a check job the card no longer waits on.
 	if stale := staleJobs(c, f); len(stale) > 0 {
 		return stale[0]

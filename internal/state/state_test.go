@@ -164,10 +164,17 @@ func parked(status, reason string) ev {
 
 func strp(s string) *string { return &s }
 
-// ignored reports whether after differs from before only by one more warning and the head.
+// ignored reports whether after differs from before only by one more warning and the head,
+// and by NewerEvent when the warning says the record is the first from a newer berimbau.
 func ignored(before, after state.Card) bool {
 	if len(after.Warnings) != len(before.Warnings)+1 || !strings.HasPrefix(after.Warnings[len(after.Warnings)-1], "ignored ") {
 		return false
+	}
+	if before.NewerEvent == "" && strings.HasSuffix(after.Warnings[len(after.Warnings)-1], state.NewerMessage) {
+		if after.NewerEvent != after.Head {
+			return false
+		}
+		after.NewerEvent = ""
 	}
 	before.Warnings, after.Warnings, before.Head, after.Head = nil, nil, "", ""
 	return reflect.DeepEqual(before, after)
@@ -426,6 +433,44 @@ var rows = []row{
 			}
 		}},
 	{"unknown kind", func() *hist { return newHist().created() }, fixedEvent(ev{kind: "from_the_future"}), nil},
+}
+
+func TestFoldUnknownKindMarksCardNewer(t *testing.T) {
+	b := newHist().created()
+	first := b.add(ev{kind: "from_the_future"})
+	b.add(ev{kind: "from_further_still"})
+	c := b.fold()
+	if c.NewerEvent != first.ID {
+		t.Errorf("NewerEvent = %q, want the first unknown record %s", c.NewerEvent, first.ID)
+	}
+	want := "ignored from_the_future " + first.ID + ": written by a newer berimbau: upgrade"
+	if !slices.Contains(c.Warnings, want) {
+		t.Errorf("warnings %q, want %q", c.Warnings, want)
+	}
+}
+
+func TestFoldKnownKindsAreNotNewer(t *testing.T) {
+	b := newHist().created()
+	b.add(ev{kind: event.CardEdited, data: map[string]any{"x": 1}})
+	b.add(ev{kind: event.FlowVersionSet})
+	if c := b.fold(); c.NewerEvent != "" {
+		t.Errorf("NewerEvent = %q, warnings %q", c.NewerEvent, c.Warnings)
+	}
+}
+
+// TestFoldUnknownFieldIsIgnored records that a data field this fold does not know
+// changes nothing and holds nothing.
+func TestFoldUnknownFieldIsIgnored(t *testing.T) {
+	fold := func(data any) state.Card {
+		b := newHist().running()
+		b.add(ev{kind: event.Stopped, data: data})
+		return b.fold()
+	}
+	plain := fold(map[string]any{"run": nil})
+	extra := fold(map[string]any{"run": nil, "from_the_future": true})
+	if plain.Status != state.Stopped || !reflect.DeepEqual(plain, extra) {
+		t.Errorf("an unknown field changed the fold:\n%+v\n%+v", plain, extra)
+	}
 }
 
 func endedActive(outcome string) func(*hist, state.Card) ev {

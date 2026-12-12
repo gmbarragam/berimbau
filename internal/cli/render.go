@@ -328,6 +328,9 @@ func statusTable(w io.Writer, o engine.Overview) error {
 			}
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.ID, c.Step, status(c), hold, firstLine(c.Title))
+		if h := v.Hold; h != nil && h.Reason == engine.HoldNewerEngine {
+			fmt.Fprintf(tw, "\t\t\t\t%s\n", h.Detail)
+		}
 		if line := progressLine(v.Progress); line != "" {
 			fmt.Fprintf(tw, "\t\t\t\t%s\n", line)
 		}

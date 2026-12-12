@@ -100,6 +100,27 @@ func TestFlowChangedSaysWhatTheNewFlowCannotCarry(t *testing.T) {
 	})
 }
 
+// TestNewerCardKeepsItsRunsAndJobs: an event the engine does not know may have changed
+// anything, so no row drops a job, closes a run or releases a workspace.
+func TestNewerCardKeepsItsRunsAndJobs(t *testing.T) {
+	newer := func(x *in) { x.card.NewerEvent = takeID }
+	held := hold(engine.HoldNewerEngine, "written by a newer berimbau: upgrade")
+	a := started(run(runA, me))
+	done := idleCard()
+	done.Status, done.Phase = state.Done, state.Closed
+	ws := func(x *in) { x.env.Workspaces, x.facts.Workspace = true, "/ws" }
+	decide(t, []row{
+		{"a stale job", at(idleCard()).job(exitJob(runB, 0), alive()).with(newer), held},
+		{"an orphan run", at(withOrphan(idleCard(), a)).run(runA, exited(exitWith(0))).with(newer), held},
+		{"an ended run", at(agentCard(a)).run(runA, exited(exitWith(0))).with(newer), held},
+		{"a dead run", at(agentCard(a)).run(runA, dead()).with(newer), held},
+		{"a done card with a workspace", at(done).with(ws).with(newer), held},
+		{"over every other hold", at(idleCard()).with(takenElsewhere).with(outdated).with(newer), held},
+		{"near miss: without it the workspace is released", at(done).with(ws),
+			engine.ReleaseWorkspace{Dir: "/ws", Timeout: limits.CheckTimeout}},
+	})
+}
+
 // TestRowHGuardsEveryBoardRead: the exit checks, a resume and a launch are held, and
 // so is the board_changed park; another checkout's judged run stays ahead of row H.
 func TestRowHGuardsEveryBoardRead(t *testing.T) {

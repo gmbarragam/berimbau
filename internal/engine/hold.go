@@ -32,6 +32,7 @@ type Hold struct{ Reason, Detail string }
 
 // Why a card is held, in the order HoldFor checks them.
 const (
+	HoldNewerEngine     = "newer_engine"
 	HoldTakenElsewhere  = "taken_elsewhere"
 	HoldNeedsTake       = "needs_take"
 	HoldEngineTooOld    = "engine_too_old"
@@ -53,8 +54,12 @@ func (h Hold) AboutCheckout() bool {
 }
 
 // HoldFor is the first hold, in the order of the Hold constants, that c has in this
-// checkout, or nil. It is pure; a closed card has none.
+// checkout, or nil. It is pure; a closed card has none but newer_engine, since what the
+// fold calls closed may not be.
 func HoldFor(c state.Card, env Env) *Hold {
+	if c.NewerEvent != "" {
+		return &Hold{HoldNewerEngine, state.NewerMessage}
+	}
 	if c.Phase == state.Closed {
 		return nil
 	}

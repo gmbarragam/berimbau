@@ -9,7 +9,8 @@ this checkout's flow; without -i it writes nothing. The kinds:
   failed      your card failed
   stopped     your card is stopped
   needs_take  a card nobody took in this checkout that you may take
-  blocked     a card taken here that this checkout holds back (a flow hold)
+  blocked     a card taken here that this checkout holds back (a flow hold), or
+              yours or nobody's from a newer berimbau (newer_engine)
 
 "Your" card means you own it or you took it. Prints "nothing waits for you"
 when the list is empty.

@@ -114,7 +114,13 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
 - A **hold** (`engine.Hold`, `engine.HoldFor`) is a fact about this checkout against the log: no consent here, an old
   engine, a flow that is not the active one. It writes nothing, keeps the card's phase and clears itself when its
   cause is fixed. A hold never stops what this checkout already started from being collected
-  (`TestRowsZeroToEightActUnderEveryHold`).
+  (`TestRowsZeroToEightActUnderEveryHold`), but for `newer_engine`.
+- **An event kind the engine does not know holds its card `newer_engine` and nothing is written for it**, so a
+  downgraded or second machine never acts on a fold that skipped an event. No row of `Decide` runs, not even the
+  collecting ones, and people's commands and `update` refuse the card (`TestUnknownKindHoldsOnlyItsCard`,
+  `TestNewerCardRefusesPeopleCommands`, `TestNewerCardKeepsItsRunsAndJobs`). Unknown data fields are ignored
+  (`TestFoldUnknownFieldIsIgnored`), so a version that gives a new field a meaning an older fold must not miss has to
+  use a new kind or raise `min_engine`.
 
 `rejected` (the `back` command) is valid in running, idle and interrupted as well as at a gate, failed and done; it
 stops the run by the `stop` path (event, then signal), never by name.
