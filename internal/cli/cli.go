@@ -41,7 +41,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau add <words> [--json]
   berimbau take <card> [--json]
   berimbau ok [<card>] [<note>] [--json]
-  berimbau reject <card> <reason> [--to <step>] [--json]
+  berimbau back [<card>] <reason> [--to <step>] [--json]
   berimbau assign <card> <github:login|none> [--step] [--json]
   berimbau move <card> <step> [<reason>] [--json]
   berimbau stop <card> [<reason>] [--json]
@@ -74,16 +74,18 @@ take says this checkout runs the card; tick runs only the cards taken here.
 add creates a card from the words (the first line is the title, the rest the body)
 and takes it here. ok passes the gate a card waits at, or answers an agent that
 ended with needs_human (the step goes on into its exit checks); with no card it
-takes the one that waits for you. reject sends a card back,
-its own step by default, with the reason as the agent's feedback; it also
-reopens a done card. Only the card's owner decides its gates: the card owner,
+takes the one that waits for you. back sends a card back, its own step by
+default, with the reason as the agent's feedback, whether it is running, idle,
+interrupted, waiting, failed or done; a running agent is stopped and starts
+again. back may leave the card out when exactly one card waits for you.
+Only the card's owner decides its gates: the card owner,
 else the step's assignee, else the step's owner.
 report prints the card's merge-decision record from its events alone; it reads
 the store and nothing else, writes nothing and may run inside an agent.
 stats counts, for every registered board, what happened in a window (default 7
 days): cards created, done, cancelled, runs, people stepping in, and reverts of
 auto-merges on main. It writes nothing.
-lessons reads the reasons people gave in a window (reject, move, stop, cancel and
+lessons reads the reasons people gave in a window (back, move, stop, cancel and
 the answers to an agent's needs_human) on every registered board, groups the ones
 that say the same, and shows how often each happened and whether a check already
 quotes it. A group that repeats with no check is the next check to write. It
@@ -194,8 +196,16 @@ var commands = map[string]command{
 	"approve": {"<card> [<note>]", 1, -1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Approve(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
 	}},
-	"reject": {"<card> <reason> [--to <step>]", 2, -1, "to", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
-		return e.Reject(ctx, a.pos[0], strings.Join(a.pos[1:], " "), a.to)
+	"back": {"[<card>] <reason> [--to <step>]", 1, -1, "to", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		// The first word is the card only when it names one and a reason follows.
+		if len(a.pos) >= 2 && e.IsCard(ctx, a.pos[0]) {
+			return e.Back(ctx, a.pos[0], strings.Join(a.pos[1:], " "), a.to)
+		}
+		id, err := e.Waiting(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return e.Back(ctx, id, strings.Join(a.pos, " "), a.to)
 	}},
 	"assign": {"<card> <github:login|none> [--step]", 2, 2, "step", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Assign(ctx, a.pos[0], a.pos[1], a.step)
@@ -334,9 +344,16 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 		return exitInvalid
 	}
 	name := args[0]
+	alias := name == "reject" // hidden: the old name of back
+	if alias {
+		name = "back"
+	}
 	if isHelpFlag(args[1:]) && helpText("cmd-"+name) != "" {
 		fmt.Fprint(stdout, helpText("cmd-"+name))
 		return exitOK
+	}
+	if alias {
+		fmt.Fprintln(stderr, "reject is now back")
 	}
 	switch name {
 	case "-h", "--help":

@@ -2,11 +2,14 @@ package engine_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"berimbau/internal/contract"
@@ -94,12 +97,15 @@ func TestRejectRefusals(t *testing.T) {
 	b := newBench(t, toFix, map[string]string{"agents/fix": "true", "checks/ok": "true"})
 	bob := b.as("github:bob", b.deps)
 	reject := func(d engine.Deps, card, reason, to string) func() error {
-		return func() error { _, err := engine.Open(d).Reject(ctx, card, reason, to); return err }
+		return func() error { _, err := engine.Open(d).Back(ctx, card, reason, to); return err }
 	}
 	idle := b.untaken()
 	b.refuses("a reason is required", reject(b.deps, idle.ID, "  ", ""))
-	b.refuses("card "+idle.ID+" is idle: nothing to reject (`reject` sends back a card at a gate, failed or done; use `move` or `stop` otherwise)",
-		reject(b.deps, idle.ID, "use X", ""))
+	stopped := b.untaken()
+	if _, err := b.engine().Stop(ctx, stopped.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.refuses("card "+stopped.ID+" is stopped: nothing to send back (use `move` for a stopped card)", reject(b.deps, stopped.ID, "use X", ""))
 
 	c := b.until(b.newCard("").ID, "the validate gate", atGate)
 	b.refuses("the gate of step validate belongs to github:ana; you are github:bob", reject(bob, c.ID, "use X", "fix"))
@@ -194,7 +200,7 @@ func TestRejectRerunsTheAgentWithTheReason(t *testing.T) {
 		"agents/ship": "true",
 	})
 	c := b.until(b.newCard("").ID, "the gate", atGate)
-	if _, err := b.engine().Reject(ctx, c.ID, "use X", ""); err != nil {
+	if _, err := b.engine().Back(ctx, c.ID, "use X", ""); err != nil {
 		t.Fatal(err)
 	}
 	again := b.until(c.ID, "the gate again", atGate)
@@ -212,7 +218,7 @@ func TestRejectToAnEarlierStep(t *testing.T) {
 		"checks/ok":  "true",
 	})
 	c := b.until(b.newCard("").ID, "the validate gate", atGate)
-	back, err := b.engine().Reject(ctx, c.ID, "use Y", "fix")
+	back, err := b.engine().Back(ctx, c.ID, "use Y", "fix")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +295,7 @@ func TestRejectCrashBeforeTheEvent(t *testing.T) {
 			panic(crash(p))
 		}
 	}
-	if !survive(func() { b.engine().Reject(ctx, c.ID, "use X", "") }) {
+	if !survive(func() { b.engine().Back(ctx, c.ID, "use X", "") }) {
 		t.Fatal("reject never reached the point before its event")
 	}
 	files, err := os.ReadDir(filepath.Join(b.root, ".berimbau", "runs", c.ID, "feedback"))
@@ -304,7 +310,7 @@ func TestRejectCrashBeforeTheEvent(t *testing.T) {
 		t.Fatalf("after the crash: events %v, card %+v", kinds(after), after.Card)
 	}
 	b.until(c.ID, "still at the gate", atGate)
-	if _, err := b.engine().Reject(ctx, c.ID, "use X", ""); err != nil {
+	if _, err := b.engine().Back(ctx, c.ID, "use X", ""); err != nil {
 		t.Fatal(err)
 	}
 	b.until(c.ID, "the gate again", func(again state.Card) bool { return atGate(again) && again.Epoch != c.Epoch })
@@ -341,7 +347,7 @@ func TestRejectReopensADoneCard(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, afterDone, afterDoneFiles)
 	c := b.until(b.newCard("").ID, "done", is(state.Done))
-	back, err := b.engine().Reject(ctx, c.ID, "missed a case", "")
+	back, err := b.engine().Back(ctx, c.ID, "missed a case", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +365,7 @@ func TestRejectDoneCardToAnotherStep(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, afterDone, afterDoneFiles)
 	c := b.until(b.newCard("").ID, "done", is(state.Done))
-	back, err := b.engine().Reject(ctx, c.ID, "the plan was wrong", "plan")
+	back, err := b.engine().Back(ctx, c.ID, "the plan was wrong", "plan")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +383,7 @@ func TestRejectDoneCardRefusals(t *testing.T) {
 	b := newBench(t, afterDone, afterDoneFiles)
 	bob := b.as("github:bob", b.deps)
 	reject := func(d engine.Deps, card string) func() error {
-		return func() error { _, err := engine.Open(d).Reject(ctx, card, "use X", ""); return err }
+		return func() error { _, err := engine.Open(d).Back(ctx, card, "use X", ""); return err }
 	}
 	c := b.until(b.newCard("").ID, "done", is(state.Done))
 	b.refuses("the gate of step verify belongs to github:ana; you are github:bob", reject(bob, c.ID))
@@ -433,6 +439,219 @@ func TestApproveAnswersAnAgentThatNeedsAPerson(t *testing.T) {
 	b.until(c.ID, "done", is(state.Done))
 	if b.read("ran") != "ran\n" || b.read("ask") != "ask\n" || b.read("ship") != "ship\n" {
 		t.Fatalf("checks %q, ask %q, ship %q: want each once", b.read("ran"), b.read("ask"), b.read("ship"))
+	}
+}
+
+// sleeper records its pid and the feedback it was given, then waits for $OUT/go.
+const sleeper = `echo $$ >> "$OUT/pids"
+printf '%s\n' "$(cat "$BERIMBAU_FEEDBACK" 2>/dev/null)" >> "$OUT/seen"
+while [ ! -f "$OUT/go" ]; do sleep 0.02; done`
+
+const sleeperBoard = "[[step]]\nid = \"work\"\nagents = [{ name = \"sleeper\" }]\n"
+
+// pidGone waits for the process the test's script recorded to be gone.
+func (b *bench) pidGone(pid int) {
+	b.t.Helper()
+	eventually(b.t, fmt.Sprintf("pid %d to be gone", pid), func() bool { return syscall.Kill(pid, 0) != nil })
+}
+
+func (b *bench) pids() []int {
+	var out []int
+	for _, f := range strings.Fields(b.read("pids")) {
+		n, err := strconv.Atoi(f)
+		if err != nil {
+			b.t.Fatal(err)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func TestBackStopsARunningRunAndRestartsWithTheReason(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, sleeperBoard, map[string]string{"agents/sleeper": sleeper})
+	c := b.until(b.newCard("").ID, "a running agent", agentRunning)
+	b.waitFor("pids")
+	first := b.pids()[0]
+	back, err := b.engine().Back(ctx, c.ID, "use X", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Status != state.Idle || back.Active != nil || back.Attempts != 0 || back.Feedback == nil || back.Feedback.Text != "use X" {
+		t.Fatalf("after back: %+v", back)
+	}
+	b.pidGone(first)
+	again := b.until(c.ID, "the agent running again", func(c state.Card) bool { return agentRunning(c) && c.Epoch == back.Epoch })
+	b.waitFor("seen")
+	eventually(t, "the second run to read its feedback", func() bool { return b.read("seen") == "\nuse X\n" })
+	if again.Active == nil || again.Active.ID == "" {
+		t.Fatalf("no active run: %+v", again)
+	}
+	if files, _ := os.ReadDir(filepath.Join(b.root, ".berimbau", "runs", c.ID, "feedback")); len(files) != 1 {
+		t.Fatalf("feedback files %v, want one", files)
+	}
+	if err := os.WriteFile(filepath.Join(b.out, "go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.until(c.ID, "done", is(state.Done))
+}
+
+func TestBackFromIdle(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, sleeperBoard, map[string]string{"agents/sleeper": sleeper})
+	c := b.newCard("")
+	if c.Status != state.Idle {
+		t.Fatalf("setup: %s", c.Status)
+	}
+	back, err := b.engine().Back(ctx, c.ID, "use Y", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Status != state.Idle || back.Epoch == c.Epoch || back.Feedback == nil || back.Feedback.Text != "use Y" {
+		t.Fatalf("after back: %+v", back)
+	}
+	b.until(c.ID, "the agent running", agentRunning)
+	eventually(t, "the run to read its feedback", func() bool { return b.read("seen") == "use Y\n" })
+	if err := os.WriteFile(filepath.Join(b.out, "go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.until(c.ID, "done", is(state.Done))
+}
+
+func TestBackFromInterrupted(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"long\" }]\n", map[string]string{"agents/long": `
+[ -n "$BERIMBAU_FEEDBACK" ] && cat "$BERIMBAU_FEEDBACK" >> "$OUT/seen"
+[ -n "$BERIMBAU_FEEDBACK" ] && exit 0
+printf '{"resume_token":"tok-1","resume":"agent --resume tok-1"}' > "$BERIMBAU_RUN_DIR/meta.json"
+echo ready > "$OUT/ready"
+exec sleep 30`})
+	c := b.newCard("")
+	b.until(c.ID, "a running agent", agentRunning)
+	b.waitFor("ready")
+	if _, err := b.engine().Stop(ctx, c.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.until(c.ID, "the stopped run closed", func(c state.Card) bool { return c.Status == state.Stopped && len(c.Open) == 0 })
+	if took := b.take(c.ID); took.Status != state.Interrupted {
+		t.Fatalf("setup: %s", took.Status)
+	}
+	back, err := b.engine().Back(ctx, c.ID, "use Z", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Status != state.Idle || back.Active != nil || back.Attempts != 0 || back.Feedback == nil || back.Feedback.Text != "use Z" {
+		t.Fatalf("after back: %+v", back)
+	}
+	b.until(c.ID, "done", is(state.Done))
+	if got := b.read("seen"); !strings.Contains(got, "use Z") {
+		t.Fatalf("the agent never saw the reason: %q", got)
+	}
+}
+
+func TestBackToAnotherStepFromRunning(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, `
+[[step]]
+id = "plan"
+agents = [{ name = "ok" }]
+next = "build"
+
+[[step]]
+id = "build"
+agents = [{ name = "sleeper" }]
+`, map[string]string{"agents/ok": "true", "agents/sleeper": sleeper})
+	c := b.until(b.newCard("").ID, "build running", func(c state.Card) bool { return agentRunning(c) && c.Step == "build" })
+	b.waitFor("pids")
+	first := b.pids()[0]
+	back, err := b.engine().Back(ctx, c.ID, "replan", "plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Step != "plan" || back.Status != state.Idle || back.Feedback == nil || back.Feedback.Text != "replan" {
+		t.Fatalf("after back --to plan: %+v", back)
+	}
+	b.pidGone(first)
+	if err := os.WriteFile(filepath.Join(b.out, "go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.until(c.ID, "done", is(state.Done))
+}
+
+func TestBackRefusals(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, toFix, map[string]string{"agents/fix": "true", "checks/ok": "true"})
+	bob := b.as("github:bob", b.deps)
+	back := func(d engine.Deps, card, reason, to string) func() error {
+		return func() error { _, err := engine.Open(d).Back(ctx, card, reason, to); return err }
+	}
+	idle := b.untaken()
+	b.refuses("a reason is required", back(b.deps, idle.ID, "  ", ""))
+
+	stopped := b.untaken()
+	if _, err := b.engine().Stop(ctx, stopped.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.refuses("card "+stopped.ID+" is stopped: nothing to send back (use `move` for a stopped card)", back(b.deps, stopped.ID, "use X", ""))
+
+	cancelled := b.untaken()
+	if _, err := b.engine().Cancel(ctx, cancelled.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	b.refuses("card "+cancelled.ID+" is cancelled", back(b.deps, cancelled.ID, "use X", ""))
+
+	b.refuses("step nope is not on the board", back(b.deps, idle.ID, "use X", "nope"))
+	b.refuses("step validate has no agent to redo the work: use --to <step>", back(b.deps, idle.ID, "use X", "validate"))
+
+	if _, err := b.engine().Assign(ctx, idle.ID, "ana", false); err != nil {
+		t.Fatal(err)
+	}
+	b.refuses("the gate of step fix belongs to github:ana; you are github:bob", back(bob, idle.ID, "use X", ""))
+	if files, _ := os.ReadDir(filepath.Join(b.root, ".berimbau", "runs", idle.ID, "feedback")); len(files) != 0 {
+		t.Fatalf("refused backs left feedback files %v", files)
+	}
+}
+
+func TestBackRunOfAnotherCheckoutIsNotSignalled(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, sleeperBoard, map[string]string{"agents/sleeper": sleeper})
+	other := b.checkout()
+	c := b.until(b.newCard("").ID, "a running agent", agentRunning)
+	b.waitFor("pids")
+	pid := b.pids()[0]
+	back, err := engine.Open(other).Back(ctx, c.ID, "use X", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Status != state.Idle || back.Feedback == nil {
+		t.Fatalf("after back: %+v", back)
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("the run of the other checkout was signalled from here: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(b.out, "go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.pidGone(pid)
+}
+
+func TestWaiting(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, toFix, map[string]string{"agents/fix": "true", "checks/ok": "true"})
+	e := engine.Open(b.deps)
+	if _, err := e.Waiting(ctx); err == nil || err.Error() != "no card waits for you: name one" {
+		t.Fatalf("none waiting: %v", err)
+	}
+	first := b.untaken()
+	if id, err := e.Waiting(ctx); err != nil || id != first.ID {
+		t.Fatalf("one waiting: %q, %v", id, err)
+	}
+	second := b.untaken()
+	_, err := e.Waiting(ctx)
+	want := "2 cards wait for you (" + first.ID + ", " + second.ID + "): name one"
+	alt := "2 cards wait for you (" + second.ID + ", " + first.ID + "): name one"
+	if err == nil || (err.Error() != want && err.Error() != alt) {
+		t.Fatalf("two waiting: %v", err)
 	}
 }
 

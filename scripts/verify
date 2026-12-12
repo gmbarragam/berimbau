@@ -106,8 +106,14 @@ scenarios:
                 --since 72h and --json give each count, name the revert and its
                 pull request, and --since 0 is refused.
 
-  lessons       a board whose markdown check fails with a known line and three cards that
-                park for a person: two are rejected with reasons that differ only
+  back          takes a few seconds. A board with a sleeping agent, a card taken
+                and ticked until the agent runs, then back "<reason>" on the running
+                card: the first agent's pid is gone, the next tick starts the agent
+                again with the reason in the file BERIMBAU_FEEDBACK names, and the
+                card then ends done.
+
+  lessons      a board whose markdown check fails with a known line and three cards that
+                park for a person: two are sent back with reasons that differ only
                 in a card id and a sha, one with a line of the check's output:
                 lessons --since 72h and --json show one group of 2 with no check
                 (the next check to write) and one group caught by the check, and
@@ -118,6 +124,7 @@ scenarios:
                 limit and the card is done on pi; claude fails the work and the card is
                 retried on claude, with pi never called; no claude on PATH and pi runs.
                 Each card's status and the harness in its runs' meta.json are printed.
+
   board-config  a board registered in boards.toml with a config of machine
                 "laptop", the machine config saying "pc": with BERIMBAU_CONFIG
                 unset (XDG_CONFIG_HOME finds boards.toml), new + take record
@@ -994,7 +1001,7 @@ def stats(w):
     init(w, "local")
     commit_board(w)
     done = card_to_done(w, "stats done", "review")
-    w.berimbau("reject", done, "redo it")
+    w.berimbau("back", done, "redo it")
     ids = {t: w.json("new", t, "--json").get("id") for t in ("stats stopped", "stats cancelled", "stats moved")}
     w.berimbau("stop", ids["stats stopped"], "hold on")
     w.berimbau("cancel", ids["stats cancelled"], "not needed")
@@ -1030,6 +1037,58 @@ def stats(w):
     expect("stats --since 0", 1, w.berimbau("stats", "--since", "0", want=None).returncode)
 
 
+def back(w):
+    """back sends a running card back: the run is stopped and the agent starts again with the reason."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    log = os.path.join(w.dir, "agent")
+    os.makedirs(log)
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), '[[step]]\nid = "work"\nagents = [{ name = "sleeper" }]\n')
+    os.makedirs(os.path.join(w.repo, ".berimbau", "agents"), exist_ok=True)
+    write(os.path.join(w.repo, ".berimbau", "agents", "sleeper"),
+          f'#!/bin/sh\necho $$ >> "{log}/pids"\nprintf \'%s\\n\' "$(cat "$BERIMBAU_FEEDBACK" 2>/dev/null)" >> "{log}/seen"\n'
+          f'while [ ! -f "{log}/go" ]; do sleep 0.1; done\n', 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("new", "send me back", "--take", "--json").get("id")
+    if not card:
+        raise Failure("new", "the id of the new card", "none")
+
+    def seen(count):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            w.berimbau("tick")
+            try:
+                lines = open(os.path.join(log, "seen"), encoding="utf-8").read().split("\n")[:-1]
+            except FileNotFoundError:
+                lines = []
+            if len(lines) >= count:
+                return lines
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"{count} agent start(s) within {DONE_TIMEOUT}s", repr(lines))
+            time.sleep(0.2)
+
+    expect("first start: feedback", [""], seen(1))
+    first = int(open(os.path.join(log, "pids"), encoding="utf-8").read().split()[0])
+    out = w.berimbau("back", card, "use the v2 client").stdout
+    say(f"[{w.name}] back printed {one_line(out)!r}")
+    view = w.json("card", card, "--json")
+    expect("card --json: status after back", "idle", view.get("status"))
+    expect("second start: feedback", ["", "use the v2 client"], seen(2))
+    try:  # the pid the agent recorded, so only the run that back stopped is checked
+        os.kill(first, 0)
+        raise Failure("back", f"the first agent (pid {first}) stopped", "still alive")
+    except ProcessLookupError:
+        pass
+    write(os.path.join(log, "go"), "")
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while next(c for c in w.cards() if c.get("id") == card).get("status") != "done":
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"card {card} done within {DONE_TIMEOUT}s", "not done")
+        w.berimbau("tick")
+        time.sleep(0.2)
+
+
 def lessons(w):
     """lessons groups the reasons people gave and says which a check already quotes."""
     first_commit(w)
@@ -1055,9 +1114,9 @@ def lessons(w):
         if time.monotonic() > deadline:
             raise Failure("tick", f"{len(ids)} cards awaiting a person", one_line(w.cards()))
         time.sleep(0.2)
-    w.berimbau("reject", ids[0], f"card {ids[0]} failed at 4157a24: missing documentation")
-    w.berimbau("reject", ids[1], f"card {ids[1]} failed at eb55bd4: missing documentation")
-    w.berimbau("reject", ids[2], f"it said: {line}")
+    w.berimbau("back", ids[0], f"card {ids[0]} failed at 4157a24: missing documentation")
+    w.berimbau("back", ids[1], f"card {ids[1]} failed at eb55bd4: missing documentation")
+    w.berimbau("back", ids[2], f"it said: {line}")
 
     out = w.json("lessons", "--since", "72h", "--json")
     expect("lessons --json: since", "72h0m0s", out.get("since"))
@@ -1484,7 +1543,7 @@ def run_harness(args, tmp, binary):
 SCENARIOS = {"agent-setup": agent_setup, "local": local, "short-names": short_names, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
              "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes,
              "lock-during-check": lock_during_check, "workspace-moved": workspace_moved, "install": install,
-             "stats": stats, "lessons": lessons, "board-config": board_config, "harness-chain": harness_chain}
+             "stats": stats, "back": back, "lessons": lessons, "board-config": board_config, "harness-chain": harness_chain}
 
 
 def arguments(argv):

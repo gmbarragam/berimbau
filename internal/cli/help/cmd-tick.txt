@@ -83,7 +83,7 @@ it says, on stderr,
 
   berimbau tick: resuming: a card taken here waits on the engine again
 
-and ticks at once. What wakes it: reject, approve, take or move; a hold cleared
+and ticks at once. What wakes it: back, ok, take or move; a hold cleared
 by update or by a commit; a card whose run is still going here, held or not,
 which is ticked every interval and never counts as idle. A change that leaves
 nothing to do, such as cancel on a parked card, still gets one tick (which

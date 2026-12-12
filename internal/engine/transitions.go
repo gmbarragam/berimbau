@@ -24,8 +24,8 @@ const (
 	OnEnterFail   = "enter_fail"   // an enter or when check did not let the step start
 	OnExhausted   = "exhausted"    // attempts or resumes used up
 	OnGateApprove = "gate_approve" // `approve`
-	OnGateReject  = "gate_reject"  // `reject` at the step's gate
-	OnReject      = "reject"       // `reject --to <step>`
+	OnGateReject  = "gate_reject"  // `back` at the step's gate (stored kind: rejected)
+	OnReject      = "reject"       // `back --to <step>`, or `back` of a running, idle or interrupted card
 	OnTimeout     = "timeout"      // the run failed, timed out or was interrupted
 	OnStopped     = "stopped"      // `stop`
 	OnDone        = "done"         // the last step passed
@@ -100,7 +100,7 @@ func (es *edges) add(from, to, on, note string) {
 	}
 }
 
-// Transitions is every way a card moves on b, as Decide, `approve`, `reject` and
+// Transitions is every way a card moves on b, as Decide, `approve`, `back` and
 // `stop` do it. It is pure. `move` and `cancel` are a person overriding
 // the flow, and board_changed and workspace_failed are the checkout failing: none of
 // them is an edge. A change to a Decide rule changes this in the same commit; the
@@ -171,6 +171,12 @@ func Transitions(b *board.Board) []Edge {
 
 	for _, id := range agentSteps {
 		human.add(NodeHuman, id, OnReject, "")
+	}
+	// `back` from a card running, idle or interrupted in any step, to itself or another.
+	for _, s := range b.Steps {
+		for _, id := range agentSteps {
+			out.add(s.ID, id, OnReject, "sent back while running, idle or interrupted")
+		}
 	}
 	out = append(out, human...)
 	if canFail {

@@ -1,6 +1,6 @@
 package cli
 
-// `inbox -i`: a front end over Approve, Reject, Take and Stop that
+// `inbox -i`: a front end over Approve, Back, Take and Stop that
 // draws the inbox and reads single keys. It adds no event and no rule.
 
 import (
@@ -43,7 +43,7 @@ type action struct {
 
 var (
 	approveAction = action{'a', "approve"}
-	rejectAction  = action{'r', "reject"}
+	rejectAction  = action{'r', "back"}
 	takeAction    = action{'t', "take"}
 	stopAction    = action{'s', "stop"}
 	prAction      = action{'o', "PR"}
@@ -57,7 +57,7 @@ func actionsFor(row inboxRow, me string, boardOK bool) []action {
 	if kind == "gate" && c.MayDecide(me) {
 		out = append(out, approveAction)
 	}
-	// Reject reads the board, so it is never offered without one.
+	// Back reads the board, so it is never offered without one.
 	if (kind == "gate" || kind == "held") && c.MayDecide(me) && boardOK {
 		out = append(out, rejectAction)
 	}
@@ -328,14 +328,14 @@ func (s *inbox) act(r rune) error {
 		case err != nil:
 			return err
 		case !send:
-			s.msg = []string{"reject cancelled"}
+			s.msg = []string{"back cancelled"}
 			return nil
 		case strings.TrimSpace(reason) == "":
 			s.msg = []string{"a reason is required"}
 			return nil
 		}
 		return s.write(row, rejectAction, func(ctx context.Context, e *engine.Engine) (any, error) {
-			return e.Reject(ctx, id, reason, "")
+			return e.Back(ctx, id, reason, "")
 		})
 	case prAction:
 		s.openPR()
@@ -366,7 +366,7 @@ func (s *inbox) edit(row inboxRow) (text string, send bool, err error) {
 	var buf []rune
 	for {
 		s.draw([]string{
-			fmt.Sprintf("reject %q: why? (enter: new line, ctrl-d: send, esc: cancel)", firstLine(row.item.Title)),
+			fmt.Sprintf("back %q: why? (enter: new line, ctrl-d: send, esc: cancel)", firstLine(row.item.Title)),
 			string(buf),
 		})
 		k, err := readKey(s.keys)
@@ -411,7 +411,7 @@ func (s *inbox) write(row inboxRow, a action, do engineCall) error {
 		s.msg = []string{fmt.Sprintf("card %s changed since it was listed: nothing was written, look again", row.item.Card)}
 		return s.load()
 	case a == rejectAction && boardErr != nil:
-		s.msg = []string{fmt.Sprintf("reject needs the board: %v", boardErr)}
+		s.msg = []string{fmt.Sprintf("back needs the board: %v", boardErr)}
 		return s.load()
 	}
 	var b bytes.Buffer

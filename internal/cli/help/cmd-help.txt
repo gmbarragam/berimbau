@@ -13,4 +13,4 @@ berimbau flow --help prints the command's help.
 
 example:
   berimbau help start
-  berimbau help reject
+  berimbau help back

@@ -9,7 +9,7 @@ digraph berimbau {
   "validate" [label="validate\nchecks only\nexit: merged-tests · ci-green · pr-synced"];
   "merge" [label="merge\nmerger\nenter: ci-green · pr-synced\nexit: merged"];
   "@done" [label="done", shape=oval];
-  "@human" [label="waits for you\nreject: plan · build · pr · review · merge", shape=hexagon];
+  "@human" [label="waits for you\nback: plan · build · pr · review · merge", shape=hexagon];
   "@new" -> "plan";
   "plan" -> "build" [label="✓"];
   "plan" -> "@human" [label="✗ exhausted", style=dotted];

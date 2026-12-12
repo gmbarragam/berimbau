@@ -147,7 +147,7 @@ func TestInboxApproveGate(t *testing.T) {
 	p, id := parked(t, gateOnly, nil)
 	out := p.inbox("a", "y", "q")
 	s := screens(out)
-	if !strings.Contains(s[0], "> gate  gated work  review  gate") || !strings.Contains(s[0], "a approve · r reject · s stop · ") {
+	if !strings.Contains(s[0], "> gate  gated work  review  gate") || !strings.Contains(s[0], "a approve · r back · s stop ·") {
 		t.Fatalf("list:\n%s", s[0])
 	}
 	if !strings.Contains(s[1], `approve "gated work" at step review? [y/N]`) {
@@ -199,7 +199,7 @@ func TestInboxRejectBlankAndCancel(t *testing.T) {
 	if out := p.inbox("r", " \r", "\x04", "q"); !strings.Contains(lastScreen(out), "a reason is required") {
 		t.Fatalf("blank:\n%s", lastScreen(out))
 	}
-	if out := p.inbox("r", "never sent", "\x1b", "q"); !strings.Contains(lastScreen(out), "reject cancelled") {
+	if out := p.inbox("r", "never sent", "\x1b", "q"); !strings.Contains(lastScreen(out), "back cancelled") {
 		t.Fatalf("cancel:\n%s", lastScreen(out))
 	}
 	if p.pages() != before {
@@ -253,7 +253,7 @@ func TestInboxEngineRefusalKeepsSession(t *testing.T) {
 	p, id := parked(t, gateOnly, nil)
 	out := p.inbox("r", "no", "\x04", "\r", "q")
 	s := screens(out)
-	if refused := s[len(s)-2]; !strings.Contains(refused, "berimbau reject: step review has no agent to redo the work") {
+	if refused := s[len(s)-2]; !strings.Contains(refused, "berimbau back: step review has no agent to redo the work") {
 		t.Fatalf("refusal:\n%s", refused)
 	}
 	if !strings.Contains(lastScreen(out), "events:") || count(p.card(id), "rejected") != 0 {
@@ -292,7 +292,7 @@ func TestInboxDetail(t *testing.T) {
 	p, _ := parked(t, asking, askScript)
 	out := p.inbox("\r", "\x1b", "q")
 	s := screens(out)
-	for _, want := range []string{"events:", "held: which database?[2J", "last run: which database?[2J", "r reject · s stop · esc back"} {
+	for _, want := range []string{"events:", "held: which database?[2J", "last run: which database?[2J", "r back · s stop · esc back"} {
 		if !strings.Contains(s[1], want) {
 			t.Errorf("detail misses %q:\n%s", want, s[1])
 		}

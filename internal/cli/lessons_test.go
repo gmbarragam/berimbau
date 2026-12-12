@@ -50,9 +50,9 @@ func lessonsBoard(t *testing.T) (*repo, []string) {
 		ids = append(ids, c.ID)
 	}
 	r.ok("tick")
-	r.ok("reject", ids[0], "card "+ids[0]+" failed at 4157a24: missing documentation")
-	r.ok("reject", ids[1], "card "+ids[1]+" failed at eb55bd4: missing documentation")
-	r.ok("reject", ids[2], "it said: "+docsLine)
+	r.ok("back", ids[0], "card "+ids[0]+" failed at 4157a24: missing documentation")
+	r.ok("back", ids[1], "card "+ids[1]+" failed at eb55bd4: missing documentation")
+	r.ok("back", ids[2], "it said: "+docsLine)
 	return r, ids
 }
 

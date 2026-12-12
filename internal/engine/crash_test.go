@@ -172,7 +172,7 @@ var peopleScenarios = []scenario{{
 	name: "a person rejects, then approves", board: atAGate, scripts: gateScripts,
 	drive: func(b *bench, card string) {
 		b.settle(card)
-		retried(b, card, event.Rejected, func(e *engine.Engine) error { _, err := e.Reject(ctx, card, "use X", ""); return err })
+		retried(b, card, event.Rejected, func(e *engine.Engine) error { _, err := e.Back(ctx, card, "use X", ""); return err })
 		b.settle(card)
 		retried(b, card, event.Approved, func(e *engine.Engine) error { _, err := e.Approve(ctx, card, ""); return err })
 		b.settle(card)

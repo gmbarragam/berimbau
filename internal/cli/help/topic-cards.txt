@@ -7,7 +7,7 @@ a fact about this checkout, not about the card; tick does nothing for the card
 until it is fixed, and it clears itself once fixed.
 
 Entries below are in the form "name, then what to do". Commands that decide
-a card are a person's: `ok`, `reject`, `move`, `assign`, `take`.
+a card are a person's: `ok`, `back`, `move`, `assign`, `take`.
 
 STATUSES
 
@@ -42,7 +42,7 @@ STATUSES
   failed
       Attempts ran out and the step says on_exhausted = "failed"; the detail
       holds the last failure.
-      Do: reject <card> <reason> to rerun with the reason as feedback, move
+      Do: back <card> <reason> to rerun with the reason as feedback, move
       <card> <step> to start over, or cancel. stop refuses a failed card.
 
   cancelled
@@ -53,14 +53,14 @@ STATUSES
       The last step passed. The work is ready for a person to merge or
       deploy.
       Do: berimbau report <card> for the record, then merge. A defect found
-      before the merge: reject <card> <reason> reopens it with the reason as
+      before the merge: back <card> <reason> reopens it with the reason as
       feedback. After the merge, open a new card.
 
 REASONS (the reason of awaiting_human, or of failed)
 
   gate
       The step passed its checks and has gate = "human".
-      Do: ok <card> to go on; reject <card> <reason> [--to <step>] to
+      Do: ok <card> to go on; back <card> <reason> [--to <step>] to
       rerun a step with the reason as feedback; or move.
 
   agent_needs_human
@@ -68,14 +68,14 @@ REASONS (the reason of awaiting_human, or of failed)
       answer or a decision. The agent's question is the card's detail; read it
       with `berimbau card <card>`.
       Do: if you handled it yourself, ok <card>: the step goes on into
-      its exit checks. To answer the agent, reject <card> <answer>: the step
+      its exit checks. To answer the agent, back <card> <answer>: the step
       reruns and the agent reads it as feedback. Or move, stop or cancel.
 
   enter_check_fail
       An enter check failed, so the agent was not started. The check's output
       is the detail.
       Do: fix the cause, then move <card> <its step> to run the step again.
-      (reject also reruns it; the enter check runs again first.)
+      (back also reruns it; the enter check runs again first.)
 
   enter_check_needs_human
       An enter check exited 76: it needs a person's decision. Same as above.
@@ -88,17 +88,17 @@ REASONS (the reason of awaiting_human, or of failed)
   (no reason)
       awaiting_human with an empty reason: an exit check exited 76, and its
       output is the feedback (berimbau card shows it).
-      Do: reject <card> <reason> to rerun the agent, or move, or stop.
+      Do: back <card> <reason> to rerun the agent, or move, or stop.
 
   attempts_exhausted
       The step used max_attempts. With on_exhausted = "failed" the status is
       failed, else awaiting_human. The detail is the last failure.
-      Do: reject <card> <reason> to try again with guidance (attempts start
+      Do: back <card> <reason> to try again with guidance (attempts start
       over), move <card> <step> to restart, or cancel.
 
   resumes_exhausted
       The run was interrupted more than max_resumes times.
-      Do: move <card> <its step> for a fresh run, or reject with guidance.
+      Do: move <card> <its step> for a fresh run, or back with guidance.
 
   no_agent_matched
       No agent entry of the step had its `when` checks pass. The detail lists
@@ -185,9 +185,9 @@ TRAPS
 
 (a) move carries no feedback. It is written in the event only: the agent that
     runs next does not see it and repeats what it did. To send an agent back
-    with a reason, use reject (it also works on a done card).
+    with a reason, use back (it also works on a done card).
 
-(b) A done card whose work is merged is history. reject would reopen it on
+(b) A done card whose work is merged is history. back would reopen it on
     a branch that is gone; open a new card that names the fix and the old one:
       berimbau add "Fix the health endpoint
       Follow-up to 01m95ybxn: the health endpoint must also return the version"

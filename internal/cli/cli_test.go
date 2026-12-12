@@ -288,9 +288,9 @@ func TestGateCommands(t *testing.T) {
 	}
 
 	p.as("ana")
-	p.ok(&c, "reject", c.ID, "redo", "the", "plan", "--to", "plan")
+	p.ok(&c, "back", c.ID, "redo", "the", "plan", "--to", "plan")
 	if c.Step != "plan" || c.Status != "idle" {
-		t.Fatalf("after reject --to plan: %+v", c)
+		t.Fatalf("after back --to plan: %+v", c)
 	}
 	tickUntil("awaiting_human", "review")
 	p.ok(&c, "assign", c.ID, "github:ana", "--step")
@@ -301,6 +301,92 @@ func TestGateCommands(t *testing.T) {
 	}
 	if _, errOut, code := p.run("assign", c.ID, "bob"); code != 1 || !strings.Contains(errOut, "card "+c.ID+" is done") {
 		t.Fatalf("assign on a done card: exit %d, %q", code, errOut)
+	}
+}
+
+const backBoard = "[[step]]\nid = \"plan\"\nagents = [{ name = \"ok\" }]\nnext = \"build\"\n\n[[step]]\nid = \"build\"\nagents = [{ name = \"ok\" }]\n"
+
+func TestBackWithNoCardAndOneWaitingCard(t *testing.T) {
+	p := newProject(t, backBoard, map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	var c card
+	p.ok(&c, "new", "a card")
+	var back card
+	p.ok(&back, "back", "use X")
+	if back.ID != c.ID || back.Status != "idle" || p.feedback(c.ID) != "use X" {
+		t.Fatalf("after back: %+v", back)
+	}
+}
+
+func TestBackWithNoCardAndNoneOrManyWaiting(t *testing.T) {
+	p := newProject(t, backBoard, map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	if _, errOut, code := p.run("back", "use X"); code == 0 || !strings.Contains(errOut, "no card waits for you") {
+		t.Fatalf("none waiting: exit %d, %q", code, errOut)
+	}
+	var one, two card
+	p.ok(&one, "new", "one")
+	p.ok(&two, "new", "two")
+	before := p.pages()
+	_, errOut, code := p.run("back", "use X")
+	if code == 0 || !strings.Contains(errOut, "2 cards wait for you") || !strings.Contains(errOut, one.ID) || !strings.Contains(errOut, two.ID) || p.pages() != before {
+		t.Fatalf("two waiting: exit %d, %q, %d new pages", code, errOut, p.pages()-before)
+	}
+}
+
+func TestBackWithACardAndReason(t *testing.T) {
+	p := newProject(t, backBoard, map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	var c, one card
+	p.ok(&c, "new", "a card")
+	p.ok(&one, "new", "another") // two wait, so the card must be named
+	p.ok(&c, "back", c.ID, "use", "X", "--to", "plan")
+	if c.Step != "plan" || p.feedback(c.ID) != "use X" {
+		t.Fatalf("after back: %+v", c)
+	}
+}
+
+func TestBackReasonThatLooksLikeNoCard(t *testing.T) {
+	p := newProject(t, backBoard, map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	var c card
+	p.ok(&c, "new", "a card")
+	p.ok(&c, "back", "fix the tests")
+	if got := p.feedback(c.ID); got != "fix the tests" {
+		t.Fatalf("after back: feedback %q", got)
+	}
+	p.ok(&c, "back", "fix", "the", "tests", "again")
+	if got := p.feedback(c.ID); got != "fix the tests again" {
+		t.Fatalf("after an unquoted back: feedback %q", got)
+	}
+}
+
+// feedback is the text of the card's latest feedback file.
+func (p *project) feedback(card string) string {
+	p.t.Helper()
+	files, _ := filepath.Glob(filepath.Join(p.root, ".berimbau", "runs", card, "feedback", "*"))
+	if len(files) == 0 {
+		return ""
+	}
+	slices.Sort(files)
+	data, err := os.ReadFile(files[len(files)-1])
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestRejectIsAHiddenAlias(t *testing.T) {
+	p := newProject(t, backBoard, map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	var c card
+	p.ok(&c, "new", "a card")
+	out, errOut, code := p.run("reject", c.ID, "use X")
+	if code != 0 || !strings.Contains(errOut, "reject is now back") || !strings.Contains(out, c.ID) {
+		t.Fatalf("reject: exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+	if help, _, _ := p.run("help"); strings.Contains(help, "reject") {
+		t.Errorf("help lists reject:\n%s", help)
 	}
 }
 

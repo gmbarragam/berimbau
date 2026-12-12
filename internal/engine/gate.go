@@ -40,18 +40,50 @@ func (e *Engine) Approve(ctx context.Context, ref, note string) (state.Card, err
 	})
 }
 
-// Reject sends the card back into a step, its own by default, with reason as the
-// agent's feedback. A done card reopens into the last step it visited that has an
-// agent, since a done card usually sits on a checks-only last step. The feedback file is written before the event, as a failing
-// check's is (recordCheck): a crash between them leaves an unused file.
-func (e *Engine) Reject(ctx context.Context, ref, reason, to string) (state.Card, error) {
+// Waiting is the id of the one card that waits for me, for a command that may leave
+// the card out. It errors for none and for several.
+func (e *Engine) Waiting(ctx context.Context) (string, error) {
+	items, err := e.Inbox(ctx)
+	if err != nil {
+		return "", err
+	}
+	var ids []string
+	for _, it := range items {
+		if !slices.Contains(ids, it.Card) {
+			ids = append(ids, it.Card)
+		}
+	}
+	switch len(ids) {
+	case 0:
+		return "", errors.New("no card waits for you: name one")
+	case 1:
+		return ids[0], nil
+	}
+	return "", fmt.Errorf("%d cards wait for you (%s): name one", len(ids), strings.Join(ids, ", "))
+}
+
+// IsCard reports whether ref is the id or a unique prefix of a card.
+func (e *Engine) IsCard(ctx context.Context, ref string) bool {
+	_, err := e.log().Resolve(ctx, ref)
+	return err == nil
+}
+
+// Back sends the card back into a step, its own by default, with reason as the
+// agent's feedback. A running card is stopped the way `stop` stops it: the event
+// first, then change signals the run. A done card reopens into the last step it
+// visited that has an agent, since a done card usually sits on a checks-only last
+// step. The feedback file is written before the event, as a failing check's is
+// (recordCheck): a crash between them leaves an unused file.
+func (e *Engine) Back(ctx context.Context, ref, reason, to string) (state.Card, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return state.Card{}, errors.New("a reason is required")
 	}
 	return e.change(ctx, ref, func(l *eventlog.Log, c state.Card) (event.Event, error) {
-		if c.Status != state.AwaitingHuman && c.Status != state.Failed && c.Status != state.Done {
-			return event.Event{}, fmt.Errorf("card %s is %s: nothing to reject (`reject` sends back a card at a gate, failed or done; use `move` or `stop` otherwise)", c.ID, statusText(c))
+		switch c.Status {
+		case state.AwaitingHuman, state.Failed, state.Done, state.Running, state.Idle, state.Interrupted:
+		default:
+			return event.Event{}, fmt.Errorf("card %s is %s: nothing to send back (use `move` for a stopped card)", c.ID, statusText(c))
 		}
 		if err := e.mayDecide(c); err != nil {
 			return event.Event{}, err

@@ -41,11 +41,11 @@ func TestTickWatchRunsToTheGateAndToDone(t *testing.T) {
 		t.Fatalf("card = %+v", view)
 	}
 
-	p.ok(&view, "approve", c.ID)
+	p.ok(&view, "ok", c.ID)
 	out, errOut, code = p.run("tick", "--watch", "--interval", "1s")
 	p.ok(&view, "card", c.ID)
 	if code != 0 || view.Status != "done" {
-		t.Fatalf("watch after approve: exit %d, card %+v\n%s\n%s", code, view, out, errOut)
+		t.Fatalf("watch after ok: exit %d, card %+v\n%s\n%s", code, view, out, errOut)
 	}
 }
 
@@ -82,9 +82,9 @@ const (
 	resumeSays = "berimbau tick: resuming:"
 )
 
-// TestTickWatchForeverTicksARejectWhileIdle: the watch that went idle at the gate sees
-// a reject and runs the card to the gate again.
-func TestTickWatchForeverTicksARejectWhileIdle(t *testing.T) {
+// TestTickWatchForeverTicksABackWhileIdle: the watch that went idle at the gate sees
+// a back and runs the card to the gate again.
+func TestTickWatchForeverTicksABackWhileIdle(t *testing.T) {
 	p := newProject(t, gated, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	var c card
@@ -95,8 +95,8 @@ func TestTickWatchForeverTicksARejectWhileIdle(t *testing.T) {
 		idle := strings.Count(errOut, idleSays)
 		if idle == 1 && !rejected {
 			rejected = true
-			if _, e, code := p.run("reject", c.ID, "redo", "--to", "plan"); code != 0 {
-				t.Fatalf("reject: exit %d\n%s", code, e)
+			if _, e, code := p.run("back", c.ID, "redo", "--to", "plan"); code != 0 {
+				t.Fatalf("back: exit %d\n%s", code, e)
 			}
 		}
 		return idle == 2

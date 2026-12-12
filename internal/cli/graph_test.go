@@ -96,9 +96,9 @@ func TestGraphCardRetried(t *testing.T) {
 	}
 	text, errOut, code := p.run("graph", "--card", c.ID, "--format", "text")
 	want := "plan ✓ ─▸ build ✓ ─▸ pr ✓ ─▸ review ● ─▸ validate ─▸ done\n" +
-		"                        ↺ review ✗ 1/3: \"no test for partial payment\"\n" +
-		"                        ● awaiting_human: agent_needs_human\n" +
-		"                        ✗ exhausted → waits for you → reject goes back to review\n"
+		"                             ↺ review ✗ 1/3: \"no test for partial payment\"\n" +
+		"                             ● awaiting_human: agent_needs_human\n" +
+		"                             ✗ exhausted → waits for you → back goes to review\n"
 	if code != 0 || text != want {
 		t.Errorf("exit %d, stderr %q, got\n%s\nwant\n%s", code, errOut, text, want)
 	}

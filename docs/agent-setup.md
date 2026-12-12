@@ -416,9 +416,9 @@ When a card waits for the person:
 ```sh
 berimbau inbox
 berimbau card <card>
-berimbau approve <card>
-berimbau reject <card> <reason>
+berimbau ok <card>
+berimbau back <card> <reason>
 ```
 
-Show them what `inbox` and `card` say. `approve` and `reject` are their
+Show them what `inbox` and `card` say. `ok` and `back` are their
 decisions.

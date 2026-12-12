@@ -118,6 +118,8 @@ func Follow(h eventlog.History) Trail {
 				take(engine.NodeFailed, after.Step, engine.OnReject)
 			case before.Status == state.Done:
 				take(engine.NodeDone, after.Step, engine.OnReject)
+			case before.Status == state.Running || before.Status == state.Idle || before.Status == state.Interrupted:
+				take(s, after.Step, engine.OnReject)
 			default:
 				take(engine.NodeHuman, after.Step, engine.OnReject)
 			}
@@ -191,7 +193,7 @@ func draw(b *board.Board, t *Trail) drawing {
 	}
 	human := []string{"waits for you"}
 	if len(rejects) > 0 {
-		human = append(human, "reject: "+strings.Join(rejects, " · "))
+		human = append(human, "back: "+strings.Join(rejects, " · "))
 	}
 	d.nodes = append(d.nodes, node{id: engine.NodeDone, lines: []string{"done"}}, node{id: engine.NodeHuman, lines: human})
 	if canFail {
@@ -237,7 +239,7 @@ func draw(b *board.Board, t *Trail) drawing {
 		case engine.OnStopped:
 			a.dotted, a.label = true, "stopped"
 		case engine.OnReject, engine.OnGateReject:
-			a.dotted, a.label = true, "reject"
+			a.dotted, a.label = true, "back"
 		default:
 			a.dotted, a.label = true, e.On
 		}

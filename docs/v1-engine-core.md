@@ -100,7 +100,7 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
 | finish | read `exit.json` and `meta.json`, then `run_ended` | the files are still there and the act repeats; the fold takes the first |
 | interrupt | kill the group's remnants, then `interrupted` | same facts next tick; the kill is idempotent |
 | check result | local feedback file (on a failure), `check_result`, remove the job directory | before the event, `exit.json` is read again; after it, the fold no longer asks. A leftover file is unused |
-| stop, cancel, move | the event, then the signal | the run is an orphan the next tick closes. Killing first would turn a person's stop into a failed attempt |
+| stop, cancel, move, back | the event, then the signal | the run is an orphan the next tick closes. Killing first would turn a person's stop into a failed attempt |
 | offline | a failed write aborts before any side effect that depends on it | detached runs go on, and their `exit.json` waits for the first tick that can write |
 
 ## 5. Holds and parks
@@ -112,6 +112,9 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
   engine, a flow that is not the active one. It writes nothing, keeps the card's phase and clears itself when its
   cause is fixed. A hold never stops what this checkout already started from being collected
   (`TestRowsZeroToEightActUnderEveryHold`).
+
+`rejected` (the `back` command) is valid in running, idle and interrupted as well as at a gate, failed and done; it
+stops the run by the `stop` path (event, then signal), never by name.
 
 A change to a `Decide` row that moves a card differently changes `engine.Transitions` and `graph.Follow` in the
 same commit.

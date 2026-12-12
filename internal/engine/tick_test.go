@@ -1065,7 +1065,7 @@ role = "validation"
 		t.Fatalf("after advance: step_entered %+v, card at %s owned by %q", entered, at.Step, at.StepOwner)
 	}
 	bob := engine.Open(b.as("github:bob", b.deps)) // the build gate is bob's to decide
-	if _, err := bob.Reject(ctx, c.ID, "redo the plan", "plan"); err != nil {
+	if _, err := bob.Back(ctx, c.ID, "redo the plan", "plan"); err != nil {
 		t.Fatal(err)
 	}
 	rejected := dataOf[event.RejectedData](t, b.view(c.ID), event.Rejected)

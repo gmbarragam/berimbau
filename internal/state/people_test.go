@@ -3,6 +3,7 @@ package state_test
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"berimbau/internal/event"
@@ -296,7 +297,10 @@ var peopleRows = []row{
 	{"rejected when failed", func() *hist { return newHist().created().then(parked("failed", "attempts_exhausted")) },
 		reject(ana, "ana", "use X"),
 		func(t *testing.T, _ *hist, _, c state.Card) { is(t, c, state.Idle, state.Enter) }},
-	{"rejected while running", func() *hist { return newHist().running() }, reject(ana, "ana", "use X"), nil},
+	{"rejected while stopped", func() *hist { return stopRun(newHist().running()) }, reject(ana, "ana", "use X"), nil},
+	{"rejected while running with no reason", func() *hist { return newHist().running() }, reject(ana, "ana", " "), nil},
+	{"rejected while running for another visit", func() *hist { return newHist().running() },
+		func(b *hist, c state.Card) ev { c.Epoch = otherID; return reject(ana, "ana", "use X")(b, c) }, nil},
 	{"rejected with no reason", func() *hist { return newHist().created().atGate() }, reject(ana, "ana", "  "), nil},
 	{"rejected for another visit", func() *hist { return newHist().created().atGate() },
 		func(b *hist, c state.Card) ev { c.Epoch = otherID; return reject(ana, "ana", "use X")(b, c) }, nil},
@@ -494,5 +498,89 @@ func TestStampsNameTheRecordsTheInboxShows(t *testing.T) {
 	b.add(mv)
 	if c := b.fold(); c.AssigneeSet != (state.Stamp{}) || c.OwnerSet.Event != owner.ID || c.Since.Event != b.head {
 		t.Fatalf("after a move: Since %+v, OwnerSet %+v, AssigneeSet %+v", c.Since, c.OwnerSet, c.AssigneeSet)
+	}
+}
+
+// sentBack is a rejected event of the card's current visit, sent back into step to.
+func sentBack(by event.Actor, author, why, to string) func(*hist, state.Card) ev {
+	return func(_ *hist, c state.Card) ev {
+		return ev{kind: event.Rejected, actor: by, author: author, text: map[string]string{"reason": why},
+			data: event.RejectedData{Epoch: c.Epoch, From: c.Step, To: to}}
+	}
+}
+
+func TestRejectedFromRunning(t *testing.T) {
+	b := newHist().running()
+	before := b.fold()
+	if before.Status != state.Running || before.Launches != 1 {
+		t.Fatalf("setup: %s, launches %d", before.Status, before.Launches)
+	}
+	b.add(sentBack(ana, "ana", "use X", "plan")(b, before))
+	c := b.fold()
+	is(t, c, state.Idle, state.Enter)
+	if c.Active != nil || c.Feedback == nil || c.Feedback.Text != "use X" || c.Feedback.Source != "reject" ||
+		c.Attempts != 0 || c.Launches != 0 || c.Resumes != 0 || c.Epoch != b.head || c.Epoch == before.Epoch {
+		t.Fatalf("card = %+v, Feedback %+v", c, c.Feedback)
+	}
+}
+
+func TestRejectedFromIdle(t *testing.T) {
+	b := newHist().created()
+	b.add(sentBack(ana, "ana", "use X", "plan")(b, b.fold()))
+	c := b.fold()
+	is(t, c, state.Idle, state.Enter)
+	if c.Feedback == nil || c.Feedback.Text != "use X" {
+		t.Fatalf("Feedback %+v", c.Feedback)
+	}
+}
+
+func TestRejectedFromInterrupted(t *testing.T) {
+	b := newHist().running().interrupt()
+	before := b.fold()
+	if before.Status != state.Interrupted {
+		t.Fatalf("setup: %s", before.Status)
+	}
+	b.add(sentBack(ana, "ana", "use X", "plan")(b, before))
+	c := b.fold()
+	is(t, c, state.Idle, state.Enter)
+	if c.Feedback == nil || c.Feedback.Text != "use X" || c.Attempts != 0 || c.Resumes != 0 {
+		t.Fatalf("Feedback %+v, attempts %d, resumes %d", c.Feedback, c.Attempts, c.Resumes)
+	}
+}
+
+func TestRejectedRefusedWhenStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ev   func(*hist, state.Card) ev
+	}{
+		{"a reason", sentBack(ana, "ana", "use X", "plan")},
+		{"no reason", sentBack(ana, "ana", "", "plan")},
+		{"a stale epoch", func(b *hist, c state.Card) ev { c.Epoch = otherID; return sentBack(ana, "ana", "use X", "plan")(b, c) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := stopRun(newHist().running())
+			before := b.fold()
+			if before.Status != state.Stopped {
+				t.Fatalf("setup: %s", before.Status)
+			}
+			b.add(tc.ev(b, before))
+			if after := b.fold(); !ignored(before, after) || after.Status != state.Stopped {
+				t.Errorf("want the event ignored while stopped: %s, warnings %q", after.Status, after.Warnings)
+			}
+		})
+	}
+	b := stopRun(newHist().running())
+	b.add(sentBack(ana, "ana", "use X", "plan")(b, b.fold()))
+	if w := b.fold().Warnings; len(w) == 0 || !strings.Contains(w[len(w)-1], "stopped") {
+		t.Errorf("warnings %q do not name stopped", w)
+	}
+}
+
+func TestRejectedByAStrangerIgnored(t *testing.T) {
+	b := ownedBy("github:ana").running()
+	before := b.fold()
+	b.add(sentBack(bob, "github:bob", "use X", "plan")(b, before))
+	if after := b.fold(); !ignored(before, after) || after.Status != state.Running {
+		t.Fatalf("want bob's event ignored while ana's card runs: %s, warnings %q", after.Status, after.Warnings)
 	}
 }

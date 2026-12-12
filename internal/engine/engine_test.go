@@ -234,7 +234,13 @@ func TestCardRefs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := e.Card(ctx, strings.ToUpper(b.ID[:20]))
+	// Ids made in the same millisecond differ only near the end: cut b's
+	// prefix just past the first character that tells it from a.
+	n := 1
+	for strings.HasPrefix(a.ID, b.ID[:n]) {
+		n++
+	}
+	v, err := e.Card(ctx, strings.ToUpper(b.ID[:n]))
 	if err != nil || v.Card.ID != b.ID {
 		t.Fatalf("Card(prefix) = %v, %v", v.Card.ID, err)
 	}
