@@ -150,6 +150,13 @@ scenarios:
                 with "ai-jail is not installed". PATH holds only links to what it
                 needs, so no real ai-jail is reached.
 
+  release-pr    builds scripts/release-next (needs go, also with --binary), runs it
+                in a throwaway repository with a VERSION file and feeds its output
+                to scripts/release-pr: a feat after a tag opens the release pull
+                request, or updates the open one; docs alone, or a VERSION already at
+                the answer and not tagged yet, closes it or does nothing; body lists
+                the feat and fix commits.
+
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
 HOME, where the harness keeps its login, and moves only berimbau's own files to
@@ -217,17 +224,20 @@ def run(label, argv, cwd, env, timeout=COMMAND_TIMEOUT, want=0):
     return done
 
 
-def build(tmp):
-    """Build the binary with the caller's environment, which holds Go's caches."""
+def go_build(label, binary, package):
+    """Build a package with the caller's environment, which holds Go's caches."""
     env = dict(os.environ)
     gobin = os.path.join(env.get("HOME", ""), ".local", "go", "bin")  # as .berimbau/checks/tests
     env["PATH"] = env.get("PATH", os.defpath) + os.pathsep + gobin
-    binary = os.path.join(tmp, "bin", "berimbau")
     try:
-        run("build", ["go", "build", "-o", binary, "./cmd/berimbau"], CHECKOUT, env, timeout=BUILD_TIMEOUT)
+        run(label, ["go", "build", "-o", binary, package], CHECKOUT, env, timeout=BUILD_TIMEOUT)
     except Failure as e:
         raise Failure("go build", "the build to pass", f"it failed ({e})")
     return binary
+
+
+def build(tmp):
+    return go_build("build", os.path.join(tmp, "bin", "berimbau"), "./cmd/berimbau")
 
 
 class World:
@@ -1835,6 +1845,48 @@ def run_harness(args, tmp, binary):
         say("[installed] unchanged")
 
 
+def release_pr(w):
+    """release-next's real answer in a throwaway repository drives scripts/release-pr."""
+    release_next = go_build(w.name, os.path.join(w.dir, "release-next"), "./scripts/release-next")
+    script = os.path.join(CHECKOUT, "scripts", "release-pr")
+
+    def commit(subject, path, text):
+        write(os.path.join(w.repo, path), text)
+        w.git("add", path)
+        w.git("commit", "-q", "-m", subject)
+
+    def plan(version, pr, want):
+        # Exit 1 is "no release due"; the workflow reads only what was written.
+        answer = os.path.join(w.dir, "next")
+        write(answer, run(w.name, [release_next], w.repo, w.env(), want=None).stdout)
+        got = run(w.name, [script, "plan", answer, version, pr], w.repo, w.env()).stdout
+        expect(f"release-pr plan, VERSION {version}, open PR {pr!r}", want + "\n", got)
+
+    first_commit(w)
+    commit("chore: the version", "VERSION", "0.1.0\n")
+    w.git("tag", "v0.1.0")
+    commit("docs: say more", "README.md", "more\n")
+    plan("0.1.0", "12", "close 12")
+    commit("feat(cli): a new thing", "thing", "one\n")
+    commit("fix: an old thing", "thing", "two\n")
+    plan("0.1.0", "", "open 0.2.0")
+    plan("0.1.0", "12", "update 0.2.0 12")
+
+    log = w.git("log", "--no-merges", "--format=%s (%h)", "v0.1.0..main").stdout
+    say(f"[{w.name}] $ git log ... | release-pr body")
+    body = subprocess.run([script, "body"], input=log, cwd=w.repo, env=w.env(), capture_output=True,
+                          text=True, timeout=COMMAND_TIMEOUT)
+    say(body.stdout.rstrip("\n"))
+    expect("release-pr body: exit", 0, body.returncode)
+    expect("release-pr body: the types listed", ["- fix:", "- feat(cli):"],
+           [" ".join(line.split()[:2]) for line in body.stdout.splitlines()])
+
+    # The release pull request is merged and release.yml has not tagged yet.
+    commit("release: v0.2.0", "VERSION", "0.2.0\n")
+    plan("0.2.0", "12", "close 12")
+    plan("0.2.0", "", "nothing")
+
+
 SCENARIOS = {
     "agent-setup": agent_setup,
     "local": local,
@@ -1857,6 +1909,7 @@ SCENARIOS = {
     "harness-chain": harness_chain,
     "agy-harness": agy_harness,
     "sandbox": sandbox,
+    "release-pr": release_pr,
 }
 
 

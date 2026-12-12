@@ -1,0 +1,69 @@
+#!/bin/sh
+# Decides what .github/workflows/release-pr.yml does with the release pull request, and
+# writes its list of changes. It calls no git, no gh and no network.
+#
+# usage: scripts/release-pr plan <release-next-output-file> <version-on-main> [<open-pr>]
+#          prints one line: "open <version>", "update <version> <pr>", "close <pr>" or
+#          "nothing". It reads what release-next wrote to stdout, never an exit code:
+#          go run turns every failure into 1, which also means "no release due". A
+#          version equal to the one on main is not due: it was just merged and
+#          release.yml has not tagged it yet.
+#        scripts/release-pr body
+#          commit subjects "subject (shorthash)" on stdin, one per line; prints
+#          "- <line>" for each feat and fix, typed as scripts/release-next types them.
+# exit 0: answered. exit 2: usage, or output of release-next it cannot read.
+
+die() {
+	echo "release-pr: $*" >&2
+	exit 2
+}
+
+usage() {
+	die "usage: scripts/release-pr plan <release-next-output-file> <version-on-main> [<open-pr>] | body"
+}
+
+plan() {
+	[ -r "$1" ] || die "cannot read $1"
+	out=$(cat "$1") || die "cannot read $1"
+	version=$2
+	pr=$3
+	case $out in
+	*"
+"*) die "more than one line from release-next: $out" ;;
+	"no release due: "*) next=$version ;;
+	*)
+		printf '%s\n' "$out" | grep -Eq '^next: [0-9]+\.[0-9]+\.[0-9]+ \(.*\)$' ||
+			die "not an answer of release-next: \"$out\""
+		next=${out#next: }
+		next=${next%% *}
+		;;
+	esac
+	if [ "$next" = "$version" ]; then
+		if [ -n "$pr" ]; then echo "close $pr"; else echo "nothing"; fi
+	elif [ -n "$pr" ]; then
+		echo "update $next $pr"
+	else
+		echo "open $next"
+	fi
+}
+
+body() {
+	while IFS= read -r line || [ -n "$line" ]; do
+		case ${line%%[(:!]*} in
+		"$line") ;;
+		feat | fix) printf -- '- %s\n' "$line" ;;
+		esac
+	done
+}
+
+case ${1-} in
+plan)
+	[ $# = 3 ] || [ $# = 4 ] || usage
+	plan "$2" "$3" "${4-}"
+	;;
+body)
+	[ $# = 1 ] || usage
+	body
+	;;
+*) usage ;;
+esac
