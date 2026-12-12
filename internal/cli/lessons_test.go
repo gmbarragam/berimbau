@@ -125,6 +125,32 @@ func TestLessonsTextShowsNextCheck(t *testing.T) {
 	}
 }
 
+func TestLessonsMarkdownCheckCatches(t *testing.T) {
+	r, _ := lessonsBoard(t)
+	toml, err := os.ReadFile(filepath.Join(r.root, ".berimbau", "board.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.put(".berimbau/board.toml", "runner = \"fake\"\n"+string(toml))
+	r.put(".berimbau/runners/fake", "#!/bin/sh\ntrue\n")
+	if err := os.Remove(filepath.Join(r.root, ".berimbau", "checks", "docs")); err != nil {
+		t.Fatal(err)
+	}
+	r.put(".berimbau/checks/docs.md", "Is the README complete?\n")
+	if out := r.ok("lessons"); !strings.Contains(out, "caught by docs\n") {
+		t.Fatalf("output:\n%s", out)
+	}
+}
+
+func TestLessonsBoardTomlDoesNotLoad(t *testing.T) {
+	r, _ := lessonsBoard(t)
+	r.put(".berimbau/board.toml", "not toml")
+	out, _, code := r.run("lessons")
+	if code != 1 || !strings.Contains(out, r.root+": error: board:") {
+		t.Fatalf("exit %d, output:\n%s", code, out)
+	}
+}
+
 func TestLessonsNoGroups(t *testing.T) {
 	r := newRepo(t)
 	r.ok("init", "--runner", "none")

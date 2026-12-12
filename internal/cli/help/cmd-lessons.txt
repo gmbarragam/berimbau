@@ -33,8 +33,8 @@ Text output, per board: the path, the window, then per group
 Groups are sorted by count, most first; with equal counts the next checks come
 first. A board with no groups ends with "no repeated reasons".
 
-A board that is gone shows "missing", one that does not read shows "error", and
-the others are still read.
+A board that is gone shows "missing", one that does not read (or has checks and a
+board.toml that does not load) shows "error", and the others are still read.
 
 --json prints {"since","from","to","boards":[{"path","groups":[{"count","first",
 "last","sample","checks":[],"caught","kinds":{"rejected":n}}]}]}; a bad board

@@ -101,7 +101,9 @@ func readLessons(ctx context.Context, b boards.Board, w stats.Window) boardLesso
 }
 
 // checkNames lists the checks of the board at root: each .berimbau/checks/<name> or
-// <name>.md that the board resolves as a check.
+// <name>.md that the board resolves as a check. A <name>.md resolves only with the
+// runner of board.toml, so a board.toml that does not load is an error: listing fewer
+// checks would report "no check" for reasons a check does catch.
 func checkNames(root string) ([]string, error) {
 	ents, err := os.ReadDir(filepath.Join(root, ".berimbau", "checks"))
 	if errors.Is(err, os.ErrNotExist) {
@@ -110,7 +112,10 @@ func checkNames(root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &board.Board{Root: root}
+	b, err := board.Load(root)
+	if err != nil {
+		return nil, err
+	}
 	var names []string
 	for _, e := range ents {
 		name := strings.TrimSuffix(e.Name(), ".md")

@@ -89,7 +89,7 @@ scenarios:
                 --since 72h and --json give each count, name the revert and its
                 pull request, and --since 0 is refused.
 
-  lessons       a board whose check fails with a known line and three cards that
+  lessons       a board whose markdown check fails with a known line and three cards that
                 park for a person: two are rejected with reasons that differ only
                 in a card id and a sha, one with a line of the check's output:
                 lessons --since 72h and --json show one group of 2 with no check
@@ -941,12 +941,14 @@ def lessons(w):
     first_commit(w)
     w.berimbau("init", "--runner", "none")
     write(os.path.join(w.repo, ".berimbau", "board.toml"),
-          '[defaults]\nmax_attempts = 1\non_exhausted = "awaiting_human"\n\n'
+          'runner = "fake"\n\n[defaults]\nmax_attempts = 1\non_exhausted = "awaiting_human"\n\n'
           '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\nexit = [{ check = "docs" }]\n')
     line = "docs check: the README has no usage section"
-    for kind, name, body in (("agents", "ok", "true"), ("checks", "docs", f"echo '{line}'\nexit 1")):
+    for kind, name, body in (("agents", "ok", "true"), ("runners", "fake", f"echo '{line}'\nexit 1")):
         os.makedirs(os.path.join(w.repo, ".berimbau", kind), exist_ok=True)
         write(os.path.join(w.repo, ".berimbau", kind, name), f"#!/bin/sh\n{body}\n", 0o755)
+    os.makedirs(os.path.join(w.repo, ".berimbau", "checks"), exist_ok=True)
+    write(os.path.join(w.repo, ".berimbau", "checks", "docs.md"), "Is the README complete?\n")
     commit_board(w)
     w.berimbau("update", "--yes")
     ids = [w.json("new", f"lessons {n}", "--take", "--json").get("id") for n in "abc"]
