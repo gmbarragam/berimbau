@@ -397,7 +397,7 @@ class Kit(unittest.TestCase):
         r = Result(p.returncode, run_dir, env["FAKE_CLAUDE_LOG"])
         self.assertEqual(r.code, -signal.SIGKILL)
         self.assertEqual(r.meta, {"resume": "claude --resume " + r.calls[0]["session"],
-                                  "resume_token": r.calls[0]["session"]})
+                                  "resume_token": r.calls[0]["session"], "harness": "claude", "model": "opus"})
 
     # ------------------------------------------------------------ hook, TERM, usage
 
@@ -926,7 +926,7 @@ class PiKit(unittest.TestCase):
                 r = self.run_agent(scenario=scenario)
                 self.assertEqual(r.code, code, r.summary)
                 self.assertEqual(r.summary.split("\n")[0], first)
-                self.assertEqual(r.meta["resume_token"], r.calls[0]["session"])
+                self.assertEqual(r.meta["resume_token"], "pi:" + r.calls[0]["session"])
 
     def test_done_meta(self):
         r = self.run_agent()
@@ -983,9 +983,10 @@ class PiKit(unittest.TestCase):
 
     def test_resume_uses_the_same_session(self):
         sid = "11111111-2222-3333-4444-555555555555"
-        r = self.run_agent(extra={"BERIMBAU_RESUME": sid})
+        r = self.run_agent(extra={"BERIMBAU_RESUME": "pi:" + sid})
         argv = r.calls[0]["argv"]
         self.assertEqual(argv[argv.index("--session-id") + 1], sid)
+        self.assertEqual(r.meta["resume_token"], "pi:" + sid)
         self.assertEqual(r.calls[0]["stdin"], load_runner().RESUME_PROMPT)
 
     def test_writes_card(self):
@@ -1033,6 +1034,217 @@ class PiKit(unittest.TestCase):
                 self.assertEqual(argv[argv.index("--tools") + 1], "read,bash")
         p, calls, job = self.run_check("check_pass")
         self.assertEqual(json.loads(read(os.path.join(job, "usage.json")))["models"][0]["cost"], 0.002)
+
+
+# ---------------------------------------------------------------- harness chain
+
+CHAIN_AGENTS = os.path.join(KIT, "testdata", "chain_agents")
+CHAIN_TEXT = "---\nharness: %s\nmodel: %s\ntools: Read\nmax_budget_usd: 0.5\n%s---\nintent\n"
+SID = "11111111-2222-3333-4444-555555555555"
+
+
+class ChainResult:
+    def __init__(self, code, run_dir, claude_log, pi_log, stderr=b""):
+        self.code, self.run_dir = code, run_dir
+        self.claude = Result(code, run_dir, claude_log)
+        self.pi = PiResult(code, run_dir, pi_log)
+        self.meta, self.summary = self.claude.meta, self.claude.summary
+        self.stderr = stderr.decode()
+
+
+class ChainKit(unittest.TestCase):
+    """The runner with `harness: claude, pi`, against both fakes in testdata/bin."""
+
+    env, new_run_dir, write_agent = Kit.env, Kit.new_run_dir, Kit.write_agent
+
+    def setUp(self):
+        Kit.setUp(self)
+        self.assertEqual(shutil.which("pi", path=PATH), FAKE_PI, "tests must only ever run the fake pi")
+        os.makedirs(os.path.join(self.board, "pi"))
+        shutil.copy(os.path.join(CHAIN_AGENTS, "chain.md"), os.path.join(self.board, "agents", "chain.md"))
+
+    def only(self, fake):
+        """A PATH holding just one fake (a symlink) plus /usr/bin:/bin."""
+        d = tempfile.mkdtemp(prefix="kit-path-")
+        self.addCleanup(shutil.rmtree, d, True)
+        os.symlink(os.path.join(BIN, fake), os.path.join(d, fake))
+        path = d + ":/usr/bin:/bin"
+        self.assertEqual(shutil.which(fake, path=path), os.path.join(d, fake))
+        self.assertIsNone(shutil.which("pi" if fake == "claude" else "claude", path=path))
+        return path
+
+    @property
+    def neither(self):
+        self.assertIsNone(shutil.which("claude", path="/usr/bin:/bin"))
+        self.assertIsNone(shutil.which("pi", path="/usr/bin:/bin"))
+        return "/usr/bin:/bin"
+
+    def run_agent(self, agent="chain.md", claude="done", pi="done", extra=None):
+        run_dir = self.new_run_dir()
+        n = os.path.basename(run_dir)
+        plog, clog = os.path.join(self.tmp, n + ".pi.log"), os.path.join(self.tmp, n + ".claude.log")
+        env = self.env(run_dir, extra=dict({"FAKE_PI_SCENARIO": pi, "FAKE_PI_LOG": plog, "FAKE_CLAUDE_SCENARIO": claude,
+                                            "FAKE_CLAUDE_LOG": clog}, **(extra or {})))
+        p = subprocess.run([RUNNER, "agent", os.path.join(self.board, "agents", agent)], cwd=self.project,
+                           env=env, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
+        return ChainResult(p.returncode, run_dir, clog, plog, p.stderr)
+
+    def test_limit_moves_to_pi(self):
+        r = self.run_agent(claude="limit")
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual((len(r.claude.calls), len(r.pi.calls)), (1, 1))
+        self.assertEqual((r.meta["harness"], r.meta["model"]), ("pi", "local/m"))
+        self.assertEqual(r.meta["resume_token"], "pi:" + r.pi.calls[0]["session"])
+        self.assertIn("claude skipped: usage limit reached", r.summary)
+        self.assertNotEqual(r.pi.calls[0]["session"], self.claude_sid(r))
+
+    def claude_sid(self, r):
+        argv = r.claude.calls[0]["argv"]
+        return argv[argv.index("--session-id") + 1]
+
+    def test_work_failure_never_moves_on(self):
+        for scenario, code in (("error", 1), ("not_yet", 75), ("needs_human", 76), ("budget", 76)):
+            with self.subTest(scenario):
+                r = self.run_agent(claude=scenario)
+                self.assertEqual(r.code, code, r.summary)
+                self.assertEqual((r.meta["harness"], r.meta["model"]), ("claude", "sonnet"))
+                self.assertEqual(r.pi.calls + r.pi.scribes, [], "a work failure must not reach pi")
+
+    def test_missing_claude_runs_pi(self):
+        r = self.run_agent(extra={"PATH": self.only("pi")})
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(r.meta["harness"], "pi")
+        self.assertEqual(r.claude.calls + r.claude.scribes, [])
+        self.assertIn("claude skipped: claude is not on PATH", r.summary)
+
+    def test_neither_available_exits_76_with_both_reasons(self):
+        r = self.run_agent(extra={"PATH": self.neither})
+        self.assertEqual(r.code, 76)
+        self.assertEqual(r.summary, "runner refused: claude: claude is not on PATH; pi: pi is not on PATH")
+        self.assertEqual(r.claude.calls + r.pi.calls, [])
+
+    def test_pi_unavailable_runs_claude_without_refusal(self):
+        os.rmdir(os.path.join(self.board, "pi"))
+        r = self.run_agent()
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(r.meta["harness"], "claude")
+        self.assertEqual(r.pi.calls, [])
+        self.assertNotIn("skipped", r.summary)
+        # and when claude is out too, both reasons are named
+        r = self.run_agent(extra={"PATH": self.only("pi")})
+        self.assertEqual(r.code, 76)
+        self.assertEqual(r.summary, "runner refused: claude: claude is not on PATH; pi: .berimbau/pi does not exist: "
+                         "it is the board's pi agent dir (models.json for its providers)")
+
+    def test_both_limited(self):
+        r = self.run_agent(claude="limit", pi="error")
+        self.assertEqual(r.code, 1, r.summary)
+        self.assertEqual(r.meta["harness"], "pi")
+        self.assertEqual(len(r.claude.calls), 1)
+        self.assertEqual(len(r.pi.calls), 1)
+
+    def test_resume_stays_on_the_harness_that_started(self):
+        r = self.run_agent(extra={"BERIMBAU_RESUME": "pi:" + SID})
+        self.assertEqual(r.claude.calls, [])
+        self.assertEqual(len(r.pi.calls), 1)
+        argv = r.pi.calls[0]["argv"]
+        self.assertEqual(argv[argv.index("--session-id") + 1], SID)
+        self.assertEqual(r.pi.calls[0]["stdin"], load_runner().RESUME_PROMPT)
+        r = self.run_agent(extra={"BERIMBAU_RESUME": SID})
+        self.assertEqual(r.pi.calls, [])
+        argv = r.claude.calls[0]["argv"]
+        self.assertEqual(argv[argv.index("--resume") + 1], SID)
+        self.assertEqual(r.meta["resume_token"], SID)
+
+    def test_resume_unavailable_starts_fresh_on_next(self):
+        r = self.run_agent(extra={"BERIMBAU_RESUME": SID, "PATH": self.only("pi")})
+        self.assertEqual(r.code, 0, r.summary)
+        call = r.pi.calls[0]
+        self.assertNotEqual(call["argv"][call["argv"].index("--session-id") + 1], SID)
+        self.assertNotEqual(call["stdin"], load_runner().RESUME_PROMPT)
+        self.assertIn("Make the thing.", call["stdin"])
+        self.assertEqual(r.meta["harness"], "pi")
+        os.rmdir(os.path.join(self.board, "pi"))
+        r = self.run_agent(extra={"BERIMBAU_RESUME": "pi:" + SID})
+        self.assertEqual(r.code, 0, r.summary)
+        call = r.claude.calls[0]
+        self.assertIn("--session-id", call["argv"])
+        self.assertNotIn("--resume", call["argv"])
+        self.assertNotEqual(call["argv"][call["argv"].index("--session-id") + 1], SID)
+        self.assertIn("Make the thing.", call["stdin"])
+
+    def test_resume_limited_starts_fresh_on_next(self):
+        r = self.run_agent(claude="limit", extra={"BERIMBAU_RESUME": SID})
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertIn("--resume", r.claude.calls[0]["argv"])
+        call = r.pi.calls[0]
+        self.assertNotEqual(call["argv"][call["argv"].index("--session-id") + 1], SID)
+        self.assertIn("Make the thing.", call["stdin"])
+
+    def test_single_model_applies_to_every_harness(self):
+        name = self.write_agent("one.md", CHAIN_TEXT % ("claude, pi", "opus", ""))
+        r = self.run_agent(name, extra={"PATH": self.only("pi")})
+        self.assertEqual(r.code, 0, r.summary)
+        argv = r.pi.calls[0]["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "opus")
+        self.assertEqual(r.meta["model"], "opus")
+
+    def test_model_map_refusals(self):
+        cases = [
+            ("empty list", "", "sonnet", "missing required key 'harness': harness must be one of claude, pi"),
+            ("duplicate", "claude, claude", "sonnet", "harness 'claude' given twice"),
+            ("unknown", "claude, codex", "sonnet", "unknown harness 'codex': harness must be one of claude, pi"),
+            ("map misses a harness", "claude, pi", "{claude: sonnet}", "model map has no entry for harness 'pi'"),
+            ("map names a stranger", "claude, pi", "{claude: a, pi: b, codex: c}",
+             "model map names harness 'codex', which is not in the harness list"),
+            ("map names a harness outside the chain", "claude", "{claude: a, pi: b}",
+             "model map names harness 'pi', which is not in the harness list"),
+            ("value fails its harness", "claude, pi", "{claude: sonnet, pi: -bad}", "bad model '-bad'"),
+            ("single value fails a harness", "claude, pi", "a/b", "bad model 'a/b'"),
+        ]
+        for label, chain, model, want in cases:
+            with self.subTest(label):
+                name = self.write_agent("x.md", CHAIN_TEXT % (chain, model, ""))
+                r = self.run_agent(name)
+                self.assertEqual(r.code, 76)
+                self.assertEqual(r.summary, "runner refused: " + want)
+                self.assertEqual(r.claude.calls + r.pi.calls + r.claude.scribes + r.pi.scribes, [])
+
+    def test_scribe_map_may_omit_a_harness(self):
+        name = self.write_agent("s.md", CHAIN_TEXT % ("claude, pi", "{claude: sonnet, pi: local/m}",
+                                                      "scribe: {claude: opus}\n"))
+        spec = load_runner().parse_agent(read(os.path.join(self.board, "agents", name)))
+        self.assertEqual(spec.scribes, {"claude": "opus", "pi": "local/m"})
+        self.assertEqual(spec.on("pi").scribe, "local/m")
+        self.assertEqual((spec.harness, spec.model), ("claude", "sonnet"))
+
+    def test_scribe_follows_the_harness_that_ran(self):
+        r = self.run_agent(claude="limit")
+        self.assertEqual(len(r.pi.scribes), 1)
+        self.assertEqual(r.claude.scribes, [], "no claude scribe after a usage limit")
+
+    def test_check_uses_first_available_harness(self):
+        for label, path, which in (("claude missing", self.only("pi"), "pi"), ("both", PATH, "claude")):
+            with self.subTest(label):
+                job = os.path.join(self.tmp, "job-" + which)
+                os.makedirs(job)
+                clog, plog = os.path.join(job, "c.log"), os.path.join(job, "p.log")
+                env = self.env(job, extra={"PATH": path, "FAKE_PI_SCENARIO": "check_fail", "FAKE_PI_LOG": plog,
+                                           "FAKE_CLAUDE_SCENARIO": "check_pass", "FAKE_CLAUDE_LOG": clog})
+                p = subprocess.run([RUNNER, "check", os.path.join(self.board, "agents", "chain.md")], env=env,
+                                   cwd=self.project, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, timeout=60)
+                self.assertEqual(p.returncode, 1 if which == "pi" else 0, p.stderr.decode())
+                self.assertEqual(os.path.exists(plog), which == "pi")
+                self.assertEqual(os.path.exists(clog), which == "claude")
+
+    def test_limited_stream_is_kept(self):
+        r = self.run_agent(claude="limit")
+        kept = read(os.path.join(r.run_dir, "stream-claude.jsonl"))
+        self.assertIn("rate_limit_event", kept)
+        now = read(os.path.join(r.run_dir, "stream.jsonl"))
+        self.assertNotIn("rate_limit_event", now)
+        self.assertIn("agent_settled", now)
 
 
 def read_or_empty(path):

@@ -60,6 +60,7 @@ look at, and `--help` describes each. The scenarios:
 - `workspace-moved`: a card whose workspace was removed is prepared again.
 - `install`: `install.sh` and `upgrade` against a local release, including a bad checksum.
 - `stats`: `berimbau stats` counts a board's window and names the revert of an auto-merge.
+- `harness-chain`: an agent with `harness: claude, pi` moves to pi on a usage limit or a missing claude, and stays on claude after a work failure.
 - `board-config`: a command run in a registered board uses that board's config; `BERIMBAU_CONFIG` still wins.
 
 An agent whose allow list has no scripts runs it through `go test`:
