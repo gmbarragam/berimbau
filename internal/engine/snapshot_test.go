@@ -96,6 +96,7 @@ func TestTickListsTheBoardOnceForAnyNumberOfCards(t *testing.T) {
 		counted := &countedPages{Pages: b.files}
 		b.deps.Pages = counted
 		b.tick()
+		t.Logf("%d cards, %d event pages: a tick made %d List and %d Latest calls", cards, len(rows), counted.list, counted.latest)
 		if counted.list != 1 {
 			t.Errorf("%d cards: a tick listed the board %d times, want 1", cards, counted.list)
 		}

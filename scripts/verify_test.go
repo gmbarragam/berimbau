@@ -270,6 +270,14 @@ func TestVerifyServe(t *testing.T) {
 	}
 }
 
+func TestVerifyIdleCost(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "idle-cost")
+	if code != 0 || !strings.Contains(out, "[idle-cost] passed") {
+		t.Errorf("exit %d, want 0 and [idle-cost] passed", code)
+	}
+}
+
 func TestVerifyCapacity(t *testing.T) {
 	needScenarios(t)
 	out, code := verify(t, nil, "--scenario", "capacity")
