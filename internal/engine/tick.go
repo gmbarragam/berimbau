@@ -74,20 +74,21 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	t := &ticker{e: e, locks: locks, held: map[string]time.Duration{}, began: time.Now(), slots: map[string]slot{}, launched: map[string]map[JobID]bool{}}
 	defer func() { t.finishHeld(); e.lastTick = t }()
 	t.countElsewhere(ctx)
+	// The one read of the whole board. A card is read again only to write for it.
+	snap, err := e.log().Snapshot(ctx)
+	if err != nil {
+		return TickResult{}, err
+	}
 	var ff FlowFacts
-	err = t.timed("flowFacts", func() (err error) { ff, err = e.flowFacts(ctx, e.log()); return })
+	err = t.timed("flowFacts", func() (err error) { ff, err = e.flowFacts(ctx, snap.Board); return })
 	if err != nil {
 		return TickResult{}, err
 	}
 	t.log, t.runs, t.flow = e.writerOn(ff.Local), runsDir(e.d.Root), ff
 	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine, Checkout: e.d.Actor.Checkout}
-	hs, err := t.log.LoadAll(ctx)
-	if err != nil {
-		return TickResult{}, err
-	}
-	for _, h := range hs {
-		t.slots[h.Card] = t.slotOnDisk(state.Fold(h))
-	}
+	hs := snap.Cards
+	t.see(hs)
+	t.at("after snapshot")
 	// A tick that lost a lock stops at once, Busy, with what it did so far.
 	stopped := func(turns []CardTick) (TickResult, bool) {
 		if !t.lost {
@@ -162,16 +163,19 @@ func (t *ticker) result(turns []CardTick) TickResult {
 
 // ticker is one tick in progress.
 type ticker struct {
-	e        *Engine
-	log      *eventlog.Log
-	runs     string
-	flow     FlowFacts                 // read once, at the start
-	waited   time.Duration             // spent in WaitCheck so far
-	locks    *heldLocks                // the project and machine locks, dropped while waiting for a check
-	lost     bool                      // a lock was taken while the tick waited: the tick stops, Busy
-	held     map[string]time.Duration  // time spent per phase, see timed; tests read it
-	began    time.Time                 // when the tick took the project lock
-	slots    map[string]slot           // by card, as last folded and observed, or as an act took it
+	e      *Engine
+	log    *eventlog.Log
+	runs   string
+	flow   FlowFacts                // read once, at the start
+	waited time.Duration            // spent in WaitCheck so far
+	locks  *heldLocks               // the project and machine locks, dropped while waiting for a check
+	lost   bool                     // a lock was taken while the tick waited: the tick stops, Busy
+	held   map[string]time.Duration // time spent per phase, see timed; tests read it
+	began  time.Time                // when the tick took the project lock
+	slots  map[string]slot          // by card, as last folded and observed, or as an act took it
+	// seen are the folds of the last read of the whole board that are still good: of
+	// the cards the tick has not written for since. Deciding to write takes a fresh one.
+	seen     map[string]state.Card
 	launched map[string]map[JobID]bool // check jobs this tick started, by card
 	// reserver is the lowest card id that this tick found waiting for reserve_after or
 	// longer, short of room or about to ask a 75 again, "" when none: newer cards start
@@ -230,19 +234,24 @@ type turnEnd struct {
 	said75 int64
 }
 
-// card is one card's turn in pass p: refold, observe, decide and act until Decide has
-// nothing to do now. In settle, it also stops before an idle card holding no slot would
+// card is one card's turn in pass p: fold, observe, decide and act until Decide has
+// nothing to do now. The fold is the one in seen when there is one; before anything is
+// written on it, the card is read again and decided again. In settle, it also stops before an idle card holding no slot would
 // start anything, or at a free card auto_take may take, and reports that the card waits
 // for room. In giveRoom, it takes such a card when it fits, and stops before an idle card
 // would run again a check that said 75, reporting that it yielded and that 75's turn key.
 func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 	id := ct.Card
 	asked := false // auto_take asks once a turn: an ignored take is not written again
-	for range MaxActs {
-		c, err := t.fold(ctx, id)
-		if err != nil {
-			ct.Err = err
-			return
+	// acts counts the writes and acts; reading a card again is not one.
+	for acts := 0; acts < MaxActs; {
+		c, stale := t.seen[id]
+		if !stale {
+			var err error
+			if c, err = t.fold(ctx, id); err != nil {
+				ct.Err = err
+				return
+			}
 		}
 		// Before observe, so a card the log shows running here keeps its slot if observe
 		// fails, also one that started to since the tick read the slots.
@@ -264,7 +273,12 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 			// A card that does not fit keeps its hold and writes nothing: nobody took it,
 			// so it neither waits nor reserves.
 			case p == giveRoom && !env.Reserved && env.fits(t.e.weight(c.Step)):
+				if stale {
+					delete(t.seen, id)
+					continue
+				}
 				asked = true
+				acts++
 				if ct.Err = t.autoTake(ctx, ct, c); ct.Err != nil {
 					return
 				}
@@ -301,6 +315,15 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 				return end
 			}
 		}
+		switch a.(type) {
+		case Nothing, Yield, Hold:
+		default:
+			// An act writes: decide it again on a fold read now.
+			if stale {
+				delete(t.seen, id)
+				continue
+			}
+		}
 		// Anything else means the card is not waiting for room: it starts, parks, is
 		// stopped or has lost consent.
 		if err := clearWaiting(t.runs, id); err != nil {
@@ -317,7 +340,10 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 		if s := describe(a); s != "" {
 			ct.Acts = append(ct.Acts, s)
 		}
+		acts++
 		err = t.act(ctx, c, a, ct)
+		// After the act, not before: a check wait inside it reads every card again.
+		delete(t.seen, id)
 		if errors.Is(err, errLockLost) {
 			return // Tick sees t.lost and stops
 		}
@@ -358,6 +384,17 @@ func (t *ticker) fold(ctx context.Context, card string) (state.Card, error) {
 		return state.Card{}, err
 	}
 	return state.Fold(h), nil
+}
+
+// see takes the folds of hs, a read of the whole board just made, as the ones that
+// are good, and counts each card's slot from them.
+func (t *ticker) see(hs []eventlog.History) {
+	t.seen = make(map[string]state.Card, len(hs))
+	for _, h := range hs {
+		c := state.Fold(h)
+		t.seen[h.Card] = c
+		t.slots[h.Card] = t.slotOnDisk(c)
+	}
 }
 
 // timed runs f and adds its time to phase of t.held. The phases are the slow calls that
@@ -414,9 +451,7 @@ func (t *ticker) afterWait(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, h := range hs {
-		t.slots[h.Card] = t.slotOnDisk(state.Fold(h))
-	}
+	t.see(hs)
 	return nil
 }
 

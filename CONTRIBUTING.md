@@ -55,6 +55,7 @@ look at, and `--help` describes each. The scenarios:
 - `serve`: `serve --once` ticks two boards, `service` runs against a fake `systemctl`.
 - `capacity`: two boards share the machine's `wip` (about 40 s, the slowest).
 - `neighbour`: a board with no identity shows as an error and never touches the others.
+- `idle-cost`: what `serve`'s first pass reads stays within 6 times the store and cache.
 - `boards-symlink`: a project listed twice through a symlink counts as one board.
 - `watch-wakes`: `tick --watch --forever` wakes within 2 s of a new card.
 - `lock-during-check`: `new` is not blocked while a tick waits for a check.

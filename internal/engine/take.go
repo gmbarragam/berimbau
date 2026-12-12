@@ -28,7 +28,11 @@ func (e *Engine) Take(ctx context.Context, ref string) (Took, error) {
 		if c.Status == state.Done {
 			return event.Event{}, fmt.Errorf("card %s is %s", c.ID, c.Status)
 		}
-		ff, err := e.flowFacts(ctx, l)
+		h, err := l.LoadBoard(ctx)
+		if err != nil {
+			return event.Event{}, err
+		}
+		ff, err := e.flowFacts(ctx, h)
 		if err != nil {
 			return event.Event{}, err
 		}

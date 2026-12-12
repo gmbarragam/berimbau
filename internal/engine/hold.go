@@ -137,12 +137,9 @@ func checkoutHold(f FlowFacts) *Hold {
 	return nil
 }
 
-// flowFacts reads the board's active flow from l and this checkout's from the repo.
-func (e *Engine) flowFacts(ctx context.Context, l *eventlog.Log) (FlowFacts, error) {
-	h, err := l.LoadBoard(ctx)
-	if err != nil {
-		return FlowFacts{}, err
-	}
+// flowFacts takes the board's active flow from h, the board's history, and reads this
+// checkout's from the repo.
+func (e *Engine) flowFacts(ctx context.Context, h eventlog.History) (FlowFacts, error) {
 	local, err := e.d.Repo.Local(ctx)
 	if err != nil {
 		return FlowFacts{}, err

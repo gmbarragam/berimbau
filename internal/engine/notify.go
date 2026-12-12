@@ -113,12 +113,7 @@ type delivery struct {
 
 // dueEvents is every card and board event cur has not delivered, in id order.
 func (e *Engine) dueEvents(ctx context.Context, cur notify.Cursor) ([]candidate, error) {
-	l := e.log()
-	hs, err := l.LoadAll(ctx)
-	if err != nil {
-		return nil, err
-	}
-	board, err := l.LoadBoard(ctx)
+	snap, err := e.log().Snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -130,11 +125,11 @@ func (e *Engine) dueEvents(ctx context.Context, cur notify.Cursor) ([]candidate,
 			}
 		}
 	}
-	for _, h := range hs {
+	for _, h := range snap.Cards {
 		c := state.Fold(h)
 		add(h, &c)
 	}
-	add(board, nil)
+	add(snap.Board, nil)
 	slices.SortFunc(due, func(a, b candidate) int { return strings.Compare(a.ID, b.ID) })
 	return due, nil
 }

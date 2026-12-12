@@ -91,7 +91,7 @@ print(",".join(v["SCENARIOS"]))
 	if err != nil {
 		t.Fatalf("python3: %v\n%s", err, out)
 	}
-	const all = "agent-setup,local,short-names,github,store-switch,serve,capacity,neighbour,boards-symlink,watch-wakes,lock-during-check,workspace-moved,install,stats,back,lessons,board-config,harness-chain"
+	const all = "agent-setup,local,short-names,github,store-switch,serve,capacity,neighbour,idle-cost,boards-symlink,watch-wakes,lock-during-check,workspace-moved,install,stats,back,lessons,board-config,harness-chain"
 	want := all + "\nserve\n" + all + "\n"
 	if string(out) != want {
 		t.Errorf("chosen names:\n%s\nwant:\n%s", out, want)
