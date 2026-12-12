@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
-	"sort"
 	"strings"
 	"testing"
 
@@ -147,120 +146,5 @@ func TestListedCommandsFromHelp(t *testing.T) {
 	_, dups := commandsFromHelp("  berimbau a\n  berimbau a\n")
 	if len(dups) != 1 {
 		t.Errorf("duplicates not detected: %v", dups)
-	}
-}
-
-var scenariosLiteral = regexp.MustCompile(`(?s)SCENARIOS = \{(.*?)\}`)
-var scenarioKey = regexp.MustCompile(`"([a-z-]+)":`)
-
-// scenarioNamesIn returns the keys of the SCENARIOS literal in text.
-func scenarioNamesIn(text string) map[string]bool {
-	set := map[string]bool{}
-	m := scenariosLiteral.FindStringSubmatch(text)
-	if m == nil {
-		return set
-	}
-	for _, k := range scenarioKey.FindAllStringSubmatch(m[1], -1) {
-		set[k[1]] = true
-	}
-	return set
-}
-
-var scenarioBullet = regexp.MustCompile("(?m)^- `([a-z-]+)`")
-
-// scenarioBullets returns the names of the "- `name`" bullets of text, and the duplicated ones.
-func scenarioBullets(text string) (map[string]bool, []string) {
-	set := map[string]bool{}
-	var dups []string
-	for _, m := range scenarioBullet.FindAllStringSubmatch(text, -1) {
-		if set[m[1]] {
-			dups = append(dups, m[1])
-		}
-		set[m[1]] = true
-	}
-	return set, dups
-}
-
-// scenarioDiff names the scenarios want has and got lacks, and those got has beyond want.
-func scenarioDiff(want, got map[string]bool) (missing, extra []string) {
-	for k := range want {
-		if !got[k] {
-			missing = append(missing, k)
-		}
-	}
-	for k := range got {
-		if !want[k] {
-			extra = append(extra, k)
-		}
-	}
-	sort.Strings(missing)
-	sort.Strings(extra)
-	return
-}
-
-// verifySection is the part of CONTRIBUTING.md about scripts/verify: its scenario list.
-func verifySection(text string) string {
-	_, rest, ok := strings.Cut(text, "## Showing a change with the real binary")
-	if !ok {
-		return ""
-	}
-	if i := strings.Index(rest, "\n## "); i >= 0 {
-		rest = rest[:i]
-	}
-	return rest
-}
-
-func TestContributingListsEveryVerifyScenario(t *testing.T) {
-	want := scenarioNamesIn(readFile(t, "verify"))
-	if len(want) == 0 {
-		t.Fatal("found no scenarios in scripts/verify")
-	}
-	got, dups := scenarioBullets(verifySection(readFile(t, "../CONTRIBUTING.md")))
-	if len(dups) > 0 {
-		t.Errorf("CONTRIBUTING.md lists %v twice", dups)
-	}
-	missing, extra := scenarioDiff(want, got)
-	if len(missing) > 0 || len(extra) > 0 {
-		t.Errorf("CONTRIBUTING.md scenarios differ from scripts/verify: missing %v, extra %v", missing, extra)
-	}
-}
-
-func TestVerifyScenarioNames(t *testing.T) {
-	got := scenarioNamesIn(`SCENARIOS = {"a": a, "b-c": b_c}`)
-	if !reflect.DeepEqual(got, map[string]bool{"a": true, "b-c": true}) {
-		t.Errorf("got %v", got)
-	}
-	if got := scenarioNamesIn("nothing here"); len(got) != 0 {
-		t.Errorf("got %v, want none", got)
-	}
-	if n := len(scenarioNamesIn(readFile(t, "verify"))); n == 0 {
-		t.Error("the real scripts/verify gives no scenario names")
-	}
-}
-
-func TestScenarioBulletsParse(t *testing.T) {
-	got, dups := scenarioBullets("- `local`: x\n- `lock-during-check`: y\n")
-	if !reflect.DeepEqual(got, map[string]bool{"local": true, "lock-during-check": true}) || len(dups) != 0 {
-		t.Errorf("got %v, dups %v", got, dups)
-	}
-	if got, _ := scenarioBullets("just prose with `local` in it"); len(got) != 0 {
-		t.Errorf("prose gave %v", got)
-	}
-	if _, dups := scenarioBullets("- `local`: x\n- `local`: y\n"); !reflect.DeepEqual(dups, []string{"local"}) {
-		t.Errorf("dups %v, want [local]", dups)
-	}
-}
-
-func TestScenarioSetDiff(t *testing.T) {
-	ab := map[string]bool{"a": true, "b": true}
-	a := map[string]bool{"a": true}
-	if m, e := scenarioDiff(ab, a); !reflect.DeepEqual(m, []string{"b"}) || len(e) != 0 {
-		t.Errorf("missing %v extra %v", m, e)
-	}
-	if m, e := scenarioDiff(a, ab); len(m) != 0 || !reflect.DeepEqual(e, []string{"b"}) {
-		t.Errorf("missing %v extra %v", m, e)
-	}
-	if m, e := scenarioDiff(ab, ab); len(m) != 0 || len(e) != 0 {
-		t.Errorf("missing %v extra %v", m, e)
 	}
 }

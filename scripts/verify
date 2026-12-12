@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario agent-setup|local|short-names|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install|stats|lessons|board-config|harness-chain]... [--keep]
-`scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
+Usage: scripts/verify [--scenario NAME]... [--keep]
+`scripts/verify --help` lists the names and describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
 
@@ -119,17 +119,17 @@ scenarios:
                 (the next check to write) and one group caught by the check, and
                 --since 0 is refused.
 
-  harness-chain  the kit runner and the fake claude and pi of kit/runner/testdata/bin, an
-                agent with `harness: claude, pi`, three cards: claude reports a usage
-                limit and the card is done on pi; claude fails the work and the card is
-                retried on claude, with pi never called; no claude on PATH and pi runs.
-                Each card's status and the harness in its runs' meta.json are printed.
-
   board-config  a board registered in boards.toml with a config of machine
                 "laptop", the machine config saying "pc": with BERIMBAU_CONFIG
                 unset (XDG_CONFIG_HOME finds boards.toml), new + take record
                 machine laptop and its checkout; with BERIMBAU_CONFIG set to
                 the machine config, a second take records pc and its checkout.
+
+  harness-chain  the kit runner and the fake claude and pi of kit/runner/testdata/bin, an
+                agent with `harness: claude, pi`, three cards: claude reports a usage
+                limit and the card is done on pi; claude fails the work and the card is
+                retried on claude, with pi never called; no claude on PATH and pi runs.
+                Each card's status and the harness in its runs' meta.json are printed.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -1540,10 +1540,26 @@ def run_harness(args, tmp, binary):
         say("[installed] unchanged")
 
 
-SCENARIOS = {"agent-setup": agent_setup, "local": local, "short-names": short_names, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
-             "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes,
-             "lock-during-check": lock_during_check, "workspace-moved": workspace_moved, "install": install,
-             "stats": stats, "back": back, "lessons": lessons, "board-config": board_config, "harness-chain": harness_chain}
+SCENARIOS = {
+    "agent-setup": agent_setup,
+    "local": local,
+    "short-names": short_names,
+    "github": github,
+    "store-switch": store_switch,
+    "serve": serve,
+    "capacity": capacity,
+    "neighbour": neighbour,
+    "boards-symlink": boards_symlink,
+    "watch-wakes": watch_wakes,
+    "lock-during-check": lock_during_check,
+    "workspace-moved": workspace_moved,
+    "install": install,
+    "stats": stats,
+    "back": back,
+    "lessons": lessons,
+    "board-config": board_config,
+    "harness-chain": harness_chain,
+}
 
 
 def arguments(argv):
