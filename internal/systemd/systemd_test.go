@@ -17,7 +17,8 @@ import (
 
 // fake puts a systemctl first on PATH that logs its arguments, one call a line, and
 // answers is-active with $FAKE_ACTIVE (exit $FAKE_ACTIVE_CODE) and show with $FAKE_PID.
-// A verb equal to $FAKE_FAIL prints nothing and exits $FAKE_FAIL_CODE (default 1).
+// A verb equal to $FAKE_FAIL prints $FAKE_STDERR on stderr only and exits
+// $FAKE_FAIL_CODE (default 1).
 // It returns the log's path, sets XDG_CONFIG_HOME and HOME to temp directories and
 // works in a temp directory, so no path the package computes, right or wrong, reaches
 // the person's real user units (a mutant that skipped XDG_CONFIG_HOME rewrote the real
@@ -27,7 +28,7 @@ func fake(t *testing.T) (log string) {
 	dir := t.TempDir()
 	log = filepath.Join(dir, "calls.log")
 	script := "#!/bin/sh\necho \"$*\" >> " + log + "\n" +
-		"[ -n \"$FAKE_FAIL\" ] && [ \"$2\" = \"$FAKE_FAIL\" ] && exit \"${FAKE_FAIL_CODE:-1}\"\n" +
+		"[ -n \"$FAKE_FAIL\" ] && [ \"$2\" = \"$FAKE_FAIL\" ] && { echo \"$FAKE_STDERR\" >&2; exit \"${FAKE_FAIL_CODE:-1}\"; }\n" +
 		"case \"$2\" in\n" +
 		"is-active) echo \"${FAKE_ACTIVE:-inactive}\"; exit \"${FAKE_ACTIVE_CODE:-0}\";;\n" +
 		"show) echo \"${FAKE_PID:-0}\";;\n" +
@@ -253,7 +254,8 @@ func TestRestart(t *testing.T) {
 	}
 	t.Setenv("FAKE_FAIL", "restart")
 	t.Setenv("FAKE_FAIL_CODE", "6")
-	if err := systemd.Restart(ctx, systemd.UnitName); err == nil || !strings.Contains(err.Error(), "exit 6") {
+	t.Setenv("FAKE_STDERR", "Failed to connect to bus")
+	if err := systemd.Restart(ctx, systemd.UnitName); err == nil || !strings.Contains(err.Error(), "exit 6): Failed to connect to bus") {
 		t.Errorf("a failing restart: %v", err)
 	}
 	if got, want := systemd.RestartCommand(systemd.UnitName), "systemctl --user restart berimbau.service"; got != want {
