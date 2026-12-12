@@ -68,13 +68,43 @@ type Gen struct {
 	clock   Clock
 	mu      sync.Mutex
 	entropy io.Reader
+	proc    *minted // nil but for New: then every id sorts after the last this process minted
+}
+
+// minted is the last id this process minted with New's generators. Two generators on
+// the real clock that mint in one millisecond otherwise sort at random, and two
+// commands in one process (serve's ticks, a test's commands) each open their own.
+type minted struct {
+	mu   sync.Mutex
+	last ulid.ULID
+}
+
+var process minted
+
+// after returns id, or the id just above the last one minted when id is not above it.
+func (m *minted) after(id ulid.ULID) ulid.ULID {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id.Compare(m.last) <= 0 {
+		id = m.last
+		for i := len(id) - 1; i >= 0; i-- { // +1 on the 128 bits, the time included
+			id[i]++
+			if id[i] != 0 {
+				break
+			}
+		}
+	}
+	m.last = id
+	return id
 }
 
 func NewGen(clock Clock, entropy io.Reader) *Gen {
 	return &Gen{clock: clock, entropy: entropy}
 }
 
-func New() *Gen { return NewGen(System(), rand.Reader) }
+// New is the generator on the real clock. Every id it mints sorts after every id
+// minted before it in this process, by any generator New returned.
+func New() *Gen { return &Gen{clock: System(), entropy: rand.Reader, proc: &process} }
 
 // NewSeeded is the deterministic IDGen for tests.
 func NewSeeded(clock Clock, seed int64) *Gen {
@@ -97,6 +127,9 @@ func (g *Gen) New(after string) string {
 	id, err := ulid.New(ms, g.entropy)
 	if err != nil {
 		panic(fmt.Sprintf("ids: %v", err))
+	}
+	if g.proc != nil {
+		id = g.proc.after(id)
 	}
 	return strings.ToLower(id.String())
 }
