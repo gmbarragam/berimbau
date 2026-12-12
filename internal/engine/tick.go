@@ -447,6 +447,7 @@ func (t *ticker) afterWait(ctx context.Context) error {
 		return err
 	}
 	t.countElsewhere(ctx)
+	t.seen = nil // the folds from before the wait, also when the read below fails
 	hs, err := t.log.LoadAll(ctx)
 	if err != nil {
 		return err

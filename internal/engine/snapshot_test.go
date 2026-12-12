@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -192,6 +194,65 @@ func TestTickSeesWhatACommandWroteDuringACheckWait(t *testing.T) {
 	}
 	if got := kinds(b.view(stopped)); slices.Contains(got, event.Claimed) {
 		t.Errorf("the stopped card was launched: %v", got)
+	}
+	if got := b.view(untaken.ID).Card; got.Status == state.Idle {
+		t.Errorf("the card taken during the wait was not started: %s/%s", got.Status, got.Phase)
+	}
+}
+
+// failingList fails the next List once fail is set.
+type failingList struct {
+	store.Pages
+	fail atomic.Bool
+}
+
+func (f *failingList) List(ctx context.Context) ([]store.Summary, error) {
+	if f.fail.CompareAndSwap(true, false) {
+		return nil, errors.New("the list failed")
+	}
+	return f.Pages.List(ctx)
+}
+
+// TestTickDropsItsFoldsWhenTheReadAfterACheckWaitFails: a command takes a later card
+// during a check wait, and the read that follows the wait fails. The tick reads that card
+// again and starts it instead of deciding from the fold made before the wait.
+func TestTickDropsItsFoldsWhenTheReadAfterACheckWaitFails(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"wait\" }]\nexit = [{ check = \"slow\" }]\n",
+		map[string]string{"agents/wait": waiting, "checks/slow": "sleep 0.5"})
+	release(t, b)
+	b.deps.Config.WIP = 5
+	b.deps.LockWait = time.Second
+	first := b.newCard("").ID
+	b.until(first, "a running agent", agentRunning)
+	run := b.view(first).Card.Active.ID
+	write(t, filepath.Join(b.out, "go"), "")
+	eventually(t, "the agent's exit.json", func() bool {
+		_, err := os.Stat(filepath.Join(b.root, ".berimbau", "runs", first, run, contract.ExitFile))
+		return err == nil
+	})
+	e := engine.Open(b.deps)
+	untaken, err := e.New(ctx, "taken during the wait", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := &failingList{Pages: b.files}
+	b.deps.Pages = pages
+	var once sync.Once
+	b.hook = func(point string) {
+		if point == "check wait" {
+			once.Do(func() {
+				b.take(untaken.ID)
+				pages.fail.Store(true)
+			})
+		}
+	}
+	// Not b.tick: the card that waited reports the failed read.
+	if _, err := b.engine().Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if pages.fail.Load() {
+		t.Fatal("the read after the check wait never happened")
 	}
 	if got := b.view(untaken.ID).Card; got.Status == state.Idle {
 		t.Errorf("the card taken during the wait was not started: %s/%s", got.Status, got.Phase)
