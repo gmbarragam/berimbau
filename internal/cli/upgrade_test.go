@@ -115,9 +115,47 @@ func TestUpgradeRefusedInsideAgent(t *testing.T) {
 	}
 }
 
-// TestUpgradeOutputMentionsWatch runs a built binary's upgrade against a throwaway
-// checkout, installed over a copy of itself.
-func TestUpgradeOutputMentionsWatch(t *testing.T) {
+// fakeSystemctl puts a systemctl first on this process's PATH that logs its arguments,
+// one call a line. is-active prints $FAKE_ACTIVE and, when that is empty, nothing with
+// exit 1. restart also logs what installed prints for version, and exits
+// $FAKE_RESTART_CODE. It returns the PATH and the log.
+func fakeSystemctl(t *testing.T, installed string) (path, log string) {
+	t.Helper()
+	dir := t.TempDir()
+	log = filepath.Join(dir, "calls.log")
+	script := "#!/bin/sh\necho \"$*\" >> '" + log + "'\n" +
+		"case \"$2\" in\n" +
+		"is-active) [ -n \"$FAKE_ACTIVE\" ] || exit 1; echo \"$FAKE_ACTIVE\"; [ \"$FAKE_ACTIVE\" = active ] || exit 3;;\n" +
+		"restart) '" + installed + "' version >> '" + log + "'; exit \"${FAKE_RESTART_CODE:-0}\";;\n" +
+		"esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir + string(os.PathListSeparator) + os.Getenv("PATH"), log
+}
+
+// writeUnit writes a unit file where a process with XDG_CONFIG_HOME=xdg looks for it.
+func writeUnit(t *testing.T, xdg string) {
+	t.Helper()
+	dir := filepath.Join(xdg, "systemd", "user")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "berimbau.service"), []byte("[Service]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// upgradeFixture is a 0.0.1 berimbau installed in a temp directory, a 0.3.0 stub
+// checkout to upgrade it from, and the environment to do it in: a temp HOME and
+// XDG_CONFIG_HOME and a fake systemctl, so no upgrade reaches the person's service.
+type upgradeFixture struct {
+	installed, checkout, xdg, log string
+	env                           []string
+}
+
+func newUpgradeFixture(t *testing.T) upgradeFixture {
+	t.Helper()
 	bin := goBuild(t, "-X berimbau/internal/engine.Version=0.0.1 -X berimbau/internal/engine.Commit=old")
 	installed := filepath.Join(t.TempDir(), "berimbau")
 	data, err := os.ReadFile(bin)
@@ -157,20 +195,193 @@ func TestUpgradeOutputMentionsWatch(t *testing.T) {
 	if err != nil {
 		t.Skip("no go toolchain on PATH")
 	}
+	path, log := fakeSystemctl(t, installed)
+	xdg := t.TempDir()
+	return upgradeFixture{installed: installed, checkout: checkout, xdg: xdg, log: log, env: append(os.Environ(),
+		"HOME="+t.TempDir(), "XDG_CONFIG_HOME="+xdg, "PATH="+path,
+		"BERIMBAU_CONFIG="+filepath.Join(t.TempDir(), "config.toml"),
+		"GOCACHE="+strings.TrimSpace(string(goCache)), "GOTOOLCHAIN=local", "GOFLAGS=")}
+}
 
+// upgrade runs the installed binary's upgrade from the checkout, with env added.
+func (f upgradeFixture) upgrade(t *testing.T, env ...string) (code int, stdout, stderr string) {
+	t.Helper()
 	buildMu.Lock()
 	defer buildMu.Unlock()
-	cmd := exec.Command(installed, "upgrade", "--from", checkout)
-	cmd.Env = append(os.Environ(), "HOME="+t.TempDir(), "BERIMBAU_CONFIG="+filepath.Join(t.TempDir(), "config.toml"),
-		"GOCACHE="+strings.TrimSpace(string(goCache)), "GOTOOLCHAIN=local", "GOFLAGS=")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("upgrade: %v\n%s", err, out)
+	cmd := exec.Command(f.installed, "upgrade", "--from", f.checkout)
+	cmd.Env = append(append([]string{}, f.env...), env...)
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	if err := cmd.Run(); err != nil && cmd.ProcessState == nil {
+		t.Fatalf("upgrade: %v", err)
 	}
-	for _, want := range []string{"keeps the old version until you restart it", "0.0.1", "0.3.0", installed} {
-		if !strings.Contains(string(out), want) {
+	return cmd.ProcessState.ExitCode(), out.String(), errOut.String()
+}
+
+// calls is what the fake systemctl logged; "" when it was never run.
+func (f upgradeFixture) calls(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(f.log)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func (f upgradeFixture) version(t *testing.T) string {
+	t.Helper()
+	out, err := exec.Command(f.installed, "version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
+
+const watchLine = "keeps the old version until you restart it"
+
+// TestUpgradeOutputMentionsWatch runs a built binary's upgrade against a throwaway
+// checkout, installed over a copy of itself.
+func TestUpgradeOutputMentionsWatch(t *testing.T) {
+	f := newUpgradeFixture(t)
+	code, out, errs := f.upgrade(t)
+	if code != exitOK {
+		t.Fatalf("upgrade: exit %d\n%s%s", code, out, errs)
+	}
+	for _, want := range []string{watchLine, "0.0.1", "0.3.0", f.installed} {
+		if !strings.Contains(out, want) {
 			t.Errorf("the output lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// needsSystemd skips on darwin, where upgrade restarts nothing.
+func needsSystemd(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS has no service to restart")
+	}
+}
+
+func TestUpgradeRestartsActiveService(t *testing.T) {
+	needsSystemd(t)
+	f := newUpgradeFixture(t)
+	writeUnit(t, f.xdg)
+	code, out, errs := f.upgrade(t, "FAKE_ACTIVE=active")
+	if code != exitOK || errs != "" {
+		t.Fatalf("upgrade: exit %d\n%s%s", code, out, errs)
+	}
+	// The version logged at restart time shows the swap came first.
+	want := "--user is-active berimbau.service\n--user restart berimbau.service\nberimbau 0.3.0 ("
+	if got := f.calls(t); !strings.HasPrefix(got, want) || strings.Count(got, "restart") != 1 {
+		t.Errorf("calls %q, want one starting %q", got, want)
+	}
+	for _, want := range []string{"restarted berimbau.service", watchLine} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestUpgradeLeavesInactiveService(t *testing.T) {
+	needsSystemd(t)
+	for _, state := range []string{"inactive", "failed", "activating"} {
+		t.Run(state, func(t *testing.T) {
+			f := newUpgradeFixture(t)
+			writeUnit(t, f.xdg)
+			code, out, errs := f.upgrade(t, "FAKE_ACTIVE="+state)
+			if code != exitOK || errs != "" {
+				t.Fatalf("upgrade: exit %d\n%s%s", code, out, errs)
+			}
+			if got := f.calls(t); got != "--user is-active berimbau.service\n" {
+				t.Errorf("calls %q, want is-active only", got)
+			}
+			if strings.Contains(out, "restarted") {
+				t.Errorf("the output says restarted:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestUpgradeWithoutService(t *testing.T) {
+	f := newUpgradeFixture(t)
+	code, out, errs := f.upgrade(t, "FAKE_ACTIVE=active")
+	if code != exitOK || errs != "" || strings.Contains(out, "restarted") {
+		t.Fatalf("upgrade: exit %d\n%s%s", code, out, errs)
+	}
+	if got := f.calls(t); got != "" {
+		t.Errorf("systemctl was called with no unit file: %q", got)
+	}
+}
+
+func TestUpgradeFailedRestartExitsNonZero(t *testing.T) {
+	needsSystemd(t)
+	f := newUpgradeFixture(t)
+	writeUnit(t, f.xdg)
+	code, out, errs := f.upgrade(t, "FAKE_ACTIVE=active", "FAKE_RESTART_CODE=1")
+	if code == exitOK {
+		t.Errorf("exit 0 after a failed restart:\n%s%s", out, errs)
+	}
+	for _, want := range []string{"not restarted", "run: systemctl --user restart berimbau.service"} {
+		if !strings.Contains(errs, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errs)
+		}
+	}
+	if strings.Contains(out, "restarted berimbau.service") || !strings.Contains(out, watchLine) {
+		t.Errorf("stdout:\n%s", out)
+	}
+	if v := f.version(t); !strings.HasPrefix(v, "berimbau 0.3.0 ") {
+		t.Errorf("the installed binary says %q", v)
+	}
+}
+
+func TestUpgradeUnknownServiceState(t *testing.T) {
+	needsSystemd(t)
+	f := newUpgradeFixture(t)
+	writeUnit(t, f.xdg)
+	code, out, errs := f.upgrade(t, "FAKE_ACTIVE=")
+	if code == exitOK || !strings.Contains(errs, "run: systemctl --user restart berimbau.service") {
+		t.Errorf("upgrade: exit %d\n%s%s", code, out, errs)
+	}
+	if got := f.calls(t); got != "--user is-active berimbau.service\n" {
+		t.Errorf("calls %q, want is-active only", got)
+	}
+	if v := f.version(t); !strings.HasPrefix(v, "berimbau 0.3.0 ") {
+		t.Errorf("the installed binary says %q", v)
+	}
+}
+
+func TestUpgradeFailureRestartsNothing(t *testing.T) {
+	f := newUpgradeFixture(t)
+	writeUnit(t, f.xdg)
+	if err := os.WriteFile(filepath.Join(f.checkout, "untracked"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := f.upgrade(t, "FAKE_ACTIVE=active")
+	if code == exitOK {
+		t.Errorf("upgrade from a dirty checkout: exit 0\n%s%s", out, errs)
+	}
+	if got := f.calls(t); got != "" {
+		t.Errorf("systemctl was called: %q", got)
+	}
+}
+
+func TestRestartServiceSkipsDarwin(t *testing.T) {
+	path, log := fakeSystemctl(t, "/nonexistent")
+	xdg := t.TempDir()
+	writeUnit(t, xdg)
+	t.Setenv("PATH", path)
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("FAKE_ACTIVE", "active")
+	old := goos
+	goos = "darwin"
+	defer func() { goos = old }()
+	var out bytes.Buffer
+	if err := restartService(context.Background(), &out); err != nil || out.Len() != 0 {
+		t.Errorf("restartService on darwin: %v, %q", err, out.String())
+	}
+	if data, err := os.ReadFile(log); !os.IsNotExist(err) {
+		t.Errorf("systemctl was called on darwin: %q, %v", data, err)
 	}
 }
 

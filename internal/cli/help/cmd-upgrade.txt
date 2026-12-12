@@ -19,7 +19,7 @@ BERIMBAU_RELEASE_URL names another (the same variable install.sh reads). It
 serves berimbau_<os>_<arch>.tar.gz and checksums.txt. Nothing is remembered.
 
 The installed binary is the one running (its symlinks resolved). A failure
-leaves the installed binary as it was.
+leaves the installed binary as it was, except a failed restart (below).
 
 flags:
   --from <checkout>  the checkout to build; the first successful upgrade records
@@ -28,8 +28,14 @@ flags:
                      replace the record.
 
 A machine whose version is below the board's min_engine does not claim cards;
-upgrade is how it catches up. It starts and restarts nothing: a running
-'tick --watch' keeps the old version until you restart it.
+upgrade is how it catches up.
+
+After it replaces the binary, upgrade restarts the service that
+'berimbau service install' wrote, if it is active (Linux; macOS has none). It
+starts nothing and restarts nothing else. When the restart fails, or the
+service's state cannot be read, it exits non-zero with the command to run by
+hand; the new binary is already installed. A running 'tick --watch' keeps the
+old version until you restart it.
 
 A person's command: refused inside an agent or a check.
 

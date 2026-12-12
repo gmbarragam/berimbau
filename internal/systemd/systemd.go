@@ -113,9 +113,15 @@ type Systemctl struct{}
 // Run runs systemctl --user with args. A non-zero exit is code, not err; err is a
 // systemctl that is not there or did not start.
 func (Systemctl) Run(ctx context.Context, args ...string) (stdout string, code int, err error) {
+	stdout, _, code, err = run(ctx, args...)
+	return stdout, code, err
+}
+
+// run is Systemctl.Run that also returns stderr, where systemctl says why it failed.
+func run(ctx context.Context, args ...string) (stdout, stderr string, code int, err error) {
 	path, err := exec.LookPath("systemctl")
 	if err != nil {
-		return "", -1, errors.New("systemd: systemctl is not on PATH (berimbau service needs systemd)")
+		return "", "", -1, errors.New("systemd: systemctl is not on PATH (berimbau service needs systemd)")
 	}
 	cmd := exec.CommandContext(ctx, path, append([]string{"--user"}, args...)...)
 	var out, errOut bytes.Buffer
@@ -124,21 +130,21 @@ func (Systemctl) Run(ctx context.Context, args ...string) (stdout string, code i
 	var ee *exec.ExitError
 	switch {
 	case err == nil:
-		return out.String(), 0, nil
+		return out.String(), errOut.String(), 0, nil
 	case errors.As(err, &ee):
-		return out.String(), ee.ExitCode(), nil
+		return out.String(), errOut.String(), ee.ExitCode(), nil
 	}
-	return out.String(), -1, fmt.Errorf("systemd: systemctl: %w", err)
+	return out.String(), errOut.String(), -1, fmt.Errorf("systemd: systemctl: %w", err)
 }
 
 // must runs systemctl and turns a non-zero exit into an error.
 func must(ctx context.Context, args ...string) error {
-	out, code, err := Systemctl{}.Run(ctx, args...)
+	out, errOut, code, err := run(ctx, args...)
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("systemd: systemctl --user %s failed (exit %d): %s", strings.Join(args, " "), code, strings.TrimSpace(out))
+		return fmt.Errorf("systemd: systemctl --user %s failed (exit %d): %s", strings.Join(args, " "), code, strings.TrimSpace(out+errOut))
 	}
 	return nil
 }
@@ -180,11 +186,21 @@ func Install(ctx context.Context, u Unit) (changed bool, err error) {
 		return changed, err
 	}
 	if wasActive {
-		if err := must(ctx, "restart", u.Name); err != nil {
+		if err := Restart(ctx, u.Name); err != nil {
 			return changed, err
 		}
 	}
 	return changed, nil
+}
+
+// Restart restarts the unit called name.
+func Restart(ctx context.Context, name string) error {
+	return must(ctx, "restart", name)
+}
+
+// RestartCommand is what a person types to do what Restart does.
+func RestartCommand(name string) string {
+	return "systemctl --user restart " + name
 }
 
 // writeAtomic writes text to path through a temp file in the same directory.
