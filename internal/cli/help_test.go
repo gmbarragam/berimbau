@@ -149,7 +149,9 @@ func TestStartHelpNamesServeAndService(t *testing.T) {
 func TestNoOrphanHelpFiles(t *testing.T) {
 	want := map[string]bool{"help/overview.txt": true}
 	for _, topic := range topics {
-		want["help/topic-"+topic+".txt"] = true
+		if topic != "setup" { // docs/agent-setup.md
+			want["help/topic-"+topic+".txt"] = true
+		}
 	}
 	for _, name := range commandNames() {
 		want["help/cmd-"+name+".txt"] = true

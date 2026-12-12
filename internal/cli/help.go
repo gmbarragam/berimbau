@@ -6,17 +6,19 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"berimbau/docs"
 )
 
 // The help texts are plain files, embedded: overview.txt, one topic-<name>.txt per
-// topic and one cmd-<name>.txt per command.
+// topic and one cmd-<name>.txt per command. The topic setup is docs/agent-setup.md.
 //
 //go:embed help/*.txt
 var helpFiles embed.FS
 
 // topics are the guides `berimbau help <topic>` prints, in the order the overview
 // lists them.
-var topics = []string{"start", "flow", "cards", "agents", "config"}
+var topics = []string{"setup", "start", "flow", "cards", "agents", "config"}
 
 // helpText returns the embedded text of a help file, or "".
 func helpText(file string) string {
@@ -34,6 +36,9 @@ func overview() string {
 
 // helpFor is the text for a topic or a command name, or "" when there is none.
 func helpFor(name string) string {
+	if name == "setup" {
+		return docs.AgentSetup
+	}
 	if slices.Contains(topics, name) {
 		return helpText("topic-" + name)
 	}
