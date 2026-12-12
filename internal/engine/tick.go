@@ -39,6 +39,7 @@ type CardTick struct {
 	Warnings []string
 	Hold     *Hold
 	AutoTook *AutoTake // taken this turn, before its acts
+	CutShort bool      // the turn stopped at MaxActs with work left, which the next tick does
 	Err      error
 }
 
@@ -46,8 +47,8 @@ func (ct *CardTick) warn(format string, args ...any) {
 	ct.Warnings = append(ct.Warnings, fmt.Sprintf(format, args...))
 }
 
-// maxActs bounds one card's turn in one tick.
-const maxActs = 16
+// MaxActs bounds one card's turn in one tick.
+const MaxActs = 16
 
 // Tick advances every card as far as it goes without waiting for an agent, in three
 // passes: every card settles what ended and uses the slot it holds,
@@ -152,7 +153,7 @@ const (
 func (t *ticker) result(turns []CardTick) TickResult {
 	res := TickResult{Config: t.e.d.Config.Path, Warnings: t.warnings}
 	for _, ct := range turns {
-		if len(ct.Acts) > 0 || len(ct.Warnings) > 0 || ct.Hold != nil || ct.AutoTook != nil || ct.Err != nil {
+		if len(ct.Acts) > 0 || len(ct.Warnings) > 0 || ct.Hold != nil || ct.AutoTook != nil || ct.CutShort || ct.Err != nil {
 			res.Cards = append(res.Cards, ct)
 		}
 	}
@@ -237,7 +238,7 @@ type turnEnd struct {
 func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 	id := ct.Card
 	asked := false // auto_take asks once a turn: an ignored take is not written again
-	for range maxActs {
+	for range MaxActs {
 		c, err := t.fold(ctx, id)
 		if err != nil {
 			ct.Err = err
@@ -329,7 +330,7 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 			return
 		}
 	}
-	ct.warn("stopped after %d acts; the next tick goes on", maxActs)
+	ct.CutShort = true
 	return
 }
 

@@ -7,7 +7,7 @@ Usage: scripts/verify [--scenario agent-setup|local|github|store-switch|serve|ca
 import sys
 
 try:
-    import argparse, glob, json, os, shlex, shutil, signal, subprocess, tempfile, time
+    import argparse, copy, glob, json, os, shlex, shutil, signal, subprocess, tempfile, time
 except ImportError as e:
     sys.exit(f"verify: FAIL setup: python modules: expected the standard library, got {e}")
 
@@ -32,7 +32,9 @@ scenarios:
                 tokens (init --runner none --platform local, update, new --take,
                 tick --watch to done) runs on a branch that tracks a remote, then
                 its removal steps: git status is clean, .berimbau/ is gone and
-                status --all no longer lists the project.
+                status --all no longer lists the project. Then a board that needs
+                more acts than one tick does: a plain tick warns that it stopped,
+                tick --watch ends with the card done and no such warning.
   local        a repository with only git: init --runner none must choose platform
                 local; a card is taken and ticked to done, then read back with
                 status --json and card --json.
@@ -997,6 +999,39 @@ def agent_setup(w):
     listed = w.berimbau("status", "--all").stdout
     if w.repo in listed:
         raise Failure("status --all", "the project no longer listed", one_line(listed))
+
+    cut_short(w)
+
+
+def another_repo(w, name):
+    """A second repository of the world w, with its own first commit."""
+    other = copy.copy(w)
+    other.repo = os.path.join(w.dir, name)
+    os.makedirs(other.repo)
+    first_commit(other)
+    return other
+
+
+def cut_short(w):
+    """A card that needs more acts than one tick does: a plain tick says so, a watch goes on."""
+    w = another_repo(w, "long")
+    write(w.config, 'identity = "github:verify"\nmachine = "verify"\n')  # no [store]: each project its own
+    w.berimbau("init", "--runner", "none", "--platform", "local")
+    steps = [f'[[step]]\nid = "s{i}"\nenter = [{{ check = "ready" }}]\n' + (f'next = "s{i + 1}"\n' if i < 9 else "")
+             for i in range(10)]
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), "".join(steps))
+    write(os.path.join(w.repo, ".berimbau", "checks", "ready"), "#!/bin/sh\ntrue\n", 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    w.berimbau("new", "a long card", "--take")
+    warning = "stopped after 16 acts; the next tick goes on"
+    out = w.berimbau("tick").stdout
+    if warning not in out:
+        raise Failure("tick", f"the warning {warning!r}", one_line(out))
+    watched = w.berimbau("tick", "--watch", "--interval", "1s")
+    if "stopped after" in watched.stdout + watched.stderr:
+        raise Failure("tick --watch", "no 'stopped after' warning", one_line(watched.stdout + watched.stderr))
+    expect("status after tick --watch of the long card", ["done"], [c.get("status") for c in w.cards()])
 
 
 def board_config(w):
