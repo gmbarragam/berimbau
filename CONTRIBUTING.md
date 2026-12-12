@@ -40,32 +40,15 @@ Every change also shows itself with the real binary:
 scripts/verify
 ```
 
-It builds the binary from the checkout and, with no flag, runs every scenario below
+It builds the binary from the checkout and, with no flag, runs every scenario
 with `--runner none`, in temporary directories with their own `HOME`, config,
 store and repository, so it also works inside an agent's environment. It uses no
 network and no model, and prints every command it runs. `--scenario <name>` runs
 only that one (repeat it for more), `--keep` leaves the temporary directory to
-look at, and `--help` describes each. The scenarios:
+look at, and `scripts/verify --help` lists and describes the scenarios.
 
-- `agent-setup`: the trial and removal steps of `docs/agent-setup.md` leave no trace.
-- `local`: a git-only repository, init picks the local platform, a card walks to done.
-- `short-names`: `add` and `ok` on a board with a human gate, and the deprecated `approve` notice.
-- `github`: the same walk with a stand-in origin and a fake `gh`, platform github.
-- `store-switch`: a done card is gone after `[store] root` changes.
-- `serve`: `serve --once` ticks two boards, `service` runs against a fake `systemctl`.
-- `capacity`: two boards share the machine's `wip` (about 40 s, the slowest).
-- `neighbour`: a board with no identity shows as an error and never touches the others.
-- `boards-symlink`: a project listed twice through a symlink counts as one board.
-- `watch-wakes`: `tick --watch --forever` wakes within 2 s of a new card.
-- `lock-during-check`: `new` is not blocked while a tick waits for a check.
-- `workspace-moved`: a card whose workspace was removed is prepared again.
-- `install`: `install.sh` and `upgrade` against a local release, including a bad checksum.
-- `stats`: `berimbau stats` counts a board's window and names the revert of an auto-merge.
-- `back`: `berimbau back` stops a running agent and starts it again with the reason as its feedback.
-- `lessons`: `berimbau lessons` groups the reasons of cards sent back and marks the group a check already quotes.
-- `harness-chain`: an agent with `harness: claude, pi` moves to pi on a usage limit or a missing claude, and stays on claude after a work failure.
-- `agy-harness`: an agent with `harness: agy, claude` is done on agy, also after a command the guard hook denies, and on claude when agy is signed out.
-- `board-config`: a command run in a registered board uses that board's config; `BERIMBAU_CONFIG` still wins.
+A new scenario is its function, one line in `SCENARIOS` at the place it runs, and
+its paragraph in `HELP` at the same place. The tests need no edit.
 
 An agent whose allow list has no scripts runs it through `go test`:
 
