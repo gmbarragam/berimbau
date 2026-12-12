@@ -181,7 +181,10 @@ func renderLessons(w io.Writer, reads []boardLessons, win stats.Window, since ti
 			win.From.UTC().Format(time.RFC3339), win.To.UTC().Format(time.RFC3339), since)
 		gs := slices.Clone(r.groups)
 		sort.SliceStable(gs, func(i, j int) bool {
-			return gs[i].Count == gs[j].Count && nextCheck(gs[i]) && !nextCheck(gs[j])
+			if gs[i].Count != gs[j].Count {
+				return gs[i].Count > gs[j].Count
+			}
+			return nextCheck(gs[i]) && !nextCheck(gs[j])
 		})
 		for _, g := range gs {
 			caught := "no check"
