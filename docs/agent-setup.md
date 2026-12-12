@@ -83,6 +83,16 @@ line for their shell profile, for example
 `export PATH="$HOME/.local/bin:$PATH"`, and use the full path meanwhile, for
 example `~/.local/bin/berimbau version`.
 
+For a mirror or an offline install, set `BERIMBAU_RELEASE_URL` to the base URL
+that serves `berimbau_<os>_<arch>.tar.gz`, `checksums.txt` and `install.sh`:
+
+```sh
+curl -fsSL <url>/install.sh | BERIMBAU_RELEASE_URL=<url> sh
+```
+
+`<url>` is `https://` or `http://`, or, with curl only, `file://` followed by
+the directory that holds the three files (wget does not read `file://`).
+
 Failures:
 
 - No curl: with wget, `wget -qO- <the same URL> | sh`. With neither, ask the
@@ -122,8 +132,46 @@ The config file is `$BERIMBAU_CONFIG` if set, else
 Inside a project whose `boards.toml` entry names a `config`, commands use that
 file instead, unless `$BERIMBAU_CONFIG` is set.
 With a logged-in `gh`, berimbau writes the identity there itself on first use.
-Otherwise add the line above the first `[table]` line of that file, or at its
-end when it has none. Without it, commands fail with `identity is not set`.
+
+Otherwise you add the line, before the first command that needs it:
+`berimbau update`, which fails with `identity is not set` without it, as
+`berimbau new` and the rest do. `init` does not need it. In a file with tables,
+the line goes above the first `[table]` line. Before:
+
+```toml
+auto_take = false
+
+[store]
+kind = "file"
+```
+
+After:
+
+```toml
+auto_take = false
+identity = "github:<login>"
+
+[store]
+kind = "file"
+```
+
+In a file with no table, the line goes at the end. Before:
+
+```toml
+auto_take = false
+```
+
+After:
+
+```toml
+auto_take = false
+identity = "github:<login>"
+```
+
+In a file that `init` just wrote, replacing
+`# identity = "github:your-login"` with the person's line is enough. If there is
+no file and `init` will not run (step 0, an existing board), create it with that
+one line.
 
 ## 4. Trial with no tokens
 
@@ -146,31 +194,43 @@ Before you start:
 berimbau init --runner none --platform local
 ```
 
-It prints the platform, the files it wrote under `.berimbau/`, a
-`registered <path> in <file>` line (keep it: `<file>` is `boards.toml`) and
-what it did with the config file.
+Then read all of init's output; it is short. Note these lines:
+
+- `platform`: the template it chose, and why.
+- `test command:`: what the tests check runs. With `--runner none` it only
+  echoes.
+- `registered`: `registered <path> in <file>`. Keep it: `<file>` is
+  `boards.toml`.
+- the config line: what it did with the config file.
+- every `warning:` line: tell the person about each.
 
 Now settle `auto_take`:
 
-- `wrote <file> with auto_take = true`: there was no config file. Edit it to
-  `auto_take = false` right away, unless the person chose it on.
+- init wrote a new config with auto_take = true: there was no config file. Edit
+  it to `auto_take = false` right away, unless the person chose it on.
 - `exists and was not changed`: do not change it without asking. If it says
   auto-take is on, tell the person that ticks will take free cards by
   themselves and spend tokens.
 
-Then the identity line if step 3 needed it, and:
+Settle the identity now too. If step 3 needed the line, add it to the config
+file as shown there, before the commands below: `update` already fails without
+it.
 
 ```sh
 git add .berimbau .gitignore
 git commit -m "berimbau trial" -- .berimbau .gitignore
-berimbau update --yes
+berimbau update --yes | tail -n 3
 berimbau new "trial card" --take
 berimbau tick --watch
 berimbau status
 ```
 
 - `update --yes` makes the committed board the active flow: it shows the diff of
-  `.berimbau/` and records the version.
+  `.berimbau/` and records the version. It has no quiet or summary flag, and on
+  a board init just made the diff is every file init wrote, hence the `tail`.
+  The last line must read `flow <id> is active`, followed by an event id in
+  parentheses. If it does not, run `berimbau update --yes` without `tail` and
+  read all of it.
 - `new "trial card" --take` creates the card, takes it for this checkout and
   prints its id. `<id8>` below is the first 8 characters of that id.
 - `tick --watch` prints each act (`launch ...`) and stops by itself when the
@@ -200,31 +260,71 @@ To remove, delete only what the trial made:
 4. If `git branch --list "card/*"` shows `card/<id8>` of the trial card, delete
    that branch. If `git worktree list` shows a leftover worktree of it, remove
    it with `git worktree remove <path>`.
-5. In the `boards.toml` named in init's `registered` line, delete the
-   `[[board]]` table whose `path` is this project. If the line said
-   `already registered`, leave it.
+5. In the `boards.toml` named in init's `registered` line, remove this
+   project's table with your file-editing tool (no `sed` to the end of the
+   file): delete the `[[board]]` line above this project's `path =` line and
+   every line after it up to, not including, the next `[[board]]` line, or the
+   end of the file if there is none. Leave every other table and the header. If
+   the line said `already registered`, leave it. With two boards, to remove
+   `/home/ana/trial`, this:
+
+   ```toml
+   [[board]]
+   path = "/home/ana/trial"
+
+   [[board]]
+   path = "/home/ana/other"
+   ```
+
+   becomes this:
+
+   ```toml
+   [[board]]
+   path = "/home/ana/other"
+   ```
+
 6. If you made the branch `berimbau-trial`: `git switch <branch>` back, then
    `git branch -d berimbau-trial`.
 
-`git status` is then as it was before the trial.
+`git status` is then as it was before the trial. Outside the project the trial
+leaves:
+
+- `launch.lock` and `wake` in `$XDG_STATE_HOME/berimbau`, else
+  `~/.local/state/berimbau`. All boards share them: leave them.
+- An empty `~/.local/state/berimbau/trees/<repository>/`, where `<repository>`
+  is the name of the repository's directory. The workspace hook gets only
+  `PATH` and `HOME`, so neither `XDG_STATE_HOME` nor `BERIMBAU_TREES` moves it.
+  Remove it with `rmdir ~/.local/state/berimbau/trees/<repository>`, which
+  refuses if another card's tree is there: then leave it.
+- The trial's events, only when the config has a `[store]` table: they stay in
+  that store, and berimbau has no command to remove them. The default store is
+  `.berimbau/store`, gone with `.berimbau/`.
+- A config file that init created: it stays.
 
 ## 5. Real setup
 
-Only with the person's go-ahead for this setup:
+Only with the person's go-ahead for this setup.
+
+First, before you run init, find the command that tests the project: look in the
+README, the CI config, the Makefile and the package files. Pass it as
+`--test "<command>"`. If you find none, ask the person.
 
 ```sh
-berimbau init
+berimbau init --test "<command>"
 ```
 
 Add `--platform local` or `--platform github` if the person chose one, or
 `--runner none` when there is neither claude nor pi (then skip the pi part and
-the model). Run it on the branch cards should start from: unless `origin` names
-a default branch, init takes the current one as the base. Read the output:
+the model; the tests check only echoes, whatever `--test` says). Run it on the
+branch cards should start from: unless `origin` names a default branch, init
+takes the current one as the base. Read all of the output, as in step 4:
 
 - `test command:` is what the tests check runs. If it says `not detected`, the
   check passes without testing: ask the person for the command and put it in
   `.berimbau/checks/tests`.
-- Settle `auto_take` again, as in step 4.
+- Never finish setup with the tests check unwired without saying so in your
+  final report to the person.
+- Settle `auto_take` and the identity again, as in step 4.
 
 The agents run `claude`, as written. For pi:
 
@@ -252,8 +352,11 @@ Commit the board, then make it active:
 ```sh
 git add .berimbau .gitignore
 git commit -m "add berimbau board"
-berimbau update --yes
+berimbau update --yes | tail -n 3
 ```
+
+As in step 4, the last line must read `flow <id> is active`; if it does not, run
+`update` without `tail`.
 
 `update` follows the branch's upstream. On `github`, and on any branch with an
 upstream, the commit must be pushed before `update` sees it: ask before you

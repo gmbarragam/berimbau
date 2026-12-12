@@ -30,11 +30,16 @@ picks fewer (repeat it for more).
 scenarios:
   agent-setup   help setup prints docs/agent-setup.md; the guide's trial with no
                 tokens (init --runner none --platform local, update, new --take,
-                tick --watch to done) runs on a branch that tracks a remote, then
-                its removal steps: git status is clean, .berimbau/ is gone and
-                status --all no longer lists the project. Then a board that needs
-                more acts than one tick does: a plain tick warns that it stopped,
-                tick --watch ends with the card done and no such warning.
+                tick --watch to done) runs on a branch that tracks a remote, with
+                no config and no gh login: update fails without the identity and
+                succeeds with it. A second board is registered, then the guide's
+                removal steps: git status is clean, .berimbau/ is gone, status
+                --all lists only the second board, and the state directory and
+                trees/ hold what the guide says. init on a unittest project names
+                python3 -m unittest (and --test wins), and the check runs it.
+                Last, a board that needs more acts than one tick does: a plain
+                tick warns that it stopped, tick --watch ends with the card done
+                and no such warning.
   local        a repository with only git: init --runner none must choose platform
                 local; a card is taken and ticked to done, then read back with
                 status --json and card --json.
@@ -190,6 +195,7 @@ class World:
         self.repo = os.path.join(path, "repo")
         self.bin = os.path.join(path, "bin")  # first on PATH: the fake programs
         self.tmp = os.path.join(path, "tmp")
+        self.extra = {}
         for d in (os.path.dirname(self.config), self.repo, self.bin, self.tmp):
             os.makedirs(d)
         # The engine's hooks get only PATH and HOME, so git is set up in HOME. The
@@ -211,6 +217,7 @@ class World:
         env["XDG_STATE_HOME"] = os.path.join(self.home, ".local", "state")  # launch.lock and wake
         env["TMPDIR"] = self.tmp
         env["PATH"] = self.bin + os.pathsep + env.get("PATH", os.defpath)
+        env.update(self.extra)  # what one scenario sets on top
         return env
 
     def write_config(self, store, wip=None):
@@ -852,6 +859,10 @@ def install(w):
         installed = os.path.join(target, "berimbau")
         version = run(w.name, [w.binary, "version"], w.repo, env).stdout.strip()
         expect("the installed binary's version", version, run(w.name, [installed, "version"], w.repo, env).stdout.strip())
+        # The guide's offline install: with curl, a directory serves as the release.
+        if shutil.which("curl"):
+            offline = dict(env, BERIMBAU_RELEASE_URL="file://" + release, BERIMBAU_BIN_DIR=os.path.join(w.dir, "offline"))
+            run(w.name, ["sh", os.path.join(CHECKOUT, "install.sh")], w.repo, offline)
         # upgrade with no checkout takes the release: the same build, so nothing changes.
         same = run(w.name, [installed, "upgrade"], w.repo, env).stdout
         if "already on" not in same or "nothing changed" not in same:
@@ -960,21 +971,42 @@ def agent_setup(w):
     w.git("push", "-q", "-u", "origin", "main")
     head = w.git("rev-parse", "HEAD").stdout
 
+    # A machine new to berimbau: no config file, and a gh nobody is logged in to. The
+    # state directory and BERIMBAU_TREES are set apart from HOME to see what moves.
+    os.remove(w.config)
+    write(os.path.join(w.bin, "gh"), "#!/bin/sh\nexit 1\n", 0o755)
+    state, trees_set = os.path.join(w.dir, "state"), os.path.join(w.dir, "trees-set")
+    w.extra = {"XDG_STATE_HOME": state, "BERIMBAU_TREES": trees_set}
+
     w.git("switch", "-q", "-c", "berimbau-trial")
     w.berimbau("version")
     out = w.berimbau("init", "--runner", "none", "--platform", "local").stdout
     registered = f"registered {w.repo} in "
-    if registered not in out:
-        raise Failure("init", f"a line {registered!r}", one_line(out))
+    for line in ("platform local:", "test command: not run", registered, f"wrote {w.config} with"):
+        if line not in out:
+            raise Failure("init", f"a line {line!r}", one_line(out))
     w.git("add", ".berimbau", ".gitignore")
     w.git("commit", "-q", "-m", "berimbau trial", "--", ".berimbau", ".gitignore")
-    w.berimbau("update", "--yes")
+    refused = w.berimbau("update", "--yes", want=None)
+    if refused.returncode == 0 or "identity is not set" not in refused.stderr:
+        raise Failure("update without identity", "it to fail with 'identity is not set'", one_line(refused.stderr))
+    with open(w.config, encoding="utf-8") as f:
+        config = f.read()
+    write(w.config, config.replace("auto_take = true\n", "auto_take = false\n")
+                          .replace('# identity = "github:your-login"', 'identity = "github:verify"'))
+    last = w.berimbau("update", "--yes").stdout.splitlines()[-1]  # what `| tail` leaves last
+    if not last.startswith("flow ") or " is active (" not in last:
+        raise Failure("update --yes", "a last line 'flow <id> is active (...)'", repr(last))
     card = w.json("new", "trial card", "--take", "--json").get("id")
     if not card:
         raise Failure("new", "the id of the new card", "none")
     w.berimbau("tick", "--watch")
     expect("status after tick --watch", ["done"], [c.get("status") for c in w.cards()])
     w.berimbau("status")
+
+    # A second board, registered after the trial's: the removal must leave it.
+    second = another_repo(w, "second")
+    second.berimbau("init", "--runner", "none", "--platform", "local")
 
     # The guide's removal steps.
     w.git("reset", "-q", "HEAD~1")
@@ -986,9 +1018,7 @@ def agent_setup(w):
         w.git("branch", "-D", f"card/{card[:8]}")
     expect("git worktree list: worktrees", 1, len(w.git("worktree", "list").stdout.splitlines()))
     boards_file = os.path.join(w.xdg, "berimbau", "boards.toml")
-    with open(boards_file, encoding="utf-8") as f:
-        tables = f.read().split("[[board]]")
-    write(boards_file, "[[board]]".join([tables[0]] + [t for t in tables[1:] if w.repo not in t]))
+    remove_board_table(boards_file, w.repo)
     w.git("switch", "-q", "main")
     w.git("branch", "-d", "berimbau-trial")
 
@@ -999,8 +1029,54 @@ def agent_setup(w):
     listed = w.berimbau("status", "--all").stdout
     if w.repo in listed:
         raise Failure("status --all", "the project no longer listed", one_line(listed))
+    if second.repo not in listed:
+        raise Failure("status --all", "the second board still listed", one_line(listed))
 
+    # What the guide says the trial leaves outside the project.
+    expect("the state directory", ["launch.lock", "wake"], sorted(os.listdir(os.path.join(state, "berimbau"))))
+    trees = os.path.join(w.home, ".local", "state", "berimbau", "trees")
+    expect("trees/", ["repo"], os.listdir(trees))
+    expect("trees/repo/", [], os.listdir(os.path.join(trees, "repo")))
+    if os.path.exists(trees_set):
+        raise Failure("BERIMBAU_TREES", "nothing there: the hook does not get it", "it exists")
+    run(w.name, ["rmdir", os.path.join(trees, "repo")], w.repo, w.env())
+    w.extra = {}
+
+    detects_unittest(w)
     cut_short(w)
+
+
+def remove_board_table(path, repo):
+    """The guide's rule: delete the [[board]] line above repo's `path =` line and every
+    line after it up to, not including, the next [[board]] line or the end."""
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()
+    at = lines.index(f"path = {json.dumps(repo)}\n")
+    start = max(i for i in range(at) if lines[i] == "[[board]]\n")
+    end = next((i for i in range(at, len(lines)) if lines[i] == "[[board]]\n"), len(lines))
+    write(path, "".join(lines[:start] + lines[end:]))
+
+
+def detects_unittest(w):
+    """init with the default runner on a unittest project; no tick, so no tokens."""
+    test = ("import unittest\n\n\nclass T(unittest.TestCase):\n"
+            "    def test_add(self):\n        self.assertEqual(2, 1 + 1)\n")
+    for name, args, line in (
+            ("detected", [], "test command: python3 -m unittest (from test_calc.py)"),
+            ("given", ["--test", "python3 -m unittest -v"], "test command: python3 -m unittest -v (from --test)")):
+        repo = another_repo(w, name)
+        write(os.path.join(repo.repo, "test_calc.py"), test)
+        out = repo.berimbau("init", *args).stdout
+        if line not in out:
+            raise Failure("init", f"a line {line!r}", one_line(out))
+        with open(os.path.join(repo.repo, ".berimbau", "checks", "tests"), encoding="utf-8") as f:
+            check = f.read()
+        command = line.split(": ", 1)[1].rsplit(" (from ", 1)[0]
+        if f"\n{command}\n" not in check:
+            raise Failure("checks/tests", f"the command {command!r}", one_line(check))
+        ran = run(w.name, ["sh", ".berimbau/checks/tests"], repo.repo, w.env())
+        if "Ran 1 test" not in ran.stdout + ran.stderr:
+            raise Failure("checks/tests", "'Ran 1 test'", one_line(ran.stdout + ran.stderr))
 
 
 def another_repo(w, name):

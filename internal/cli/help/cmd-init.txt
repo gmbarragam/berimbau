@@ -57,8 +57,10 @@ flags:
           the test command. Without it: sh scripts/test if scripts/test
           exists, else go test ./... (go.mod), npm test (package.json with a
           test script), pytest (pytest.ini, conftest.py or [tool.pytest in
-          pyproject.toml). If none applies, checks/tests says so in a comment
-          and passes without checking until you edit it.
+          pyproject.toml), python3 -m unittest (a test_*.py at the top level
+          with a TestCase class; one only under tests/ does not count). If none
+          applies, checks/tests says so in a comment and passes without
+          checking until you edit it.
   --evidence <cmd>, --evidence-paths <paths>
           wire the evidence check into build and review: <paths> is a space
           separated list, and a change under one needs a passing run of

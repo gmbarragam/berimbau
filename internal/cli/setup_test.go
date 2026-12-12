@@ -165,6 +165,90 @@ func TestSetupGuideCheckerReports(t *testing.T) {
 	}
 }
 
+// flat is s with every run of white space as one space, so a wrapped phrase matches.
+func flat(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// guideSection is the guide's section whose heading starts "## <n>. ", as written.
+func guideSection(t *testing.T, n int) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(readSetupGuide(t), fmt.Sprintf("\n## %d. ", n))
+	if !ok {
+		t.Fatalf("the guide has no section %d", n)
+	}
+	section, _, _ := strings.Cut(rest, "\n## ")
+	return section
+}
+
+// guideSays fails for each part that text, white space collapsed, does not hold.
+func guideSays(t *testing.T, text string, parts ...string) {
+	t.Helper()
+	text = flat(text)
+	for _, p := range parts {
+		if !strings.Contains(text, p) {
+			t.Errorf("the guide does not say %q", p)
+		}
+	}
+}
+
+func TestSetupGuideAsksForTheTestCommand(t *testing.T) {
+	real := flat(guideSection(t, 5))
+	test, run := strings.Index(real, `--test "<command>"`), strings.Index(real, "```sh berimbau init")
+	if test < 0 || run < 0 || test > run {
+		t.Errorf(`--test "<command>" at %d, want it before the init block at %d`, test, run)
+	}
+	guideSays(t, real, "Never finish setup with the tests check unwired without saying so in your final report")
+}
+
+func TestSetupGuideSaysReadAllOfInit(t *testing.T) {
+	guideSays(t, guideSection(t, 4), "read all of init's output",
+		"`platform`", "`test command:`", "`registered`", "the config line", "every `warning:`")
+}
+
+func TestSetupGuideShortensUpdate(t *testing.T) {
+	for _, n := range []int{4, 5} {
+		guideSays(t, guideSection(t, n), "berimbau update --yes | tail -n 3", "is active")
+	}
+}
+
+func TestSetupGuideQuotesNoConfigLine(t *testing.T) {
+	guide := readSetupGuide(t)
+	for _, c := range codeOf(guide) {
+		if strings.Contains(flat(c), "with auto_take = true") {
+			t.Errorf("quoted as if init printed it on one line: %q", c)
+		}
+	}
+	guideSays(t, guide, "init wrote a new config with auto_take = true")
+}
+
+func TestSetupGuideIdentityComesFirst(t *testing.T) {
+	guide := flat(readSetupGuide(t))
+	edit, first := strings.Index(guide, `identity = "github:<login>" [store]`), strings.Index(guide, `berimbau new "`)
+	if edit < 0 || first < 0 || edit > first {
+		t.Errorf("the identity edit is at %d, want it before the first berimbau new at %d", edit, first)
+	}
+	guideSays(t, guideSection(t, 3), "before the first command that needs it: `berimbau update`",
+		"above the first `[table]` line", `identity = "github:<login>" [store]`,
+		"with no table, the line goes at the end", "replacing `# identity = \"github:your-login\"`")
+	trial := flat(guideSection(t, 4))
+	step, block := strings.Index(trial, "Settle the identity now"), strings.Index(trial, "```sh git add")
+	if step < 0 || block < 0 || step > block {
+		t.Errorf("step 4: the identity at %d, want it before the trial's commands at %d", step, block)
+	}
+}
+
+func TestSetupGuideRemovesOneBoardTable(t *testing.T) {
+	guideSays(t, guideSection(t, 4), "up to, not including, the next `[[board]]` line, or the end of the file",
+		"Leave every other table and the header")
+}
+
+func TestSetupGuideNamesTrialLeftovers(t *testing.T) {
+	guideSays(t, guideSection(t, 4), "XDG_STATE_HOME", "launch.lock", "`wake`", "trees/", "rmdir", "no command to remove them")
+}
+
+func TestSetupGuideNamesReleaseURL(t *testing.T) {
+	guideSays(t, guideSection(t, 2), "BERIMBAU_RELEASE_URL", "berimbau_<os>_<arch>.tar.gz", "checksums.txt", "install.sh")
+}
+
 func TestSetupGuideIsPlain(t *testing.T) {
 	text := readSetupGuide(t)
 	for i, line := range strings.Split(text, "\n") {
