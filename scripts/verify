@@ -144,6 +144,12 @@ scenarios:
                 agy; agy signed out, so never called with -p, and done on claude. No
                 .agents/hooks.json is left.
 
+  sandbox       the kit runner and the fake claude, ai-jail and bwrap, an agent with
+                `sandbox: ai-jail`: one card is done and the ai-jail argv of each call
+                is printed; then, with ai-jail off PATH, a card parks awaiting_human
+                with "ai-jail is not installed". PATH holds only links to what it
+                needs, so no real ai-jail is reached.
+
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
 HOME, where the harness keeps its login, and moves only berimbau's own files to
@@ -153,6 +159,9 @@ XDG_STATE_HOME (launch.lock, wake, capacity). It runs init --runner claude
 ticks it by hand: no service. It spends tokens on your account. Before and
 after, it hashes the installed berimbau: the config and boards.toml it would
 use, ~/.local/bin/berimbau and the systemd unit. Any change fails the run.
+
+--sandbox ai-jail, with --harness only, adds `sandbox: ai-jail` to the board's .md
+agents and checks after init, so the real harness runs inside the real ai-jail.
 
 --keep leaves the temporary directory (repositories, stores, configs, the binary)
 and prints its path, on success and on failure. Without it the directory is removed.
@@ -1404,6 +1413,96 @@ def agy_harness(w):
     case("agy signed out", "signed_out", "claude", 0, 1, "agy skipped: agy is not signed in: run agy login --no-browser")
 
 
+SANDBOX_AGENT = ("---\nharness: claude\nmodel: sonnet\ntools: Read\nmax_budget_usd: 0.5\nsandbox: ai-jail\n---\n"
+                 "Do the card's work in this repository.\n")
+
+
+def sandbox(w):
+    """An agent with `sandbox: ai-jail` runs claude inside ai-jail, and parks for a person when
+    ai-jail is not installed (kit runner, fake claude, ai-jail and bwrap)."""
+    fakes = os.path.join(CHECKOUT, "kit", "runner", "testdata")
+    logs = {n: os.path.join(w.dir, f"{n}.log") for n in ("claude", "ai-jail")}
+    # Only links to what the run needs: no real ai-jail, which may sit in /usr/bin.
+    for tool in ("python3", "git", "sh"):
+        real = shutil.which(tool)
+        if not real:
+            raise Failure("PATH", f"{tool} on PATH", "no such program")
+        os.symlink(real, os.path.join(w.bin, tool))
+    for name, var, program in (("claude", "FAKE_CLAUDE", ["python3", os.path.join(fakes, "bin", "claude")]),
+                               ("ai-jail", "FAKE_AI_JAIL", ["python3", os.path.join(fakes, "jail", "ai-jail")]),
+                               ("bwrap", "FAKE_BWRAP", ["sh", os.path.join(fakes, "jail", "bwrap")])):
+        write(os.path.join(w.bin, name), f"#!/bin/sh\nexport {var}_LOG={shlex.quote(logs.get(name, os.devnull))}\n"
+              f"exec {shlex.join(program)} \"$@\"\n", 0o755)
+
+    first_commit(w)
+    w.berimbau("init", "--runner", "claude", "--platform", "local")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          'runner = "claude"\n\n[defaults]\nmax_attempts = 2\ntimeout = "5m"\n\n'
+          '[[step]]\nid = "work"\nagents = [{ name = "boxed" }]\n')
+    write(os.path.join(w.repo, ".berimbau", "agents", "boxed.md"), SANDBOX_AGENT)
+    commit_board(w)
+    env = w.env()
+    env["PATH"] = w.bin
+
+    def quiet(*args, show=False):
+        done = subprocess.run([w.binary, *args], cwd=w.repo, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, errors="replace", timeout=COMMAND_TIMEOUT)
+        if show:
+            say(f"[{w.name}] $ berimbau {shlex.join(args)}\n{done.stdout.rstrip()}")
+        if done.returncode != 0:
+            raise Failure(shlex.join(args), "exit 0", f"exit {done.returncode}: {one_line(done.stderr)}")
+        return done.stdout
+
+    say(f"[{w.name}] $ berimbau update --yes  (output not shown)")
+    quiet("update", "--yes")
+
+    def card(title, status):
+        """A card taken and ticked until it settles: (its view, its meta.json)."""
+        cid = json.loads(quiet("new", title, "--take", "--json", show=True)).get("id")
+        say(f"[{w.name}] $ berimbau tick  (until the card settles)")
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            quiet("tick")
+            now = json.loads(quiet("card", cid, "--json"))
+            if now.get("status") in ("done", "awaiting_human", "failed"):
+                break
+            if time.monotonic() > deadline:
+                raise Failure(title, "the card settled", one_line(now))
+            time.sleep(0.2)
+        quiet("card", cid, show=True)
+        expect(f"{title}: status", status, now.get("status"))
+        metas = glob.glob(os.path.join(w.repo, ".berimbau", "runs", cid, "**", "meta.json"), recursive=True)
+        if len(metas) != 1:
+            raise Failure(title, "one run with a meta.json", repr(metas))
+        with open(metas[0], encoding="utf-8") as f:
+            return now, json.load(f)
+
+    def logged(name):
+        if not os.path.exists(logs[name]):
+            return []
+        with open(logs[name], encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+
+    _, meta = card("sandboxed", "done")
+    calls = logged("ai-jail")
+    for argv in calls:
+        say(f"[{w.name}] ai-jail {shlex.join(argv)}")
+    expect("meta.json: sandbox", "ai-jail", meta.get("sandbox"))
+    expect("ai-jail: capabilities, the agent and the scribe", 3, len(calls))
+    for argv in calls[1:]:
+        expect("ai-jail: the flags", ["--harness", "claude", "--agent-state", "--worktree", "--protect-git-metadata"],
+               argv[:5])
+
+    os.remove(os.path.join(w.bin, "ai-jail"))
+    expect("ai-jail on PATH", None, shutil.which("ai-jail", path=w.bin))
+    before = len(logged("claude"))
+    _, meta = card("no ai-jail", "awaiting_human")
+    summary = (meta.get("text") or {}).get("summary", "")
+    say(f"[{w.name}] no ai-jail: {summary}")
+    expect("summary", "runner refused: sandbox: ai-jail is set but ai-jail is not installed", summary)
+    expect("claude calls without ai-jail", before, len(logged("claude")))
+
+
 def agent_setup(w):
     """`help setup` is the guide, and its trial (step 4) runs and is removed without a trace."""
     with open(os.path.join(CHECKOUT, "docs", "agent-setup.md"), encoding="utf-8") as f:
@@ -1656,7 +1755,20 @@ def fingerprint(paths):
     return out
 
 
-def harness(w, name):
+def add_sandbox(board, sandbox):
+    """`sandbox: <sandbox>` in the frontmatter of every .md agent and check of the board."""
+    files = [p for kind in ("agents", "checks") for p in sorted(glob.glob(os.path.join(board, kind, "*.md")))]
+    if not files:
+        raise Failure("--sandbox", f".md agents or checks in {board}", "none")
+    for path in files:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        if not text.startswith("---\n"):
+            raise Failure("--sandbox", f"frontmatter in {path}", repr(one_line(text, 80)))
+        write(path, f"---\nsandbox: {sandbox}\n" + text[4:])
+
+
+def harness(w, name, sandbox=None):
     w.git("init", "-q", "-b", "main")
     for key, value in (("user.name", "berimbau verify"), ("user.email", "verify@example.invalid"),
                        ("commit.gpgsign", "false")):  # this repository only: the caller's HOME is real
@@ -1667,9 +1779,11 @@ def harness(w, name):
     out = w.berimbau("init", "--runner", name, "--platform", "local", "--test", "true").stdout
     if not out.startswith("platform local:"):
         raise Failure("init", "output starting 'platform local:'", repr(one_line(out.split("\n")[0])))
+    if sandbox:
+        add_sandbox(os.path.join(w.repo, ".berimbau"), sandbox)
     commit_board(w)
     w.berimbau("update", "--yes")
-    title = "README says verified"
+    title ="README says verified"
     body = ("Append one line that says verified to the end of README.md.\n\n"
             "Expected result: README.md keeps its first line and gains a second line, verified. "
             "No other file changes. There are no tests to add: the project has none.")
@@ -1712,7 +1826,7 @@ def run_harness(args, tmp, binary):
     for p, h in before.items():
         say(f"[installed] {p} {h[:12]}")
     try:
-        harness(HarnessWorld(f"harness-{args.harness}", os.path.join(tmp, "harness"), binary, caller), args.harness)
+        harness(HarnessWorld(f"harness-{args.harness}", os.path.join(tmp, "harness"), binary, caller), args.harness, args.sandbox)
     finally:
         after = fingerprint(paths)
         changed = [p for p in paths if before[p] != after[p]]
@@ -1742,6 +1856,7 @@ SCENARIOS = {
     "board-config": board_config,
     "harness-chain": harness_chain,
     "agy-harness": agy_harness,
+    "sandbox": sandbox,
 }
 
 
@@ -1752,12 +1867,15 @@ def arguments(argv):
                    help="run this scenario; repeat for more (default: all of them)")
     p.add_argument("--harness", choices=HARNESSES,
                    help="take one card to done on this real harness, keeping HOME (spends tokens)")
-    p.add_argument("--keep", action="store_true", help="keep the temporary directory and print its path")
+    p.add_argument("--sandbox", choices=("ai-jail",), help="with --harness: its agents and checks run in it")
+    p.add_argument("--keep",action="store_true", help="keep the temporary directory and print its path")
     p.add_argument("--binary", metavar="PATH",
                    help="run this installed berimbau instead of building one (no go needed)")
     args = p.parse_args(argv)  # exits 2 on a bad command line
     if args.harness and args.scenario:
         p.error("--harness runs alone: drop --scenario")
+    if args.sandbox and not args.harness:
+        p.error("--sandbox goes with --harness")
     return args
 
 

@@ -132,6 +132,10 @@ several roles has one row that lists them in `kind`.
 | `all` | directory of `initfiles/shared/` | the files every runner has |
 | `claude-runner` | file of `initfiles/` | the copy of the Claude runner `init` writes |
 | `harness` | concept, key of an agent `.md` file | the agent CLI the runner runs an agent or a `.md` check with, chosen per agent: `claude`, `pi` or `agy` |
+| `sandbox` | key of an agent `.md` file, `meta.json` key, value of `--scenario` | the sandbox every harness call of the run goes into; absent means none |
+| `sandbox_hosts` | key of an agent `.md` file | the hosts the sandbox lets the calls reach |
+| `ai-jail` | value of `sandbox` and of `--sandbox` | the sandbox program the runner wraps a harness call in |
+| `--sandbox` | flag of `scripts/verify` | with `--harness`, the real run goes inside that sandbox |
 | `board.toml` | file | the board: its steps, agents, checks and limits |
 | `config.toml` | file | this machine's settings |
 | `min_engine` | `board.toml` key | the oldest engine that may run the board |

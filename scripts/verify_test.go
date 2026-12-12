@@ -292,6 +292,8 @@ func TestVerifyBadArguments(t *testing.T) {
 		{[]string{"--bogus"}, "--bogus"},
 		{[]string{"--harness", "pi"}, "'pi'"},
 		{[]string{"--harness", "claude", "--scenario", "local"}, "--harness runs alone"},
+		{[]string{"--sandbox", "ai-jail"}, "--sandbox goes with --harness"},
+		{[]string{"--harness", "claude", "--sandbox", "firejail"}, "'firejail'"},
 	} {
 		path, built := fakeGo(t)
 		tmp := t.TempDir()
@@ -303,6 +305,33 @@ func TestVerifyBadArguments(t *testing.T) {
 			t.Errorf("%q: go ran (%v), want nothing built", c.args, err)
 		}
 		wantEmpty(t, tmp)
+	}
+}
+
+// --sandbox puts the key in the frontmatter of every .md agent and check of the board, and
+// in nothing else there.
+func TestVerifySandboxKeyGoesIntoAgentsAndChecks(t *testing.T) {
+	board := t.TempDir()
+	const md = "---\nharness: claude\n---\nwork\n"
+	for _, name := range []string{"agents/a.md", "checks/c.md", "checks/c.sh"} {
+		path := filepath.Join(board, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(md), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := exec.Command("python3", "-c",
+		`import runpy, sys; runpy.run_path("verify")["add_sandbox"](sys.argv[1], "ai-jail")`, board).CombinedOutput()
+	if err != nil {
+		t.Fatalf("python3: %v\n%s", err, out)
+	}
+	wrapped := strings.Replace(md, "---\n", "---\nsandbox: ai-jail\n", 1)
+	for name, want := range map[string]string{"agents/a.md": wrapped, "checks/c.md": wrapped, "checks/c.sh": md} {
+		if got := readFile(t, filepath.Join(board, name)); got != want {
+			t.Errorf("%s:\n%q\nwant\n%q", name, got, want)
+		}
 	}
 }
 
