@@ -843,12 +843,37 @@ func TestInitIdentityAdvice(t *testing.T) {
 	})
 }
 
-func TestInitGitignore(t *testing.T) {
-	r := newRepo(t)
-	write(t, filepath.Join(r.root, ".gitignore"), "node_modules/\n.berimbau/runs/", 0o644)
-	r.ok("init", "--runner", "none")
-	got, _ := os.ReadFile(filepath.Join(r.root, ".gitignore"))
-	if string(got) != "node_modules/\n.berimbau/runs/\n.berimbau/store/\n" {
-		t.Errorf(".gitignore = %q", got)
+func TestInitSaysWhatItDidToGitignore(t *testing.T) {
+	const (
+		both  = ".berimbau/runs/\n.berimbau/store/\n"
+		added = "added .berimbau/runs/ and .berimbau/store/ to .gitignore."
+	)
+	file := func(s string) *string { return &s }
+	for _, c := range []struct {
+		name   string
+		before *string // nil: no .gitignore
+		line   string
+		after  string
+	}{
+		{"no file", nil, "created .gitignore with .berimbau/runs/ and .berimbau/store/.", both},
+		{"other lines, no final newline", file("node_modules/\n*.log"), added, "node_modules/\n*.log\n" + both},
+		{"empty file", file(""), added, both},
+		{"has one", file("node_modules/\n.berimbau/runs/"), "added .berimbau/store/ to .gitignore.", "node_modules/\n" + both},
+		{"has both", file(".berimbau/store/\n.berimbau/runs/"),
+			".gitignore already ignores .berimbau/runs/ and .berimbau/store/: not changed.", ".berimbau/store/\n.berimbau/runs/"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRepo(t)
+			if c.before != nil {
+				write(t, filepath.Join(r.root, ".gitignore"), *c.before, 0o644)
+			}
+			out := r.ok("init", "--runner", "none")
+			if !strings.Contains(out, "\n"+c.line+"\n") {
+				t.Errorf("want the line %q:\n%s", c.line, out)
+			}
+			if got := r.read(".gitignore"); got != c.after {
+				t.Errorf(".gitignore = %q, want %q", got, c.after)
+			}
+		})
 	}
 }

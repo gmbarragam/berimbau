@@ -267,7 +267,8 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 		os.RemoveAll(filepath.Join(dir, ".berimbau"))
 		return err
 	}
-	if err := ignoreLocalData(filepath.Join(dir, ".gitignore")); err != nil {
+	gitignore, err := ignoreLocalData(filepath.Join(dir, ".gitignore"))
+	if err != nil {
 		return err
 	}
 	registered, err := registerBoard(dir)
@@ -287,7 +288,7 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 	if err != nil {
 		return err
 	}
-	fmt.Fprint(stdout, said, nextSteps(o))
+	fmt.Fprint(stdout, said, nextSteps(o, gitignore))
 	return nil
 }
 
@@ -364,39 +365,58 @@ func writeInitFiles(dir string, files []initFile) error {
 	return nil
 }
 
+// ignoreChange is what ignoreLocalData did to .gitignore: it created the file, added
+// lines to the one there was, or (the zero value) changed nothing.
+type ignoreChange struct {
+	created bool     // there was no file
+	added   []string // the lines written
+}
+
+func (c ignoreChange) String() string {
+	switch {
+	case c.created:
+		return "created .gitignore with " + strings.Join(c.added, " and ") + "."
+	case len(c.added) > 0:
+		return "added " + strings.Join(c.added, " and ") + " to .gitignore."
+	}
+	return ".gitignore already ignores " + strings.Join(ignored, " and ") + ": not changed."
+}
+
 // ignoreLocalData adds the lines of ignored that .gitignore lacks, creating it.
-func ignoreLocalData(file string) error {
+func ignoreLocalData(file string) (ignoreChange, error) {
 	old, err := os.ReadFile(file)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	missing := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !missing {
+		return ignoreChange{}, err
 	}
 	have := map[string]bool{}
 	for _, l := range strings.Split(string(old), "\n") {
 		have[strings.TrimSpace(l)] = true
 	}
-	var add strings.Builder
-	if len(old) > 0 && !bytes.HasSuffix(old, []byte("\n")) {
-		add.WriteString("\n")
-	}
+	change := ignoreChange{created: missing}
 	for _, l := range ignored {
 		if !have[l] {
-			add.WriteString(l + "\n")
+			change.added = append(change.added, l)
 		}
 	}
-	if add.Len() == 0 || add.String() == "\n" {
-		return nil
+	if len(change.added) == 0 {
+		return change, nil
+	}
+	add := strings.Join(change.added, "\n") + "\n"
+	if len(old) > 0 && !bytes.HasSuffix(old, []byte("\n")) {
+		add = "\n" + add
 	}
 	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return err
+		return ignoreChange{}, err
 	}
-	_, err = f.WriteString(add.String())
-	return errors.Join(err, f.Close())
+	_, err = f.WriteString(add)
+	return change, errors.Join(err, f.Close())
 }
 
-func nextSteps(o initOptions) string {
+func nextSteps(o initOptions, gitignore ignoreChange) string {
 	var b strings.Builder
-	b.WriteString("\n.gitignore now ignores .berimbau/runs/ and .berimbau/store/.\n")
+	fmt.Fprintf(&b, "\n%s\n", gitignore)
 	if path, err := config.DefaultPath(); err == nil {
 		var have struct {
 			Identity string `toml:"identity"`

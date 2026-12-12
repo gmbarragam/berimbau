@@ -118,6 +118,12 @@ Ask these together, each with its choices and a default.
    `card/<id8>` to merge). Say which one that would be here, and why. To force
    one: `--platform local` or `--platform github`.
 2. Harness, among `claude` and `pi` as found in step 1. Default: claude.
+   If the person picks one step 1 did not find (`claude --version` or
+   `pi --version` gave exit 127), tell the person. The choices are: install it and log in first; set up with
+   that harness anyway, knowing that cards fail until it is installed and
+   logged in (the attempts are used up and the card parks); or use
+   `--runner none`. Default: tell the person and stop before the real setup
+   (step 5). The trial (step 4) needs no harness.
 3. How the board keeps running. Default: by hand, with
    `berimbau tick --watch`. Or `berimbau service install` (Linux, needs systemd
    user services), or `berimbau serve` in a terminal the person keeps open
@@ -202,6 +208,8 @@ Then read all of init's output; it is short. Note these lines:
 - `registered`: `registered <path> in <file>`. Keep it: `<file>` is
   `boards.toml`.
 - the config line: what it did with the config file.
+- the `.gitignore` line: `created .gitignore`, `added ... to .gitignore` or
+  `not changed`. The removal below follows it.
 - every `warning:` line: tell the person about each.
 
 Now settle `auto_take`:
@@ -260,8 +268,9 @@ To remove, delete only what the trial made:
 1. Undo the trial commit, never with a hard reset. When it is still `HEAD` and
    not pushed, `git reset HEAD~1`. Otherwise `git revert <commit>`.
 2. Delete `.berimbau/` with `rm -rf .berimbau`.
-3. Delete from `.gitignore` only the lines init added: `.berimbau/runs/` and
-   `.berimbau/store/`. When init created the file, delete it.
+3. Follow init's `.gitignore` line. `created .gitignore`: delete the file.
+   `added ... to .gitignore`: delete only the lines it names. `not changed`:
+   leave the file.
 4. If `git branch --list "card/*"` shows `card/<id8>` of the trial card, delete
    that branch. If `git worktree list` shows a leftover worktree of it, remove
    it with `git worktree remove <path>`.
@@ -299,7 +308,8 @@ leaves:
 - An empty `~/.local/state/berimbau/trees/<repository>/`, where `<repository>`
   is the name of the repository's directory. The workspace hook gets only
   `PATH` and `HOME`, so neither `XDG_STATE_HOME` nor `BERIMBAU_TREES` moves it.
-  Remove it with `rmdir ~/.local/state/berimbau/trees/<repository>`, which
+  The empty directory is expected: the workspace hook creates it for a card's
+  tree and removes only the tree, not its parent. It is safe to remove with `rmdir ~/.local/state/berimbau/trees/<repository>`, which
   refuses if another card's tree is there: then leave it.
 - The trial's events, only when the config has a `[store]` table: they stay in
   that store, and berimbau has no command to remove them. The default store is
@@ -313,6 +323,11 @@ Only with the person's go-ahead for this setup.
 First, before you run init, find the command that tests the project: look in the
 README, the CI config, the Makefile and the package files. Pass it as
 `--test "<command>"`. If you find none, ask the person.
+
+Then run it once in the project and check that it exits 0 before you pass it to
+`--test`: a command that fails on a clean tree blocks every card. If it fails,
+tell the person and do not wire it until it passes or they give another.
+Without `--test`, run the command init reports in `test command:` the same way.
 
 ```sh
 berimbau init --test "<command>"

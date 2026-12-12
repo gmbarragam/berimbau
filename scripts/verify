@@ -989,6 +989,9 @@ def agent_setup(w):
     # The gh here is installed and logged in to nobody: init promises no identity from it.
     if "first, say who you are:" not in out or "will be taken from gh" in out:
         raise Failure("init", "'first, say who you are:' and no 'will be taken from gh'", one_line(out))
+    # The repository has a .gitignore of its own, so init says which lines it added.
+    added = re.search(r"^added (.+) to \.gitignore\.$", out, re.MULTILINE)
+    expect("init: the .gitignore lines added", ".berimbau/runs/ and .berimbau/store/", added and added.group(1))
     w.git("add", ".berimbau", ".gitignore")
     w.git("commit", "-q", "-m", "berimbau trial", "--", ".berimbau", ".gitignore")
     # The guide's own update line, so that what is shown is what a reader runs.
@@ -1025,7 +1028,8 @@ def agent_setup(w):
     shutil.rmtree(os.path.join(w.repo, ".berimbau"))
     with open(ignore, encoding="utf-8") as f:
         lines = f.readlines()
-    write(ignore, "".join(l for l in lines if l not in (".berimbau/runs/\n", ".berimbau/store/\n")))
+    named = [l + "\n" for l in added.group(1).split(" and ")]  # only the lines init's line names
+    write(ignore, "".join(l for l in lines if l not in named))
     if w.git("branch", "--list", f"card/{card[:8]}").stdout:
         w.git("branch", "-D", f"card/{card[:8]}")
     expect("git worktree list: worktrees", 1, len(w.git("worktree", "list").stdout.splitlines()))

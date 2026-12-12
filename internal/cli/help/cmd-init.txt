@@ -4,8 +4,9 @@ usage: berimbau init [--platform local|github] [--runner claude|none]
 Starts a board in the current directory, which must be inside a git
 repository. It writes a .berimbau/ that loads and runs, adds .berimbau/runs/
 and .berimbau/store/ to .gitignore, and prints the commands to run next. It
-never overwrites: it refuses when this directory or one above it already has a
-.berimbau/, and outside a git repository.
+says whether it created .gitignore, added lines to it (and which) or left it
+unchanged. It never overwrites: it refuses when this directory or one above it
+already has a .berimbau/, and outside a git repository.
 
 THE TWO TEMPLATES
 
