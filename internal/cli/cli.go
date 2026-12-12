@@ -93,8 +93,8 @@ by hand or from a timer, to see them through.
 exit codes: 0 ok, 1 usage or validation error (for tick: a card failed), 3 store
 unavailable
 
-berimbau help explains the topics (start, flow, cards, agents, config) and every
-command; berimbau <command> --help shows one command.
+berimbau help explains the topics (setup, start, flow, cards, agents, config) and
+every command; berimbau <command> --help shows one command.
 `
 
 const (

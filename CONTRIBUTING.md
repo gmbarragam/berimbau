@@ -47,6 +47,7 @@ network and no model, and prints every command it runs. `--scenario <name>` runs
 only that one (repeat it for more), `--keep` leaves the temporary directory to
 look at, and `--help` describes each. The scenarios:
 
+- `agent-setup`: the trial and removal steps of `docs/agent-setup.md` leave no trace.
 - `local`: a git-only repository, init picks the local platform, a card walks to done.
 - `github`: the same walk with a stand-in origin and a fake `gh`, platform github.
 - `store-switch`: a done card is gone after `[store] root` changes.
