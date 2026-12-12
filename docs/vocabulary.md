@@ -123,6 +123,12 @@ several roles has one row that lists them in `kind`.
 | `.github/workflows/ci.yml` | file | runs the tests check on every pull request and on main |
 | `ci` | GitHub Actions workflow | the workflow of `.github/workflows/ci.yml` |
 | `tests` | job of the `ci` workflow, check of this repository's board | runs `.berimbau/checks/tests` |
+| `.github/workflows/release-pr.yml` | file | keeps the release pull request up to date on every push to main |
+| `release-pr` | GitHub Actions workflow, value of `--scenario` | the workflow of `.github/workflows/release-pr.yml`; the scenario runs `scripts/release-pr` on the answer of `release-next` |
+| `scripts/release-pr` | file | what the `release-pr` workflow does with the pull request, and its body |
+| `plan` | argument of `scripts/release-pr` | prints `open`, `update`, `close` or `nothing` |
+| `body` | argument of `scripts/release-pr` | lists the `feat` and `fix` commits read on stdin |
+| `release/next` | git branch | the branch of the release pull request, rebuilt from main on each run |
 | `claude` | value of `--runner`, directory under `initfiles/` | agents are Markdown files run by the Claude kit |
 | `none` | value of `--runner`, directory under `initfiles/`, value of `gate` | no runner: scripts that only echo; no gate |
 | `mermaid` | value of `--format` | a Mermaid diagram |
