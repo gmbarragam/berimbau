@@ -329,7 +329,7 @@ func TestSandboxMissingBwrap(t *testing.T) {
 }
 
 func TestSandboxCapabilitiesRefusals(t *testing.T) {
-	const ok = `{"schema_version":1,"harness_flag":true}`
+	const ok = `{"schema_version":1,"features":{"harness_flag":true}}`
 	for _, c := range []struct{ name, caps, code, want string }{
 		{"exit 3", ok, "3", "exited 3 (required_grant)"},
 		{"exit 4", ok, "4", "exited 4 (blocked)"},
@@ -338,9 +338,11 @@ func TestSandboxCapabilitiesRefusals(t *testing.T) {
 		{"empty", "", "0", "did not print a JSON object"},
 		{"not JSON", "usage: ai-jail", "0", "usage: ai-jail"},
 		{"a list", "[]", "0", "did not print a JSON object"},
-		{"schema 2", `{"schema_version":2,"harness_flag":true}`, "0", "schema_version 2"},
-		{"no harness flag", `{"schema_version":1,"harness_flag":false}`, "0", "harness_flag False"},
-		{"harness flag missing", `{"schema_version":1}`, "0", "harness_flag None"},
+		{"schema 2", `{"schema_version":2,"features":{"harness_flag":true}}`, "0", "schema_version 2"},
+		{"no harness flag", `{"schema_version":1,"features":{"harness_flag":false}}`, "0", "harness_flag False"},
+		{"harness flag missing", `{"schema_version":1,"features":{}}`, "0", "harness_flag None"},
+		{"features missing", `{"schema_version":1,"harness_flag":true}`, "0", "harness_flag None"},
+		{"features not an object", `{"schema_version":1,"features":["harness_flag"]}`, "0", "harness_flag None"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			j := newJailed(t, "claude", "ai-jail", "bwrap")

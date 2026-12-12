@@ -334,8 +334,10 @@ def sandbox_preflight(spec: Spec, run: Run) -> None:
     if caps.get("schema_version") != 1:
         raise Refusal(said + "has schema_version %r, not 1: this runner does not know that ai-jail"
                       % caps.get("schema_version"))
-    if caps.get("harness_flag") is not True:
-        raise Refusal(said + "has harness_flag %r, not true: update ai-jail" % caps.get("harness_flag"))
+    features = caps.get("features")
+    harness_flag = features.get("harness_flag") if isinstance(features, dict) else None
+    if harness_flag is not True:
+        raise Refusal(said + "has harness_flag %r, not true: update ai-jail" % harness_flag)
     exclude(run, ".ai-jail")  # ai-jail's own file in the work tree is not the card's work
     run.ai_jail = ai_jail
 
