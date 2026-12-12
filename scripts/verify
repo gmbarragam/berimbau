@@ -7,7 +7,7 @@ Usage: scripts/verify [--scenario agent-setup|local|github|store-switch|serve|ca
 import sys
 
 try:
-    import argparse, copy, glob, json, os, shlex, shutil, signal, subprocess, tempfile, time
+    import argparse, copy, glob, json, os, re, shlex, shutil, signal, subprocess, tempfile, time
 except ImportError as e:
     sys.exit(f"verify: FAIL setup: python modules: expected the standard library, got {e}")
 
@@ -31,8 +31,9 @@ scenarios:
   agent-setup   help setup prints docs/agent-setup.md; the guide's trial with no
                 tokens (init --runner none --platform local, update, new --take,
                 tick --watch to done) runs on a branch that tracks a remote, with
-                no config and no gh login: update fails without the identity and
-                succeeds with it. A second board is registered, then the guide's
+                no config and no gh login: the guide's update line, run by sh,
+                prints a non-zero "update exit" without the identity and "update
+                exit 0" with it. A second board is registered, then the guide's
                 removal steps: git status is clean, .berimbau/ is gone, status
                 --all lists only the second board, and the state directory and
                 trees/ hold what the guide says. init on a unittest project names
@@ -990,16 +991,24 @@ def agent_setup(w):
         raise Failure("init", "'first, say who you are:' and no 'will be taken from gh'", one_line(out))
     w.git("add", ".berimbau", ".gitignore")
     w.git("commit", "-q", "-m", "berimbau trial", "--", ".berimbau", ".gitignore")
-    refused = w.berimbau("update", "--yes", want=None)
-    if refused.returncode == 0 or "identity is not set" not in refused.stderr:
-        raise Failure("update without identity", "it to fail with 'identity is not set'", one_line(refused.stderr))
+    # The guide's own update line, so that what is shown is what a reader runs.
+    update_line = next(l for l in guide.splitlines() if "berimbau update --yes >" in l)
+    on_path = w.env()
+    on_path["PATH"] = os.path.dirname(w.binary) + os.pathsep + on_path["PATH"]
+
+    def guide_update():
+        return run(w.name, ["sh", "-c", update_line], w.repo, on_path).stdout.splitlines()
+
+    refused = guide_update()
+    if not re.fullmatch(r"update exit [1-9]\d*", refused[-1]) or "identity is not set" not in "\n".join(refused):
+        raise Failure("update without identity", "'identity is not set' and a non-zero 'update exit'", repr(refused))
     with open(w.config, encoding="utf-8") as f:
         config = f.read()
     write(w.config, config.replace("auto_take = true\n", "auto_take = false\n")
                           .replace('# identity = "github:your-login"', 'identity = "github:verify"'))
-    last = w.berimbau("update", "--yes").stdout.splitlines()[-1]  # what `| tail` leaves last
-    if not last.startswith("flow ") or " is active (" not in last:
-        raise Failure("update --yes", "a last line 'flow <id> is active (...)'", repr(last))
+    updated = guide_update()
+    if updated[-1] != "update exit 0" or not updated[-2].startswith("flow ") or " is active (" not in updated[-2]:
+        raise Failure("update --yes", "'flow <id> is active (...)' then 'update exit 0'", repr(updated))
     card = w.json("new", "trial card", "--take", "--json").get("id")
     if not card:
         raise Failure("new", "the id of the new card", "none")

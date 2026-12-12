@@ -219,7 +219,14 @@ it.
 ```sh
 git add .berimbau .gitignore
 git commit -m "berimbau trial" -- .berimbau .gitignore
-berimbau update --yes | tail -n 3
+out=$(mktemp); berimbau update --yes >"$out" 2>&1; code=$?; tail -n 3 "$out"; rm -f "$out"; echo "update exit $code"
+```
+
+It must print `update exit 0`, and the line before that reads
+`flow <id> is active (<event id>)`. If not, run `berimbau update --yes` alone
+and read all of it, and do not go on. Then:
+
+```sh
 berimbau new "trial card" --take
 berimbau tick --watch
 berimbau status
@@ -227,10 +234,8 @@ berimbau status
 
 - `update --yes` makes the committed board the active flow: it shows the diff of
   `.berimbau/` and records the version. It has no quiet or summary flag, and on
-  a board init just made the diff is every file init wrote, hence the `tail`.
-  The last line must read `flow <id> is active`, followed by an event id in
-  parentheses. If it does not, run `berimbau update --yes` without `tail` and
-  read all of it.
+  a board init just made the diff is every file init wrote, hence the `tail`. A
+  pipe into `tail` would hide the exit code of `update`, hence the file.
 - `new "trial card" --take` creates the card, takes it for this checkout and
   prints its id. `<id8>` below is the first 8 characters of that id.
 - `tick --watch` prints each act (`launch ...`) and stops by itself when the
@@ -352,11 +357,12 @@ Commit the board, then make it active:
 ```sh
 git add .berimbau .gitignore
 git commit -m "add berimbau board"
-berimbau update --yes | tail -n 3
+out=$(mktemp); berimbau update --yes >"$out" 2>&1; code=$?; tail -n 3 "$out"; rm -f "$out"; echo "update exit $code"
 ```
 
-As in step 4, the last line must read `flow <id> is active`; if it does not, run
-`update` without `tail`.
+As in step 4, it must print `update exit 0`, and the line before that reads
+`flow <id> is active (<event id>)`. If not, run `berimbau update --yes` alone
+and read all of it, and do not go on.
 
 `update` follows the branch's upstream. On `github`, and on any branch with an
 upstream, the commit must be pushed before `update` sees it: ask before you
