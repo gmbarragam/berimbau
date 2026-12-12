@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install|stats]... [--keep]
+Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install|stats|board-config]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -88,6 +88,12 @@ scenarios:
                 and one moved, and a main with an auto-merge and its revert: stats
                 --since 72h and --json give each count, name the revert and its
                 pull request, and --since 0 is refused.
+
+  board-config  a board registered in boards.toml with a config of machine
+                "laptop", the machine config saying "pc": with BERIMBAU_CONFIG
+                unset (XDG_CONFIG_HOME finds boards.toml), new + take record
+                machine laptop and its checkout; with BERIMBAU_CONFIG set to
+                the machine config, a second take records pc and its checkout.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -923,6 +929,37 @@ def stats(w):
     expect("stats --since 0", 1, w.berimbau("stats", "--since", "0", want=None).returncode)
 
 
+def board_config(w):
+    """A command run in a registered board uses that board's config; BERIMBAU_CONFIG still wins."""
+    first_commit(w)
+    store = json.dumps(os.path.join(w.dir, "store"))
+    write(w.config, f'identity = "github:verify"\nmachine = "pc"\n\n[store]\nkind = "file"\nroot = {store}\n')
+    other = os.path.join(w.dir, "other.toml")
+    write(other, f'identity = "github:verify"\nmachine = "laptop"\n\n[store]\nkind = "file"\nroot = {store}\n')
+    w.berimbau("init", "--runner", "none")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    # boards.toml sits beside the machine config, which XDG_CONFIG_HOME finds without BERIMBAU_CONFIG.
+    boards_file = os.path.join(os.path.dirname(w.config), "boards.toml")
+    write(boards_file, f"[[board]]\npath = {json.dumps(os.path.realpath(w.repo))}\nconfig = {json.dumps(other)}\n")
+    unset = without(w.env(), "BERIMBAU_")
+    machine_env = w.env()
+
+    def took(env, title):
+        card = json.loads(run(w.name, [w.binary, "new", title, "--json"], w.repo, env).stdout).get("id")
+        run(w.name, [w.binary, "take", card], w.repo, env)
+        out = json.loads(run(w.name, [w.binary, "card", card, "--json"], w.repo, env).stdout)
+        return out["consent"]["machine"], out["consent"]["checkout"]
+
+    laptop, laptop_checkout = took(unset, "from the board")
+    expect("take in the board, no BERIMBAU_CONFIG: machine", "laptop", laptop)
+    pc, pc_checkout = took(machine_env, "from the env")
+    expect("take with BERIMBAU_CONFIG: machine", "pc", pc)
+    if not laptop_checkout or not pc_checkout or laptop_checkout == pc_checkout:
+        raise Failure("take", "two different checkouts", f"{laptop_checkout!r} and {pc_checkout!r}")
+    say(f"[{w.name}] board config: laptop {laptop_checkout}; BERIMBAU_CONFIG: pc {pc_checkout}")
+
+
 class HarnessWorld(World):
     """A World whose children keep the caller's HOME (a harness's login lives there):
     only berimbau's own config, registry, state and temp are moved into the world."""
@@ -1034,7 +1071,7 @@ def run_harness(args, tmp, binary):
 SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
              "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes,
              "lock-during-check": lock_during_check, "workspace-moved": workspace_moved, "install": install,
-             "stats": stats}
+             "stats": stats, "board-config": board_config}
 
 
 def arguments(argv):
