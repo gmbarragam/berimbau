@@ -66,8 +66,10 @@ func TestWriteReportSplit(t *testing.T) {
 
 // hogRun runs the tool on the hog package under a 256 MiB cap (the group
 // counts go and its compiler too, which alone pass 100 MiB; the hog's own
-// ceiling is 512 MiB, so a broken cap cannot hurt the machine) and returns its
-// report, the peak group size the watcher saw and the pids it started.
+// ceiling is 512 MiB, so a broken cap cannot hurt the machine; it grows at a
+// bounded rate, so the overshoot does not depend on how fast the machine is)
+// and returns its report, the peak group size the watcher saw and the pids it
+// started.
 func hogRun(t *testing.T) (out string, peak int64, pids []int) {
 	t.Helper()
 	skipShort(t)
@@ -121,6 +123,7 @@ func TestMemoryCapPeakStaysNearCap(t *testing.T) {
 		t.Skip("no memory cap on this platform")
 	}
 	_, peak, _ := hogRun(t)
+	t.Logf("peak %d MiB", peak>>20)
 	if peak == 0 {
 		t.Fatal("the watcher measured nothing")
 	}

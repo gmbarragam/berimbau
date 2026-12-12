@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -61,12 +62,196 @@ func wantEmpty(t *testing.T, dir string) {
 	}
 }
 
+// scenarioNames returns the keys of SCENARIOS in scripts/verify, in run order.
+func scenarioNames(t *testing.T) []string {
+	t.Helper()
+	return scenarioNamesAt(t, ".")
+}
+
+// scenarioNamesAt returns the keys of SCENARIOS of the verify script in dir.
+func scenarioNamesAt(t *testing.T, dir string) []string {
+	t.Helper()
+	cmd := exec.Command("python3", "-c", `import runpy; print(*runpy.run_path("verify")["SCENARIOS"], sep="\n")`)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("python3: %v\n%s", err, out)
+	}
+	names := strings.Fields(string(out))
+	if len(names) == 0 {
+		t.Fatal("found no scenarios in scripts/verify")
+	}
+	return names
+}
+
+func TestVerifyScenarios(t *testing.T) {
+	needScenarios(t)
+	for _, name := range scenarioNames(t) {
+		t.Run(name, func(t *testing.T) {
+			out, code := verify(t, nil, "--scenario", name)
+			if code != 0 || !strings.Contains(out, "["+name+"] passed") {
+				t.Errorf("exit %d, want 0 and [%s] passed:\n%s", code, name, out)
+			}
+		})
+	}
+}
+
+var scenarioEntry = regexp.MustCompile(`^    "([a-z0-9-]+)": [a-z0-9_]+,$`)
+
+// One entry per line, each with its comma, lets git merge two added scenarios.
+func TestScenariosOnePerLine(t *testing.T) {
+	_, rest, ok := strings.Cut(readFile(t, "verify"), "\nSCENARIOS = {\n")
+	block, _, closed := strings.Cut(rest, "\n}\n")
+	if !ok || !closed || block == "" {
+		t.Fatal("scripts/verify has no SCENARIOS block of one entry per line")
+	}
+	var names []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(block, "\n") {
+		m := scenarioEntry.FindStringSubmatch(line)
+		if m == nil {
+			t.Errorf("SCENARIOS line %q is not `    \"name\": function,`", line)
+			continue
+		}
+		// Python drops a repeated key without a word.
+		if seen[m[1]] {
+			t.Errorf("SCENARIOS names %q twice", m[1])
+		}
+		seen[m[1]] = true
+		names = append(names, m[1])
+	}
+	if want := scenarioNames(t); !slices.Equal(names, want) {
+		t.Errorf("SCENARIOS lines name %q, python reads %q", names, want)
+	}
+}
+
+var helpParagraph = regexp.MustCompile(`(?m)^  ([a-z0-9-]+)\s`)
+
+func TestHelpDescribesEveryScenarioInOrder(t *testing.T) {
+	help, err := exec.Command("python3", "-c", `import runpy; print(runpy.run_path("verify")["HELP"])`).Output()
+	if err != nil {
+		t.Fatalf("python3: %v", err)
+	}
+	_, rest, ok := strings.Cut(string(help), "\nscenarios:\n")
+	section, _, closed := strings.Cut(rest, "\n--harness NAME")
+	if !ok || !closed {
+		t.Fatal("HELP has no section between scenarios: and --harness NAME")
+	}
+	var got []string
+	for _, m := range helpParagraph.FindAllStringSubmatch(section, -1) {
+		got = append(got, m[1])
+	}
+	if want := scenarioNames(t); !slices.Equal(got, want) {
+		t.Errorf("HELP paragraphs:\n%q\nSCENARIOS:\n%q", got, want)
+	}
+}
+
+// Two branches that each add a scenario, at different places, merge with no conflict.
+func TestTwoAddedScenariosMergeClean(t *testing.T) {
+	repo := t.TempDir()
+	dir := filepath.Join(repo, "scripts")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "GIT_") })
+	env = append(env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Env = repo, env
+		out, err := cmd.CombinedOutput()
+		t.Logf("$ git %s\n%s", strings.Join(args, " "), out)
+		if err != nil {
+			t.Fatalf("git %q: %v", args, err)
+		}
+		return string(out)
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	script := readFile(t, "verify")
+	names := scenarioNames(t)
+	if len(names) < 8 {
+		t.Fatalf("%d scenarios: too few to pick two far apart", len(names))
+	}
+	write("verify", script)
+	write("verify_test.go", readFile(t, "verify_test.go"))
+	git("init", "-q", "-b", "base")
+	git("config", "user.name", "test")
+	git("config", "user.email", "test@example.com")
+	git("config", "commit.gpgsign", "false")
+	git("add", "scripts")
+	git("commit", "-q", "-m", "base")
+
+	// insert puts text before the first match of pattern after the mark from.
+	insert := func(src, from, pattern, text string) string {
+		t.Helper()
+		start := strings.Index(src, from)
+		if start < 0 {
+			t.Fatalf("no %q in scripts/verify", from)
+		}
+		at := regexp.MustCompile(pattern).FindStringIndex(src[start:])
+		if at == nil {
+			t.Fatalf("no anchor %q after %q in scripts/verify", pattern, from)
+		}
+		i := start + at[0]
+		return src[:i] + text + src[i:]
+	}
+	add := func(dummy, neighbour string) {
+		t.Helper()
+		entry := regexp.MustCompile(`(?m)^    "` + neighbour + `": ([a-z0-9_]+),$`).FindStringSubmatch(script)
+		if entry == nil {
+			t.Fatalf("SCENARIOS has no line for %q", neighbour)
+		}
+		function := strings.ReplaceAll(dummy, "-", "_")
+		src := insert(script, "", `(?m)^def `+entry[1]+`\(`, "def "+function+"(world):\n    pass\n\n\n")
+		src = insert(src, "\nSCENARIOS = {\n", `(?m)^    "`+neighbour+`":`, `    "`+dummy+`": `+function+",\n")
+		src = insert(src, "\nscenarios:\n", `(?m)^  `+neighbour+`\s`, "  "+dummy+"  a dummy scenario.\n\n")
+		git("checkout", "-q", "-b", dummy, "base")
+		write("verify", src)
+		git("commit", "-q", "-a", "-m", "add "+dummy)
+		git("show", "--stat", "--format=%s", "HEAD")
+	}
+	first, second := 2, len(names)-5
+	add("dummy-a", names[first])
+	add("dummy-b", names[second])
+
+	git("checkout", "-q", "dummy-a")
+	git("merge", "--no-edit", "dummy-b")
+	if left := git("ls-files", "--unmerged"); left != "" {
+		t.Errorf("unmerged files:\n%s", left)
+	}
+	git("diff", "--exit-code", "base", "HEAD", "--", "scripts/verify_test.go")
+
+	want := slices.Insert(slices.Clone(names), second, "dummy-b")
+	want = slices.Insert(want, first, "dummy-a")
+	if got := scenarioNamesAt(t, dir); !slices.Equal(got, want) {
+		t.Errorf("merged SCENARIOS %q, want %q", got, want)
+	}
+	cmd := exec.Command("python3", "verify", "--help")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	t.Logf("$ python3 verify --help\n%s", out)
+	if err != nil {
+		t.Fatalf("merged verify --help: %v", err)
+	}
+	for _, dummy := range []string{"dummy-a", "dummy-b"} {
+		if !strings.Contains(string(out), "\n  "+dummy+"  a dummy scenario.\n") {
+			t.Errorf("merged --help does not describe %s", dummy)
+		}
+	}
+}
+
 func TestVerifyHelp(t *testing.T) {
 	out, code := verify(t, nil, "--help")
 	if code != 0 {
 		t.Fatalf("exit %d, want 0", code)
 	}
-	for _, want := range []string{"local", "github", "store-switch", "--keep", "#34", "serve", "capacity", "neighbour"} {
+	for _, want := range append(scenarioNames(t), "--keep", "#34") {
 		if !strings.Contains(out, want) {
 			t.Errorf("--help does not name %q", want)
 		}
@@ -91,10 +276,9 @@ print(",".join(v["SCENARIOS"]))
 	if err != nil {
 		t.Fatalf("python3: %v\n%s", err, out)
 	}
-	const all = "agent-setup,local,short-names,github,store-switch,serve,capacity,neighbour,idle-cost,boards-symlink,watch-wakes,lock-during-check,workspace-moved,install,stats,back,lessons,board-config,harness-chain"
-	want := all + "\nserve\n" + all + "\n"
-	if string(out) != want {
-		t.Errorf("chosen names:\n%s\nwant:\n%s", out, want)
+	got := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
+	if len(got) != 3 || got[0] != got[2] || got[1] != "serve" {
+		t.Errorf("chosen names:\n%s\nwant the SCENARIOS line, serve, the SCENARIOS line", out)
 	}
 }
 
@@ -221,13 +405,14 @@ func TestVerifyIgnoresContractEnv(t *testing.T) {
 			t.Errorf("the transcript has no %q", want)
 		}
 	}
-	for _, name := range []string{"short-names", "store-switch", "serve", "capacity", "neighbour"} {
+	names := scenarioNames(t)
+	for _, name := range names {
 		if !strings.Contains(out, "["+name+"] passed") {
 			t.Errorf("the bare run has no [%s] passed", name)
 		}
 	}
-	const final = "verify: passed: agent-setup, local, short-names, github, store-switch, serve, capacity, neighbour"
-	if !strings.Contains(out, final) {
+	final := "verify: passed: " + strings.Join(names, ", ")
+	if !strings.Contains(out, "\n"+final+"\n") {
 		t.Errorf("the transcript has no %q", final)
 	}
 	if got, err := os.ReadFile(sentinel); err != nil || string(got) != content {
@@ -235,142 +420,6 @@ func TestVerifyIgnoresContractEnv(t *testing.T) {
 	}
 	for _, dir := range bogus {
 		wantEmpty(t, dir)
-	}
-}
-
-func TestVerifyAgentSetup(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "agent-setup")
-	if code != 0 || !strings.Contains(out, "[agent-setup] passed") {
-		t.Errorf("exit %d, want 0 and [agent-setup] passed", code)
-	}
-}
-
-func TestVerifyStoreSwitch(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "store-switch")
-	if code != 0 || !strings.Contains(out, "[store-switch] passed") {
-		t.Errorf("exit %d, want 0 and [store-switch] passed", code)
-	}
-}
-
-func TestVerifyShortNames(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "short-names")
-	if code != 0 || !strings.Contains(out, "[short-names] passed") {
-		t.Errorf("exit %d, want 0 and [short-names] passed\n%s", code, out)
-	}
-}
-
-func TestVerifyServe(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "serve")
-	if code != 0 || !strings.Contains(out, "[serve] passed") {
-		t.Errorf("exit %d, want 0 and [serve] passed", code)
-	}
-}
-
-func TestVerifyIdleCost(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "idle-cost")
-	if code != 0 || !strings.Contains(out, "[idle-cost] passed") {
-		t.Errorf("exit %d, want 0 and [idle-cost] passed", code)
-	}
-}
-
-func TestVerifyCapacity(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "capacity")
-	if code != 0 || !strings.Contains(out, "[capacity] passed") {
-		t.Errorf("exit %d, want 0 and [capacity] passed", code)
-	}
-}
-
-func TestVerifyNeighbour(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "neighbour")
-	if code != 0 || !strings.Contains(out, "[neighbour] passed") {
-		t.Errorf("exit %d, want 0 and [neighbour] passed:\n%s", code, out)
-	}
-}
-
-func TestVerifyWatchWakes(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "watch-wakes")
-	if code != 0 || !strings.Contains(out, "[watch-wakes] passed") {
-		t.Errorf("exit %d, want 0 and [watch-wakes] passed:\n%s", code, out)
-	}
-}
-
-func TestVerifyLockDuringCheck(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "lock-during-check")
-	if code != 0 || !strings.Contains(out, "[lock-during-check] passed") {
-		t.Errorf("exit %d, want 0 and [lock-during-check] passed:\n%s", code, out)
-	}
-}
-
-func TestVerifyWorkspaceMoved(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "workspace-moved")
-	if code != 0 || !strings.Contains(out, "[workspace-moved] passed") {
-		t.Errorf("exit %d, want 0 and [workspace-moved] passed:\n%s", code, out)
-	}
-}
-
-func TestVerifyInstall(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "install")
-	if code != 0 || !strings.Contains(out, "[install] passed") {
-		t.Errorf("exit %d, want 0 and [install] passed:\n%s", code, out)
-	}
-}
-
-func TestVerifyStats(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "stats")
-	if code != 0 || !strings.Contains(out, "[stats] passed") {
-		t.Errorf("exit %d, want 0 and [stats] passed:\n%s", code, out)
-	}
-}
-
-func TestVerifyBack(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "back")
-	if code != 0 || !strings.Contains(out, "[back] passed") {
-		t.Errorf("exit %d, want 0 and [back] passed:\n%s", code, out)
-	}
-}
-
-func TestVerifyLessons(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "lessons")
-	if code != 0 || !strings.Contains(out, "[lessons] passed") {
-		t.Errorf("exit %d, want 0 and [lessons] passed:\n%s", code, out)
-	}
-}
-
-func TestVerifyHarnessChain(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "harness-chain")
-	if code != 0 || !strings.Contains(out, "[harness-chain] passed") {
-		t.Errorf("exit %d, want 0 and [harness-chain] passed:\n%s", code, out)
-	}
-}
-
-func TestVerifyBoardConfig(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "board-config")
-	if code != 0 || !strings.Contains(out, "[board-config] passed") {
-		t.Errorf("exit %d, want 0 and [board-config] passed:\n%s", code, out)
-	}
-}
-
-func TestVerifyBoardsSymlink(t *testing.T) {
-	needScenarios(t)
-	out, code := verify(t, nil, "--scenario", "boards-symlink")
-	if code != 0 || !strings.Contains(out, "[boards-symlink] passed") {
-		t.Errorf("exit %d, want 0 and [boards-symlink] passed:\n%s", code, out)
 	}
 }
 
