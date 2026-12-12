@@ -13,9 +13,11 @@ several roles has one row that lists them in `kind`.
 
 | term | kind | meaning |
 |---|---|---|
-| `new` | command | creates a card |
+| `add` | command | creates a card from the words and takes it here |
+| `ok` | command | approves a gate or answers an agent's question; the card may be left out when one waits for you |
+| `new` | command | deprecated alias of add, removed next version |
 | `take` | command, concept | a person's consent that this checkout runs a card |
-| `approve` | command | passes the gate a card waits at, or answers an agent that needs a person |
+| `approve` | command | deprecated alias of ok, removed next version |
 | `reject` | command | sends a card back with a reason |
 | `assign` | command | sets the owner of a card or of its step |
 | `move` | command | puts a card in a step |
@@ -82,6 +84,7 @@ several roles has one row that lists them in `kind`.
 | `--step` | flag | assign the owner of the step, not of the card |
 | `--mine` | flag | only the cards taken here |
 | `--all` | flag | every registered board |
+| `setup` | help topic | `berimbau help setup`: the guide a coding agent follows to install and set up berimbau, `docs/agent-setup.md` |
 | `boards.toml` | file | next to `config.toml`: the registry of the boards on this machine |
 | `[[board]]` | TOML table | one registered board in `boards.toml` |
 | `path` | TOML key of `boards.toml`; JSON key of `stats` and `lessons` | the absolute project root of a registered board |

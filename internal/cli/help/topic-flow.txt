@@ -33,7 +33,7 @@ WEIGHT AND CAPACITY
   also while only its checks run (enter, when, or a checks-only step's),
   until one says 75. Resuming an interrupted run ignores capacity.
 
-STEPS: [[step]] tables, in order. The first is where `new` puts a card.
+STEPS: [[step]] tables, in order. The first is where `add` puts a card.
   id        lowercase letters, digits, - and _ (the name events carry)
   agents    list of entries; none makes a checks-only step
   enter     checks that must pass before an agent starts
@@ -84,7 +84,7 @@ ATTEMPTS, RESUMES, TIMEOUTS
   `reject` and `move` give the step a fresh set of attempts.
 
 GATES AND OWNERS
-  At a gate a person runs approve, or reject <card> <reason> [--to <step>]
+  At a gate a person runs ok, or reject <card> <reason> [--to <step>]
   to rerun a step with the reason as feedback, or move. The gate's owner is
   the card's owner (assign), else this visit's assignee (assign --step),
   else the step's `owner`, else anyone; others are refused. Approvals are

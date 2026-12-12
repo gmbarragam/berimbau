@@ -45,6 +45,13 @@ func TestEveryCommandHasHelp(t *testing.T) {
 			if code != exitOK || errs != "" {
 				t.Fatalf("%v: exit %d, stderr %q", ask, code, errs)
 			}
+			if now, old := renamed[name]; old {
+				// A deprecated alias: its help names the new command, then keeps the old usage.
+				if !strings.HasPrefix(out, "Deprecated: use `berimbau "+now+"`") || !strings.Contains(out, "\nusage: berimbau "+name+" ") {
+					t.Errorf("help %s does not say it is deprecated for %s:\n%s", name, now, out)
+				}
+				return
+			}
 			first, _, _ := strings.Cut(out, "\n")
 			if !strings.HasPrefix(first, "usage: berimbau "+name) {
 				t.Errorf("first line %q is not the usage line of %s", first, name)
@@ -89,7 +96,7 @@ func TestOverview(t *testing.T) {
 		}
 	}
 	for _, name := range commandNames() {
-		if !strings.Contains(out, "berimbau "+name) {
+		if _, old := renamed[name]; !old && !strings.Contains(out, "berimbau "+name) {
 			t.Errorf("the overview lists no command %s", name)
 		}
 	}
@@ -149,7 +156,9 @@ func TestStartHelpNamesServeAndService(t *testing.T) {
 func TestNoOrphanHelpFiles(t *testing.T) {
 	want := map[string]bool{"help/overview.txt": true}
 	for _, topic := range topics {
-		want["help/topic-"+topic+".txt"] = true
+		if topic != "setup" { // docs/agent-setup.md
+			want["help/topic-"+topic+".txt"] = true
+		}
 	}
 	for _, name := range commandNames() {
 		want["help/cmd-"+name+".txt"] = true

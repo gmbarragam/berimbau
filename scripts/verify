@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario local|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install|stats|lessons|board-config]... [--keep]
+Usage: scripts/verify [--scenario agent-setup|local|short-names|github|store-switch|serve|capacity|neighbour|boards-symlink|watch-wakes|lock-during-check|workspace-moved|install|stats|lessons|board-config|harness-chain]... [--keep]
 `scripts/verify --help` describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
 
 try:
-    import argparse, glob, json, os, shlex, shutil, signal, subprocess, tempfile, time
+    import argparse, copy, glob, json, os, re, shlex, shutil, signal, subprocess, tempfile, time
 except ImportError as e:
     sys.exit(f"verify: FAIL setup: python modules: expected the standard library, got {e}")
 
@@ -28,9 +28,26 @@ With no --scenario every scenario below runs, in the order listed; --scenario
 picks fewer (repeat it for more).
 
 scenarios:
-  local         a repository with only git: init --runner none must choose platform
+  agent-setup   help setup prints docs/agent-setup.md; the guide's trial with no
+                tokens (init --runner none --platform local, update, new --take,
+                tick --watch to done) runs on a branch that tracks a remote, with
+                no config and no gh login: the guide's update line, run by sh,
+                prints a non-zero "update exit" without the identity and "update
+                exit 0" with it. A second board is registered, then the guide's
+                removal steps: git status is clean, .berimbau/ is gone, status
+                --all lists only the second board, and the state directory and
+                trees/ hold what the guide says. init on a unittest project names
+                python3 -m unittest (and --test wins), and the check runs it.
+                Last, a board that needs more acts than one tick does: a plain
+                tick warns that it stopped, tick --watch ends with the card done
+                and no such warning.
+  local        a repository with only git: init --runner none must choose platform
                 local; a card is taken and ticked to done, then read back with
                 status --json and card --json.
+  short-names   a local board whose first step has a human gate: add "title\nbody"
+                creates and takes a card (card shows title and body); ok with no
+                card approves the one at the gate; with two cards waiting ok fails
+                naming both; approve <id> prints the notice on stderr and works.
   github        an origin on github.com (a local bare repository stands in for it,
                 and a fake gh answers): init --runner none must choose platform
                 github; the same card walk and checks.
@@ -96,7 +113,12 @@ scenarios:
                 (the next check to write) and one group caught by the check, and
                 --since 0 is refused.
 
-  board-config a board registered in boards.toml with a config of machine
+  harness-chain  the kit runner and the fake claude and pi of kit/runner/testdata/bin, an
+                agent with `harness: claude, pi`, three cards: claude reports a usage
+                limit and the card is done on pi; claude fails the work and the card is
+                retried on claude, with pi never called; no claude on PATH and pi runs.
+                Each card's status and the harness in its runs' meta.json are printed.
+  board-config  a board registered in boards.toml with a config of machine
                 "laptop", the machine config saying "pc": with BERIMBAU_CONFIG
                 unset (XDG_CONFIG_HOME finds boards.toml), new + take record
                 machine laptop and its checkout; with BERIMBAU_CONFIG set to
@@ -190,6 +212,7 @@ class World:
         self.repo = os.path.join(path, "repo")
         self.bin = os.path.join(path, "bin")  # first on PATH: the fake programs
         self.tmp = os.path.join(path, "tmp")
+        self.extra = {}
         for d in (os.path.dirname(self.config), self.repo, self.bin, self.tmp):
             os.makedirs(d)
         # The engine's hooks get only PATH and HOME, so git is set up in HOME. The
@@ -211,6 +234,7 @@ class World:
         env["XDG_STATE_HOME"] = os.path.join(self.home, ".local", "state")  # launch.lock and wake
         env["TMPDIR"] = self.tmp
         env["PATH"] = self.bin + os.pathsep + env.get("PATH", os.defpath)
+        env.update(self.extra)  # what one scenario sets on top
         return env
 
     def write_config(self, store, wip=None):
@@ -308,6 +332,72 @@ def local(w):
     init(w, "local")
     commit_board(w)
     return card_to_done(w, f"verify {w.name}", "review")
+
+
+def at_gate(w, card):
+    """Tick until the card waits at the board's human gate."""
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while True:
+        w.berimbau("tick")
+        now = next((c for c in w.cards() if c.get("id") == card), None)
+        if now is not None and now.get("status") == "awaiting_human":
+            return
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"card {card} at the gate within {DONE_TIMEOUT}s", one_line(now))
+
+
+def short_names(w):
+    first_commit(w)
+    init(w, "local")
+    board = os.path.join(w.repo, ".berimbau", "board.toml")
+    with open(board, encoding="utf-8") as f:
+        text = f.read()
+    marker = 'next = "build"'
+    if text.count(marker) != 1:
+        raise Failure("board.toml", "one plan step to put a gate on", f"{text.count(marker)} matches")
+    write(board, text.replace(marker, 'gate = "human"\n' + marker))
+    commit_board(w)
+    w.berimbau("update", "--yes")
+
+    # add creates and takes; the first line is the title, the rest the body.
+    added = w.berimbau("add", "short title\nthe body words")
+    if "is now" in added.stderr:
+        raise Failure("add", "no deprecation notice", one_line(added.stderr))
+    first = w.cards()[0]["id"]
+    mine = [c.get("id") for c in w.json("status", "--mine", "--json").get("cards", [])]
+    expect("status --mine: the card add took", [first], mine)
+    view = w.json("card", first, "--json")
+    expect("card --json: title", "short title", view.get("title"))
+    if "the body words" not in json.dumps(view):
+        raise Failure("card --json", "the body words", one_line(view))
+
+    # ok with no card approves the only card at the gate.
+    at_gate(w, first)
+    w.berimbau("ok")
+    expect("card --json: status after ok", True, w.json("card", first, "--json").get("status") != "awaiting_human")
+
+    # two cards at gates: ok must fail and name both.
+    ids = []
+    for title in ("second card", "third card"):
+        card = w.json("add", title, "--json").get("id")
+        if not card:
+            raise Failure("add --json", "the id of the card", "none")
+        ids.append(card)
+        at_gate(w, card)
+    refused = w.berimbau("ok", want=1)
+    for card, title in zip(ids, ("second card", "third card")):
+        if card not in refused.stderr or title not in refused.stderr:
+            raise Failure("ok", f"both cards named, missing {card} {title!r}", one_line(refused.stderr))
+    if "berimbau ok <card>" not in refused.stderr:
+        raise Failure("ok", "a hint to name one card", one_line(refused.stderr))
+
+    # the old name still works, and says the new one on stderr.
+    old = w.berimbau("approve", ids[0])
+    if '"approve" is now "ok"' not in old.stderr:
+        raise Failure("approve", "a notice naming ok on stderr", one_line(old.stderr))
+    if "is now" in old.stdout:
+        raise Failure("approve", "the notice on stderr only", one_line(old.stdout))
+    expect("card --json: status after approve", True, w.json("card", ids[0], "--json").get("status") != "awaiting_human")
 
 
 def github(w):
@@ -852,6 +942,10 @@ def install(w):
         installed = os.path.join(target, "berimbau")
         version = run(w.name, [w.binary, "version"], w.repo, env).stdout.strip()
         expect("the installed binary's version", version, run(w.name, [installed, "version"], w.repo, env).stdout.strip())
+        # The guide's offline install: with curl, a directory serves as the release.
+        if shutil.which("curl"):
+            offline = dict(env, BERIMBAU_RELEASE_URL="file://" + release, BERIMBAU_BIN_DIR=os.path.join(w.dir, "offline"))
+            run(w.name, ["sh", os.path.join(CHECKOUT, "install.sh")], w.repo, offline)
         # upgrade with no checkout takes the release: the same build, so nothing changes.
         same = run(w.name, [installed, "upgrade"], w.repo, env).stdout
         if "already on" not in same or "nothing changed" not in same:
@@ -983,6 +1077,269 @@ def lessons(w):
         if want not in text:
             raise Failure("lessons", f"the line {want!r}", one_line(text))
     expect("lessons --since 0", 1, w.berimbau("lessons", "--since", "0", want=None).returncode)
+CHAIN_AGENT = ("---\nharness: claude, pi\nmodel: {claude: sonnet, pi: local/m}\ntools: Read\n"
+               "max_budget_usd: 0.5\n---\nDo the card's work in this repository.\n")
+
+
+def harness_chain(w):
+    """An agent with `harness: claude, pi` runs on pi after a usage limit and when claude is
+    missing, and stays on claude after a work failure (kit runner, fake claude and pi)."""
+    fakes = os.path.join(CHECKOUT, "kit", "runner", "testdata", "bin")
+    path = w.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
+    logs = {n: os.path.join(w.dir, f"{n}.log") for n in ("claude", "pi")}
+
+    def fake(name, scenario):
+        """The fake `name` on PATH playing `scenario`, or no such program when it is None."""
+        target = os.path.join(w.bin, name)
+        if os.path.lexists(target):
+            os.remove(target)
+        if os.path.lexists(logs[name]):
+            os.remove(logs[name])
+        if scenario is not None:
+            var = f"FAKE_{name.upper()}"
+            write(target, f"#!/bin/sh\nexport {var}_SCENARIO={scenario} {var}_LOG={shlex.quote(logs[name])}\n"
+                          f"exec {shlex.quote(os.path.join(fakes, name))} \"$@\"\n", 0o755)
+
+    def calls(name):
+        if not os.path.exists(logs[name]):
+            return 0
+        with open(logs[name], encoding="utf-8") as f:
+            entries = [json.loads(line) for line in f if line.strip()]
+        # agent calls only: not the scribe's, and not claude's SessionEnd hook lines
+        return sum(1 for e in entries if "argv" in e and "--safe-mode" not in e["argv"] and not e.get("scribe"))
+
+    first_commit(w)
+    w.berimbau("init", "--runner", "claude", "--platform", "local")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          'runner = "claude"\n\n[defaults]\nmax_attempts = 2\ntimeout = "5m"\n\n'
+          '[[step]]\nid = "work"\nagents = [{ name = "chain" }]\n')
+    write(os.path.join(w.repo, ".berimbau", "agents", "chain.md"), CHAIN_AGENT)
+    os.makedirs(os.path.join(w.repo, ".berimbau", "pi"), exist_ok=True)
+    commit_board(w)
+    env = w.env()
+    env["PATH"] = path
+
+    def quiet(*args):
+        """A berimbau command whose output is not shown: update prints the whole kit runner's
+        diff, and the polling would print a card's events many times."""
+        done = subprocess.run([w.binary, *args], cwd=w.repo, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, errors="replace", timeout=COMMAND_TIMEOUT)
+        if done.returncode != 0:
+            raise Failure(shlex.join(args), "exit 0", f"exit {done.returncode}: {one_line(done.stderr)}")
+        return done.stdout
+
+    say(f"[{w.name}] $ berimbau update --yes  (output not shown)")
+    quiet("update", "--yes")
+
+    def case(label, claude, pi, status, harness, claude_calls, pi_calls):
+        fake("claude", claude)
+        fake("pi", pi)
+        if claude is None:
+            expect(f"{label}: claude on PATH", None, shutil.which("claude", path=path))
+        say(f"[{w.name}] $ berimbau new {shlex.quote(label)} --take, then berimbau tick until it is done or held")
+        card = json.loads(quiet("new", label, "--take", "--json")).get("id")
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            quiet("tick")
+            now = json.loads(quiet("card", card, "--json"))
+            if now.get("status") in ("done", "awaiting_human", "failed"):
+                break
+            if time.monotonic() > deadline:
+                raise Failure(label, "the card settled", one_line(now))
+            time.sleep(0.2)
+        seen = []
+        for meta in sorted(glob.glob(os.path.join(w.repo, ".berimbau", "runs", card, "**", "meta.json"), recursive=True)):
+            with open(meta, encoding="utf-8") as f:
+                seen.append(json.load(f).get("harness"))
+        say(f"[{w.name}] {label}: card {card} status {now.get('status')} step {now.get('step')} "
+            f"reason {now.get('reason')!r}; meta.json harness per run: {seen}; "
+            f"claude calls {calls('claude')}, pi calls {calls('pi')}")
+        expect(f"{label}: status", status, now.get("status"))
+        expect(f"{label}: harness of every run", [harness] * len(seen), seen)
+        if not seen:
+            raise Failure(label, "a run with a meta.json", "none")
+        expect(f"{label}: claude calls", claude_calls, calls("claude"))
+        expect(f"{label}: pi calls", pi_calls, calls("pi"))
+
+    case("limit then pi", "limit", "done", "done", "pi", 1, 1)
+    case("work failure stays", "error", "done", "awaiting_human", "claude", 2, 0)
+    case("no claude", None, "done", "done", "pi", 0, 1)
+def agent_setup(w):
+    """`help setup` is the guide, and its trial (step 4) runs and is removed without a trace."""
+    with open(os.path.join(CHECKOUT, "docs", "agent-setup.md"), encoding="utf-8") as f:
+        guide = f.read()
+    say(f"[{w.name}] $ berimbau help setup  (its output is not echoed: it is the whole guide)")
+    printed = subprocess.run([w.binary, "help", "setup"], cwd=w.repo, env=w.env(), stdin=subprocess.DEVNULL,
+                             capture_output=True, timeout=COMMAND_TIMEOUT)
+    if printed.returncode != 0 or printed.stdout != guide.encode():
+        raise Failure("help setup", "docs/agent-setup.md byte for byte",
+                      f"exit {printed.returncode}, {len(printed.stdout)} bytes")
+    say(f"[{w.name}] help setup equals docs/agent-setup.md ({len(printed.stdout)} bytes)")
+
+    # A project like most: a .gitignore of its own and a branch that tracks a remote.
+    remote = os.path.join(w.dir, "remote.git")
+    w.git("init", "-q", "--bare", "-b", "main", remote, cwd=w.dir)
+    first_commit(w)
+    ignore = os.path.join(w.repo, ".gitignore")
+    write(ignore, "*.log\n")
+    w.git("add", ".gitignore")
+    w.git("commit", "-q", "-m", "ignore logs")
+    w.git("remote", "add", "origin", remote)
+    w.git("push", "-q", "-u", "origin", "main")
+    head = w.git("rev-parse", "HEAD").stdout
+
+    # A machine new to berimbau: no config file, and a gh nobody is logged in to. The
+    # state directory and BERIMBAU_TREES are set apart from HOME to see what moves.
+    os.remove(w.config)
+    write(os.path.join(w.bin, "gh"), "#!/bin/sh\nexit 1\n", 0o755)
+    state, trees_set = os.path.join(w.dir, "state"), os.path.join(w.dir, "trees-set")
+    w.extra = {"XDG_STATE_HOME": state, "BERIMBAU_TREES": trees_set}
+
+    w.git("switch", "-q", "-c", "berimbau-trial")
+    w.berimbau("version")
+    out = w.berimbau("init", "--runner", "none", "--platform", "local").stdout
+    registered = f"registered {w.repo} in "
+    for line in ("platform local:", "test command: not run", registered, f"wrote {w.config} with"):
+        if line not in out:
+            raise Failure("init", f"a line {line!r}", one_line(out))
+    # The gh here is installed and logged in to nobody: init promises no identity from it.
+    if "first, say who you are:" not in out or "will be taken from gh" in out:
+        raise Failure("init", "'first, say who you are:' and no 'will be taken from gh'", one_line(out))
+    # The repository has a .gitignore of its own, so init says which lines it added.
+    added = re.search(r"^added (.+) to \.gitignore\.$", out, re.MULTILINE)
+    expect("init: the .gitignore lines added", ".berimbau/runs/ and .berimbau/store/", added and added.group(1))
+    w.git("add", ".berimbau", ".gitignore")
+    w.git("commit", "-q", "-m", "berimbau trial", "--", ".berimbau", ".gitignore")
+    # The guide's own update line, so that what is shown is what a reader runs.
+    update_line = next(l for l in guide.splitlines() if "berimbau update --yes >" in l)
+    on_path = w.env()
+    on_path["PATH"] = os.path.dirname(w.binary) + os.pathsep + on_path["PATH"]
+
+    def guide_update():
+        return run(w.name, ["sh", "-c", update_line], w.repo, on_path).stdout.splitlines()
+
+    refused = guide_update()
+    if not re.fullmatch(r"update exit [1-9]\d*", refused[-1]) or "identity is not set" not in "\n".join(refused):
+        raise Failure("update without identity", "'identity is not set' and a non-zero 'update exit'", repr(refused))
+    with open(w.config, encoding="utf-8") as f:
+        config = f.read()
+    write(w.config, config.replace("auto_take = true\n", "auto_take = false\n")
+                          .replace('# identity = "github:your-login"', 'identity = "github:verify"'))
+    updated = guide_update()
+    if updated[-1] != "update exit 0" or not updated[-2].startswith("flow ") or " is active (" not in updated[-2]:
+        raise Failure("update --yes", "'flow <id> is active (...)' then 'update exit 0'", repr(updated))
+    card = w.json("new", "trial card", "--take", "--json").get("id")
+    if not card:
+        raise Failure("new", "the id of the new card", "none")
+    w.berimbau("tick", "--watch")
+    expect("status after tick --watch", ["done"], [c.get("status") for c in w.cards()])
+    w.berimbau("status")
+
+    # A second board, registered after the trial's: the removal must leave it.
+    second = another_repo(w, "second")
+    second.berimbau("init", "--runner", "none", "--platform", "local")
+
+    # The guide's removal steps.
+    w.git("reset", "-q", "HEAD~1")
+    shutil.rmtree(os.path.join(w.repo, ".berimbau"))
+    with open(ignore, encoding="utf-8") as f:
+        lines = f.readlines()
+    named = [l + "\n" for l in added.group(1).split(" and ")]  # only the lines init's line names
+    write(ignore, "".join(l for l in lines if l not in named))
+    if w.git("branch", "--list", f"card/{card[:8]}").stdout:
+        w.git("branch", "-D", f"card/{card[:8]}")
+    expect("git worktree list: worktrees", 1, len(w.git("worktree", "list").stdout.splitlines()))
+    boards_file = os.path.join(w.xdg, "berimbau", "boards.toml")
+    remove_board_table(boards_file, w.repo)
+    w.git("switch", "-q", "main")
+    w.git("branch", "-d", "berimbau-trial")
+
+    expect("git status after removal", "", w.git("status", "--porcelain", "--untracked-files=all").stdout)
+    expect("HEAD after removal", head, w.git("rev-parse", "HEAD").stdout)
+    if os.path.exists(os.path.join(w.repo, ".berimbau")):
+        raise Failure("removal", ".berimbau/ to be gone", "still there")
+    listed = w.berimbau("status", "--all").stdout
+    if w.repo in listed:
+        raise Failure("status --all", "the project no longer listed", one_line(listed))
+    if second.repo not in listed:
+        raise Failure("status --all", "the second board still listed", one_line(listed))
+
+    # What the guide says the trial leaves outside the project.
+    expect("the state directory", ["launch.lock", "wake"], sorted(os.listdir(os.path.join(state, "berimbau"))))
+    trees = os.path.join(w.home, ".local", "state", "berimbau", "trees")
+    expect("trees/", ["repo"], os.listdir(trees))
+    expect("trees/repo/", [], os.listdir(os.path.join(trees, "repo")))
+    if os.path.exists(trees_set):
+        raise Failure("BERIMBAU_TREES", "nothing there: the hook does not get it", "it exists")
+    run(w.name, ["rmdir", os.path.join(trees, "repo")], w.repo, w.env())
+    w.extra = {}
+
+    detects_unittest(w)
+    cut_short(w)
+
+
+def remove_board_table(path, repo):
+    """The guide's rule: delete the [[board]] line above repo's `path =` line and every
+    line after it up to, not including, the next [[board]] line or the end."""
+    with open(path, encoding="utf-8") as f:
+        lines = f.readlines()
+    at = lines.index(f"path = {json.dumps(repo)}\n")
+    start = max(i for i in range(at) if lines[i] == "[[board]]\n")
+    end = next((i for i in range(at, len(lines)) if lines[i] == "[[board]]\n"), len(lines))
+    write(path, "".join(lines[:start] + lines[end:]))
+
+
+def detects_unittest(w):
+    """init with the default runner on a unittest project; no tick, so no tokens."""
+    test = ("import unittest\n\n\nclass T(unittest.TestCase):\n"
+            "    def test_add(self):\n        self.assertEqual(2, 1 + 1)\n")
+    for name, args, line in (
+            ("detected", [], "test command: python3 -m unittest (from test_calc.py)"),
+            ("given", ["--test", "python3 -m unittest -v"], "test command: python3 -m unittest -v (from --test)")):
+        repo = another_repo(w, name)
+        write(os.path.join(repo.repo, "test_calc.py"), test)
+        out = repo.berimbau("init", *args).stdout
+        if line not in out:
+            raise Failure("init", f"a line {line!r}", one_line(out))
+        with open(os.path.join(repo.repo, ".berimbau", "checks", "tests"), encoding="utf-8") as f:
+            check = f.read()
+        command = line.split(": ", 1)[1].rsplit(" (from ", 1)[0]
+        if f"\n{command}\n" not in check:
+            raise Failure("checks/tests", f"the command {command!r}", one_line(check))
+        ran = run(w.name, ["sh", ".berimbau/checks/tests"], repo.repo, w.env())
+        if "Ran 1 test" not in ran.stdout + ran.stderr:
+            raise Failure("checks/tests", "'Ran 1 test'", one_line(ran.stdout + ran.stderr))
+
+
+def another_repo(w, name):
+    """A second repository of the world w, with its own first commit."""
+    other = copy.copy(w)
+    other.repo = os.path.join(w.dir, name)
+    os.makedirs(other.repo)
+    first_commit(other)
+    return other
+
+
+def cut_short(w):
+    """A card that needs more acts than one tick does: a plain tick says so, a watch goes on."""
+    w = another_repo(w, "long")
+    write(w.config, 'identity = "github:verify"\nmachine = "verify"\n')  # no [store]: each project its own
+    w.berimbau("init", "--runner", "none", "--platform", "local")
+    steps = [f'[[step]]\nid = "s{i}"\nenter = [{{ check = "ready" }}]\n' + (f'next = "s{i + 1}"\n' if i < 9 else "")
+             for i in range(10)]
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), "".join(steps))
+    write(os.path.join(w.repo, ".berimbau", "checks", "ready"), "#!/bin/sh\ntrue\n", 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    w.berimbau("new", "a long card", "--take")
+    warning = "stopped after 16 acts; the next tick goes on"
+    out = w.berimbau("tick").stdout
+    if warning not in out:
+        raise Failure("tick", f"the warning {warning!r}", one_line(out))
+    watched = w.berimbau("tick", "--watch", "--interval", "1s")
+    if "stopped after" in watched.stdout + watched.stderr:
+        raise Failure("tick --watch", "no 'stopped after' warning", one_line(watched.stdout + watched.stderr))
+    expect("status after tick --watch of the long card", ["done"], [c.get("status") for c in w.cards()])
 
 
 def board_config(w):
@@ -1124,10 +1481,10 @@ def run_harness(args, tmp, binary):
         say("[installed] unchanged")
 
 
-SCENARIOS = {"local": local, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
+SCENARIOS = {"agent-setup": agent_setup, "local": local, "short-names": short_names, "github": github, "store-switch": store_switch, "serve": serve, "capacity": capacity,
              "neighbour": neighbour, "boards-symlink": boards_symlink, "watch-wakes": watch_wakes,
              "lock-during-check": lock_during_check, "workspace-moved": workspace_moved, "install": install,
-             "stats": stats, "lessons": lessons, "board-config": board_config}
+             "stats": stats, "lessons": lessons, "board-config": board_config, "harness-chain": harness_chain}
 
 
 def arguments(argv):
