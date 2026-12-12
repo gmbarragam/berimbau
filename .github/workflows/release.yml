@@ -1,8 +1,8 @@
 # A VERSION that reaches main with no tag v<VERSION> yet is released: the release check
 # passes, the tag is created at that commit, and GoReleaser publishes the binaries and
-# checksums.txt. `go run ./scripts/release-next --write` says what VERSION should be;
-# merging that change is the decision to release. Run it by hand (workflow_dispatch) to
-# release the VERSION already on main.
+# checksums.txt. The VERSION change normally comes from the pull request "release: vX.Y.Z"
+# that release-pr.yml keeps open; merging it is the decision to release. Run this by hand
+# (workflow_dispatch) to release the VERSION already on main.
 name: release
 
 on:

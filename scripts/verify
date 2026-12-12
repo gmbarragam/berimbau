@@ -106,7 +106,9 @@ scenarios:
                 berimbau help start. The installed copy then runs upgrade against
                 the same release (it says "already on" and changes nothing), against
                 a release of another version (the binary is replaced) and against a
-                wrong checksum (refused, non-zero exit).
+                wrong checksum (refused, non-zero exit). With a unit file and a fake
+                systemctl saying active, only the upgrade that replaces the binary
+                restarts the service.
 
   stats         a board with a card done and rejected, one stopped, one cancelled
                 and one moved, and a main with an auto-merge and its revert: stats
@@ -154,6 +156,13 @@ scenarios:
                 is printed; then, with ai-jail off PATH, a card parks awaiting_human
                 with "ai-jail is not installed". PATH holds only links to what it
                 needs, so no real ai-jail is reached.
+
+  release-pr    builds scripts/release-next (needs go, also with --binary), runs it
+                in a throwaway repository with a VERSION file and feeds its output
+                to scripts/release-pr: a feat after a tag opens the release pull
+                request, or updates the open one; docs alone, or a VERSION already at
+                the answer and not tagged yet, closes it or does nothing; body lists
+                the feat and fix commits.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -222,17 +231,20 @@ def run(label, argv, cwd, env, timeout=COMMAND_TIMEOUT, want=0):
     return done
 
 
-def build(tmp):
-    """Build the binary with the caller's environment, which holds Go's caches."""
+def go_build(label, binary, package):
+    """Build a package with the caller's environment, which holds Go's caches."""
     env = dict(os.environ)
     gobin = os.path.join(env.get("HOME", ""), ".local", "go", "bin")  # as .berimbau/checks/tests
     env["PATH"] = env.get("PATH", os.defpath) + os.pathsep + gobin
-    binary = os.path.join(tmp, "bin", "berimbau")
     try:
-        run("build", ["go", "build", "-o", binary, "./cmd/berimbau"], CHECKOUT, env, timeout=BUILD_TIMEOUT)
+        run(label, ["go", "build", "-o", binary, package], CHECKOUT, env, timeout=BUILD_TIMEOUT)
     except Failure as e:
         raise Failure("go build", "the build to pass", f"it failed ({e})")
     return binary
+
+
+def build(tmp):
+    return go_build("build", os.path.join(tmp, "bin", "berimbau"), "./cmd/berimbau")
 
 
 class World:
@@ -1047,6 +1059,19 @@ def install(w):
         env = w.env()
         env["BERIMBAU_BIN_DIR"] = target
         env["BERIMBAU_RELEASE_URL"] = url
+        # An active service as upgrade sees it: a unit file and a fake systemctl.
+        systemctl_log = os.path.join(w.dir, "systemctl.log")
+        write(os.path.join(w.bin, "systemctl"),
+              f'#!/bin/sh\necho "$*" >> {shlex.quote(systemctl_log)}\n'
+              'case "$2" in\nis-active) echo active;;\nesac\n', 0o755)
+        os.makedirs(os.path.join(w.xdg, "systemd", "user"))
+        write(os.path.join(w.xdg, "systemd", "user", "berimbau.service"), "[Service]\n")
+
+        def systemctl_calls():
+            if not os.path.exists(systemctl_log):
+                return ""
+            with open(systemctl_log, encoding="utf-8") as f:
+                return f.read()
         done = run(w.name, ["sh", os.path.join(CHECKOUT, "install.sh")], w.repo, env)
         installed = os.path.join(target, "berimbau")
         version = run(w.name, [w.binary, "version"], w.repo, env).stdout.strip()
@@ -1077,9 +1102,17 @@ def install(w):
         with open(archive, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
         write(os.path.join(release, "checksums.txt"), f"{digest}  {name}\n")
+        if "restart" in systemctl_calls():
+            raise Failure("upgrade that changed nothing", "no restart", one_line(systemctl_calls()))
         moved = run(w.name, [installed, "upgrade"], w.repo, env).stdout
         if "9.9.9" not in moved:
             raise Failure("upgrade, new release", "the output to name 9.9.9", one_line(moved))
+        if goos == "linux":
+            if "--user restart berimbau.service" not in systemctl_calls():
+                raise Failure("upgrade, active service", "systemctl --user restart", one_line(systemctl_calls()))
+            if "restarted berimbau.service" not in moved:
+                raise Failure("upgrade, active service", "the output to say it restarted", one_line(moved))
+            say(f"[{w.name}] upgrade: the active service is restarted")
         expect("the upgraded binary's version", "berimbau 9.9.9 (commit other)",
                run(w.name, [installed, "version"], w.repo, env).stdout.strip())
         say(f"[{w.name}] upgrade: same release is current, another replaces the binary, a bad checksum is refused")
@@ -1901,6 +1934,48 @@ def newer_engine(w):
     expect("the held card's pages", pages, card_files())
 
 
+def release_pr(w):
+    """release-next's real answer in a throwaway repository drives scripts/release-pr."""
+    release_next = go_build(w.name, os.path.join(w.dir, "release-next"), "./scripts/release-next")
+    script = os.path.join(CHECKOUT, "scripts", "release-pr")
+
+    def commit(subject, path, text):
+        write(os.path.join(w.repo, path), text)
+        w.git("add", path)
+        w.git("commit", "-q", "-m", subject)
+
+    def plan(version, pr, want):
+        # Exit 1 is "no release due"; the workflow reads only what was written.
+        answer = os.path.join(w.dir, "next")
+        write(answer, run(w.name, [release_next], w.repo, w.env(), want=None).stdout)
+        got = run(w.name, [script, "plan", answer, version, pr], w.repo, w.env()).stdout
+        expect(f"release-pr plan, VERSION {version}, open PR {pr!r}", want + "\n", got)
+
+    first_commit(w)
+    commit("chore: the version", "VERSION", "0.1.0\n")
+    w.git("tag", "v0.1.0")
+    commit("docs: say more", "README.md", "more\n")
+    plan("0.1.0", "12", "close 12")
+    commit("feat(cli): a new thing", "thing", "one\n")
+    commit("fix: an old thing", "thing", "two\n")
+    plan("0.1.0", "", "open 0.2.0")
+    plan("0.1.0", "12", "update 0.2.0 12")
+
+    log = w.git("log", "--no-merges", "--format=%s (%h)", "v0.1.0..main").stdout
+    say(f"[{w.name}] $ git log ... | release-pr body")
+    body = subprocess.run([script, "body"], input=log, cwd=w.repo, env=w.env(), capture_output=True,
+                          text=True, timeout=COMMAND_TIMEOUT)
+    say(body.stdout.rstrip("\n"))
+    expect("release-pr body: exit", 0, body.returncode)
+    expect("release-pr body: the types listed", ["- fix:", "- feat(cli):"],
+           [" ".join(line.split()[:2]) for line in body.stdout.splitlines()])
+
+    # The release pull request is merged and release.yml has not tagged yet.
+    commit("release: v0.2.0", "VERSION", "0.2.0\n")
+    plan("0.2.0", "12", "close 12")
+    plan("0.2.0", "", "nothing")
+
+
 SCENARIOS = {
     "agent-setup": agent_setup,
     "local": local,
@@ -1924,6 +1999,7 @@ SCENARIOS = {
     "harness-chain": harness_chain,
     "agy-harness": agy_harness,
     "sandbox": sandbox,
+    "release-pr": release_pr,
 }
 
 

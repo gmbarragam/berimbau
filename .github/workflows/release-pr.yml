@@ -1,0 +1,73 @@
+# Every push to main keeps one pull request "release: vX.Y.Z", from the branch
+# release/next, up to date with what `go run ./scripts/release-next` answers, or closes it
+# when no release is due. It never publishes: merging that pull request is the owner's
+# decision, and release.yml does the rest. A pull request opened with GITHUB_TOKEN starts
+# no other workflow, so the owner closes and reopens it to run the checks. The repository
+# setting that lets GitHub Actions create pull requests must be on. With no release tag
+# yet it does nothing: run release.yml by hand for the first release.
+name: release-pr
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: release-pr
+
+jobs:
+  release-pr:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      # Its exit status says nothing here; on an error the file is empty and plan fails.
+      - name: next version
+        run: go run ./scripts/release-next > "$RUNNER_TEMP/next" || true
+      - name: release pull request
+        run: |
+          set -euo pipefail
+          # A fork's branch of the same name is not ours to edit or close.
+          pr=$(gh pr list --head release/next --base main --state open --json number,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not) | .number] | first // empty')
+          plan=$(scripts/release-pr plan "$RUNNER_TEMP/next" "$(cat VERSION)" "$pr")
+          echo "$plan"
+          read -r action arg number <<< "$plan"
+          case $action in
+          open | update)
+            title="release: v$arg"
+            # The branch starts again from main on every run.
+            git checkout -B release/next
+            go run ./scripts/release-next --write
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "$title" VERSION
+            git push --force origin release/next
+            tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+            {
+              echo "Merging this publishes v$arg. To run the checks, close and reopen it right before merging."
+              echo
+              git log --no-merges --format='%s (%h)' "$tag..main" | scripts/release-pr body
+            } > "$RUNNER_TEMP/body"
+            if [ "$action" = open ]; then
+              gh pr create --base main --head release/next --title "$title" --body-file "$RUNNER_TEMP/body"
+            else
+              gh pr edit "$number" --title "$title" --body-file "$RUNNER_TEMP/body"
+            fi
+            ;;
+          close)
+            gh pr close "$arg" --comment "No release is due."
+            ;;
+          esac

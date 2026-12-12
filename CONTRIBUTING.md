@@ -113,9 +113,25 @@ berimbau version
 A release is a VERSION change merged into main. `go run ./scripts/release-next` reads the
 commits since the last tag `v<X.Y.Z>`: while the version is 0.x, a `feat` commit raises the
 minor version, `fix` commits alone raise the patch, and docs, tests and chores make no
-release. `--write` puts the answer in `VERSION`; open a pull request with that change.
-When it merges, `.github/workflows/release.yml` runs `scripts/release-check`, tags the
-commit and publishes the binaries, `checksums.txt`, `install.sh` and notes grouped by
+release.
+
+On every push to main, `.github/workflows/release-pr.yml` asks it and keeps the pull
+request "release: vX.Y.Z", from the branch `release/next`: it opens it, updates it, or
+closes it when no release is due. Its only change is `VERSION`, and its body lists the
+`feat` and `fix` commits. The workflow never merges and never tags; merging the pull
+request publishes.
+
+- A pull request opened or updated with `GITHUB_TOKEN` starts no other workflow, so
+  `ci.yml` does not run on it by itself. Before merging, close and reopen it: the reopen
+  is by a person, so `ci.yml` runs on the branch head. A later push to main moves that
+  head, so do this right before merging.
+- The repository setting "Allow GitHub Actions to create and approve pull requests"
+  (Settings, Actions, General) must be on, or `gh pr create` fails.
+- By hand it still works: `go run ./scripts/release-next --write` puts the answer in
+  `VERSION`; open a pull request with that change.
+
+When the change merges, `.github/workflows/release.yml` runs `scripts/release-check`, tags
+the commit and publishes the binaries, `checksums.txt`, `install.sh` and notes grouped by
 type. The owner merges that pull request: publishing reaches everyone who installs.
 Then, on Linux and macOS, `scripts/install-check --published <tag>` installs the
 release with the README's command and no login, checks the version, and takes a card

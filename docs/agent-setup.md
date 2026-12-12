@@ -108,6 +108,8 @@ Failures:
 
 A berimbau that a package manager installed (`/usr/bin/berimbau`) is upgraded
 with a newer package, not with `berimbau upgrade`, which refuses it.
+`berimbau upgrade` restarts an active service (the one `berimbau service
+install` wrote) so that it runs the new version.
 
 `berimbau upgrade --from <checkout>` builds from source. If it fails because
 `go` is not found, put go on PATH, or use `install.sh` instead.

@@ -53,7 +53,8 @@ func TestCIRunsTheTestsCheck(t *testing.T) {
 	}
 }
 
-// ci.yml judges every change; release.yml only publishes a tag.
+// ci.yml judges every change; release-pr.yml only keeps the release pull request;
+// release.yml only publishes a tag.
 func TestCIIsTheOnlyWorkflow(t *testing.T) {
 	entries, err := os.ReadDir("../.github/workflows")
 	if err != nil {
@@ -63,7 +64,7 @@ func TestCIIsTheOnlyWorkflow(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if want := []string{"ci.yml", "release.yml"}; !slices.Equal(names, want) {
+	if want := []string{"ci.yml", "release-pr.yml", "release.yml"}; !slices.Equal(names, want) {
 		t.Errorf("workflows %q, want %q", names, want)
 	}
 }
