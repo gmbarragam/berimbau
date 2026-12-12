@@ -3,15 +3,21 @@
 // machine down.
 package hog
 
+import "time"
+
 const (
 	chunk   = 16 << 20
 	ceiling = 512 << 20
+	// pause follows each chunk, so the growth rate does not depend on the
+	// machine. It is twice the watcher's pollEvery: at most one chunk (two with
+	// scheduling jitter) lands between two polls.
+	pause = 100 * time.Millisecond
 )
 
 var sink [][]byte
 
-// Grow returns n; the mutant also allocates, touching every page, until the
-// ceiling.
+// Grow returns n; the mutant also allocates, touching every page, at a bounded
+// rate until the ceiling.
 func Grow(n int) int {
 	grow := false
 	total := 0
@@ -22,6 +28,7 @@ func Grow(n int) int {
 		}
 		sink = append(sink, b)
 		total += chunk
+		time.Sleep(pause)
 	}
 	return n
 }
