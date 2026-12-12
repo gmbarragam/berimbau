@@ -151,6 +151,10 @@ THE AGENT FILE (read by the runner, not by the engine)
                      runs on the agent's harness
     writes_card      true | false (default false): the agent must write the
                      task to $BERIMBAU_RUN_DIR/task.md, and it becomes the card
+    sandbox          ai-jail: every harness call runs inside ai-jail (SANDBOX
+                     below). Absent means no sandbox; any other value refuses
+    sandbox_hosts    a comma list of hosts, each passed as --allow-host; none
+                     by default. Only with sandbox; no item starts with -
   A harness list runs the agent on its first harness that this machine has.
   The runner moves on to the next only when a harness's preflight refuses
   (not on PATH, no .berimbau/pi, agy signed out) or a usage limit (none is
@@ -185,6 +189,25 @@ A .md check has the same frontmatter and body. Its last line is one of
 which exits 0, 1, 75, 76. The lines above it are the findings, printed on
 stdout and sent back to the agent as feedback. A missing VERDICT means
 needs_human.
+
+SANDBOX
+  Optional. `sandbox: ai-jail` in an agent or .md check file runs its claude,
+  pi and agy calls (agent, check and scribe) inside ai-jail:
+    ai-jail --harness <name> --agent-state --worktree --protect-git-metadata
+      [--allow-host H] [--map PATH] [--rw-map PATH] -- <the harness command>
+  It needs ai-jail on PATH, and bwrap on Linux (bubblewrap). A run that asks
+  for it without them, or whose `ai-jail capabilities --json` fails, is refused
+  with exit 76 and never runs unsandboxed. Executable agents and checks are not
+  wrapped, nor are the preflight probes of a harness.
+  Outside the work tree these are mapped, when they exist:
+    read-write (--rw-map)  the run's directory (a check's temporary one); for
+                           pi, .berimbau/runs/pi-sessions
+    read-only (--map)      the runner file; for claude, .berimbau/mcp.json and
+                           the agent's plugin directories; for pi, .berimbau/pi
+  It adds a floor, not an allow list: the harness's own permissions still decide
+  what a run may do. The runner adds .ai-jail to the work tree's info/exclude
+  and writes "sandbox" in meta.json. On macOS ai-jail uses the deprecated
+  sandbox-exec.
 
 EXAMPLE agents/fixer.md
   ---

@@ -1,0 +1,3 @@
+#!/bin/sh
+# A fake bwrap: the runner only looks for it on PATH.
+exit 0

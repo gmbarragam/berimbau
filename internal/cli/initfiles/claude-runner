@@ -13,7 +13,8 @@ harness this machine has (its preflight passes) and that is not out of usage quo
 
 Stdlib only, Python >= 3.9. A project copies this file to .berimbau/runners/claude.
 A pi agent also needs pi on PATH and .berimbau/pi, the board's pi agent dir. An agy
-agent needs agy on PATH, signed in.
+agent needs agy on PATH, signed in. `sandbox: ai-jail` runs every harness call inside
+ai-jail (and needs bwrap on Linux).
 """
 
 import fcntl
@@ -50,6 +51,12 @@ RESUME_PROMPT = ("You were interrupted by berimbau (a stop or a crash), not by a
                  "(for example exit 137 or 143): run it again. Continue where you stopped; do not redo "
                  "steps that finished; end with the BERIMBAU line.\n")
 NO_MCP = '{"mcpServers":{}}'
+SANDBOX = "ai-jail"
+SANDBOX_WAIT = 30
+# The exit codes of `ai-jail capabilities` that say why it cannot run: (name, what to do).
+SANDBOX_CODES = {3: ("required_grant", "give ai-jail the grant it asks for: run `ai-jail capabilities` in the work tree"),
+                 4: ("blocked", "change the ai-jail policy that blocks this work tree"),
+                 5: ("backend_unavailable", "enable ai-jail's backend: on Linux, bubblewrap and user namespaces")}
 
 
 class Refusal(Exception):
@@ -73,6 +80,8 @@ class Spec:
     chain: List[str] = field(default_factory=list)          # the harnesses, in order of preference
     models: Dict[str, str] = field(default_factory=dict)    # model per harness in the chain
     scribes: Dict[str, str] = field(default_factory=dict)   # scribe per harness in the chain
+    sandbox: str = ""                                       # "" or SANDBOX
+    sandbox_hosts: List[str] = field(default_factory=list)  # the hosts the sandbox lets the calls reach
 
     def on(self, name: str) -> "Spec":
         """This spec as one run on harness `name`: harness, model and scribe set for it."""
@@ -83,7 +92,7 @@ class Spec:
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$")
 TOOL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_:.*-]{0,199}$")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
-KEYS = {"harness", "model", "tools", "max_budget_usd", "allow", "deny", "plugins", "scribe", "writes_card"}
+KEYS = {"harness", "model", "tools", "max_budget_usd", "allow", "deny", "plugins", "scribe", "writes_card", "sandbox", "sandbox_hosts"}
 REQUIRED = ("model", "tools", "max_budget_usd")
 
 
@@ -202,9 +211,22 @@ def parse_agent(text: str) -> Spec:
     wc = raw.get("writes_card", "false")
     if wc not in ("true", "false"):
         raise Refusal("writes_card must be true or false, not %r" % wc)
+    sandbox = raw.get("sandbox", "")
+    if "sandbox" in raw and sandbox != SANDBOX:
+        raise Refusal("sandbox must be %s, not %r" % (SANDBOX, sandbox))
+    hosts: List[str] = []
+    if "sandbox_hosts" in raw:
+        if not sandbox:
+            raise Refusal("sandbox_hosts is set without sandbox")
+        hosts = split_list(raw["sandbox_hosts"])
+        if not hosts:
+            raise Refusal("sandbox_hosts is empty; leave the key out")
+        for host in hosts:
+            if host.startswith("-"):
+                raise Refusal("bad sandbox host %r" % host)
     return Spec(harness=chain[0], model=models[chain[0]], tools=tools, max_budget_usd=budget, allow=allow,
                 deny=deny, plugins=plugins, scribe=scribes[chain[0]], writes_card=wc == "true", intent=body,
-                chain=chain, models=models, scribes=scribes)
+                chain=chain, models=models, scribes=scribes, sandbox=sandbox, sandbox_hosts=hosts)
 
 
 # ---------------------------------------------------------------- run context
@@ -221,6 +243,7 @@ class Run:
     stop: Optional["Stop"] = None
     model: str = ""                      # the model of the call, for a harness whose stream names none
     cleanup: List[Callable] = field(default_factory=list)  # what the current call must undo
+    ai_jail: str = ""                    # the ai-jail sandbox_preflight found
 
     def clean(self) -> None:
         while self.cleanup:
@@ -272,6 +295,75 @@ def preflight(spec: Spec, run: Run) -> str:
         raise Refusal("isolated_home needs CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY "
                       "allowed in config.toml [env]")
     return claude
+
+
+# ---------------------------------------------------------------- sandbox
+
+def sandbox_preflight(spec: Spec, run: Run) -> None:
+    """Refuse a run that asks for the sandbox and cannot have it: it never runs unsandboxed.
+    It is the same for every harness of a chain, so it comes before their preflights."""
+    if not spec.sandbox:
+        return
+    path = run.env.get("PATH", "")
+    ai_jail = shutil.which("ai-jail", path=path)
+    if not ai_jail:
+        raise Refusal("sandbox: ai-jail is set but ai-jail is not installed")
+    if sys.platform.startswith("linux") and not shutil.which("bwrap", path=path):
+        raise Refusal("sandbox: ai-jail needs bwrap on Linux and it is not on PATH: install bubblewrap")
+    said = "sandbox: ai-jail capabilities "
+    try:
+        p = subprocess.run([ai_jail, "capabilities", "--json"], cwd=run.project, env=run.env,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=SANDBOX_WAIT)
+    except subprocess.TimeoutExpired:
+        raise Refusal(said + "did not end in %ds" % SANDBOX_WAIT)
+    except OSError as e:
+        raise Refusal(said + "cannot start: %s" % e)
+    if p.returncode in SANDBOX_CODES:
+        name, fix = SANDBOX_CODES[p.returncode]
+        raise Refusal(said + "exited %d (%s): %s" % (p.returncode, name, fix))
+    if p.returncode != 0:
+        raise Refusal(said + "exited %d" % p.returncode)
+    try:
+        caps = json.loads(p.stdout)
+    except ValueError:
+        caps = None
+    if not isinstance(caps, dict):
+        seen = p.stdout.decode("utf-8", "replace").strip()
+        raise Refusal(said + "did not print a JSON object: %r" % seen[:100])
+    if caps.get("schema_version") != 1:
+        raise Refusal(said + "has schema_version %r, not 1: this runner does not know that ai-jail"
+                      % caps.get("schema_version"))
+    if caps.get("harness_flag") is not True:
+        raise Refusal(said + "has harness_flag %r, not true: update ai-jail" % caps.get("harness_flag"))
+    exclude(run, ".ai-jail")  # ai-jail's own file in the work tree is not the card's work
+    run.ai_jail = ai_jail
+
+
+def jail_paths(spec: Spec, run: Run) -> Tuple[List[str], List[str]]:
+    """(read only, read write): the paths outside the work tree one call of spec's harness
+    needs, those that exist."""
+    read_only, read_write = [run.runner], [run.run_dir]
+    if spec.harness == "claude":
+        read_only.append(os.path.join(run.board, "mcp.json"))
+        read_only += [os.path.join(run.board, "plugins", p) for p in spec.plugins]
+    elif spec.harness == "pi":
+        read_only.append(os.path.join(run.board, "pi"))
+        read_write.append(pi_sessions(run))
+    return tuple([p for p in dict.fromkeys(paths) if os.path.exists(p)] for paths in (read_only, read_write))
+
+
+def jail(argv: List[str], spec: Spec, run: Run) -> List[str]:
+    """argv as it is started: inside ai-jail when the spec asks for it. Every flag is
+    explicit, so no saved ai-jail profile matters."""
+    if not spec.sandbox:
+        return argv
+    read_only, read_write = jail_paths(spec, run)
+    out = [run.ai_jail, "--harness", spec.harness, "--agent-state", "--worktree", "--protect-git-metadata"]
+    for flag, values in (("--allow-host", spec.sandbox_hosts), ("--map", read_only), ("--rw-map", read_write)):
+        for v in values:
+            out += [flag, v]
+    return out + ["--"] + argv
 
 
 # ---------------------------------------------------------------- files
@@ -911,7 +1003,7 @@ def scribe(binary: str, spec: Spec, run: Run, fold, budget: float, stop) -> Tupl
     try:
         try:
             argv, env, cwd = h.scribe_start(binary, spec, run, data)
-            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE,
+            proc = subprocess.Popen(jail(argv, spec, run), cwd=cwd, env=env, stdout=subprocess.PIPE,
                                     stdin=subprocess.PIPE if h.stdin_prompt else subprocess.DEVNULL)
         except OSError as e:
             return fallback_summary("cannot start: %s" % e, fold), "", []
@@ -1049,6 +1141,10 @@ def agent(md: str) -> int:
                 refused.append((names[i], str(e)))
         return None
 
+    try:
+        sandbox_preflight(spec, run)
+    except Refusal as e:
+        return refuse(env.get("BERIMBAU_RUN_DIR", ""), str(e))
     cur = next_candidate(0)
     if cur is None:
         return refuse(env.get("BERIMBAU_RUN_DIR", ""), refusal_text(refused, len(spec.chain) > 1))
@@ -1063,6 +1159,8 @@ def agent(md: str) -> int:
         meta = {"resume": h.resume_hint(run, sid), "resume_token": make_token(name, sid),
                 "harness": name, "model": one.model}
         meta.update(h.meta(binary, run))
+        if one.sandbox:
+            meta["sandbox"] = one.sandbox
         write_meta(run, meta)  # early, so that even a KILL leaves the resume token
 
         write_atomic(run.path("system.md"), system_prompt(one, run).encode())
@@ -1081,7 +1179,8 @@ def agent(md: str) -> int:
                 out = os.open(run.path("stream.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
                 try:
                     with open(run.path("prompt.md") if h.stdin_prompt else os.devnull, "rb") as stdin:
-                        proc = subprocess.Popen(argv, cwd=run.project, stdin=stdin, stdout=out, env=child_env)
+                        proc = subprocess.Popen(jail(argv, one, run), cwd=run.project, stdin=stdin, stdout=out,
+                                                env=child_env)
                 finally:
                     os.close(out)
             except OSError as e:
@@ -1269,6 +1368,7 @@ def check(md: str) -> int:
                     spec = parse_agent(f.read())
             except (OSError, UnicodeDecodeError) as e:
                 raise Refusal("cannot read %s: %s" % (md, e))
+            sandbox_preflight(spec, run)
             refused: List[Tuple[str, str]] = []
             for name in spec.chain:
                 try:
@@ -1292,7 +1392,8 @@ def check(md: str) -> int:
             argv, child_env = h.check_start(binary, spec, run)
             with open(stdin_path, "rb") as stdin, open(run.path("out.json"), "wb") as out:
                 try:
-                    proc = subprocess.Popen(argv, cwd=run.project, stdin=stdin, stdout=out, env=child_env)
+                    proc = subprocess.Popen(jail(argv, spec, run), cwd=run.project, stdin=stdin, stdout=out,
+                                            env=child_env)
                 except OSError as e:
                     print("check: cannot start %s: %s" % (h.name, e), file=sys.stderr)
                     return EXIT_NEEDS_HUMAN
@@ -1968,18 +2069,18 @@ def agy_meta(binary: str, run: Run) -> dict:
     return {"agy_version": p.stdout.decode("utf-8", "replace").strip()[:100]}
 
 
-def exclude_agents(run: Run) -> None:
-    """.agents/ once in info/exclude, so the hook never shows as the card's work."""
+def exclude(run: Run, line: str) -> None:
+    """line once in info/exclude, so what the runner's tools write never shows as the card's work."""
     rc, out = git(run, "rev-parse", "--git-path", "info/exclude")
     if rc != 0:
         return
     path = os.path.join(run.project, out.decode().strip())
     text = read_text(path)
-    if ".agents/" in text.splitlines():
+    if line in text.splitlines():
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a", encoding="utf-8") as f:
-        f.write(("\n" if text and not text.endswith("\n") else "") + ".agents/\n")
+        f.write(("\n" if text and not text.endswith("\n") else "") + line + "\n")
 
 
 def agy_hook_tree(run: Run, config: dict) -> None:
@@ -2006,7 +2107,7 @@ def agy_hook_tree(run: Run, config: dict) -> None:
             os.close(lock)
 
     run.cleanup.append(release)
-    exclude_agents(run)
+    exclude(run, ".agents/")
     write_json(run.path("guard.json"), config)
     write_json(agy_hooks_path(run.project), agy_hooks(run, run.run_dir))
 
