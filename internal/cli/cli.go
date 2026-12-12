@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"berimbau/internal/board"
+	"berimbau/internal/boards"
 	"berimbau/internal/config"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
@@ -475,7 +476,11 @@ func printReport(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return err
 		}
-		_, pages, err := openStore(root, "", true)
+		configPath, err := boardConfig(root)
+		if err != nil {
+			return err
+		}
+		_, pages, err := openStore(root, configPath, true)
 		if err != nil {
 			return err
 		}
@@ -558,7 +563,11 @@ func printGraph(args []string, stdout, stderr io.Writer) int {
 		}
 		var trail *graph.Trail
 		if a.cardSet {
-			_, pages, err := openStore(root, "", true)
+			configPath, err := boardConfig(root)
+			if err != nil {
+				return err
+			}
+			_, pages, err := openStore(root, configPath, true)
 			if err != nil {
 				return err
 			}
@@ -676,7 +685,26 @@ func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return openBoard(root, "", newRepo, true)
+	configPath, err := boardConfig(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	return openBoard(root, configPath, newRepo, true)
+}
+
+// boardConfig is the config.toml a command run in the project at root uses: "" (the machine's)
+// when BERIMBAU_CONFIG is set, the project is not registered in boards.toml, or its board names
+// no `config`. A boards.toml that does not load is an error, never a fallback.
+func boardConfig(root string) (string, error) {
+	if os.Getenv("BERIMBAU_CONFIG") != "" {
+		return "", nil
+	}
+	reg, err := boards.LoadDefault()
+	if err != nil {
+		return "", fmt.Errorf("boards.toml: %w", err)
+	}
+	b, _ := reg.Find(root)
+	return b.Config, nil
 }
 
 // openBoard wires the engine to the project at root, with the config.toml at configPath ("" =
