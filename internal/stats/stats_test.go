@@ -50,8 +50,11 @@ func TestCountWindowBounds(t *testing.T) {
 		rec("c", event.CardCreated, window.To, nil),
 		rec("c", event.CardCreated, window.To.Add(time.Second), nil),
 	)
-	if c := stats.Count([]eventlog.History{h}, window); c.Created != 2 {
-		t.Fatalf("created %d, want 2 (the two on the bounds)", c.Created)
+	// After To counts: WSL2 steps the wall clock back, so a record written before the
+	// command read the clock can carry a later stamp (TestStatsJSONShape lost two cards
+	// to a 6 s step).
+	if c := stats.Count([]eventlog.History{h}, window); c.Created != 3 {
+		t.Fatalf("created %d, want 3 (all but the one before From)", c.Created)
 	}
 }
 
