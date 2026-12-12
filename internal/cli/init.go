@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -404,7 +403,8 @@ func nextSteps(o initOptions) string {
 		}
 		// A file that does not read or parse has no identity to show either.
 		if _, err := toml.DecodeFile(path, &have); err != nil || have.Identity == "" {
-			if _, err := exec.LookPath("gh"); err == nil {
+			// The call first use makes: an installed gh may not be logged in.
+			if login, err := ghLogin(); err == nil && login != "" {
 				fmt.Fprintf(&b, "\nyour identity will be taken from gh (gh api user) on first use and written to %s.\n", path)
 			} else {
 				fmt.Fprintf(&b, "\nfirst, say who you are: %s needs the line\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)

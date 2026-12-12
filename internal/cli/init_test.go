@@ -793,6 +793,56 @@ func TestInitRefusesOutsideGitAndBadRunner(t *testing.T) {
 	}
 }
 
+func TestInitIdentityAdvice(t *testing.T) {
+	const (
+		advice  = "first, say who you are: "
+		promise = "will be taken from gh"
+	)
+	init := func(t *testing.T, config, gh string) (out, file string, asked bool) {
+		t.Helper()
+		r := newRepo(t)
+		file = os.Getenv("BERIMBAU_CONFIG")
+		write(t, file, config, 0o644)
+		log := filepath.Join(t.TempDir(), "gh.log")
+		t.Setenv("GH_LOG", log)
+		if gh != "" {
+			gh = "echo \"$@\" >> \"$GH_LOG\"\n" + gh
+		}
+		fakeGH(t, gh)
+		out = r.ok("init", "--runner", "none", "--platform", "local")
+		_, err := os.Stat(log)
+		return out, file, err == nil
+	}
+	const none = "machine = \"laptop\"\n"
+	for _, c := range []struct{ name, gh string }{
+		{"gh not installed", ""},
+		{"gh not logged in", "exit 1\n"},
+		{"gh prints nothing", "exit 0\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			out, file, _ := init(t, none, c.gh)
+			if !strings.Contains(out, advice+file+" needs the line\n  identity = \"github:your-login\"") || strings.Contains(out, promise) {
+				t.Errorf("want the advice naming %s:\n%s", file, out)
+			}
+		})
+	}
+	t.Run("gh logged in", func(t *testing.T) {
+		out, file, _ := init(t, none, "echo ana\n")
+		if !strings.Contains(out, promise) || strings.Contains(out, advice) {
+			t.Errorf("want the identity promised from gh:\n%s", out)
+		}
+		if data, err := os.ReadFile(file); err != nil || string(data) != none {
+			t.Errorf("init changed the config: %q, %v", data, err)
+		}
+	})
+	t.Run("identity in the config", func(t *testing.T) {
+		out, _, asked := init(t, "identity = \"github:ana\"\n"+none, "echo ana\n")
+		if strings.Contains(out, promise) || strings.Contains(out, advice) || asked {
+			t.Errorf("gh asked=%v, want neither message and no call:\n%s", asked, out)
+		}
+	})
+}
+
 func TestInitGitignore(t *testing.T) {
 	r := newRepo(t)
 	write(t, filepath.Join(r.root, ".gitignore"), "node_modules/\n.berimbau/runs/", 0o644)

@@ -75,8 +75,8 @@ read (berimbau help config). It prints the line "registered <path> in <file>".
 init does not need config.toml, but every other command does. If it is missing,
 init writes it with auto_take = true, so each tick takes free cards that fit,
 and each one spends tokens; auto_take = false turns that off. identity comes
-from gh on first use, or you add the line; init says which. An existing
-config.toml is never changed: init says whether auto-take is on there
+from a logged-in gh on first use, or you add the line; init says which. An
+existing config.toml is never changed: init says whether auto-take is on there
 (berimbau help config).
 
 example:
