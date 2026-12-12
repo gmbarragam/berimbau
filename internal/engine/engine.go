@@ -210,17 +210,16 @@ func (e *Engine) Status(ctx context.Context) ([]View, error) {
 
 // status is Status with the Env the holds were read from.
 func (e *Engine) status(ctx context.Context) ([]View, Env, error) {
-	l := e.log()
-	hs, err := l.LoadAll(ctx)
+	snap, err := e.log().Snapshot(ctx)
 	if err != nil {
 		return nil, Env{}, err
 	}
-	env, err := e.holdEnv(ctx, l)
+	env, err := e.holdEnv(ctx, snap.Board)
 	if err != nil {
 		return nil, Env{}, err
 	}
-	views := make([]View, len(hs))
-	for i, h := range hs {
+	views := make([]View, len(snap.Cards))
+	for i, h := range snap.Cards {
 		views[i] = e.view(state.Fold(h), env)
 	}
 	return views, env, nil
@@ -314,7 +313,11 @@ func (e *Engine) Card(ctx context.Context, ref string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	env, err := e.holdEnv(ctx, l)
+	board, err := l.LoadBoard(ctx)
+	if err != nil {
+		return View{}, err
+	}
+	env, err := e.holdEnv(ctx, board)
 	if err != nil {
 		return View{}, err
 	}
@@ -324,8 +327,8 @@ func (e *Engine) Card(ctx context.Context, ref string) (View, error) {
 }
 
 // holdEnv is what HoldFor reads about this checkout.
-func (e *Engine) holdEnv(ctx context.Context, l *eventlog.Log) (Env, error) {
-	f, err := e.flowFacts(ctx, l)
+func (e *Engine) holdEnv(ctx context.Context, board eventlog.History) (Env, error) {
+	f, err := e.flowFacts(ctx, board)
 	return Env{Checkout: e.d.Actor.Checkout, Flow: f}, err
 }
 

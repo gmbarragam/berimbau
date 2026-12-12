@@ -89,6 +89,9 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
   not events. A recorded workspace that is not a directory is treated as none (row W), and the next job prepares it again, except for an ended card, which keeps it so row 2 releases once (`TestMovedWorkspaceIsPreparedAgain`, `TestEndedCardWithGoneWorkspaceStillReleases`). `wake` is a hint to `serve`, never read as state (`TestWakeTouchedByEveryWrite`).
 - A tick counts a card's units from before the act that takes them (claim or check job), so a start that fails still
   holds them; only a stale claim gives them back.
+- A tick lists its board once and decides from that snapshot. It reads a card again before it writes for it, after it
+  writes, and after it has dropped its locks, so what a pass reads does not grow with cards × pages
+  (`TestTickListsTheBoardOnceForAnyNumberOfCards`).
 
 ## 4. Write order and crashes
 

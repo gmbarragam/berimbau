@@ -174,14 +174,15 @@ func (e *Engine) publish(ctx context.Context, l *eventlog.Log, local flow.Local,
 // A card it fails to write stays, and does not fail the update: the flow is published.
 func (e *Engine) repin(ctx context.Context, l *eventlog.Log, local flow.Local, data []byte, rep *UpdateReport) error {
 	tree := rep.Plan.To
-	ff, err := e.flowFacts(ctx, l)
+	snap, err := l.Snapshot(ctx)
 	if err != nil {
 		return err
 	}
-	hs, err := l.LoadAll(ctx)
+	ff, err := e.flowFacts(ctx, snap.Board)
 	if err != nil {
 		return err
 	}
+	hs := snap.Cards
 	b, boardErr := board.Parse(data)
 	w := e.writerOn(local) // the person: the fold takes a consent from nobody else
 	rep.Why = map[string]string{}

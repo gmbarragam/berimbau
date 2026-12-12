@@ -73,6 +73,13 @@ scenarios:
                 error naming identity, its config is byte for byte as it was, and gh
                 is never called.
 
+  idle-cost     about 15 s. A board with 31 cards and about 200 event pages,
+                one card's fake agent sleeping. serve --interval 1h: after the
+                first serve-tick it prints what the process read (rchar and syscr
+                of /proc/<pid>/io) with the card and page counts and the bytes of
+                store and cache, and fails when rchar is over 6 times those bytes.
+                Where /proc/<pid>/io does not exist it says it skipped.
+
   boards-symlink  a project and a symlink to it, both listed in a
                 hand-written boards.toml: status --all shows one board and counts its
                 unit once, serve --once ticks it once.
@@ -658,6 +665,81 @@ def capacity(w):
             child.kill()
             child.wait()
         log.close()
+
+
+IDLE_CARDS, IDLE_MOVES = 30, 6  # the running card aside: 1 card_created and IDLE_MOVES moved events each
+IDLE_FACTOR = 6  # one pass reads each page about twice; a pass that lists per card reads about IDLE_CARDS times the board
+
+
+def files_under(root):
+    return [os.path.join(d, f) for d, _, names in os.walk(root) for f in names]
+
+
+def idle_cost(w):
+    """What serve's first pass reads, on a board where one card's agent runs and the others wait."""
+    first_commit(w)
+    init(w, "local")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), '[[step]]\nid = "work"\nagents = [{ name = "slow" }]\n')
+    os.makedirs(os.path.join(w.repo, ".berimbau", "agents"), exist_ok=True)
+    write(os.path.join(w.repo, ".berimbau", "agents", "slow"), "#!/bin/sh\nexec sleep 300\n", 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    env = w.env()
+
+    def quiet(*args):  # hundreds of setup commands: not echoed
+        done = subprocess.run([w.binary, *args], cwd=w.repo, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
+        if done.returncode != 0:
+            raise Failure(shlex.join(args), "exit 0", one_line(done.stderr))
+        return done.stdout
+
+    say(f"[{w.name}] creating {IDLE_CARDS} cards and moving each {IDLE_MOVES} times (not echoed)")
+    for n in range(IDLE_CARDS):
+        card = json.loads(quiet("new", f"idle card {n}", "--json"))["id"]
+        for _ in range(IDLE_MOVES):
+            quiet("move", card, "work")
+    running = w.json("new", "running card", "--take", "--json")["id"]
+    child = None
+    try:
+        w.berimbau("tick")  # launches the agent, so serve's pass has nothing to write
+        cards = json.loads(quiet("status", "--json"))["cards"]  # quiet: 31 cards of JSON
+        expect("status of the card with an agent", ["running"], [c["status"] for c in cards if c["id"] == running])
+        say(f"[{w.name}] $ berimbau serve --interval 1h  (a child; stopped by its pid)")
+        with open(os.path.join(w.dir, "serve.log"), "w", encoding="utf-8") as log:
+            child = subprocess.Popen([w.binary, "serve", "--interval", "1h"], cwd=w.repo, env=env,
+                                     stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            tick = os.path.join(w.repo, ".berimbau", "runs", "serve-tick")
+            deadline = time.monotonic() + DONE_TIMEOUT
+            while not os.path.exists(tick):
+                if time.monotonic() > deadline or child.poll() is not None:
+                    raise Failure("serve", "a first serve-tick", "none")
+                time.sleep(0.02)
+            proc_io = f"/proc/{child.pid}/io"
+            if not os.path.exists(proc_io):
+                say(f"[{w.name}] skipped: there is no {proc_io} here to count what serve read")
+                return
+            with open(proc_io, encoding="utf-8") as f:
+                io = dict(line.strip().split(": ") for line in f)
+        store = os.path.join(w.dir, "store")
+        pages = {os.path.dirname(p) for p in files_under(store) if os.sep + "pages" + os.sep in p}
+        size = sum(os.path.getsize(p) for root in (store, os.path.join(w.repo, ".berimbau", "runs", "cache"))
+                   for p in files_under(root))
+        rchar = int(io["rchar"])
+        say(f"[{w.name}] serve's first pass: {IDLE_CARDS + 1} cards, {len(pages)} pages, {size} bytes of store and cache; "
+            f"rchar {rchar} ({rchar / size:.1f} times those bytes), syscr {io['syscr']}")
+        if rchar > IDLE_FACTOR * size:
+            raise Failure("serve's first pass", f"rchar at most {IDLE_FACTOR} times the {size} bytes of store and cache",
+                          f"rchar {rchar}, {rchar / size:.1f} times")
+    finally:
+        if child is not None:
+            child.terminate()  # the pid this scenario started, never a pattern
+            try:
+                child.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        w.berimbau("cancel", running, want=None)  # ends the sleeping agent
+        w.berimbau("tick", want=None)
 
 
 def neighbour(w):
@@ -1549,6 +1631,7 @@ SCENARIOS = {
     "serve": serve,
     "capacity": capacity,
     "neighbour": neighbour,
+    "idle-cost": idle_cost,
     "boards-symlink": boards_symlink,
     "watch-wakes": watch_wakes,
     "lock-during-check": lock_during_check,

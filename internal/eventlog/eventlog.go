@@ -199,6 +199,10 @@ func (l *Log) LoadBoard(ctx context.Context) (History, error) {
 	if err != nil {
 		return History{}, err
 	}
+	return l.board(ctx, rows)
+}
+
+func (l *Log) board(ctx context.Context, rows []store.Summary) (History, error) {
 	var paths []string
 	for _, r := range rows {
 		if strings.HasPrefix(r.Path, "board/") {
@@ -214,6 +218,34 @@ func (l *Log) LoadAll(ctx context.Context) ([]History, error) {
 	if err != nil {
 		return nil, err
 	}
+	return l.cards(ctx, rows)
+}
+
+// Snapshot is everything one List shows: the board's history and every card's, the
+// cards ordered by id.
+type Snapshot struct {
+	Board History
+	Cards []History
+}
+
+// Snapshot is LoadBoard and LoadAll with one List between them.
+func (l *Log) Snapshot(ctx context.Context) (Snapshot, error) {
+	rows, err := l.Pages.List(ctx)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	board, err := l.board(ctx, rows)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	cards, err := l.cards(ctx, rows)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	return Snapshot{Board: board, Cards: cards}, nil
+}
+
+func (l *Log) cards(ctx context.Context, rows []store.Summary) ([]History, error) {
 	byCard := map[string][]string{}
 	for _, r := range rows {
 		rest, ok := strings.CutPrefix(r.Path, "cards/")
