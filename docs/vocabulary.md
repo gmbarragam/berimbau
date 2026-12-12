@@ -54,9 +54,11 @@ several roles has one row that lists them in `kind`.
 | `checks` | JSON key of `lessons` | the names of the checks whose failed output a group quotes |
 | `caught` | JSON key of `lessons` | whether some check is in `checks` |
 | `--since` | flag | the length of the window of `stats` and `lessons`, ending now: `72h`, `7d` |
-| `since` | JSON key of `stats` | the window's length |
-| `from` | JSON key of `stats` | the window's start |
-| `to` | JSON key of `stats` | the window's end |
+| `since` | JSON key of `stats` and `lessons` | the window's length |
+| `from` | JSON key of `stats` and `lessons` | the window's start |
+| `to` | JSON key of `stats` and `lessons` | the window's end |
+| `missing` | JSON key of `stats` and `lessons` | the registered path has no `.berimbau/` |
+| `error` | JSON key of `stats` and `lessons` | why a registered board does not read |
 | `created` | JSON key of `stats` | cards created in the window |
 | `done` | JSON key of `stats` | cards that went done in the window |
 | `cancelled` | JSON key of `stats` | cards cancelled in the window |
@@ -82,7 +84,7 @@ several roles has one row that lists them in `kind`.
 | `--all` | flag | every registered board |
 | `boards.toml` | file | next to `config.toml`: the registry of the boards on this machine |
 | `[[board]]` | TOML table | one registered board in `boards.toml` |
-| `path` | TOML key of `boards.toml` | the absolute project root of a registered board |
+| `path` | TOML key of `boards.toml`; JSON key of `stats` and `lessons` | the absolute project root of a registered board |
 | `config` | TOML key of `boards.toml` | optional absolute path of the `config.toml` this board runs with, for `serve` and `--all`; default the machine's |
 | `max_wip` | TOML key of `boards.toml` | optional cap of the board's units of the machine's `wip` |
 | `launch.lock` | file | in the state directory (`$XDG_STATE_HOME/berimbau`): the machine lock a tick holds while it counts the other boards and launches |

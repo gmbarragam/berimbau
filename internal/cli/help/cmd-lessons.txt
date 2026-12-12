@@ -23,9 +23,10 @@ with a Jaccard index of 0.6 or more (both with 3 tokens or more). There is no
 model and no fuzzy matching beyond those two rules.
 
 How "caught" works: a group is caught by a check when one of its reasons
-contains a normalized line of 12 characters or more (not only placeholders) of
-that check's failed output, from a check_result event, from any time. Only
-checks that exist now under .berimbau/checks count.
+contains a normalized line of that check's failed output, from a check_result
+event, from any time. The line must be 12 characters or more and have at least 4
+letters or digits outside the placeholders. Only checks that exist now under
+.berimbau/checks count.
 
 Text output, per board: the path, the window, then per group
   N x  first <card> last <card>  caught by <check,...>|no check  [next check]
@@ -33,8 +34,8 @@ Text output, per board: the path, the window, then per group
 Groups are sorted by count, most first; with equal counts the next checks come
 first. A board with no groups ends with "no repeated reasons".
 
-A board that is gone shows "missing", one that does not read (or has checks and a
-board.toml that does not load) shows "error", and the others are still read.
+A board that is gone shows "missing", one that does not read (or has checks and
+a board.toml that does not load) shows "error"; the others are still read.
 
 --json prints {"since","from","to","boards":[{"path","groups":[{"count","first",
 "last","sample","checks":[],"caught","kinds":{"rejected":n}}]}]}; a bad board
