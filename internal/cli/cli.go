@@ -403,7 +403,9 @@ func pollOnce(newRepo NewRepo, stderr io.Writer) tickPass {
 }
 
 // tickOnce runs one tick against the project as it is now and reports each card it
-// failed on. With wantLive it also looks at the board afterwards (see look).
+// failed on. With wantLive, which is how a watch calls it, it also looks at the board
+// afterwards (see look); without it, it warns of a card whose turn was cut short, since
+// only a watch is sure to run the next tick.
 func tickOnce(asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo NewRepo) tickPass {
 	e, boardErr, err := open(newRepo)
 	if err == nil {
@@ -414,6 +416,11 @@ func tickOnce(asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo 
 	}
 	res, err := e.Tick(context.Background())
 	if err == nil {
+		for i := range res.Cards {
+			if c := &res.Cards[i]; c.CutShort && !wantLive {
+				c.Warnings = append(c.Warnings, fmt.Sprintf("stopped after %d acts; the next tick goes on", engine.MaxActs))
+			}
+		}
 		err = render(stdout, res, asJSON)
 	}
 	notifyPass(stderr, "tick", e)

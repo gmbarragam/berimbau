@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -90,6 +91,17 @@ func detectTest(dir string) (command, from string) {
 	}
 	if data, ok := read("pyproject.toml"); ok && bytes.Contains(data, []byte("[tool.pytest")) {
 		return "pytest", "pyproject.toml"
+	}
+	// Top level only: unittest does not discover a tests/ without __init__.py, and it
+	// runs none of pytest's plain functions, so either would pass without testing.
+	entries, _ := os.ReadDir(dir) // by name
+	for _, e := range entries {
+		if ok, _ := path.Match("test_*.py", e.Name()); !ok {
+			continue
+		}
+		if data, ok := read(e.Name()); ok && bytes.Contains(data, []byte("TestCase)")) {
+			return "python3 -m unittest", e.Name()
+		}
 	}
 	return "", ""
 }

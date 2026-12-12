@@ -371,6 +371,7 @@ func TestInitBaseBranch(t *testing.T) {
 
 func TestInitDetectsTests(t *testing.T) {
 	npm := `{"scripts":{"test":"jest"}}`
+	unittestFile := "import unittest\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(2, 1 + 1)\n"
 	for _, c := range []struct {
 		name    string
 		files   map[string]string
@@ -387,6 +388,14 @@ func TestInitDetectsTests(t *testing.T) {
 		{"pyproject", map[string]string{"pyproject.toml": "[tool.pytest.ini_options]\n"}, nil, "pytest", "pyproject.toml"},
 		{"empty", nil, nil, "", ""},
 		{"--test wins", map[string]string{"scripts/test": ""}, []string{"--test", "make check"}, "make check", "--test"},
+		{"unittest", map[string]string{"test_calc.py": unittestFile}, nil, "python3 -m unittest", "test_calc.py"},
+		{"first unittest file by name", map[string]string{"test_a.py": "", "test_c.py": unittestFile, "test_b.py": unittestFile}, nil, "python3 -m unittest", "test_b.py"},
+		{"pytest-style functions", map[string]string{"test_calc.py": "def test_add():\n    assert 1 + 1 == 2\n"}, nil, "", ""},
+		{"empty test file", map[string]string{"test_calc.py": ""}, nil, "", ""},
+		{"unittest only under tests/", map[string]string{"tests/test_calc.py": unittestFile}, nil, "", ""},
+		{"conftest over unittest", map[string]string{"test_calc.py": unittestFile, "conftest.py": ""}, nil, "pytest", "conftest.py"},
+		{"scripts/test over unittest", map[string]string{"test_calc.py": unittestFile, "scripts/test": ""}, nil, "sh scripts/test", "scripts/test"},
+		{"--test over unittest", map[string]string{"test_calc.py": unittestFile}, []string{"--test", "make check"}, "make check", "--test"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRepo(t)

@@ -3,8 +3,10 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -206,6 +208,56 @@ func TestTickWatchStopsAtOnceWhenTheBoardDoesNotLoad(t *testing.T) {
 	write(t, filepath.Join(p.root, ".berimbau", "board.toml"), "[[step]]\nid = \"Bad Id\"\n", 0o644)
 	if _, errOut, code := p.run("tick", "--watch", "--forever"); code != 1 || !strings.Contains(errOut, "board") {
 		t.Errorf("exit %d, %q", code, errOut)
+	}
+}
+
+// cutShortProject is a taken card whose board needs more acts than one tick does.
+func cutShortProject(t *testing.T) (*project, card) {
+	t.Helper()
+	var board strings.Builder
+	for i := range 7 {
+		fmt.Fprintf(&board, "[[step]]\nid = \"s%d\"\nenter = [{ check = \"ready\" }]\n", i)
+		if i < 6 {
+			fmt.Fprintf(&board, "next = \"s%d\"\n", i+1)
+		}
+	}
+	p := newProject(t, board.String(), map[string]string{"checks/ready": "true"})
+	p.run("update", "--yes")
+	var c card
+	p.ok(&c, "new", "long", "--take")
+	return p, c
+}
+
+// TestTickWatchCutShortIsQuiet: the watch goes on by itself, so it does not say that
+// the next tick will.
+func TestTickWatchCutShortIsQuiet(t *testing.T) {
+	for _, format := range [][]string{nil, {"--json"}} {
+		p, c := cutShortProject(t)
+		out, errOut, code := p.run(append([]string{"tick", "--watch", "--interval", "1s"}, format...)...)
+		if code != 0 || strings.Contains(out+errOut, "stopped after") {
+			t.Errorf("watch %v: exit %d, want 0 and no warning\n%s\n%s", format, code, out, errOut)
+		}
+		var view card
+		p.ok(&view, "card", c.ID)
+		if view.Status != "done" {
+			t.Errorf("watch %v: card = %+v, want done", format, view)
+		}
+	}
+}
+
+func TestTickOnceSaysCutShort(t *testing.T) {
+	const warning = "stopped after 16 acts; the next tick goes on"
+	p, c := cutShortProject(t)
+	if out, errOut, code := p.run("tick"); code != 0 || !strings.Contains(out, c.ID+"  warning: "+warning) {
+		t.Errorf("tick: exit %d, want the warning\n%s\n%s", code, out, errOut)
+	}
+	p, _ = cutShortProject(t)
+	var res struct {
+		Cards []struct{ Warnings []string }
+	}
+	p.ok(&res, "tick")
+	if len(res.Cards) != 1 || !slices.Equal(res.Cards[0].Warnings, []string{warning}) {
+		t.Errorf("tick --json: cards = %+v, want the warning in warnings", res.Cards)
 	}
 }
 
