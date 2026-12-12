@@ -1567,9 +1567,9 @@ def agent_setup(w):
     updated = guide_update()
     if updated[-1] != "update exit 0" or not updated[-2].startswith("flow ") or " is active (" not in updated[-2]:
         raise Failure("update --yes", "'flow <id> is active (...)' then 'update exit 0'", repr(updated))
-    card = w.json("new", "trial card", "--take", "--json").get("id")
+    card = w.json("add", "trial card", "--json").get("id")
     if not card:
-        raise Failure("new", "the id of the new card", "none")
+        raise Failure("add", "the id of the new card", "none")
     w.berimbau("tick", "--watch")
     expect("status after tick --watch", ["done"], [c.get("status") for c in w.cards()])
     w.berimbau("status")

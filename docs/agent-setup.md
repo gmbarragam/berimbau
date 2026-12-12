@@ -50,6 +50,8 @@ gh auth status
   ask the person to make it.
 - `python3 --version` must be 3.9 or newer for agents that run a model. Without
   it only `--runner none` works.
+- From `claude --version`, `pi --version` or `agy --version`, exit 127 means
+  that harness is not installed. It is not an error to stop on.
 - `claude --version` and `pi --version` prove a harness is installed, not that
   it is logged in. Ask the person whether it is, and say that a first run that
   fails for login uses an attempt and, once the attempts are used up, parks the
@@ -124,8 +126,15 @@ Ask these together, each with its choices and a default.
    `pi --version` or `agy --version` gave exit 127), tell the person. The choices are: install it and log in first; set up with
    that harness anyway, knowing that cards fail until it is installed and
    logged in (the attempts are used up and the card parks); or use
-   `--runner none`. Default: tell the person and stop before the real setup
-   (step 5). The trial (step 4) needs no harness.
+   `--runner none`. Default: when the person already said which harness and
+   asked for the real setup, tell them it is missing and do the real setup with
+   that harness anyway; cards park until it is installed. Otherwise ask them.
+   Only when there is no answer from the person, stop before the real setup
+   (step 5). When you stop, hand back the trial result (step 4) and the exact
+   command to run once the harness is in: the `berimbau init` line of step 5
+   with `--test` and any `--platform` filled in (for pi or agy, also name the
+   `harness:` and `model:` edits of step 5). The trial (step 4) needs no
+   harness.
 3. How the board keeps running. Default: by hand, with
    `berimbau tick --watch`. Or `berimbau service install` (Linux, needs systemd
    user services), or `berimbau serve` in a terminal the person keeps open
@@ -143,7 +152,7 @@ With a logged-in `gh`, berimbau writes the identity there itself on first use.
 
 Otherwise you add the line, before the first command that needs it:
 `berimbau update`, which fails with `identity is not set` without it, as
-`berimbau new` and the rest do. `init` does not need it. In a file with tables,
+`berimbau add` and the rest do. `init` does not need it. In a file with tables,
 the line goes above the first `[table]` line. Before:
 
 ```toml
@@ -237,7 +246,7 @@ It must print `update exit 0`, and the line before that reads
 and read all of it, and do not go on. Then:
 
 ```sh
-berimbau new "trial card" --take
+berimbau add "trial card"
 berimbau tick --watch
 berimbau status
 ```
@@ -246,7 +255,7 @@ berimbau status
   `.berimbau/` and records the version. It has no quiet or summary flag, and on
   a board init just made the diff is every file init wrote, hence the `tail`. A
   pipe into `tail` would hide the exit code of `update`, hence the file.
-- `new "trial card" --take` creates the card, takes it for this checkout and
+- `add "trial card"` creates the card, takes it for this checkout and
   prints its id. `<id8>` below is the first 8 characters of that id.
 - `tick --watch` prints each act (`launch ...`) and stops by itself when the
   card is done. It usually takes seconds.
@@ -402,12 +411,13 @@ tell the person to run `berimbau serve` in a terminal, or nothing.
 
 A card spends tokens only after the person agrees.
 
-- You may create cards: `berimbau new "<title>"`, without `--take`.
-- Take or tick a real card only when the person says so: `berimbau take <card>`
-  and then `berimbau tick --watch`.
-- With `auto_take` on, `tick`, `serve` and the service take free cards by
-  themselves, and then `new` is enough to spend tokens: ask before you create
-  one. `serve` and the service tick every registered board.
+- `berimbau add "<title>"` creates a card and takes it in this checkout, so the
+  next tick runs it and spends tokens (`tick`, `serve` or the service): add a
+  card only when the person agrees.
+- For a card that is not taken here, only when the person says so:
+  `berimbau take <card>` and then `berimbau tick --watch`.
+- With `auto_take` on, `tick`, `serve` and the service also take free cards by
+  themselves. `serve` and the service tick every registered board.
 
 ## 7. Next
 

@@ -211,7 +211,36 @@ func TestSetupGuideRunsTheTestCommand(t *testing.T) {
 
 func TestSetupGuideMissingHarness(t *testing.T) {
 	guideSays(t, guideSection(t, 3), "exit 127", "tell the person", "log in first", "cards fail until",
-		"`--runner none`", "stop before the real setup")
+		"`--runner none`", "stop before the real setup",
+		"already said which harness and asked for the real setup", "do the real setup with that harness anyway",
+		"cards park", "no answer", "trial result", "exact command")
+}
+
+func TestSetupGuideExit127IsNotInstalled(t *testing.T) {
+	guideSays(t, guideSection(t, 1), "exit 127", "not installed", "not an error to stop on")
+}
+
+// checkGuide accepts an old name, as the binary still does: the guide must not use one.
+func TestSetupGuideUsesCurrentNames(t *testing.T) {
+	guide := readSetupGuide(t)
+	for old := range renamed {
+		if regexp.MustCompile(`berimbau ` + old + `\b`).MatchString(flat(guide)) {
+			t.Errorf("the guide says berimbau %s", old)
+		}
+		for _, c := range codeOf(guide) {
+			if words := strings.Fields(c); len(words) > 0 && words[0] == old {
+				t.Errorf("the guide names %s in %q", old, c)
+			}
+		}
+	}
+}
+
+func TestSetupGuideAddNeedsConsent(t *testing.T) {
+	consent := guideSection(t, 6)
+	guideSays(t, consent, "`berimbau add \"<title>\"`", "takes it in this checkout", "only when the person agrees")
+	if strings.Contains(consent, "--take") {
+		t.Error("section 6 says --take, which add does not have")
+	}
 }
 
 func TestSetupGuideSaysReadAllOfInit(t *testing.T) {
@@ -275,9 +304,9 @@ func TestSetupGuideQuotesNoConfigLine(t *testing.T) {
 
 func TestSetupGuideIdentityComesFirst(t *testing.T) {
 	guide := flat(readSetupGuide(t))
-	edit, first := strings.Index(guide, `identity = "github:<login>" [store]`), strings.Index(guide, `berimbau new "`)
+	edit, first := strings.Index(guide, `identity = "github:<login>" [store]`), strings.Index(guide, `berimbau add "`)
 	if edit < 0 || first < 0 || edit > first {
-		t.Errorf("the identity edit is at %d, want it before the first berimbau new at %d", edit, first)
+		t.Errorf("the identity edit is at %d, want it before the first berimbau add at %d", edit, first)
 	}
 	guideSays(t, guideSection(t, 3), "before the first command that needs it: `berimbau update`",
 		"above the first `[table]` line", `identity = "github:<login>" [store]`,
