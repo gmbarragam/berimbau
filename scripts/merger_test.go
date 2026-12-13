@@ -350,8 +350,8 @@ func TestMergerMergesATwoWayDoor(t *testing.T) {
 func TestMergerParksAOneWayDoorForTheOwner(t *testing.T) {
 	_, ghLog, env := mergerRepo(t, "internal/event/event.go", "change\n")
 	got := parks(t, env, ghLog, "internal/event/event.go")
-	if first, _, _ := strings.Cut(got, "\n"); !strings.Contains(first, "berimbau approve 01card") {
-		t.Errorf("summary %q: want the approve command first", got)
+	if first, _, _ := strings.Cut(got, "\n"); !strings.Contains(first, "berimbau ok 01card") {
+		t.Errorf("summary %q: want the ok command first", got)
 	}
 }
 
@@ -367,13 +367,13 @@ func TestMergerParksWithoutAPolicy(t *testing.T) {
 		r.git("rm", "-q", policyPath)
 		r.git("commit", "-q", "-m", "no policy")
 	})
-	parks(t, env, ghLog, "is not on origin/main", "berimbau approve 01card")
+	parks(t, env, ghLog, "is not on origin/main", "berimbau ok 01card")
 }
 
 func TestMergerParksWhenDisabled(t *testing.T) {
 	_, ghLog, env := mergerRepo(t, "file", "change\n",
 		onPolicy("enabled = false\nreview_by = 9999-12-31\nstop_on_revert = true\n"))
-	parks(t, env, ghLog, "enabled = false", "berimbau approve 01card")
+	parks(t, env, ghLog, "enabled = false", "berimbau ok 01card")
 }
 
 const reviewSummary = "auto-merge policy needs review: set a new review_by in .berimbau/auto-merge"
@@ -408,7 +408,7 @@ func TestMergerParksOnAMalformedPolicy(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, ghLog, env := mergerRepo(t, "file", "change\n", onPolicy(c.policy))
-			parks(t, env, ghLog, c.want, "berimbau approve 01card")
+			parks(t, env, ghLog, c.want, "berimbau ok 01card")
 		})
 	}
 }

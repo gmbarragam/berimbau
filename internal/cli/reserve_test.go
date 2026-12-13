@@ -25,9 +25,9 @@ func TestStatusShowsReservation(t *testing.T) {
 	}
 	mustRun("update", "--yes")
 	var untaken, first, second card
-	p.ok(&untaken, "new", "not taken")
-	p.ok(&first, "new", "first")
-	p.ok(&second, "new", "second")
+	p.ok(&untaken, "add", "--no-take", "not taken")
+	p.ok(&first, "add", "--no-take", "first")
+	p.ok(&second, "add", "--no-take", "second")
 	mustRun("take", first.ID)
 	mustRun("take", second.ID)
 	waits := func(id string, since time.Time) {

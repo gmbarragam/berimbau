@@ -164,7 +164,7 @@ func TestInitPicksPlatform(t *testing.T) {
 			if !strings.HasPrefix(out, "platform "+c.platform+": ") || !strings.Contains(out, c.why) {
 				t.Errorf("want platform %s because %q:\n%s", c.platform, c.why, out)
 			}
-			if strings.Contains(out, "berimbau approve") {
+			if strings.Contains(out, "berimbau ok") {
 				t.Errorf("neither template has a gate:\n%s", out)
 			}
 			next := map[string]string{"local": "git merge card/<id8>", "github": "git commit -m \"add berimbau board\" && git push"}[c.platform]

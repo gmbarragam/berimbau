@@ -109,7 +109,7 @@ func TestCLI(t *testing.T) {
 	c := newCLI(t, build(t), config)
 
 	var created card
-	c.ok(&created, "new", "fix", "the", "login", "--body", "steps to reproduce")
+	c.ok(&created, "add", "--no-take", "fix the login\nsteps to reproduce")
 	if created.Step != "plan" || created.Status != "idle" || created.Title != "fix the login" || len(created.ID) != 26 {
 		t.Fatalf("new = %+v", created)
 	}
@@ -236,11 +236,11 @@ func TestCLIExitCodes(t *testing.T) {
 func TestCLIWithABrokenBoard(t *testing.T) {
 	c := newCLI(t, build(t), config)
 	var created card
-	c.ok(&created, "new", "a card")
+	c.ok(&created, "add", "--no-take", "a card")
 	write(t, filepath.Join(c.root(), ".berimbau", "board.toml"), "bogus = true\n\n[[step]]\nid = \"plan\"\n")
 	const boardErr = `unknown key "bogus"`
 
-	for _, args := range [][]string{{"new", "another"}, {"move", created.ID, "plan"}, {"tick"}} {
+	for _, args := range [][]string{{"add", "--no-take", "another"}, {"move", created.ID, "plan"}, {"tick"}} {
 		if _, errOut, code := c.run(args...); code != 1 || !strings.Contains(errOut, boardErr) {
 			t.Errorf("berimbau %v: exit %d, stderr %q; want exit 1 naming the board error", args, code, errOut)
 		}
@@ -307,7 +307,7 @@ func TestHeldCardShowsTheAgentsQuestion(t *testing.T) {
 		return out
 	}
 	show("update", "--yes")
-	id := strings.Fields(show("new", "cadastro", "--take"))[0]
+	id := strings.Fields(show("add", "cadastro"))[0]
 	var view card
 	for end := time.Now().Add(20 * time.Second); view.Status != "awaiting_human" && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		show("tick")
@@ -348,7 +348,7 @@ func TestBackOnARunningCard(t *testing.T) {
 	}
 	c.ok(&struct{}{}, "update", "--yes")
 	var created card
-	c.ok(&created, "new", "a card", "--take")
+	c.ok(&created, "add", "a card")
 	seen := func(want string) {
 		t.Helper()
 		for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
@@ -450,7 +450,7 @@ func TestWatchForeverPicksUpARejectFromAnotherProcess(t *testing.T) {
 	}
 	c.ok(&struct{}{}, "update", "--yes")
 	var created card
-	c.ok(&created, "new", "a card", "--take")
+	c.ok(&created, "add", "a card")
 
 	// Both streams in one file, as a terminal shows them.
 	log, err := os.Create(filepath.Join(t.TempDir(), "watch.log"))
@@ -529,7 +529,7 @@ func TestAgentReadsTheEnginesConfig(t *testing.T) {
 	}
 	c.ok(&struct{}{}, "update", "--yes")
 	var created card
-	c.ok(&created, "new", "ship", "it", "--take")
+	c.ok(&created, "add", "ship", "it")
 	var view card
 	for end := time.Now().Add(20 * time.Second); view.Status != "done" && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		c.ok(&struct{}{}, "tick")

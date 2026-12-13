@@ -91,7 +91,7 @@ func parked(t *testing.T, board string, scripts map[string]string) (*project, st
 	p := newProject(t, board, scripts)
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "gated work", "--take")
+	p.ok(&c, "add", "gated work")
 	p.tickUntil(c.ID, "awaiting_human")
 	return p, c.ID
 }
@@ -222,7 +222,7 @@ func TestInboxTakeAndStop(t *testing.T) {
 	p := newProject(t, gateOnly, nil)
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "untaken")
+	p.ok(&c, "add", "--no-take", "untaken")
 	p.inbox("t", "q")
 	if got := p.card(c.ID); count(got, "taken") != 1 {
 		t.Fatalf("t on needs_take: %v", got.kinds())
@@ -241,7 +241,7 @@ func TestInboxTakeAndStop(t *testing.T) {
 func TestInboxInvalidKey(t *testing.T) {
 	p := newProject(t, gateOnly, nil)
 	p.run("update", "--yes")
-	p.run("new", "untaken")
+	p.run("add", "--no-take", "untaken")
 	before := p.pages()
 	if out := p.inbox("a", "q"); !strings.Contains(lastScreen(out), "a is not available here") || p.pages() != before {
 		t.Fatalf("%d new pages\n%s", p.pages()-before, lastScreen(out))
@@ -284,7 +284,7 @@ func TestInboxEmptyAndEOF(t *testing.T) {
 func TestInboxScrollsAndCuts(t *testing.T) {
 	p := newProject(t, gateOnly, nil)
 	for _, title := range []string{"oldest", "middle", "newest " + strings.Repeat("x", 80)} {
-		p.run("new", title)
+		p.run("add", "--no-take", title)
 	}
 	var out, errb bytes.Buffer
 	cli.InboxSession(keys("j", "j", "j"), &out, &errb, 30, 5, func(string) flow.Repo { return p.fake })

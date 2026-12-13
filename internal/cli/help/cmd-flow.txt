@@ -18,13 +18,13 @@ FIELDS
   edges         from, to, on, and sometimes note
 
 NODES: from and to are a step id or one of
-  @new     where `new` comes from
+  @new     where `add` comes from
   @human   the card waits for a person
   @done    the card is done
   @failed  attempts used up with on_exhausted = "failed"
 
 ON: what moves the card
-  new           `new` creates the card in the first step
+  new           `add` creates the card in the first step
   exit_pass     the step passed: to the next step, or to its gate
   done          the last step passed
   gate_approve  `ok`: past a gate, or back into the step to answer an

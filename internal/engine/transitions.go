@@ -10,7 +10,7 @@ import (
 // Pseudo-nodes of the flow map: the ends of an edge that are not steps. No step id
 // starts with @.
 const (
-	NodeNew    = "@new"    // where `new` comes from
+	NodeNew    = "@new"    // where `add` comes from
 	NodeHuman  = "@human"  // the card waits for a person
 	NodeDone   = "@done"   // the card is done
 	NodeFailed = "@failed" // attempts used up with on_exhausted = "failed"
@@ -18,12 +18,12 @@ const (
 
 // What moves a card along an Edge.
 const (
-	OnNew         = "new"          // `new` creates the card in the first step
+	OnNew         = "new"          // `add` creates the card in the first step
 	OnExitPass    = "exit_pass"    // the step passed: to the next step, or to its gate
 	OnExitFail    = "exit_fail"    // an exit check failed, or a check or the agent asked for a person
 	OnEnterFail   = "enter_fail"   // an enter or when check did not let the step start
 	OnExhausted   = "exhausted"    // attempts or resumes used up
-	OnGateApprove = "gate_approve" // `approve`
+	OnGateApprove = "gate_approve" // `ok`
 	OnGateReject  = "gate_reject"  // `back` at the step's gate (stored kind: rejected)
 	OnReject      = "reject"       // `back --to <step>`, or `back` of a running, idle or interrupted card
 	OnTimeout     = "timeout"      // the run failed, timed out or was interrupted
@@ -100,7 +100,7 @@ func (es *edges) add(from, to, on, note string) {
 	}
 }
 
-// Transitions is every way a card moves on b, as Decide, `approve`, `back` and
+// Transitions is every way a card moves on b, as Decide, `ok`, `back` and
 // `stop` do it. It is pure. `move` and `cancel` are a person overriding
 // the flow, and board_changed and workspace_failed are the checkout failing: none of
 // them is an edge. A change to a Decide rule changes this in the same commit; the

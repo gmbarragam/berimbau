@@ -14,7 +14,7 @@ park() {
 		"$1" "$2" "$BERIMBAU_RUN_DIR/meta.json"
 	exit 76
 }
-mine="merge the PR yourself, then berimbau approve $BERIMBAU_CARD_ID"
+mine="merge the PR yourself, then berimbau ok $BERIMBAU_CARD_ID"
 
 # The policy is main's copy, so a PR cannot change its own. Read, never sourced.
 policy=$(git show origin/main:.berimbau/auto-merge) ||
