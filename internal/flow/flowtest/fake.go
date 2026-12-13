@@ -1,4 +1,5 @@
-package flow
+// Package flowtest is the test support of package flow.
+package flowtest
 
 import (
 	"context"
@@ -6,6 +7,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sync"
+
+	"berimbau/internal/flow"
 )
 
 // Fake is an in-memory git checkout for tests: a commit graph shared with its
@@ -119,11 +122,11 @@ func (f *Fake) call(name string) func() {
 	return f.o.mu.Unlock
 }
 
-func (f *Fake) Local(context.Context) (Local, error) {
+func (f *Fake) Local(context.Context) (flow.Local, error) {
 	defer f.call("Local")()
-	l := Local{Tree: f.o.commits[f.head].tree, Commit: f.head}
+	l := flow.Local{Tree: f.o.commits[f.head].tree, Commit: f.head}
 	if f.dirty {
-		l.Problem = Dirty
+		l.Problem = flow.Dirty
 	}
 	return l, nil
 }
@@ -133,14 +136,14 @@ func (f *Fake) Fetch(context.Context) error {
 	return nil
 }
 
-func (f *Fake) Upstream(context.Context) (Ref, error) {
+func (f *Fake) Upstream(context.Context) (flow.Ref, error) {
 	defer f.call("Upstream")()
-	return Ref{Commit: f.o.upstream, Tree: f.o.commits[f.o.upstream].tree}, nil
+	return flow.Ref{Commit: f.o.upstream, Tree: f.o.commits[f.o.upstream].tree}, nil
 }
 
 func (f *Fake) Diff(_ context.Context, from, to string) (string, error) {
 	defer f.call("Diff")()
-	return fmt.Sprintf("diff %s..%s\n", Short(from), Short(to)), nil
+	return fmt.Sprintf("diff %s..%s\n", flow.Short(from), flow.Short(to)), nil
 }
 
 func (f *Fake) IsAncestor(_ context.Context, a, b string) (bool, error) {
@@ -163,7 +166,7 @@ func (o *origin) ancestor(a, b string) bool {
 func (f *Fake) FastForward(context.Context) error {
 	defer f.call("FastForward")()
 	if !f.o.ancestor(f.head, f.o.upstream) {
-		return ErrDiverged
+		return flow.ErrDiverged
 	}
 	f.head = f.o.upstream
 	return nil
@@ -176,13 +179,13 @@ func (f *Fake) File(_ context.Context, tree, name string) ([]byte, error) {
 			return []byte(c.board), nil
 		}
 	}
-	return nil, fmt.Errorf("flow: no %s in tree %s", name, Short(tree))
+	return nil, fmt.Errorf("flow: no %s in tree %s", name, flow.Short(tree))
 }
 
 // Origin is a repository with no origin remote, on main.
-func (f *Fake) Origin(context.Context) (Origin, error) {
+func (f *Fake) Origin(context.Context) (flow.Origin, error) {
 	defer f.call("Origin")()
-	return Origin{Base: "main"}, nil
+	return flow.Origin{Base: "main"}, nil
 }
 
-var _ Repo = (*Fake)(nil)
+var _ flow.Repo = (*Fake)(nil)

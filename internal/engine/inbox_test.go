@@ -11,8 +11,9 @@ import (
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
-	"berimbau/internal/flow"
+	"berimbau/internal/flow/flowtest"
 	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 )
 
 // inbox is the inbox of the person and checkout d, as card → kinds.
@@ -113,7 +114,7 @@ func TestInboxKinds(t *testing.T) {
 func TestInboxOrdersByEventIDAcrossAClockStep(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, gated, map[string]string{"agents/work": "true", "agents/ship": "true"})
-	clk := ids.NewFakeClock(time.Now())
+	clk := idstest.NewFakeClock(time.Now())
 	b.deps.Clock, b.deps.IDs = clk, ids.NewGen(clk, rand.Reader)
 	bob := b.as("github:bob", b.deps)
 
@@ -161,7 +162,7 @@ func TestInboxBlockedOnlyWhereTaken(t *testing.T) {
 	c := b.take(b.untaken().ID)
 
 	b.fake.SetDirty(true)
-	other.Repo.(*flow.Fake).SetDirty(true)
+	other.Repo.(*flowtest.Fake).SetDirty(true)
 	items, err := engine.Open(b.deps).Inbox(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +173,7 @@ func TestInboxBlockedOnlyWhereTaken(t *testing.T) {
 	wantInbox(t, "ana in another checkout", b.inbox(other), map[string][]string{})
 
 	b.fake.SetDirty(false)
-	other.Repo.(*flow.Fake).SetDirty(false)
+	other.Repo.(*flowtest.Fake).SetDirty(false)
 	b.fake.Push(gated + "# t2\n")
 	b.activate(other)
 	if got := b.inbox(b.deps)[c.ID]; !slices.Equal(got, []string{"blocked"}) {

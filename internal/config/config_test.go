@@ -333,17 +333,14 @@ func TestLoadAIMemoryURL(t *testing.T) {
 }
 
 func TestSchema(t *testing.T) {
-	rt := reflect.TypeOf(config.Schema())
-	if rt == nil || rt.Kind() != reflect.Struct {
-		t.Fatalf("Schema() = %v, want a struct", rt)
-	}
+	rt := reflect.TypeOf(config.File{})
 	tags := map[string]bool{}
 	for i := range rt.NumField() {
 		tags[rt.Field(i).Tag.Get("toml")] = true
 	}
 	for _, k := range []string{"identity", "machine", "store", "notifier", "env"} {
 		if !tags[k] {
-			t.Errorf("Schema has no toml key %q", k)
+			t.Errorf("File has no toml key %q", k)
 		}
 	}
 }

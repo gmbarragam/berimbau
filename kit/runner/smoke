@@ -380,7 +380,7 @@ class Smoke:
         return d
 
     def new_card(self, project, title, body):
-        cid = json.loads(self.bb(project, "new", title, "--body", body, "--take", "--json").stdout)["id"]
+        cid = json.loads(self.bb(project, "add", f"{title}\n{body}", "--json").stdout)["id"]
         self.projects.append((project, cid))
         return cid
 

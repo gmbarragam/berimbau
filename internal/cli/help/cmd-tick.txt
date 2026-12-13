@@ -52,9 +52,9 @@ flags:
 
 WATCH
 tick --watch runs a tick, sleeps and runs it again. The sleep ends as soon as
-any berimbau command writes an event (the wake file, as for serve), so a card
-taken while it sleeps is picked up within about a second; --interval is the
-longest it sleeps. It prints
+any berimbau command writes an event, and again when the command frees the
+project lock (the wake file, as for serve), so a card taken while it sleeps is
+picked up within about a second; --interval is the longest it sleeps. It prints
 a tick's output only when it has acts, warnings or holds, and not again when it
 is identical to the last thing it printed, so an idle board is quiet. It does
 not hold the tick lock while it sleeps, so other commands and a second tick run

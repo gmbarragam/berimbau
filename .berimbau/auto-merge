@@ -1,0 +1,8 @@
+# Auto-merge policy, read by .berimbau/agents/merger from origin/main.
+# To stop by hand (for example a bug on main that the gate should have caught),
+# set enabled = false.
+enabled = true
+# After this date the merger parks every PR until a person sets a new one.
+review_by = 2027-01-15
+# Stop merging once main reverts an auto-merge.
+stop_on_revert = true

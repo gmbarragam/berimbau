@@ -45,7 +45,7 @@ func (p *project) text(args ...string) string {
 func (p *project) newID(args ...string) string {
 	p.t.Helper()
 	var c card
-	p.ok(&c, append([]string{"new"}, args...)...)
+	p.ok(&c, append([]string{"add", "--no-take"}, args...)...)
 	return c.ID
 }
 
@@ -123,20 +123,20 @@ func (p *project) tickUntilDone(id string) {
 func TestNewSaysAutoTake(t *testing.T) {
 	const note = "auto-take is on here: the next tick takes it"
 	p := autoProject(t, autoSteps)
-	if out := p.text("new", "free"); !strings.Contains(out, note) {
-		t.Errorf("new:\n%s", out)
+	if out := p.text("add", "--no-take", "free"); !strings.Contains(out, note) {
+		t.Errorf("add --no-take:\n%s", out)
 	}
-	if out := p.text("new", "mine", "--take"); strings.Contains(out, note) {
-		t.Errorf("new --take:\n%s", out)
+	if out := p.text("add", "mine"); strings.Contains(out, note) {
+		t.Errorf("add:\n%s", out)
 	}
 	p.autoTake(false)
-	if out := p.text("new", "off"); strings.Contains(out, note) {
-		t.Errorf("new with auto_take off:\n%s", out)
+	if out := p.text("add", "--no-take", "off"); strings.Contains(out, note) {
+		t.Errorf("add --no-take with auto_take off:\n%s", out)
 	}
 
 	heavy := autoProject(t, "[[step]]\nid = \"work\"\nweight = 3\nagents = [{ name = \"ok\" }]\n")
-	if out := heavy.text("new", "heavy"); strings.Contains(out, note) {
-		t.Errorf("new of a card too heavy for wip:\n%s", out)
+	if out := heavy.text("add", "--no-take", "heavy"); strings.Contains(out, note) {
+		t.Errorf("add --no-take of a card too heavy for wip:\n%s", out)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 )
 
 // reserveSession is the built binary at wip 3 in a throwaway project with the steps
@@ -78,7 +79,7 @@ func newReserveSession(t *testing.T, heavy string, scripts map[string]string) re
 		if len(cards) > 0 {
 			waitPast(t, ids.System(), cards[len(cards)-1])
 		}
-		id := strings.Fields(s.show("new", title, "--take"))[0]
+		id := strings.Fields(s.show("add", title))[0]
 		cards = append(cards, id)
 		return id
 	}
@@ -134,7 +135,7 @@ func waitPast(t *testing.T, clock ids.Clock, id string) {
 }
 
 // steppedClock reads one second later on each call.
-type steppedClock struct{ *ids.FakeClock }
+type steppedClock struct{ *idstest.FakeClock }
 
 func (c steppedClock) Now() time.Time {
 	c.Advance(time.Second)
@@ -144,8 +145,8 @@ func (c steppedClock) Now() time.Time {
 // TestWaitPastOutlastsASteppedBackClock: the clock is behind the last id by three seconds.
 func TestWaitPastOutlastsASteppedBackClock(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	last := ids.NewGen(ids.NewFakeClock(now), rand.Reader).New("")
-	clock := steppedClock{ids.NewFakeClock(now.Add(-3 * time.Second))}
+	last := ids.NewGen(idstest.NewFakeClock(now), rand.Reader).New("")
+	clock := steppedClock{idstest.NewFakeClock(now.Add(-3 * time.Second))}
 	waitPast(t, clock, last)
 	if next := ids.NewGen(clock, rand.Reader).New(""); next <= last {
 		t.Fatalf("next id %s does not sort above %s", next, last)

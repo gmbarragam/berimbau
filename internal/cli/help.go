@@ -70,6 +70,9 @@ func help(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stdout, helpText("cmd-help"))
 		return exitOK
 	}
+	if why := removedName(args[0]); why != "" {
+		return unknownHelp(stderr, "berimbau help: "+why)
+	}
 	text := helpFor(args[0])
 	if text == "" {
 		return unknownHelp(stderr, fmt.Sprintf("berimbau help: unknown topic or command %q", args[0]))

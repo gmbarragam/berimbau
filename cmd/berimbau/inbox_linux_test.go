@@ -108,9 +108,9 @@ func TestInboxInteractivePTY(t *testing.T) {
 	}
 	mustRun("update", "--yes")
 	var gate, held card
-	c.ok(&gate, "new", "ship the page", "--take")
+	c.ok(&gate, "add", "ship the page")
 	c.ok(&gate, "move", gate.ID, "review")
-	c.ok(&held, "new", "pick a store", "--take")
+	c.ok(&held, "add", "pick a store")
 	for end := time.Now().Add(20 * time.Second); gate.Status != "awaiting_human" || held.Status != "awaiting_human"; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("gate %+v, held %+v", gate, held)

@@ -13,10 +13,12 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 	"berimbau/internal/page"
 	"berimbau/internal/state"
 	"berimbau/internal/store"
 	"berimbau/internal/store/filestore"
+	"berimbau/internal/store/filestore/filestoretest"
 )
 
 var (
@@ -26,7 +28,7 @@ var (
 
 // people returns two people's file stores on one root. They redact like ai-memory, and
 // their clock moves a second per write so every version has its own UpdatedAt.
-func people(t *testing.T) (alice, bob *filestore.Store) {
+func people(t *testing.T) (alice, bob *filestoretest.Store) {
 	var mu sync.Mutex
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	clock := func() time.Time {
@@ -36,8 +38,8 @@ func people(t *testing.T) (alice, bob *filestore.Store) {
 		return now
 	}
 	root := t.TempDir()
-	alice = &filestore.Store{Root: root, Workspace: "ws", Project: "proj", Author: "alice", Now: clock, Scrub: page.Scrub}
-	bob = &filestore.Store{Root: root, Workspace: "ws", Project: "proj", Author: "bob", Now: clock, Scrub: page.Scrub}
+	alice = &filestoretest.Store{Store: &filestore.Store{Root: root, Workspace: "ws", Project: "proj", Author: "alice", Now: clock, Scrub: page.Scrub}}
+	bob = &filestoretest.Store{Store: &filestore.Store{Root: root, Workspace: "ws", Project: "proj", Author: "bob", Now: clock, Scrub: page.Scrub}}
 	return alice, bob
 }
 
@@ -343,8 +345,8 @@ func TestOneClaimPerSlot(t *testing.T) {
 }
 
 // newLogAt is newLog on a fake clock, so the ids it mints are ordered by the test.
-func newLogAt(p store.Pages, actor event.Actor, clock *ids.FakeClock, seed int64) *eventlog.Log {
-	return &eventlog.Log{Pages: p, IDs: ids.NewSeeded(clock, seed), Clock: clock, Actor: actor, Engine: "0.1.0", Flow: "f0"}
+func newLogAt(p store.Pages, actor event.Actor, clock *idstest.FakeClock, seed int64) *eventlog.Log {
+	return &eventlog.Log{Pages: p, IDs: idstest.NewSeeded(clock, seed), Clock: clock, Actor: actor, Engine: "0.1.0", Flow: "f0"}
 }
 
 // movedAndClaimed builds one card, a move by bob and a claim by alice that both read the
@@ -354,7 +356,7 @@ func movedAndClaimed(t *testing.T, moveAfter, claimAfter time.Duration) (moved, 
 	t.Helper()
 	alice, bob := people(t)
 	t0 := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
-	ca, cb := ids.NewFakeClock(t0), ids.NewFakeClock(t0)
+	ca, cb := idstest.NewFakeClock(t0), idstest.NewFakeClock(t0)
 	la := newLogAt(alice, engine, ca, 1)
 	lb := newLogAt(bob, event.Actor{Kind: event.ActorHuman, ID: "github:bob", Machine: "desktop"}, cb, 2)
 	created := newCard(t, la)

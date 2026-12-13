@@ -17,7 +17,7 @@ func neighbour(t *testing.T) (a, b *repo, bcfg, log string) {
 	t.Helper()
 	a = newRepo(t)
 	a.ok("init", "--runner", "none")
-	a.ok("new", "card in a")
+	a.ok("add", "--no-take", "card in a")
 	b = another(t)
 	b.ok("init", "--runner", "none")
 	bcfg = filepath.Join(t.TempDir(), "b.toml")

@@ -164,7 +164,7 @@ func TestInitPicksPlatform(t *testing.T) {
 			if !strings.HasPrefix(out, "platform "+c.platform+": ") || !strings.Contains(out, c.why) {
 				t.Errorf("want platform %s because %q:\n%s", c.platform, c.why, out)
 			}
-			if strings.Contains(out, "berimbau approve") {
+			if strings.Contains(out, "berimbau ok") {
 				t.Errorf("neither template has a gate:\n%s", out)
 			}
 			next := map[string]string{"local": "git merge card/<id8>", "github": "git commit -m \"add berimbau board\" && git push"}[c.platform]
@@ -271,7 +271,7 @@ func TestInitClaudeBoardLoads(t *testing.T) {
 				t.Fatalf("the board init wrote does not load: %v", err)
 			}
 			if r.read(".berimbau/runners/claude") != string(kit) {
-				t.Error("runners/claude differs from kit/runner/runner: copy the kit over internal/cli/initfiles/claude-runner")
+				t.Error("runners/claude differs from kit/runner/runner: init must write kit/runner's Script unchanged")
 			}
 			var mds int
 			err := filepath.WalkDir(filepath.Join(r.root, ".berimbau"), func(p string, d fs.DirEntry, err error) error {

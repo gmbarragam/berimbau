@@ -9,7 +9,7 @@ import (
 
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
-	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 	"berimbau/internal/state"
 )
 
@@ -41,14 +41,14 @@ const oneByOne = `while [ ! -f "$OUT/go-$BERIMBAU_CARD_ID" ] && [ ! -f "$OUT/go"
 // reserving is a weighted bench at wip 3 with steps w1 and w3, the given reserve_after
 // and a fake clock. A test keeps its total advance under the step timeout of 48h, so no
 // run is backstopped.
-func reserving(t *testing.T, after *time.Duration) (*bench, *ids.FakeClock) {
+func reserving(t *testing.T, after *time.Duration) (*bench, *idstest.FakeClock) {
 	t.Helper()
 	b := newBench(t, "workspace = \".berimbau/ws\"\n[defaults]\ntimeout = \"48h\"\n"+
 		"[[step]]\nid = \"w1\"\nweight = 1\nagents = [{ name = \"wait\" }]\n"+
 		"[[step]]\nid = \"w3\"\nweight = 3\nagents = [{ name = \"wait\" }]\n",
 		map[string]string{"agents/wait": oneByOne, "ws": "FAIL=\n" + wsHook})
 	release(t, b)
-	clk := ids.NewFakeClock(time.Now())
+	clk := idstest.NewFakeClock(time.Now())
 	b.deps.Clock, b.deps.Config.WIP, b.deps.Config.ReserveAfter = clk, 3, after
 	return b, clk
 }
@@ -234,7 +234,7 @@ func TestOlderCardIsNotHeld(t *testing.T) {
 
 // behind75 is a weighted bench at wip 3 with steps w1 and w3, and g1 and g3 of the same
 // weights behind an enter check that says 75 until $OUT/ready exists.
-func behind75(t *testing.T, after *time.Duration) (*bench, *ids.FakeClock) {
+func behind75(t *testing.T, after *time.Duration) (*bench, *idstest.FakeClock) {
 	t.Helper()
 	step := func(id, more string) string {
 		return "[[step]]\nid = \"" + id + "\"\nagents = [{ name = \"wait\" }]\n" + more
@@ -244,7 +244,7 @@ func behind75(t *testing.T, after *time.Duration) (*bench, *ids.FakeClock) {
 		step("w1", "")+step("w3", "weight = 3\n")+step("g1", gate)+step("g3", "weight = 3\n"+gate),
 		map[string]string{"agents/wait": oneByOne, "checks/gate": `[ -f "$OUT/ready" ] || exit 75`, "ws": "FAIL=\n" + wsHook})
 	release(t, b)
-	clk := ids.NewFakeClock(time.Now())
+	clk := idstest.NewFakeClock(time.Now())
 	b.deps.Clock, b.deps.Config.WIP, b.deps.Config.ReserveAfter = clk, 3, after
 	return b, clk
 }
@@ -306,7 +306,7 @@ func TestCheckingCardPassesTheReservation(t *testing.T) {
 		map[string]string{"agents/wait": oneByOne, "checks/slow": slowCheck, "checks/second": "true", "ws": "FAIL=\n" + wsHook})
 	release(t, b)
 	t.Cleanup(func() { os.WriteFile(filepath.Join(b.out, "check"), nil, 0o644) })
-	clk := ids.NewFakeClock(time.Now())
+	clk := idstest.NewFakeClock(time.Now())
 	b.deps.Clock, b.deps.Config.WIP, b.deps.Config.ReserveAfter, b.deps.Config.InlineWait = clk, 3, wait(10*time.Minute), 0
 	light := b.cardIn("w1")
 	b.tick()

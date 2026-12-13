@@ -38,7 +38,7 @@ import (
 // commandList is the usage lines, shared by the usage error and the help overview.
 const commandList = `  berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>]
                 [--evidence <cmd> --evidence-paths <paths>]
-  berimbau add <words> [--json]
+  berimbau add <words> [--no-take] [--json]
   berimbau take <card> [--json]
   berimbau ok [<card>] [<note>] [--json]
   berimbau back [<card>] <reason> [--to <step>] [--json]
@@ -122,7 +122,7 @@ type command struct {
 	args   string // positional arguments, for the usage error
 	min    int    // fewest positional arguments
 	max    int    // most, or -1 for no limit
-	flags  string // what it takes besides --json: body, take, yes, to, step, mine, interactive
+	flags  string // what it takes besides --json: no-take, yes, to, step, mine, all, interactive
 	board  bool   // needs board.toml; the others run, with a warning, when it does not load
 	people bool   // a person's command: refused inside an agent or a check
 	writes bool   // writes events, so a notifier pass follows it
@@ -131,44 +131,30 @@ type command struct {
 
 // call is one command's parsed arguments and its terminal.
 type call struct {
-	pos                   []string
-	body, to, runner      string
-	platform, test        string // init's
-	evidence              string
-	evidencePaths         string
-	take, yes, step, mine bool
-	all                   bool // every registered board (status, inbox)
-	watch, forever        bool
-	once                  bool          // serve's: one pass, then exit
-	from                  string        // upgrade's
-	interval              time.Duration // --watch's pause between ticks; 0 until --interval sets it
-	intervalSet           bool
-	since                 time.Duration // stats' window; 0 until --since sets it
-	sinceSet              bool
-	card, format          string // graph's
-	cardSet               bool
-	interactive           bool
-	json                  bool
-	in                    io.Reader
-	out                   io.Writer // where update shows its diff and asks; stderr with --json
+	pos                     []string
+	to, runner              string
+	platform, test          string // init's
+	evidence                string
+	evidencePaths           string
+	noTake, yes, step, mine bool
+	all                     bool // every registered board (status, inbox)
+	watch, forever          bool
+	once                    bool          // serve's: one pass, then exit
+	from                    string        // upgrade's
+	interval                time.Duration // --watch's pause between ticks; 0 until --interval sets it
+	intervalSet             bool
+	since                   time.Duration // stats' window; 0 until --since sets it
+	sinceSet                bool
+	card, format            string // graph's
+	cardSet                 bool
+	interactive             bool
+	json                    bool
+	in                      io.Reader
+	out                     io.Writer // where update shows its diff and asks; stderr with --json
 }
 
 var commands = map[string]command{
-	"new": {"<title>", 1, -1, "body take", true, false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
-		c, err := e.New(ctx, strings.Join(a.pos, " "), a.body)
-		if err != nil {
-			return c, err
-		}
-		if !a.take {
-			// The card is created either way, so a failed look only loses the note.
-			if v, err := e.Card(ctx, c.ID); err == nil && v.AutoTakeable {
-				return engine.Took{Card: c, Notes: []string{"auto-take is on here: the next tick takes it"}}, nil
-			}
-			return c, nil
-		}
-		return takeNew(ctx, e, c)
-	}},
-	"add": {"<words>", 1, -1, "", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"add": {"<words>", 1, -1, "no-take", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		title, body, _ := strings.Cut(strings.Join(a.pos, " "), "\n")
 		title, body = strings.TrimSpace(title), strings.TrimSpace(body)
 		if title == "" {
@@ -178,7 +164,14 @@ var commands = map[string]command{
 		if err != nil {
 			return c, err
 		}
-		return takeNew(ctx, e, c)
+		if !a.noTake {
+			return takeNew(ctx, e, c)
+		}
+		// The card is created either way, so a failed look only loses the note.
+		if v, err := e.Card(ctx, c.ID); err == nil && v.AutoTakeable {
+			return engine.Took{Card: c, Notes: []string{"auto-take is on here: the next tick takes it"}}, nil
+		}
+		return c, nil
 	}},
 	"ok": {"[<card>] [<note>]", 0, -1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		if len(a.pos) > 0 {
@@ -192,9 +185,6 @@ var commands = map[string]command{
 	}},
 	"take": {"<card>", 1, 1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Take(ctx, a.pos[0])
-	}},
-	"approve": {"<card> [<note>]", 1, -1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
-		return e.Approve(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
 	}},
 	"back": {"[<card>] <reason> [--to <step>]", 1, -1, "to", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		// The first word is the card only when it names one and a reason follows.
@@ -243,7 +233,7 @@ func takeNew(ctx context.Context, e *engine.Engine, c state.Card) (any, error) {
 }
 
 // theOneWaiting is the card id ok approves when none is named: the only card in the
-// inbox at a gate or held (what approve can pass).
+// inbox at a gate or held (what ok can pass).
 func theOneWaiting(ctx context.Context, e *engine.Engine) (string, error) {
 	items, err := e.Inbox(ctx)
 	if err != nil {
@@ -272,8 +262,17 @@ func theOneWaiting(ctx context.Context, e *engine.Engine) (string, error) {
 	return "", errors.New(b.String())
 }
 
-// renamed are the old command names, kept one version as aliases of the new ones.
-var renamed = map[string]string{"new": "add", "approve": "ok"}
+// removed are command names that no longer exist, by the name that replaced each. It only
+// words the unknown-command error.
+var removed = map[string]string{"new": "add", "approve": "ok", "reject": "back"}
+
+// removedName is the error for a removed command name, or "" for any other word.
+func removedName(name string) string {
+	if now, ok := removed[name]; ok {
+		return fmt.Sprintf("unknown command %q: use %q", name, "berimbau "+now)
+	}
+	return ""
+}
 
 // ownCommands are the commands that do not run on an opened engine as commands do:
 // each reads its own arguments.
@@ -344,16 +343,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 		return exitInvalid
 	}
 	name := args[0]
-	alias := name == "reject" // hidden: the old name of back
-	if alias {
-		name = "back"
-	}
 	if isHelpFlag(args[1:]) && helpText("cmd-"+name) != "" {
 		fmt.Fprint(stdout, helpText("cmd-"+name))
 		return exitOK
-	}
-	if alias {
-		fmt.Fprintln(stderr, "reject is now back")
 	}
 	switch name {
 	case "-h", "--help":
@@ -370,11 +362,12 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 	}
 	cmd, ok := commands[name]
 	if !ok {
-		fmt.Fprintf(stderr, "berimbau: unknown command %q\n\n%s", name, usage)
+		why := removedName(name)
+		if why == "" {
+			why = fmt.Sprintf("unknown command %q", name)
+		}
+		fmt.Fprintf(stderr, "berimbau: %s\n\n%s", why, usage)
 		return exitInvalid
-	}
-	if now, isOld := renamed[name]; isOld {
-		fmt.Fprintf(stderr, "berimbau: %q is now %q; the old name stops working in the next version\n", name, now)
 	}
 	a, err := parse(name, cmd, args[1:])
 	if err != nil {
@@ -399,7 +392,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 	// isolated_home moves HOME without hiding files, so an agent that unsets the variable
 	// can act as the person: the config holds the identity and, for ai-memory, names the
 	// key file.
-	if (cmd.people || a.take) && os.Getenv("BERIMBAU_CONTRACT") != "" {
+	// `add --no-take` gives no consent, so an agent or a check may create a card with it.
+	if cmd.people && !a.noTake && os.Getenv("BERIMBAU_CONTRACT") != "" {
 		return exitCode(stderr, name, errors.New("people commands cannot run inside an agent or a check"))
 	}
 	e, boardErr, err := open(newRepo)
@@ -684,15 +678,14 @@ func exitCode(stderr io.Writer, name string, err error) int {
 // flagDefs is every flag a command can take, by the name command.flags uses; json is
 // every command's. A new flag goes here, so the vocabulary test sees it.
 var flagDefs = map[string]func(*flag.FlagSet, *call){
-	"json":  func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.json, "json", false, "") },
-	"body":  func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.body, "body", "", "") },
-	"take":  func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.take, "take", false, "") },
-	"yes":   func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.yes, "yes", false, "") },
-	"to":    func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.to, "to", "", "") },
-	"step":  func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.step, "step", false, "") },
-	"mine":  func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.mine, "mine", false, "") },
-	"all":   func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.all, "all", false, "") },
-	"watch": func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.watch, "watch", false, "") },
+	"json":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.json, "json", false, "") },
+	"no-take": func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.noTake, "no-take", false, "") },
+	"yes":     func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.yes, "yes", false, "") },
+	"to":      func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.to, "to", "", "") },
+	"step":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.step, "step", false, "") },
+	"mine":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.mine, "mine", false, "") },
+	"all":     func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.all, "all", false, "") },
+	"watch":   func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.watch, "watch", false, "") },
 	"interactive": func(fs *flag.FlagSet, a *call) {
 		fs.BoolVar(&a.interactive, "i", false, "")
 		fs.BoolVar(&a.interactive, "interactive", false, "")
@@ -818,6 +811,7 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 	return engine.Open(engine.Deps{
 		Machine:    mach,
 		MaxWIP:     maxWIP,
+		Released:   func() { _ = machine.Wake() }, // a tick woken under the lock was turned away
 		Pages:      store.Cached(machine.Waking{Pages: pages}, filepath.Join(root, ".berimbau", "runs", "cache", cfg.Store.ID())),
 		IDs:        ids.New(),
 		Clock:      ids.System(),

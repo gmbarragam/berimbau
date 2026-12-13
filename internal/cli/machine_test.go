@@ -18,11 +18,11 @@ import (
 	"berimbau/internal/machine"
 )
 
-// newID is `new` with args, and the id of the card it made.
+// newID is `add --no-take` with args, and the id of the card it made.
 func newID(t *testing.T, r *repo, args ...string) string {
 	t.Helper()
 	var c struct{ ID string }
-	if err := json.Unmarshal([]byte(r.ok(append(append([]string{"new"}, args...), "--json")...)), &c); err != nil {
+	if err := json.Unmarshal([]byte(r.ok(append(append([]string{"add", "--no-take"}, args...), "--json")...)), &c); err != nil {
 		t.Fatal(err)
 	}
 	return c.ID
@@ -45,9 +45,11 @@ func TestWakeTouchedByEveryWrite(t *testing.T) {
 		name string
 		args func() []string
 	}{
-		{"new", func() []string { id = newID(t, r, "one"); return nil }},
-		{"new --take", func() []string { return []string{"new", "two", "--take"} }},
+		{"add --no-take", func() []string { id = newID(t, r, "one"); return nil }},
+		{"add", func() []string { return []string{"add", "two"} }},
 		{"take", func() []string { return []string{"take", id} }},
+		// Writes no event: the wake is the one for freeing the project lock.
+		{"take again", func() []string { return []string{"take", id} }},
 		{"assign", func() []string { return []string{"assign", id, "github:bob"} }},
 		{"stop", func() []string { return []string{"stop", id} }},
 		{"cancel", func() []string { return []string{"cancel", id} }},
@@ -214,7 +216,7 @@ func TestElsewhereSkipsThisBoardByRealPath(t *testing.T) {
 
 func TestStatusAllCountsSymlinkedBoardOnce(t *testing.T) {
 	r := activeBoard(t)
-	r.ok("new", "x", "--take")
+	r.ok("add", "x")
 	r.ok("tick")
 	link := filepath.Join(t.TempDir(), "link")
 	if err := os.Symlink(r.root, link); err != nil {

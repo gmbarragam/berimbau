@@ -7,8 +7,9 @@ import (
 	"testing"
 )
 
-// Each case is the diff of a pull request merged on 2026-12-08, cut to the paths that
-// decide it. Six of those sixteen were two-way doors.
+// Each numbered case is the diff of a pull request merged on 2026-12-08, cut to the
+// paths that decide it. Six of those sixteen were two-way doors. The named cases are
+// not merged pull requests: each pins one kind of path.
 func TestTwoWayDoorSortsTheMergedPullRequests(t *testing.T) {
 	cases := []struct {
 		pr     string
@@ -21,8 +22,10 @@ func TestTwoWayDoorSortsTheMergedPullRequests(t *testing.T) {
 				"internal/state/state.go", "internal/store/cached.go"}},
 		{"#38", []string{".berimbau/checks/tests"}, []string{".berimbau/checks/tests"}},
 		{"#40", []string{".github/workflows/ci.yml", "scripts/ci_test.go"}, []string{".github/workflows/ci.yml"}},
-		{"#45", []string{"docs/v1-brief.md", "internal/cli/initfiles/claude-runner", "internal/engine/act.go"},
-			[]string{"docs/v1-brief.md", "internal/cli/initfiles/claude-runner"}},
+		{"#45", []string{"docs/v1-brief.md", "kit/runner/runner", "internal/engine/act.go"},
+			[]string{"docs/v1-brief.md", "kit/runner/runner"}},
+		{"kit", []string{"kit/runner/embed.go", "kit/runner/runner", "kit/runner/kit_test.go", "kit/runner/testdata/bin/claude"},
+			[]string{"kit/runner/embed.go", "kit/runner/runner"}},
 		{"#44", []string{"CLAUDE.md", "internal/guard/guard_test.go"}, []string{"CLAUDE.md", "internal/guard/guard_test.go"}},
 		{"#64", []string{"internal/testenv/testenv.go", "internal/testenv/state_test.go", "internal/engine/tick.go"},
 			[]string{"internal/testenv/testenv.go", "internal/testenv/state_test.go"}},
@@ -32,6 +35,8 @@ func TestTwoWayDoorSortsTheMergedPullRequests(t *testing.T) {
 			[]string{"internal/stats/git.go", "internal/stats/stats_test.go"}},
 		{"ci gate", []string{"scripts/release-check", "scripts/install-check", "scripts/ci_test.go", ".goreleaser.yaml", "install.sh"},
 			[]string{"scripts/release-check", "scripts/install-check", "scripts/ci_test.go"}},
+		{"rules file", []string{"AGENTS.md", "CLAUDE.md", "scripts/rules_test.go", "README.md"},
+			[]string{"AGENTS.md", "CLAUDE.md", "scripts/rules_test.go"}},
 		{"#36", []string{"README.md", "scripts/verify", "docs/vocabulary.md"}, nil},
 		{"#49", []string{"internal/state/fuzz_test.go", "internal/state/testdata/fuzz/FuzzFoldModel/consent-root-claim"}, nil},
 		{"#51", []string{"internal/engine/act.go", "internal/engine/tick.go", "docs/v1-engine-core.md"}, nil},

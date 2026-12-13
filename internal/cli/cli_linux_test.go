@@ -11,6 +11,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"berimbau/internal/flow"
+	"berimbau/internal/flow/flowtest"
 )
 
 // terminal is a pseudo-terminal: the test types into master, berimbau reads slave.
@@ -40,7 +41,7 @@ func TestUpdateAsksOnATerminal(t *testing.T) {
 	p := newProject(t, plainSteps, nil)
 	master, slave := terminal(t)
 	p.in = slave
-	tree := flow.Short(flow.FakeTree(plainSteps))
+	tree := flow.Short(flowtest.FakeTree(plainSteps))
 
 	master.WriteString("n\n")
 	out, errOut, code := p.run("update")
@@ -57,7 +58,7 @@ func TestUpdateAsksOnATerminal(t *testing.T) {
 // when it refuses.
 func TestInboxInteractiveRefusals(t *testing.T) {
 	p := newProject(t, plainSteps, nil)
-	p.run("new", "a card")
+	p.run("add", "--no-take", "a card")
 	before := p.pages()
 	const noTerminal = "berimbau inbox: inbox -i needs a terminal on stdin and stdout; run `berimbau inbox` for the list\n"
 	refused := func(name, want string, args ...string) {

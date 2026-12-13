@@ -39,7 +39,8 @@ var versionName = regexp.MustCompile(`^v\d{6}\.json$`)
 
 func (s *Store) base() string { return filepath.Join(s.Root, s.Workspace, s.Project) }
 
-func (s *Store) pageDir(path string) (string, error) {
+// PageDir is the directory of the page's versions.
+func (s *Store) PageDir(path string) (string, error) {
 	if path == "." || !fs.ValidPath(path) {
 		return "", fmt.Errorf("filestore: invalid page path %q", path)
 	}
@@ -61,17 +62,17 @@ func (s *Store) scrub(v string) string {
 }
 
 func (s *Store) Create(_ context.Context, p store.NewPage) error {
-	dir, err := s.pageDir(p.Path)
+	dir, err := s.PageDir(p.Path)
 	if err != nil {
 		return err
 	}
 	now := s.now()
 	body := s.scrub(p.Body)
 	v := store.Version{
-		ID: rand.Text(), Path: p.Path, Title: title(body), Kind: p.Kind, Tier: p.Tier, Body: body,
+		ID: rand.Text(), Path: p.Path, Title: Title(body), Kind: p.Kind, Tier: p.Tier, Body: body,
 		Pinned: p.Pinned, Author: s.Author, CreatedAt: now, UpdatedAt: now,
 	}
-	err = s.link(dir, 1, v)
+	err = s.Link(dir, 1, v)
 	if errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("%w: %s", store.ErrExists, p.Path)
 	}
@@ -79,26 +80,26 @@ func (s *Store) Create(_ context.Context, p store.NewPage) error {
 }
 
 func (s *Store) Latest(_ context.Context, path string) (store.Version, error) {
-	dir, err := s.pageDir(path)
+	dir, err := s.PageDir(path)
 	if err != nil {
 		return store.Version{}, err
 	}
-	n, err := lastVersion(dir)
+	n, err := LastVersion(dir)
 	if err != nil {
 		return store.Version{}, err
 	}
 	if n == 0 {
 		return store.Version{}, fmt.Errorf("%w: %s", store.ErrNotFound, path)
 	}
-	return read(dir, n)
+	return ReadVersion(dir, n)
 }
 
 func (s *Store) First(_ context.Context, path string) (store.Version, error) {
-	dir, err := s.pageDir(path)
+	dir, err := s.PageDir(path)
 	if err != nil {
 		return store.Version{}, err
 	}
-	v, err := read(dir, 1)
+	v, err := ReadVersion(dir, 1)
 	if errors.Is(err, fs.ErrNotExist) {
 		return v, fmt.Errorf("%w: %s", store.ErrNotFound, path)
 	}
@@ -115,11 +116,11 @@ func (s *Store) List(_ context.Context) ([]store.Summary, error) {
 		if err != nil || !d.IsDir() {
 			return err
 		}
-		n, err := lastVersion(dir)
+		n, err := LastVersion(dir)
 		if err != nil || n == 0 {
 			return err
 		}
-		v, err := read(dir, n)
+		v, err := ReadVersion(dir, n)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -164,68 +165,20 @@ func (s *Store) Changed(ctx context.Context, since time.Time, cursor string) ([]
 	return rows[:size], last.UpdatedAt.Format(time.RFC3339Nano) + "|" + last.Path, nil
 }
 
-// Overwrite is a test helper: it appends a version, as memory_write_page without
-// create_only does.
-func (s *Store) Overwrite(path, body string) error {
-	dir, err := s.pageDir(path)
-	if err != nil {
-		return err
-	}
-	for {
-		n, err := lastVersion(dir)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			return fmt.Errorf("%w: %s", store.ErrNotFound, path)
-		}
-		prev, err := read(dir, n)
-		if err != nil {
-			return err
-		}
-		v := prev
-		v.ID, v.Body, v.Author, v.UpdatedAt, v.Supersedes = rand.Text(), s.scrub(body), s.Author, s.now(), prev.ID
-		v.Title = title(v.Body)
-		if err := s.link(dir, n+1, v); !errors.Is(err, fs.ErrExist) {
-			return err
-		}
-	}
-}
-
-// Delete is a test helper: it removes every version, as memory_delete_page does.
-func (s *Store) Delete(path string) error {
-	dir, err := s.pageDir(path)
-	if err != nil {
-		return err
-	}
-	n, err := lastVersion(dir)
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return fmt.Errorf("%w: %s", store.ErrNotFound, path)
-	}
-	for i := 1; i <= n; i++ {
-		if err := os.Remove(versionPath(dir, i)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-	}
-	os.Remove(dir) // fails, harmlessly, when the directory also holds deeper pages
-	return nil
-}
-
-func (s *Store) link(dir string, n int, v store.Version) error {
+// Link creates version n of the page in dir; fs.ErrExist when it is already there.
+func (s *Store) Link(dir string, n int, v store.Version) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	return linkfile.Create(filepath.Join(s.base(), "tmp"), versionPath(dir, n), data)
+	return linkfile.Create(filepath.Join(s.base(), "tmp"), VersionPath(dir, n), data)
 }
 
-func versionPath(dir string, n int) string { return filepath.Join(dir, fmt.Sprintf("v%06d.json", n)) }
+// VersionPath is the file of version n of the page in dir.
+func VersionPath(dir string, n int) string { return filepath.Join(dir, fmt.Sprintf("v%06d.json", n)) }
 
-// lastVersion returns the highest version number in dir, 0 when there is none.
-func lastVersion(dir string) (int, error) {
+// LastVersion returns the highest version number in dir, 0 when there is none.
+func LastVersion(dir string) (int, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -239,17 +192,18 @@ func lastVersion(dir string) (int, error) {
 	return n, err
 }
 
-func read(dir string, n int) (store.Version, error) {
+// ReadVersion reads version n of the page in dir.
+func ReadVersion(dir string, n int) (store.Version, error) {
 	var v store.Version
-	data, err := os.ReadFile(versionPath(dir, n))
+	data, err := os.ReadFile(VersionPath(dir, n))
 	if err != nil {
 		return v, err
 	}
 	return v, json.Unmarshal(data, &v)
 }
 
-// title is what ai-memory takes as a page's title: its first "# " heading.
-func title(body string) string {
+// Title is what ai-memory takes as a page's title: its first "# " heading.
+func Title(body string) string {
 	for line := range strings.Lines(body) {
 		if h, ok := strings.CutPrefix(line, "# "); ok {
 			return strings.TrimSpace(h)

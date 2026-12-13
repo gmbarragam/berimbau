@@ -22,8 +22,9 @@ import (
 	"berimbau/internal/contract"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
-	"berimbau/internal/flow"
+	"berimbau/internal/flow/flowtest"
 	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 	"berimbau/internal/page"
 	"berimbau/internal/proc"
 	"berimbau/internal/state"
@@ -71,7 +72,7 @@ type bench struct {
 	root  string
 	out   string
 	files *filestore.Store
-	fake  *flow.Fake
+	fake  *flowtest.Fake
 	deps  engine.Deps
 	hook  func(point string)
 }
@@ -96,7 +97,7 @@ func (g *inOrder) New(after string) string {
 
 func TestBenchCardsSortByCreationWhenTheClockStepsBack(t *testing.T) {
 	t.Parallel()
-	clock := ids.NewFakeClock(time.Now())
+	clock := idstest.NewFakeClock(time.Now())
 	g := &inOrder{gen: ids.NewGen(clock, rand.Reader)}
 	first := g.New("")
 	clock.Advance(-2 * time.Second)
@@ -109,7 +110,7 @@ func TestBenchCardsSortByCreationWhenTheClockStepsBack(t *testing.T) {
 // they were minted (a take racing a cancel in TestUpdateReportsAnIgnoredTakeAndGoesOn).
 func TestBenchWritesAfterOneHeadSortByMinting(t *testing.T) {
 	t.Parallel()
-	clock := ids.NewFakeClock(time.Now())
+	clock := idstest.NewFakeClock(time.Now())
 	g := &inOrder{gen: ids.NewGen(clock, rand.Reader)}
 	head := g.New("")
 	for range 200 {
@@ -143,7 +144,7 @@ func (c *forward) Now() time.Time {
 
 func TestBenchEventTimesGoForwardWhenTheClockStepsBack(t *testing.T) {
 	t.Parallel()
-	clock := ids.NewFakeClock(time.Now())
+	clock := idstest.NewFakeClock(time.Now())
 	c := &forward{clock: clock}
 	first := c.Now()
 	clock.Advance(-2 * time.Second)
@@ -169,7 +170,7 @@ func newBench(t *testing.T, boardTOML string, scripts map[string]string) *bench 
 		t.Fatal(err)
 	}
 	b.files = &filestore.Store{Root: filepath.Join(root, ".berimbau", "store"), Author: "github:ana"}
-	b.fake = flow.NewFake(boardTOML)
+	b.fake = flowtest.NewFake(boardTOML)
 	b.deps = engine.Deps{
 		Pages: b.files, IDs: &inOrder{gen: ids.New()}, Clock: &forward{clock: ids.System()}, Repo: b.fake,
 		Config: &config.Config{Identity: "github:ana", Machine: "laptop", Consent: "card", KillGrace: 2 * time.Second,
@@ -239,7 +240,7 @@ func (b *bench) engine() *engine.Engine {
 	return e
 }
 
-// newCard is `new --take` in b's checkout. It is setup, so b.hook does not see it.
+// newCard is `add` in b's checkout. It is setup, so b.hook does not see it.
 func (b *bench) newCard(body string) state.Card {
 	b.t.Helper()
 	c, err := engine.Open(b.deps).New(ctx, "a card", body)
@@ -557,7 +558,7 @@ func TestNotYetCheckRunsOncePerTick(t *testing.T) {
 			b.until(b.newCard("").ID, "its exit check", func(c state.Card) bool {
 				return c.Phase == state.Exit && b.read("runs") != ""
 			})
-			b.deps.Clock = ids.NewFakeClock(time.Now().Add(tc.off))
+			b.deps.Clock = idstest.NewFakeClock(time.Now().Add(tc.off))
 			for i := range 3 {
 				before := strings.Count(b.read("runs"), "x")
 				b.tick()
@@ -950,7 +951,9 @@ func TestStopCancelOrMoveEndsARunningCheck(t *testing.T) {
 				if !eventually(t, "the check's supervisor, group and sleep to be gone", gone) {
 					return
 				}
-				if took := time.Since(began); took > 5*time.Second {
+				// The check sleeps 30 s, so one that ran out on its own takes longer than this. A
+				// tighter bound measures how loaded the machine is under the whole suite.
+				if took := time.Since(began); took > 20*time.Second {
 					t.Errorf("the check was stopped %s after the %s", took, tc.cmd)
 				}
 

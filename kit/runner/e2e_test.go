@@ -56,7 +56,7 @@ func TestEndToEnd(t *testing.T) {
 
 	a := b.newCardBody("card A", "make the title say berimbau")
 	b.waitFor(func() string { return map[bool]string{true: "y"}[b.card(a).Status == "awaiting_human"] })
-	b.run("approve", a, "ship it")
+	b.run("ok", a, "ship it")
 	b.waitFor(func() string { return map[bool]string{true: "y"}[b.card(a).Status == "done"] })
 
 	// The fixer ran twice; the review's finding reached the second run as feedback,
@@ -148,7 +148,7 @@ func (b *board) newCardBody(title, body string) string {
 	var c struct {
 		ID string `json:"id"`
 	}
-	if err := json.Unmarshal([]byte(b.run("new", title, "--body", body, "--take", "--json")), &c); err != nil || c.ID == "" {
+	if err := json.Unmarshal([]byte(b.run("add", title+"\n"+body, "--json")), &c); err != nil || c.ID == "" {
 		b.t.Fatalf("new card: %v", err)
 	}
 	return c.ID

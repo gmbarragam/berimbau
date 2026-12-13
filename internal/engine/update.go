@@ -32,7 +32,7 @@ type UpdateReport struct {
 // checkout that it can (repin). confirm sees the plan, its diff and its min_engine
 // before anything changes: false declines, an error refuses.
 func (e *Engine) Update(ctx context.Context, confirm func(UpdateReport) (bool, error)) (UpdateReport, error) {
-	unlock, err := e.lock(e.d.LockWait)
+	unlock, err := e.commandLock()
 	if err != nil {
 		return UpdateReport{}, err
 	}
