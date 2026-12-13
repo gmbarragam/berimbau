@@ -48,6 +48,8 @@ func TestWakeTouchedByEveryWrite(t *testing.T) {
 		{"add --no-take", func() []string { id = newID(t, r, "one"); return nil }},
 		{"add", func() []string { return []string{"add", "two"} }},
 		{"take", func() []string { return []string{"take", id} }},
+		// Writes no event: the wake is the one for freeing the project lock.
+		{"take again", func() []string { return []string{"take", id} }},
 		{"assign", func() []string { return []string{"assign", id, "github:bob"} }},
 		{"stop", func() []string { return []string{"stop", id} }},
 		{"cancel", func() []string { return []string{"cancel", id} }},

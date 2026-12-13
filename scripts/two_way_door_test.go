@@ -7,8 +7,9 @@ import (
 	"testing"
 )
 
-// Each case is the diff of a pull request merged on 2026-12-08, cut to the paths that
-// decide it. Six of those sixteen were two-way doors.
+// Each numbered case is the diff of a pull request merged on 2026-12-08, cut to the
+// paths that decide it. Six of those sixteen were two-way doors. The named cases are
+// not merged pull requests: each pins one kind of path.
 func TestTwoWayDoorSortsTheMergedPullRequests(t *testing.T) {
 	cases := []struct {
 		pr     string
@@ -34,6 +35,8 @@ func TestTwoWayDoorSortsTheMergedPullRequests(t *testing.T) {
 			[]string{"internal/stats/git.go", "internal/stats/stats_test.go"}},
 		{"ci gate", []string{"scripts/release-check", "scripts/install-check", "scripts/ci_test.go", ".goreleaser.yaml", "install.sh"},
 			[]string{"scripts/release-check", "scripts/install-check", "scripts/ci_test.go"}},
+		{"rules file", []string{"AGENTS.md", "CLAUDE.md", "scripts/rules_test.go", "README.md"},
+			[]string{"AGENTS.md", "CLAUDE.md", "scripts/rules_test.go"}},
 		{"#36", []string{"README.md", "scripts/verify", "docs/vocabulary.md"}, nil},
 		{"#49", []string{"internal/state/fuzz_test.go", "internal/state/testdata/fuzz/FuzzFoldModel/consent-root-claim"}, nil},
 		{"#51", []string{"internal/engine/act.go", "internal/engine/tick.go", "docs/v1-engine-core.md"}, nil},

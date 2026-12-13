@@ -1,8 +1,9 @@
 // Package machine holds what every board on one machine shares through files: the
 // launch lock and the wake file in the state directory. It does not import the engine.
 //
-// The wake file is a hint to serve and never state: its mtime says that some command
-// wrote an event, so serve ticks now instead of after its interval.
+// The wake file is a hint to serve and tick --watch and never state: its mtime says that
+// some command wrote an event or freed the project lock, so they tick now instead of after
+// their interval.
 package machine
 
 import (

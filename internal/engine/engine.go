@@ -55,6 +55,7 @@ type Deps struct {
 	LockWait   time.Duration // how long a command waits for the project lock; 0 means 15 s
 	Machine    *Machine      // nil: this checkout's wip is its own, with no launch lock
 	MaxWIP     int           // the board's cap from boards.toml; 0 means none
+	Released   func()        // called when a command frees the project lock; nil: nothing
 }
 
 // Machine is what a board shares with the others on this machine. WIP is the capacity
@@ -146,7 +147,7 @@ func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error
 	if title == "" {
 		return state.Card{}, fmt.Errorf("a card needs a title")
 	}
-	unlock, err := e.lock(e.d.LockWait)
+	unlock, err := e.commandLock()
 	if err != nil {
 		return state.Card{}, err
 	}
@@ -337,7 +338,7 @@ func (e *Engine) holdEnv(ctx context.Context, board eventlog.History) (Env, erro
 // checkout's active run away, it then signals that run; either way it stops the check
 // jobs the card no longer waits on.
 func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Log, state.Card) (event.Event, error)) (state.Card, error) {
-	unlock, err := e.lock(e.d.LockWait)
+	unlock, err := e.commandLock()
 	if err != nil {
 		return state.Card{}, err
 	}
@@ -433,6 +434,22 @@ func (e *Engine) lock(wait time.Duration) (func(), error) {
 		return func() {}, nil
 	}
 	return lock(filepath.Join(runsDir(e.d.Root), ".lock"), wait)
+}
+
+// commandLock is the project lock as a command that writes takes it: it waits for it, and
+// calls Deps.Released once it is free. A tick does not take it this way, or a watch would
+// wake itself forever.
+func (e *Engine) commandLock() (func(), error) {
+	unlock, err := e.lock(e.d.LockWait)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		unlock()
+		if e.d.Released != nil {
+			e.d.Released()
+		}
+	}, nil
 }
 
 func (e *Engine) at(point string) {
