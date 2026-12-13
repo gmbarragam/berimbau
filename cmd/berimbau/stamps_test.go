@@ -55,7 +55,7 @@ func TestStoredStampsKeepTheirFormat(t *testing.T) {
 	}
 
 	show("update", "--yes")
-	id := strings.Fields(show("new", "demo card", "--take"))[0]
+	id := strings.Fields(show("add", "demo card"))[0]
 	var view card
 	for end := time.Now().Add(20 * time.Second); view.Status != "awaiting_human" && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		show("tick")
@@ -63,7 +63,7 @@ func TestStoredStampsKeepTheirFormat(t *testing.T) {
 	}
 	show("status")
 	stamped(show("inbox", "--json"), "at")
-	show("approve", id)
+	show("ok", id)
 	show("tick")
 	stamped(show("card", id, "--json"), "ts", "started_at", "ended_at", "deadline", "at")
 	if out := show("report", id); !regexp.MustCompile(`started: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z · duration`).MatchString(out) {

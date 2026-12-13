@@ -30,7 +30,7 @@ picks fewer (repeat it for more).
 
 scenarios:
   agent-setup   help setup prints docs/agent-setup.md; the guide's trial with no
-                tokens (init --runner none --platform local, update, new --take,
+                tokens (init --runner none --platform local, update, add,
                 tick --watch to done) runs on a branch that tracks a remote, with
                 no config and no gh login: the guide's update line, run by sh,
                 prints a non-zero "update exit" without the identity and "update
@@ -49,7 +49,9 @@ scenarios:
   short-names   a local board whose first step has a human gate: add "title\nbody"
                 creates and takes a card (card shows title and body); ok with no
                 card approves the one at the gate; with two cards waiting ok fails
-                naming both; approve <id> prints the notice on stderr and works.
+                naming both; the removed approve <id> exits 1 naming berimbau ok
+                and leaves the card at its gate, ok <id> passes it; add --no-take
+                creates a card it does not take.
   github        an origin on github.com (a local bare repository stands in for it,
                 and a fake gh answers): init --runner none must choose platform
                 github; the same card walk and checks.
@@ -87,13 +89,13 @@ scenarios:
                 unit once, serve --once ticks it once.
 
   watch-wakes   takes about 3 s. tick --watch --forever --interval 10s runs
-                in the background on a repository; once it is idle, new --take from
+                in the background on a repository; once it is idle, add from
                 a second process makes it print the launch line within 2 s. The watch
                 is stopped by its pid.
 
   lock-during-check  takes about 7 s. A board whose enter check sleeps 5 s, a card
                 taken and tick running in the background, waiting for the check: a
-                new in the meantime must end within 3 s, since the tick holds no lock
+                add --no-take in the meantime must end within 3 s, since the tick holds no lock
                 while it waits. The tick then launches the card.
 
   workspace-moved  A board with a workspace hook, a card ticked until its
@@ -153,7 +155,7 @@ scenarios:
                 Each card's status and the harness in its runs' meta.json are printed.
 
   agy-harness   the kit runner and the fake agy and claude of kit/runner/testdata/bin, an
-                agent with `harness: agy, claude`, three cards through `new --take`, `tick`
+                agent with `harness: agy, claude`, three cards through `add`, `tick`
                 and `card`: done on agy; a command denied by the guard hook, then done on
                 agy; agy signed out, so never called with -p, and done on claude. No
                 .agents/hooks.json is left.
@@ -173,7 +175,7 @@ scenarios:
 
   auto-merge   a board whose one step runs a copy of this checkout's
                 .berimbau/agents/merger, a bare origin and a fake gh that logs its
-                arguments. Cards through new --take, tick and card: a two-way door
+                arguments. Cards through add, tick and card: a two-way door
                 merges; with enabled = false, then a past review_by, then an
                 auto-merge and its revert on origin/main, each card parks. Each
                 card's status and summary are printed.
@@ -367,9 +369,9 @@ def commit_board(w):
 def card_to_done(w, title, last_step):
     """Create a card, tick until it is done, and read it back. Returns its id."""
     w.berimbau("update", "--yes")
-    card = w.json("new", title, "--take", "--json").get("id")
+    card = w.json("add", title, "--json").get("id")
     if not card:
-        raise Failure("new", "the id of the new card", "none")
+        raise Failure("add", "the id of the new card", "none")
 
     deadline = time.monotonic() + DONE_TIMEOUT
     while True:
@@ -432,9 +434,7 @@ def short_names(w):
     w.berimbau("update", "--yes")
 
     # add creates and takes; the first line is the title, the rest the body.
-    added = w.berimbau("add", "short title\nthe body words")
-    if "is now" in added.stderr:
-        raise Failure("add", "no deprecation notice", one_line(added.stderr))
+    w.berimbau("add", "short title\nthe body words")
     first = w.cards()[0]["id"]
     mine = [c.get("id") for c in w.json("status", "--mine", "--json").get("cards", [])]
     expect("status --mine: the card add took", [first], mine)
@@ -463,13 +463,20 @@ def short_names(w):
     if "berimbau ok <card>" not in refused.stderr:
         raise Failure("ok", "a hint to name one card", one_line(refused.stderr))
 
-    # the old name still works, and says the new one on stderr.
-    old = w.berimbau("approve", ids[0])
-    if '"approve" is now "ok"' not in old.stderr:
-        raise Failure("approve", "a notice naming ok on stderr", one_line(old.stderr))
-    if "is now" in old.stdout:
-        raise Failure("approve", "the notice on stderr only", one_line(old.stdout))
-    expect("card --json: status after approve", True, w.json("card", ids[0], "--json").get("status") != "awaiting_human")
+    # the removed name fails, names the new one and leaves the card at its gate.
+    old = w.berimbau("approve", ids[0], want=1)
+    if 'use "berimbau ok"' not in old.stderr:
+        raise Failure("approve", "an error naming berimbau ok", one_line(old.stderr))
+    expect("card --json: status after approve", "awaiting_human", w.json("card", ids[0], "--json").get("status"))
+    w.berimbau("ok", ids[0])
+    expect("card --json: status after ok <id>", True, w.json("card", ids[0], "--json").get("status") != "awaiting_human")
+
+    # add --no-take creates a card and does not take it.
+    loose = w.json("add", "--no-take", "loose card", "--json").get("id")
+    if not loose:
+        raise Failure("add --no-take --json", "the id of the card", "none")
+    mine = [c.get("id") for c in w.json("status", "--mine", "--json").get("cards", [])]
+    expect("status --mine: holds the card add --no-take made", False, loose in mine)
 
 
 def github(w):
@@ -529,7 +536,7 @@ def serve(w):
         git(repo, "add", ".berimbau", ".gitignore")
         git(repo, "commit", "-q", "-m", "add berimbau board")
         at(repo, "update", "--yes")
-        at(repo, "new", f"serve card {n}", "--take")
+        at(repo, "add", f"serve card {n}")
 
     deadline = time.monotonic() + DONE_TIMEOUT
     while True:
@@ -611,11 +618,11 @@ def capacity(w):
     write(os.path.join(w.xdg, "berimbau", "boards.toml"), entries)
 
     def new_card(repo, title):
-        out = at(repo, "new", title, "--take", "--json").stdout
+        out = at(repo, "add", title, "--json").stdout
         try:
             return json.loads(out)["id"]
         except (ValueError, KeyError) as e:
-            raise Failure("new --take --json", "the id of the card", f"{e}: {one_line(out)!r}")
+            raise Failure("add --json","the id of the card", f"{e}: {one_line(out)!r}")
 
     def status():
         done = subprocess.run([w.binary, "status", "--all", "--json"], cwd=repos[0], env=env,
@@ -753,10 +760,10 @@ def idle_cost(w):
 
     say(f"[{w.name}] creating {IDLE_CARDS} cards and moving each {IDLE_MOVES} times (not echoed)")
     for n in range(IDLE_CARDS):
-        card = json.loads(quiet("new", f"idle card {n}", "--json"))["id"]
+        card = json.loads(quiet("add", "--no-take", f"idle card {n}", "--json"))["id"]
         for _ in range(IDLE_MOVES):
             quiet("move", card, "work")
-    running = w.json("new", "running card", "--take", "--json")["id"]
+    running = w.json("add", "running card", "--json")["id"]
     child = None
     try:
         w.berimbau("tick")  # launches the agent, so serve's pass has nothing to write
@@ -815,7 +822,7 @@ def neighbour(w):
         run(w.name, ["git", "add", "README.md"], repo, env)
         run(w.name, ["git", "commit", "-q", "-m", "first commit"], repo, env)
         at(repo, "init", "--runner", "none")
-    at(repos[0], "new", "neighbour card")
+    at(repos[0], "add", "--no-take", "neighbour card")
     # The second board has a config of its own with no identity; a gh that logs its calls.
     other = os.path.join(w.dir, "other.toml")
     bare = 'machine = "verify"\n'
@@ -840,7 +847,7 @@ def neighbour(w):
 
 
 WAKE_INTERVAL = 10  # seconds: far longer than the wake is allowed to take
-WAKE_WITHIN = 2  # seconds from new --take to the launch line
+WAKE_WITHIN = 2  # seconds from add to the launch line
 
 
 def watch_wakes(w):
@@ -876,8 +883,8 @@ def watch_wakes(w):
             if time.monotonic() > deadline or child.poll() is not None:
                 raise Failure("tick --watch --forever", "an idle line on stderr", one_line(open(err_path, encoding="utf-8").read()))
             time.sleep(0.05)
-        say(f"[{w.name}] $ berimbau new ... --take  (the watch is asleep for {WAKE_INTERVAL}s)")
-        at("new", "wake me", "--take")
+        say(f"[{w.name}] $ berimbau add ...  (the watch is asleep for {WAKE_INTERVAL}s)")
+        at("add", "wake me")
         taken = time.monotonic()
         while "launch ok" not in open(out_path, encoding="utf-8").read():
             if time.monotonic() - taken > WAKE_WITHIN:
@@ -923,7 +930,7 @@ def boards_symlink(w):
     run(w.name, ["git", "add", "-A"], repo, env)
     run(w.name, ["git", "commit", "-q", "-m", "board"], repo, env)
     at(repo, "update", "--yes")
-    at(repo, "new", "symlink card", "--take")
+    at(repo, "add", "symlink card")
     at(repo, "tick", want=None)
     # A hand-written registry that names both paths.
     write(boards_file, f"\n[[board]]\npath = {json.dumps(repo)}\n\n[[board]]\npath = {json.dumps(link)}\n")
@@ -944,7 +951,7 @@ def boards_symlink(w):
 
 
 CHECK_SLEEP = 5  # seconds the enter check takes: the tick waits for it
-NEW_WITHIN = 3  # seconds a new may take while the tick waits
+NEW_WITHIN = 3  # seconds an add may take while the tick waits
 
 
 def lock_during_check(w):
@@ -970,7 +977,7 @@ def lock_during_check(w):
     git("add", ".berimbau", ".gitignore")
     git("commit", "-q", "-m", "add berimbau board")
     at("update", "--yes")
-    at("new", "the card with a slow check", "--take")
+    at("add", "the card with a slow check")
 
     say(f"[{w.name}] $ berimbau tick  (a child, waiting for a {CHECK_SLEEP}s check; stopped by its pid or its end)")
     out_path = os.path.join(w.dir, "tick.out")
@@ -986,11 +993,11 @@ def lock_during_check(w):
             time.sleep(0.02)
         time.sleep(0.5)  # into the wait
         began = time.monotonic()
-        at("new", "made during the wait")
+        at("add", "--no-take", "made during the wait")
         took = time.monotonic() - began
         if took > NEW_WITHIN:
-            raise Failure("new during the wait", f"under {NEW_WITHIN}s", f"{took:.1f}s")
-        say(f"[{w.name}] new took {took:.1f}s while the tick waited for a {CHECK_SLEEP}s check")
+            raise Failure("add during the wait", f"under {NEW_WITHIN}s", f"{took:.1f}s")
+        say(f"[{w.name}] add took {took:.1f}s while the tick waited for a {CHECK_SLEEP}s check")
         if child.wait(timeout=30) != 0:
             raise Failure("tick", "exit 0", one_line(open(out_path, encoding="utf-8").read()))
     finally:
@@ -1022,9 +1029,9 @@ def workspace_moved(w):
         write(os.path.join(w.repo, ".berimbau", kind, name), f"#!/bin/sh\n{body}\n", 0o755)
     commit_board(w)
     w.berimbau("update", "--yes")
-    card = w.json("new", "a card whose tree moves", "--take", "--json").get("id")
+    card = w.json("add", "a card whose tree moves", "--json").get("id")
     if not card:
-        raise Failure("new", "the id of the new card", "none")
+        raise Failure("add","the id of the new card", "none")
     record = os.path.join(w.repo, ".berimbau", "runs", card, "workspace")
     deadline = time.monotonic() + DONE_TIMEOUT
     while not os.path.exists(record):
@@ -1163,7 +1170,7 @@ def stats(w):
     commit_board(w)
     done = card_to_done(w, "stats done", "review")
     w.berimbau("back", done, "redo it")
-    ids = {t: w.json("new", t, "--json").get("id") for t in ("stats stopped", "stats cancelled", "stats moved")}
+    ids = {t: w.json("add", "--no-take", t, "--json").get("id") for t in ("stats stopped", "stats cancelled", "stats moved")}
     w.berimbau("stop", ids["stats stopped"], "hold on")
     w.berimbau("cancel", ids["stats cancelled"], "not needed")
     w.berimbau("move", ids["stats moved"], "build", "skip the plan")
@@ -1211,9 +1218,9 @@ def back(w):
           f'while [ ! -f "{log}/go" ]; do sleep 0.1; done\n', 0o755)
     commit_board(w)
     w.berimbau("update", "--yes")
-    card = w.json("new", "send me back", "--take", "--json").get("id")
+    card = w.json("add", "send me back", "--json").get("id")
     if not card:
-        raise Failure("new", "the id of the new card", "none")
+        raise Failure("add","the id of the new card", "none")
 
     def seen(count):
         deadline = time.monotonic() + DONE_TIMEOUT
@@ -1265,7 +1272,7 @@ def lessons(w):
     write(os.path.join(w.repo, ".berimbau", "checks", "docs.md"), "Is the README complete?\n")
     commit_board(w)
     w.berimbau("update", "--yes")
-    ids = [w.json("new", f"lessons {n}", "--take", "--json").get("id") for n in "abc"]
+    ids = [w.json("add", f"lessons {n}", "--json").get("id") for n in "abc"]
     deadline = time.monotonic() + DONE_TIMEOUT
     while True:
         w.berimbau("tick")
@@ -1356,8 +1363,8 @@ def harness_chain(w):
         fake("pi", pi)
         if claude is None:
             expect(f"{label}: claude on PATH", None, shutil.which("claude", path=path))
-        say(f"[{w.name}] $ berimbau new {shlex.quote(label)} --take, then berimbau tick until it is done or held")
-        card = json.loads(quiet("new", label, "--take", "--json")).get("id")
+        say(f"[{w.name}] $ berimbau add {shlex.quote(label)}, then berimbau tick until it is done or held")
+        card = json.loads(quiet("add", label, "--json")).get("id")
         deadline = time.monotonic() + DONE_TIMEOUT
         while True:
             quiet("tick")
@@ -1436,7 +1443,7 @@ def agy_harness(w):
         fake("agy", scenario)
         fake("claude", "done")
         expect(f"{label}: agy on PATH is the fake's wrapper", os.path.join(w.bin, "agy"), shutil.which("agy", path=path))
-        card = json.loads(quiet("new", label, "--take", "--json", show=True)).get("id")
+        card = json.loads(quiet("add", label, "--json", show=True)).get("id")
         say(f"[{w.name}] $ berimbau tick  (until the card settles)")
         deadline = time.monotonic() + DONE_TIMEOUT
         while True:
@@ -1522,7 +1529,7 @@ def sandbox(w):
 
     def card(title, status):
         """A card taken and ticked until it settles: (its view, its meta.json)."""
-        cid = json.loads(quiet("new", title, "--take", "--json", show=True)).get("id")
+        cid = json.loads(quiet("add", title, "--json", show=True)).get("id")
         say(f"[{w.name}] $ berimbau tick  (until the card settles)")
         deadline = time.monotonic() + DONE_TIMEOUT
         while True:
@@ -1734,7 +1741,7 @@ def cut_short(w):
     write(os.path.join(w.repo, ".berimbau", "checks", "ready"), "#!/bin/sh\ntrue\n", 0o755)
     commit_board(w)
     w.berimbau("update", "--yes")
-    w.berimbau("new", "a long card", "--take")
+    w.berimbau("add", "a long card")
     warning = "stopped after 16 acts; the next tick goes on"
     out = w.berimbau("tick").stdout
     if warning not in out:
@@ -1762,7 +1769,7 @@ def board_config(w):
     machine_env = w.env()
 
     def took(env, title):
-        card = json.loads(run(w.name, [w.binary, "new", title, "--json"], w.repo, env).stdout).get("id")
+        card = json.loads(run(w.name, [w.binary, "add", "--no-take", title, "--json"], w.repo, env).stdout).get("id")
         run(w.name, [w.binary, "take", card], w.repo, env)
         out = json.loads(run(w.name, [w.binary, "card", card, "--json"], w.repo, env).stdout)
         return out["consent"]["machine"], out["consent"]["checkout"]
@@ -1851,9 +1858,9 @@ def harness(w, name, sandbox=None):
     body = ("Append one line that says verified to the end of README.md.\n\n"
             "Expected result: README.md keeps its first line and gains a second line, verified. "
             "No other file changes. There are no tests to add: the project has none.")
-    card = w.json("new", title, "--body", body, "--take", "--json").get("id")
+    card = w.json("add", f"{title}\n{body}", "--json").get("id")
     if not card:
-        raise Failure("new", "the id of the new card", "none")
+        raise Failure("add","the id of the new card", "none")
     deadline = time.monotonic() + HARNESS_TIMEOUT
     while True:
         w.berimbau("tick", timeout=300)
@@ -2173,9 +2180,9 @@ def auto_merge(w):
         w.git("push", "-q", "origin", "main", cwd=other)
 
     def card(title, status, want):
-        card = w.json("new", title, "--take", "--json").get("id")
+        card = w.json("add", title, "--json").get("id")
         if not card:
-            raise Failure("new", "the id of the new card", "none")
+            raise Failure("add", "the id of the new card", "none")
         deadline = time.monotonic() + DONE_TIMEOUT
         while True:
             w.berimbau("tick")

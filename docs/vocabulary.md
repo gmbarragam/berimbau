@@ -15,11 +15,8 @@ several roles has one row that lists them in `kind`.
 |---|---|---|
 | `add` | command | creates a card from the words and takes it here |
 | `ok` | command | approves a gate or answers an agent's question; the card may be left out when one waits for you |
-| `new` | command | deprecated alias of add, removed next version |
 | `take` | command, concept | a person's consent that this checkout runs a card |
-| `approve` | command | deprecated alias of ok, removed next version |
 | `back` | command | sends a card back to a step with the reason as feedback |
-| `reject` | hidden alias | the old name of `back`; prints that it is now `back` |
 | `assign` | command | sets the owner of a card or of its step |
 | `move` | command | puts a card in a step |
 | `stop` | command | kills a card's run and pauses the card |
@@ -79,8 +76,7 @@ several roles has one row that lists them in `kind`.
 | `of` | JSON key of `stats` | the sha of the auto-merge a revert undoes |
 | `pr` | JSON key of `stats` | the pull request number of that auto-merge, or `?` |
 | `--json` | flag | output as data |
-| `--body` | flag | the text of a new card |
-| `--take` | flag | take the card just created |
+| `--no-take` | flag | create the card without taking it |
 | `--to` | flag | the step a card sent back goes to |
 | `--step` | flag | assign the owner of the step, not of the card |
 | `--mine` | flag | only the cards taken here |

@@ -27,7 +27,7 @@ type Board struct {
 	Runner    string `toml:"runner"`    // runs agents/<n>.md and checks/<n>.md: .berimbau/runners/<Runner>
 	Workspace string `toml:"workspace"` // the workspace hook, relative to Root; "" runs every job in Root
 	Defaults  Limits `toml:"defaults"`
-	Steps     []Step `toml:"step"` // Steps[0] is where `new` puts a card
+	Steps     []Step `toml:"step"` // Steps[0] is where `add` puts a card
 }
 
 type Step struct {

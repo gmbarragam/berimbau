@@ -39,10 +39,10 @@ func two(t *testing.T) []*repo {
 	t.Helper()
 	a := newRepo(t)
 	a.ok("init", "--runner", "none")
-	a.ok("new", "card in a")
+	a.ok("add", "--no-take", "card in a")
 	b := another(t)
 	b.ok("init", "--runner", "none")
-	b.ok("new", "card in b")
+	b.ok("add", "--no-take", "card in b")
 	return []*repo{a, b}
 }
 

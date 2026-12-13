@@ -91,7 +91,7 @@ func TestBrokenMachineConfigWithBoardConfig(t *testing.T) {
 
 func TestServePassReportsBrokenMachineConfigAndLaunchesNothing(t *testing.T) {
 	r := activeBoard(t)
-	newID(t, r, "ready card", "--take")
+	r.ok("take", newID(t, r, "ready card"))
 	eventsOf := func() int {
 		n := 0
 		filepath.WalkDir(filepath.Join(r.root, ".berimbau", "store"), func(_ string, d fs.DirEntry, err error) error {
@@ -128,7 +128,7 @@ func TestServePassReportsBrokenMachineConfigAndLaunchesNothing(t *testing.T) {
 
 func TestServeMissingMachineConfigLaunches(t *testing.T) {
 	r := activeBoard(t)
-	newID(t, r, "ready card", "--take")
+	r.ok("take", newID(t, r, "ready card"))
 	ownConfig(t)
 	if err := os.Remove(machineConfigPath()); err != nil {
 		t.Fatal(err)

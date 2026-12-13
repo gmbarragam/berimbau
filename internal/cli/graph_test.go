@@ -35,7 +35,7 @@ func TestGraphCard(t *testing.T) {
 	p := flowProject(t)
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "a card", "--take")
+	p.ok(&c, "add", "a card")
 	for end := time.Now().Add(20 * time.Second); c.Status != "done"; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("card never got done: %+v", c)
@@ -44,7 +44,7 @@ func TestGraphCard(t *testing.T) {
 		p.ok(&c, "card", c.ID)
 	}
 	var fresh card
-	p.ok(&fresh, "new", "another")
+	p.ok(&fresh, "add", "--no-take", "another")
 	// The shortest prefix of c that is not also fresh's.
 	n := 1
 	for strings.HasPrefix(fresh.ID, c.ID[:n]) {
@@ -86,7 +86,7 @@ func TestGraphCardRetried(t *testing.T) {
 	})
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "partial payment", "--take")
+	p.ok(&c, "add", "partial payment")
 	for end := time.Now().Add(30 * time.Second); c.Status != "awaiting_human"; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("card never waited for a person: %+v", c)
@@ -136,8 +136,8 @@ func TestGraphRefusals(t *testing.T) {
 	t.Run("cards", func(t *testing.T) {
 		p := flowProject(t)
 		var a, b card
-		p.ok(&a, "new", "one")
-		p.ok(&b, "new", "two")
+		p.ok(&a, "add", "--no-take", "one")
+		p.ok(&b, "add", "--no-take", "two")
 		refused(t, p, "zzz", "--card", "zzz")
 		refused(t, p, "card", "--card", a.ID[:1]) // both ids start with it
 	})
@@ -158,7 +158,7 @@ func TestGraphRefusals(t *testing.T) {
 func TestGraphWritesNothing(t *testing.T) {
 	p := flowProject(t)
 	var c card
-	p.ok(&c, "new", "a card")
+	p.ok(&c, "add", "--no-take", "a card")
 	unchanged := func(args ...string) {
 		t.Helper()
 		before := tree(t, p.root)

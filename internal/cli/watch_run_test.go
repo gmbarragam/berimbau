@@ -25,7 +25,7 @@ func TestTickWatchRunsToTheGateAndToDone(t *testing.T) {
 	p := newProject(t, gated, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "hello", "--take")
+	p.ok(&c, "add", "hello")
 
 	out, errOut, code := p.run("tick", "--watch", "--interval", "1s")
 	if code != 0 || !strings.Contains(out, "launch ok") || !strings.Contains(out, "park: awaiting_human (gate)") ||
@@ -88,7 +88,7 @@ func TestTickWatchForeverTicksABackWhileIdle(t *testing.T) {
 	p := newProject(t, gated, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "hello", "--take")
+	p.ok(&c, "add", "hello")
 
 	rejected := false
 	out, errOut, code := p.watchForever(func(_ int, _, errOut string) bool {
@@ -117,7 +117,7 @@ func TestTickWatchForeverTicksABackWhileIdle(t *testing.T) {
 func TestTickWatchForeverSignalWhileIdleExitsZero(t *testing.T) {
 	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
-	p.run("new", "not taken")
+	p.run("add", "--no-take", "not taken")
 	_, errOut, code := p.watchForever(func(int, string, string) bool { return true })
 	if code != 0 || !strings.Contains(errOut, idleSays) || !strings.Contains(errOut, "stopped") || strings.Contains(errOut, resumeSays) {
 		t.Errorf("exit %d, stderr %q", code, errOut)
@@ -129,7 +129,7 @@ func TestTickWatchForeverPicksUpANewlyTakenCard(t *testing.T) {
 	p.run("update", "--yes")
 	out, errOut, code := p.watchForever(func(n int, out, _ string) bool {
 		if n == 1 {
-			if _, e, code := p.run("new", "later", "--take"); code != 0 {
+			if _, e, code := p.run("add", "later"); code != 0 {
 				t.Fatalf("new: exit %d\n%s", code, e)
 			}
 		}
@@ -146,7 +146,7 @@ func TestTickWatchForeverKeepsTickingAHeldRun(t *testing.T) {
 	p := newProject(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"sleeper\" }]\n", map[string]string{"agents/sleeper": "exec sleep 30"})
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "long", "--take")
+	p.ok(&c, "add", "long")
 
 	var held card
 	out, errOut, code := p.watchForever(func(n int, _, _ string) bool {
@@ -180,7 +180,7 @@ func TestTickWatchStopsWithNothingToWatch(t *testing.T) {
 	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	start := time.Now()
-	for i, args := range [][]string{{"tick", "--watch"}, {"new", "not taken"}, {"tick", "--watch"}} {
+	for i, args := range [][]string{{"tick", "--watch"}, {"add", "--no-take", "not taken"}, {"tick", "--watch"}} {
 		out, errOut, code := p.run(args...)
 		if code != 0 {
 			t.Fatalf("%v: exit %d\n%s%s", args, code, out, errOut)
@@ -224,7 +224,7 @@ func cutShortProject(t *testing.T) (*project, card) {
 	p := newProject(t, board.String(), map[string]string{"checks/ready": "true"})
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "long", "--take")
+	p.ok(&c, "add", "long")
 	return p, c
 }
 
@@ -301,7 +301,7 @@ func idleWatch(t *testing.T) (p *project, out, errb *syncBuf, done chan int) {
 // interval is launched within a second, because new touches the wake file.
 func TestTickWatchForeverWakesOnTheWakeFile(t *testing.T) {
 	p, out, errb, done := idleWatch(t)
-	if _, e, code := p.run("new", "x", "--take"); code != 0 {
+	if _, e, code := p.run("add", "x"); code != 0 {
 		t.Fatalf("new: exit %d\n%s", code, e)
 	}
 	for end := time.Now().Add(time.Second); !strings.Contains(out.String(), "launch ok"); time.Sleep(10 * time.Millisecond) {
@@ -337,7 +337,7 @@ func TestTickWatchSignalLeavesAgentsRunning(t *testing.T) {
 	p := newProject(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"sleeper\" }]\n", map[string]string{"agents/sleeper": "exec sleep 30"})
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "long", "--take")
+	p.ok(&c, "add", "long")
 
 	var out, errb syncBuf
 	done := make(chan int)
