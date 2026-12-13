@@ -1,0 +1,40 @@
+#!/bin/sh
+# Says whether a change is a two-way door: cheap to revert, so it may merge on a green
+# gate. A change that touches a one-way path in reason() needs a person at the gate.
+#
+# usage: .berimbau/two-way-door [<base> [<head>]]   diff of head against its merge base
+#                                                    with base (origin/<base branch>, HEAD)
+#        .berimbau/two-way-door -                    paths on stdin, one per line
+# exit 0: two-way door. exit 1: one-way, each one-way path printed with its reason.
+# exit 2: usage or git error.
+
+reason() {
+	# Add this project's own one-way paths here: what a revert does not undo, such as
+	# database migrations or files that other people copy.
+	case $1 in
+	'"'*) echo "git quotes this file name: check it by hand" ;;
+	.berimbau/*) echo "the board's own flow, checks, door script and policy: it can loosen the gate that judges it" ;;
+	.github/*) echo "CI: it can loosen the gate that judges it" ;;
+	esac
+}
+
+base=@BASE_SH@
+if [ "$1" = - ]; then
+	paths=$(cat)
+else
+	paths=$(git -c core.quotePath=false diff --no-renames --name-only "${1:-origin/$base}...${2:-HEAD}") || exit 2
+fi
+
+# One path per line: a name with a space stays whole.
+oneway=0
+while IFS= read -r path; do
+	[ -n "$path" ] || continue
+	why=$(reason "$path")
+	[ -n "$why" ] || continue
+	printf '%s: %s\n' "$path" "$why"
+	oneway=1
+done <<EOF
+$paths
+EOF
+[ $oneway = 0 ] && echo "two-way door"
+exit $oneway

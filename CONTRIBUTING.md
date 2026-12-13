@@ -72,7 +72,8 @@ gives before and after.
 
 `scripts/two-way-door` says whether a change is cheap to revert. It prints each
 path a person should see before merge: stored records, `.berimbau/`, `.github/`,
-the files `init` copies into projects, the brief, `AGENTS.md` and the `CLAUDE.md`
+the files `init` copies into projects (and `embed.go`, which says what some of them
+are), the brief, `AGENTS.md` and the `CLAUDE.md`
 that points to it, the gate itself (this script, the release and install checks CI
 runs, and their tests) and the rule tests `AGENTS.md` names plus `scripts/rules_test.go`.
 It exits 0 when there is none, and 1 when there is one.
@@ -85,6 +86,10 @@ pull request cannot change the verdict on itself. The file has three keys:
 that commit is in history and the key is `true`). `berimbau stats --since <duration>`
 lists the auto-merges and their reverts from git history of `main`, with the rest of
 the board's counts. Fetch first, because a stale local branch can miss a revert.
+
+`.berimbau/agents/merger` and `.berimbau/checks/merged` are also what
+`init --auto-merge` writes into other projects (`embed.go`), with the `base=` and
+`door=` lines of the merger replaced: keep them free of anything about this repository.
 
 ```sh
 scripts/two-way-door origin/main HEAD

@@ -105,6 +105,8 @@ Your identity comes from `gh api user` on first use, or add
 build → review ⇄ fix) needs only git: you merge the branch `card/<id8>` when
 the card is done. `github` (plan → build → PR → review ⇄ fix → validate), for a
 GitHub repository, ends with a green pull request that you merge.
+`init --auto-merge` (GitHub only, off until you turn it on) adds a step that
+merges the changes that are cheap to revert (`berimbau help flow`).
 `--platform local|github` forces either.
 
 For real agents, run `berimbau init` (Claude runner) and edit the agent files

@@ -138,7 +138,13 @@ several roles has one row that lists them in `kind`.
 | `ai-jail` | value of `sandbox` and of `--sandbox` | the sandbox program the runner wraps a harness call in |
 | `--sandbox` | flag of `scripts/verify` | with `--harness`, the real run goes inside that sandbox |
 | `board.toml` | file | the board: its steps, agents, checks and limits |
-| `auto-merge` | file, value of `--scenario` | `.berimbau/auto-merge` of this repository's board: the policy its `merge` step reads from `origin/main`; the scenario runs that step on real cards |
+| `auto-merge` | file, value of `--scenario`, directory of `initfiles/` | `.berimbau/auto-merge` of this repository's board and of a board `init --auto-merge` writes: the policy the `merge` step reads from the base branch on origin; the scenario runs that step on real cards |
+| `--auto-merge` | flag | `init` writes the merge step, its door script and its policy, off |
+| `init-auto-merge` | value of `--scenario` | a card goes through the board `init --auto-merge` wrote, off and then on |
+| `two-way-door` | file, entry of `initfiles/auto-merge/` | the script that says whether a change is cheap to revert: `scripts/two-way-door` here, `.berimbau/two-way-door` in a board `init` wrote |
+| `merge` | step id | merges the pull request of a two-way door while auto-merge is on |
+| `merger` | agent | the script agent of the `merge` step |
+| `merged` | check | the pull request of the current branch is merged |
 | `enabled` | `auto-merge` key | whether the board merges two-way doors itself |
 | `review_by` | `auto-merge` key | the last day it merges; a person then sets a new one |
 | `stop_on_revert` | `auto-merge` key | whether a revert of an auto-merge on main stops merging |
