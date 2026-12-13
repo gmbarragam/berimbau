@@ -159,7 +159,7 @@ func TestTickRereadsACardBeforeItWrites(t *testing.T) {
 func TestTickSeesWhatACommandWroteDuringACheckWait(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"wait\" }]\nexit = [{ check = \"slow\" }]\n",
-		map[string]string{"agents/wait": waiting, "checks/slow": "sleep 0.5"})
+		map[string]string{"agents/wait": waiting, "checks/slow": slowCheck})
 	release(t, b)
 	b.deps.Config.WIP = 5
 	b.deps.LockWait = time.Second
@@ -185,6 +185,7 @@ func TestTickSeesWhatACommandWroteDuringACheckWait(t *testing.T) {
 					t.Error(err)
 				}
 				b.take(untaken.ID)
+				write(t, filepath.Join(b.out, "check"), "")
 			})
 		}
 	}
@@ -219,7 +220,7 @@ func (f *failingList) List(ctx context.Context) ([]store.Summary, error) {
 func TestTickDropsItsFoldsWhenTheReadAfterACheckWaitFails(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"wait\" }]\nexit = [{ check = \"slow\" }]\n",
-		map[string]string{"agents/wait": waiting, "checks/slow": "sleep 0.5"})
+		map[string]string{"agents/wait": waiting, "checks/slow": slowCheck})
 	release(t, b)
 	b.deps.Config.WIP = 5
 	b.deps.LockWait = time.Second
@@ -244,6 +245,7 @@ func TestTickDropsItsFoldsWhenTheReadAfterACheckWaitFails(t *testing.T) {
 			once.Do(func() {
 				b.take(untaken.ID)
 				pages.fail.Store(true)
+				write(t, filepath.Join(b.out, "check"), "")
 			})
 		}
 	}

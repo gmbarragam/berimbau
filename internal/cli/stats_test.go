@@ -36,7 +36,7 @@ func statsBoard(t *testing.T) *repo {
 	r.commit("the board")
 	ids := map[string]string{}
 	for _, title := range []string{"a", "b", "c"} {
-		r.ok("new", title)
+		r.ok("add", "--no-take", title)
 	}
 	out := r.ok("status", "--json")
 	var st struct {
@@ -163,7 +163,7 @@ func TestStatsText(t *testing.T) {
 func TestStatsRevertsUnknownKeepsTheCounts(t *testing.T) {
 	r := newRepo(t)
 	r.ok("init", "--runner", "none")
-	r.ok("new", "a")
+	r.ok("add", "--no-take", "a")
 	out := r.ok("stats")
 	if !strings.Contains(out, "created: 1\n") || !strings.Contains(out, "reverts: unknown (no main branch)\n") {
 		t.Fatalf("output:\n%s", out)
@@ -190,7 +190,7 @@ func TestStatsMissingBoardDoesNotStopOthers(t *testing.T) {
 
 func TestWindowOverTwoBoardsKeptApart(t *testing.T) {
 	rs := two(t)
-	rs[1].ok("new", "second card in b")
+	rs[1].ok("add", "--no-take", "second card in b")
 	s := statsOf(t, rs[1])
 	if len(s.Boards) != 2 || s.Boards[0]["path"] != rs[0].root || s.Boards[0]["created"] != 1.0 ||
 		s.Boards[1]["path"] != rs[1].root || s.Boards[1]["created"] != 2.0 {

@@ -240,7 +240,7 @@ func (b *bench) engine() *engine.Engine {
 	return e
 }
 
-// newCard is `new --take` in b's checkout. It is setup, so b.hook does not see it.
+// newCard is `add` in b's checkout. It is setup, so b.hook does not see it.
 func (b *bench) newCard(body string) state.Card {
 	b.t.Helper()
 	c, err := engine.Open(b.deps).New(ctx, "a card", body)

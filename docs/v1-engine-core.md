@@ -16,7 +16,7 @@ store.Pages (a file store or ai-memory, with store.Cached in front)
 ```
 
 - **R1. One transition is one event.** No transition needs two writes to be valid, so a crash never leaves half a
-  state. `new --take` is two transitions: the card stays created if the take is refused.
+  state. `add` is two transitions: the card stays created if the take is refused. `add --no-take` is only the first.
 - **R2. The fold never reads `board.toml`.** What depends on the board (caps, routing, `next`, gate, role, step
   owner) is decided by the writer and recorded in an event, so a replay gives the same state on any flow version.
 - **R3. Only tick and people's commands write events.** A supervisor and an agent write only local files. Those
@@ -29,7 +29,9 @@ Import rules:
 - `event`, `page` and `state` do no I/O. `TestPurePackagesDoNoIO` lists the direct imports each may have; `state`
   still reaches `store` transitively through `eventlog.History`.
 - `supervise` cannot reach the store, even transitively (`TestSuperviseNeverImportsTheStore`).
-- The engine never depends on `kit/` and knows nothing about Claude (`TestEngineDoesNotDependOnKit`).
+- `internal/engine` never depends on `kit/` and knows nothing about Claude. The binary takes one thing from `kit/`:
+  the bytes of the runner file, through `berimbau/kit/runner`, which imports only `embed`, for `init` to write
+  (`TestEngineDoesNotDependOnKit`).
 - Only `flow/gitrepo` runs git (`TestOnlyGitrepoRunsGit`); the engine sees `flow.Repo`.
 - Stored wall-clock times are `stamp.Wall` and order nothing. Order comes from event ids (`ids.Gen` mints past the
   card's head) or from `proc.Instant`, the monotonic clock. Tests set time with `idstest.FakeClock`.

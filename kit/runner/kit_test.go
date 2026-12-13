@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -17,22 +18,33 @@ import (
 	"berimbau/internal/proc"
 )
 
-// TestEngineDoesNotDependOnKit: the engine build never reaches into kit/.
+// TestEngineDoesNotDependOnKit: the engine never reaches into kit/, and the binary
+// takes only the runner file's bytes from it, through a package that imports embed alone.
 func TestEngineDoesNotDependOnKit(t *testing.T) {
-	cmd := exec.Command("go", "list", "-deps", "./cmd/berimbau")
-	cmd.Dir = filepath.Join("..", "..")
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go list: %v", err)
-	}
-	deps := strings.Fields(string(out))
-	if len(deps) == 0 {
-		t.Fatal("go list printed no packages")
-	}
-	for _, p := range deps {
-		if p == "berimbau/kit" || strings.HasPrefix(p, "berimbau/kit/") {
-			t.Errorf("cmd/berimbau depends on %s", p)
+	list := func(args ...string) []string {
+		t.Helper()
+		cmd := exec.Command("go", append([]string{"list"}, args...)...)
+		cmd.Dir = filepath.Join("..", "..")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("go list %v: %v", args, err)
 		}
+		words := strings.Fields(string(out))
+		if len(words) == 0 {
+			t.Fatalf("go list %v printed nothing", args)
+		}
+		return words
+	}
+	const embedded = "berimbau/kit/runner"
+	for _, c := range []struct{ pkg, allowed string }{{"./cmd/berimbau", embedded}, {"./internal/engine", ""}} {
+		for _, p := range list("-deps", c.pkg) {
+			if (p == "berimbau/kit" || strings.HasPrefix(p, "berimbau/kit/")) && p != c.allowed {
+				t.Errorf("%s depends on %s", c.pkg, p)
+			}
+		}
+	}
+	if got := list("-f", `{{join .Imports " "}}`, embedded); !slices.Equal(got, []string{"embed"}) {
+		t.Errorf("%s imports %v, want only embed", embedded, got)
 	}
 }
 
@@ -303,7 +315,7 @@ func (b *board) newCard() string {
 	var c struct {
 		ID string `json:"id"`
 	}
-	if err := json.Unmarshal([]byte(b.run("new", "card", "--body", "do it", "--take", "--json")), &c); err != nil || c.ID == "" {
+	if err := json.Unmarshal([]byte(b.run("add", "card\ndo it", "--json")), &c); err != nil || c.ID == "" {
 		b.t.Fatalf("new card: %v", err)
 	}
 	return c.ID

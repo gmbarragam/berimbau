@@ -54,8 +54,8 @@ exit 75`,
 		return out
 	}
 	show("update", "--yes")
-	a := strings.Fields(show("new", "A", "--take"))[0]
-	b := strings.Fields(show("new", "B", "--take"))[0]
+	a := strings.Fields(show("add", "A"))[0]
+	b := strings.Fields(show("add", "B"))[0]
 	// Ids made in the same millisecond are not ordered by creation, and the tick serves the
 	// lowest id first: name the cards by that order, not by the order they were made in.
 	if b < a {

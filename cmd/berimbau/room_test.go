@@ -71,15 +71,15 @@ func TestWatchGivesAFreedSlotToTheOldestCard(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 		}
-		id := strings.Fields(show(append([]string{"new"}, args...)...))[0]
+		id := strings.Fields(show(append([]string{"add"}, args...)...))[0]
 		cards = append(cards, id)
 		return id
 	}
 
-	a := newCard("A")
-	b := newCard("B", "--take")
+	a := newCard("A", "--no-take")
+	b := newCard("B")
 	show("tick")
-	third := newCard("C", "--take")
+	third := newCard("C")
 	show("take", a)
 	gate(b)
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {

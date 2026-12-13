@@ -139,7 +139,7 @@ func TestTickRunsACardToDone(t *testing.T) {
 		t.Fatalf("update = %+v", upd)
 	}
 	var created card
-	p.ok(&created, "new", "ship", "it", "--take")
+	p.ok(&created, "add", "ship", "it")
 	if created.Title != "ship it" || created.Consent == nil || created.Consent.Scope != "card" || created.Pin != upd.To {
 		t.Fatalf("new --take = %+v", created)
 	}
@@ -182,8 +182,8 @@ func TestHoldsShowInTickStatusAndCard(t *testing.T) {
 		t.Fatalf("update: exit %d\n%s", code, errOut)
 	}
 	var a, b card
-	p.ok(&a, "new", "first")
-	p.ok(&b, "new", "second")
+	p.ok(&a, "add", "--no-take", "first")
+	p.ok(&b, "add", "--no-take", "second")
 	needs := "needs_take: run `berimbau take " + a.ID + "`"
 
 	out, _, code := p.run("tick")
@@ -234,11 +234,11 @@ func TestPeopleCommandsRefuseInsideAContract(t *testing.T) {
 	p := newProject(t, plainSteps, nil)
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "a card")
+	p.ok(&c, "add", "--no-take", "a card")
 	t.Setenv("BERIMBAU_CONTRACT", "1")
 	before := p.pages()
-	for _, args := range [][]string{{"take", c.ID}, {"new", "another", "--take"}, {"move", c.ID, "build"}, {"update", "--yes"},
-		{"approve", c.ID}, {"reject", c.ID, "use X"}, {"assign", c.ID, "bob"}} {
+	for _, args := range [][]string{{"take", c.ID}, {"add", "another"}, {"move", c.ID, "build"}, {"update", "--yes"},
+		{"ok", c.ID}, {"back", c.ID, "use X"}, {"assign", c.ID, "bob"}} {
 		_, errOut, code := p.run(args...)
 		if code != 1 || !strings.Contains(errOut, "people commands cannot run inside an agent or a check") {
 			t.Errorf("berimbau %v: exit %d, %q", args, code, errOut)
@@ -267,7 +267,7 @@ func TestGateCommands(t *testing.T) {
 		map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "a card", "--take")
+	p.ok(&c, "add", "a card")
 	tickUntil := func(status, step string) {
 		for end := time.Now().Add(20 * time.Second); c.Status != status || c.Step != step; time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(end) {
@@ -284,8 +284,8 @@ func TestGateCommands(t *testing.T) {
 
 	p.as("bob")
 	before := p.pages()
-	if _, errOut, code := p.run("approve", c.ID); code != 1 || errOut != approveNotice+"berimbau approve: the gate of step review belongs to github:ana; you are github:bob\n" || p.pages() != before {
-		t.Fatalf("bob's approve: exit %d, %q, %d new pages", code, errOut, p.pages()-before)
+	if _, errOut, code := p.run("ok", c.ID); code != 1 || errOut != "berimbau ok: the gate of step review belongs to github:ana; you are github:bob\n" || p.pages() != before {
+		t.Fatalf("bob's ok: exit %d, %q, %d new pages", code, errOut, p.pages()-before)
 	}
 
 	p.as("ana")
@@ -295,7 +295,7 @@ func TestGateCommands(t *testing.T) {
 	}
 	tickUntil("awaiting_human", "review")
 	p.ok(&c, "assign", c.ID, "github:ana", "--step")
-	p.ok(&c, "approve", c.ID, "looks", "good")
+	p.ok(&c, "ok", c.ID, "looks", "good")
 	tickUntil("done", "build")
 	if c.EffectiveOwner != "" || len(c.Approvals) != 1 || c.Approvals[0].Step != "review" || c.Approvals[0].By != "github:ana" {
 		t.Fatalf("done: %+v", c)
@@ -311,7 +311,7 @@ func TestBackWithNoCardAndOneWaitingCard(t *testing.T) {
 	p := newProject(t, backBoard, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "a card")
+	p.ok(&c, "add", "--no-take", "a card")
 	var back card
 	p.ok(&back, "back", "use X")
 	if back.ID != c.ID || back.Status != "idle" || p.feedback(c.ID) != "use X" {
@@ -326,8 +326,8 @@ func TestBackWithNoCardAndNoneOrManyWaiting(t *testing.T) {
 		t.Fatalf("none waiting: exit %d, %q", code, errOut)
 	}
 	var one, two card
-	p.ok(&one, "new", "one")
-	p.ok(&two, "new", "two")
+	p.ok(&one, "add", "--no-take", "one")
+	p.ok(&two, "add", "--no-take", "two")
 	before := p.pages()
 	_, errOut, code := p.run("back", "use X")
 	if code == 0 || !strings.Contains(errOut, "2 cards wait for you") || !strings.Contains(errOut, one.ID) || !strings.Contains(errOut, two.ID) || p.pages() != before {
@@ -339,8 +339,8 @@ func TestBackWithACardAndReason(t *testing.T) {
 	p := newProject(t, backBoard, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	var c, one card
-	p.ok(&c, "new", "a card")
-	p.ok(&one, "new", "another") // two wait, so the card must be named
+	p.ok(&c, "add", "--no-take", "a card")
+	p.ok(&one, "add", "--no-take", "another") // two wait, so the card must be named
 	p.ok(&c, "back", c.ID, "use", "X", "--to", "plan")
 	if c.Step != "plan" || p.feedback(c.ID) != "use X" {
 		t.Fatalf("after back: %+v", c)
@@ -351,7 +351,7 @@ func TestBackReasonThatLooksLikeNoCard(t *testing.T) {
 	p := newProject(t, backBoard, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "a card")
+	p.ok(&c, "add", "--no-take", "a card")
 	p.ok(&c, "back", "fix the tests")
 	if got := p.feedback(c.ID); got != "fix the tests" {
 		t.Fatalf("after back: feedback %q", got)
@@ -375,20 +375,6 @@ func (p *project) feedback(card string) string {
 		p.t.Fatal(err)
 	}
 	return string(data)
-}
-
-func TestRejectIsAHiddenAlias(t *testing.T) {
-	p := newProject(t, backBoard, map[string]string{"agents/ok": "true"})
-	p.run("update", "--yes")
-	var c card
-	p.ok(&c, "new", "a card")
-	out, errOut, code := p.run("reject", c.ID, "use X")
-	if code != 0 || !strings.Contains(errOut, "reject is now back") || !strings.Contains(out, c.ID) {
-		t.Fatalf("reject: exit %d, stdout %q, stderr %q", code, out, errOut)
-	}
-	if help, _, _ := p.run("help"); strings.Contains(help, "reject") {
-		t.Errorf("help lists reject:\n%s", help)
-	}
 }
 
 // nothingLeft fails when a supervisor or an agent group under runs outlives the test.
@@ -421,8 +407,8 @@ func TestInboxAndMine(t *testing.T) {
 		map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	var c, other card
-	p.ok(&c, "new", "gated work", "--take")
-	p.ok(&other, "new", "nobody took this")
+	p.ok(&c, "add", "gated work")
+	p.ok(&other, "add", "--no-take", "nobody took this")
 	for end := time.Now().Add(20 * time.Second); c.Status != "awaiting_human"; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("the card never reached the gate: %+v", c)
@@ -479,7 +465,7 @@ exit 76`})
 	write(t, filepath.Join(p.root, "meta.json"), string(meta), 0o644)
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "a card", "--take")
+	p.ok(&c, "add", "a card")
 	for end := time.Now().Add(20 * time.Second); c.Status != "awaiting_human"; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("the card was never held: %+v", c)
@@ -546,7 +532,7 @@ func TestFailingNotifierWarnsAndTickExitsZero(t *testing.T) {
 		t.Fatalf("update: exit %d\n%s", code, errOut)
 	}
 	var c card
-	p.ok(&c, "new", "a card", "--take")
+	p.ok(&c, "add", "a card")
 	out, errOut, code := p.run("tick")
 	log := filepath.Join(p.root, ".berimbau", "runs", "notify", "broken.log")
 	if code != 0 || !strings.Contains(out, c.ID+"  enter step build") ||
@@ -595,7 +581,7 @@ exec sleep 30`})
 	write(t, filepath.Join(p.root, "progress.json"), string(obj), 0o644)
 	p.run("update", "--yes")
 	var c card
-	p.ok(&c, "new", "a card", "--take")
+	p.ok(&c, "add", "a card")
 
 	type progressed struct {
 		card
@@ -679,7 +665,7 @@ func TestStoreSwitchReadsTheNewStore(t *testing.T) {
 	p := newProject(t, plainSteps, nil)
 	p.ok(&struct{}{}, "update", "--yes")
 	var first card
-	p.ok(&first, "new", "first")
+	p.ok(&first, "add", "--no-take", "first")
 	if got := p.listed(); !slices.Equal(got, []string{first.ID}) {
 		t.Fatalf("status on the first store lists %v, want %s", got, first.ID)
 	}
@@ -697,7 +683,7 @@ func TestStoreSwitchReadsTheNewStore(t *testing.T) {
 		t.Errorf("update did not create the new store: %v", err)
 	}
 	var second card
-	p.ok(&second, "new", "second")
+	p.ok(&second, "add", "--no-take", "second")
 	if got := p.listed(); !slices.Equal(got, []string{second.ID}) {
 		t.Errorf("status on the new store lists %v, want only %s", got, second.ID)
 	}
@@ -713,7 +699,7 @@ func TestStoreSwitchReadsTheNewStore(t *testing.T) {
 func TestUnkeyedCacheIsIgnored(t *testing.T) {
 	p := newProject(t, plainSteps, nil)
 	p.ok(&struct{}{}, "update", "--yes")
-	p.ok(&struct{}{}, "new", "first")
+	p.ok(&struct{}{}, "add", "--no-take", "first")
 	p.listed() // fills the cache
 
 	cache := filepath.Join(p.root, ".berimbau", "runs", "cache")
@@ -763,7 +749,7 @@ func TestReportReadsOnlyTheStore(t *testing.T) {
 	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
 	p.ok(&struct{}{}, "update", "--yes")
 	var created card
-	p.ok(&created, "new", "ship", "it", "--take")
+	p.ok(&created, "add", "ship", "it")
 	for end := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		var c card
 		p.ok(&struct{}{}, "tick")

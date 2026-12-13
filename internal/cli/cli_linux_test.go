@@ -58,7 +58,7 @@ func TestUpdateAsksOnATerminal(t *testing.T) {
 // when it refuses.
 func TestInboxInteractiveRefusals(t *testing.T) {
 	p := newProject(t, plainSteps, nil)
-	p.run("new", "a card")
+	p.run("add", "--no-take", "a card")
 	before := p.pages()
 	const noTerminal = "berimbau inbox: inbox -i needs a terminal on stdin and stdout; run `berimbau inbox` for the list\n"
 	refused := func(name, want string, args ...string) {

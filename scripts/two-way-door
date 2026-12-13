@@ -16,6 +16,7 @@ reason() {
 	internal/archtest/* | internal/guard/* | internal/testenv/* | internal/stamp/* | internal/cli/vocabulary_test.go)
 		echo "the repo's rule tests (CLAUDE.md): loosening one lets every later change through" ;;
 	*_test.go | */testdata/*) ;;
+	kit/runner/*) echo "copied into users' projects by init: a revert does not reach them" ;;
 	internal/event/* | internal/eventlog/* | internal/state/* | internal/contract/* | internal/store/*)
 		echo "stored records: data written in a new shape outlives a revert" ;;
 	.berimbau/*) echo "the board's own flow and checks: it can loosen the gate that judges it" ;;
