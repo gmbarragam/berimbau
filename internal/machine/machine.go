@@ -65,7 +65,12 @@ func Wake() error {
 	return f.Close()
 }
 
-// WakeStamp is the wake file's mtime in ns, 0 when there is none.
+// WakeStamp is the wake file's mtime in ns, 0 when there is none. Compare it only for
+// equality, never order it: it is wall clock and can step back. Two wakes could in theory
+// leave the same mtime (a coarse filesystem clock, or a clock stepped back onto the same
+// value). A Sleep holding that stamp as seen then misses the hint and returns after its
+// interval d, and the caller's next pass reads the store as usual: the cost is at most one
+// interval of delay, and no event is lost.
 func WakeStamp() int64 {
 	path, err := WakePath()
 	if err != nil {
