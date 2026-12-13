@@ -88,7 +88,7 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
   (`TestMachineCountDoesNotFillNeighbourIdentity`); an unreadable other board means no room, never more
   (`TestElsewhereErrorMeansNoRoom`); likewise a machine config that exists but does not load: the capacity is
   unknown, so the tick launches and writes nothing (`TestTickWithMachineErrLaunchesNothing`). Waiting and the card's workspace are also facts about a checkout: local files,
-  not events. A recorded workspace that is not a directory is treated as none (row W), and the next job prepares it again, except for an ended card, which keeps it so row 2 releases once (`TestMovedWorkspaceIsPreparedAgain`, `TestEndedCardWithGoneWorkspaceStillReleases`). `wake` is a hint to `serve`, never read as state (`TestWakeTouchedByEveryWrite`).
+  not events. A recorded workspace that is not a directory is treated as none (row W), and the next job prepares it again, except for an ended card, which keeps it so row 2 releases once (`TestMovedWorkspaceIsPreparedAgain`, `TestEndedCardWithGoneWorkspaceStillReleases`). `wake` is a hint to `serve` and `tick --watch`, never read as state (`TestWakeTouchedByEveryWrite`). A command that writes touches it again after it frees the project lock, because a tick woken while the lock was held was turned away (`TestReleasedCalledWithTheLockFree`); a tick never does, or a watch would wake itself forever.
 - A tick counts a card's units from before the act that takes them (claim or check job), so a start that fails still
   holds them; only a stale claim gives them back.
 - A tick lists its board once and decides from that snapshot. It reads a card again before it writes for it, after it

@@ -811,6 +811,7 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 	return engine.Open(engine.Deps{
 		Machine:    mach,
 		MaxWIP:     maxWIP,
+		Released:   func() { _ = machine.Wake() }, // a tick woken under the lock was turned away
 		Pages:      store.Cached(machine.Waking{Pages: pages}, filepath.Join(root, ".berimbau", "runs", "cache", cfg.Store.ID())),
 		IDs:        ids.New(),
 		Clock:      ids.System(),
