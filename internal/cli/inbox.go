@@ -54,6 +54,13 @@ var (
 func actionsFor(row inboxRow, me string, boardOK bool) []action {
 	kind, c := row.item.Kind, row.view.Card
 	var out []action
+	// The engine refuses every write to a card from a newer berimbau.
+	if c.NewerEvent != "" {
+		if row.workspace != "" {
+			out = append(out, prAction)
+		}
+		return out
+	}
 	if kind == "gate" && c.MayDecide(me) {
 		out = append(out, approveAction)
 	}

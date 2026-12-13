@@ -96,6 +96,17 @@ func parked(t *testing.T, board string, scripts map[string]string) (*project, st
 	return p, c.ID
 }
 
+// The engine refuses every write to a newer card, so none is offered; its PR still opens.
+func TestInboxOffersNoWriteOnANewerCard(t *testing.T) {
+	v := engine.View{Card: state.Card{Status: state.Running, Owner: "github:ana", NewerEvent: "x"}}
+	if got := cli.Actions("blocked", v, "", "github:ana", true); got != "" {
+		t.Errorf("actions = %q, want none", got)
+	}
+	if got := cli.Actions("blocked", v, "/some/dir", "github:ana", true); got != "o" {
+		t.Errorf("actions with a workspace = %q, want o", got)
+	}
+}
+
 func TestInboxActionsByKind(t *testing.T) {
 	view := func(status state.Status, owner string) engine.View {
 		return engine.View{Card: state.Card{Status: status, Owner: owner}}

@@ -7,7 +7,8 @@ Usage: scripts/verify [--scenario NAME]... [--keep]
 import sys
 
 try:
-    import argparse, copy, glob, json, os, re, shlex, shutil, signal, subprocess, tempfile, time
+    import argparse, copy, fcntl, glob, json, os, pty, re, select, shlex, shutil, signal, struct, subprocess
+    import tempfile, termios, time
 except ImportError as e:
     sys.exit(f"verify: FAIL setup: python modules: expected the standard library, got {e}")
 
@@ -137,7 +138,8 @@ scenarios:
   newer-engine  two cards of a file store, a hand-written from_the_future event
                 page on one: status, card and tick show newer_engine "written by
                 a newer berimbau: upgrade", cancel is refused with it, no page is
-                written for that card and the other one goes on to done.
+                written for that card and the other one goes on to done. `inbox -i`
+                in a pseudo-terminal shows its row with no stop action.
 
   newer-slot    two cards, wip 1: a from_the_future page on the one whose agent
                 runs. The other stays idle while that agent lives, and goes on to
@@ -1977,6 +1979,34 @@ def newer_engine(w):
         w.berimbau("tick")
         time.sleep(0.2)
     expect("the held card's pages", pages, card_files())
+
+    footer = inbox_footer(w)
+    if "newer_engine" not in footer or "q quit" not in footer or "s stop" in footer:
+        raise Failure("inbox -i", "the newer_engine row and no stop action", one_line(footer))
+
+
+def inbox_footer(w):
+    """One screen of `inbox -i` in a pseudo-terminal, then q."""
+    main, side = pty.openpty()
+    fcntl.ioctl(side, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 200, 0, 0))
+    proc = subprocess.Popen([w.binary, "inbox", "-i"], cwd=w.repo, env=w.env(), stdin=side, stdout=side, stderr=side)
+    os.close(side)
+    screen = b""
+    deadline = time.monotonic() + COMMAND_TIMEOUT
+    try:
+        while b"q quit" not in screen:
+            if time.monotonic() > deadline or not select.select([main], [], [], COMMAND_TIMEOUT)[0]:
+                raise Failure("inbox -i", "a screen with 'q quit'", repr(screen))
+            screen += os.read(main, 4096)
+        os.write(main, b"q")
+        proc.wait(timeout=COMMAND_TIMEOUT)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        os.close(main)
+    text = screen.decode(errors="replace")
+    say(f"[{w.name}] $ berimbau inbox -i\n{text}")
+    return text
 
 
 def release_pr(w):
