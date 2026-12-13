@@ -135,11 +135,12 @@ func TestNewDuringInlineCheckWait(t *testing.T) {
 
 func TestTickStopsBusyWhenLockTakenDuringWait(t *testing.T) {
 	t.Parallel()
-	b, card := waitBench(t, "0.5")
+	b, card := waitBenchSaying(t, slowCheck+"; exit 1")
 	var unhold func()
 	b.hook = func(point string) {
 		if point == "check wait" {
 			unhold = holdLock(t, b.projectLock())
+			write(t, filepath.Join(b.out, "check"), "")
 		}
 	}
 	res, err := b.engine().Tick(ctx)
@@ -159,7 +160,7 @@ func TestTickStopsBusyWhenLockTakenDuringWait(t *testing.T) {
 
 func TestTickRecountsElsewhereAfterWait(t *testing.T) {
 	t.Parallel()
-	b := newBench(t, slowPR, map[string]string{"agents/wait": waiting, "checks/slow": "sleep 0.5"})
+	b := newBench(t, slowPR, map[string]string{"agents/wait": waiting, "checks/slow": slowCheck})
 	release(t, b)
 	els := new(int)
 	b.deps.Config.WIP = 1
@@ -170,6 +171,7 @@ func TestTickRecountsElsewhereAfterWait(t *testing.T) {
 	b.hook = func(point string) {
 		if point == "check wait" {
 			*els = 1 // another board launched while this tick waited
+			write(t, filepath.Join(b.out, "check"), "")
 		}
 	}
 	b.tick()
@@ -180,12 +182,13 @@ func TestTickRecountsElsewhereAfterWait(t *testing.T) {
 
 func TestWaitCheckRecheckAfterReacquire(t *testing.T) {
 	t.Parallel()
-	b, card := waitBenchSaying(t, "sleep 0.5")
+	b, card := waitBenchSaying(t, slowCheck)
 	b.hook = func(point string) {
 		if point == "check wait" {
 			if _, err := engine.Open(b.deps).Stop(ctx, card, "stopped during the wait"); err != nil {
 				t.Error(err)
 			}
+			write(t, filepath.Join(b.out, "check"), "")
 		}
 	}
 	b.tick()
@@ -247,7 +250,7 @@ func TestWaitCheckContextCancel(t *testing.T) {
 
 func TestWaitCheckZeroBudget(t *testing.T) {
 	t.Parallel()
-	b, card := waitBench(t, "0.3")
+	b, card := waitBenchSaying(t, slowCheck+"; exit 1") // still running when the tick ends
 	b.deps.Config.InlineWait = 0
 	waited := false
 	b.hook = func(point string) { waited = waited || point == "check wait" }
