@@ -1,22 +1,89 @@
 #!/bin/sh
-# Rung 6 trial (2026-12-08 to 2026-12-15): a two-way door merges itself; a one-way door
-# waits for the owner. scripts/two-way-door decides. Behind the enter checks ci-green and
-# pr-synced, so it merges only a PR whose CI passed at the head the board validated.
+# A two-way door merges itself while .berimbau/auto-merge on origin/main allows it; a
+# one-way door waits for the owner. scripts/two-way-door decides. Behind the enter checks
+# ci-green and pr-synced, so it merges only a PR whose CI passed at the head the board
+# validated.
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1
 git fetch -q origin main || { echo "git fetch origin main failed"; exit 1; }
+
+fail() { echo "$1"; exit 1; }
+# park <summary> <detail>: the card waits for the owner.
+park() {
+	printf '%s\n%s\n' "$1" "$2"
+	python3 -c 'import json,sys; json.dump({"text": {"summary": sys.argv[1] + "\n" + sys.argv[2]}}, open(sys.argv[3], "w"))' \
+		"$1" "$2" "$BERIMBAU_RUN_DIR/meta.json"
+	exit 76
+}
+mine="merge the PR yourself, then berimbau approve $BERIMBAU_CARD_ID"
+
+# The policy is main's copy, so a PR cannot change its own. Read, never sourced.
+policy=$(git show origin/main:.berimbau/auto-merge) ||
+	park "no auto-merge policy: .berimbau/auto-merge is not on origin/main" "$mine"
+bad() { park "malformed line $n in .berimbau/auto-merge: $line" "$mine"; }
+enabled= review_by= stop_on_revert= n=0
+while IFS= read -r line || [ -n "$line" ]; do
+	n=$((n + 1))
+	text=${line#"${line%%[![:space:]]*}"}
+	case $text in '' | '#'*) continue ;; esac
+	# With no "=", key and value are both the whole line, which no pattern below matches.
+	key=${text%%=*} value=${text#*=}
+	key=${key%"${key##*[![:space:]]}"}
+	value=${value#"${value%%[![:space:]]*}"}
+	value=${value%"${value##*[![:space:]]}"}
+	case $key=$value in
+	enabled=true | enabled=false) [ -z "$enabled" ] || bad; enabled=$value ;;
+	review_by=[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) [ -z "$review_by" ] || bad; review_by=$value ;;
+	stop_on_revert=true | stop_on_revert=false) [ -z "$stop_on_revert" ] || bad; stop_on_revert=$value ;;
+	*) bad ;;
+	esac
+done <<EOF
+$policy
+EOF
+[ -n "$enabled" ] || park "missing enabled in .berimbau/auto-merge" "$mine"
+[ -n "$review_by" ] || park "missing review_by in .berimbau/auto-merge" "$mine"
+[ -n "$stop_on_revert" ] || park "missing stop_on_revert in .berimbau/auto-merge" "$mine"
+[ "$enabled" = true ] || park "auto-merge is off: enabled = false in .berimbau/auto-merge" "$mine"
+[ "$(date +%Y%m%d)" -le "$(printf %s "$review_by" | tr -d -)" ] ||
+	park "auto-merge policy needs review: set a new review_by in .berimbau/auto-merge" "$mine"
+
+# An auto-merge and a revert of one mean what they do in berimbau stats
+# (internal/stats/git.go), but here a revert also needs git's Revert "..." subject.
+if [ "$stop_on_revert" = true ]; then
+	[ "$(git rev-parse --is-shallow-repository)" = false ] ||
+		fail "shallow clone: the history is cut (git fetch --unshallow)"
+	autos=$(git rev-list --merges --basic-regexp --grep='^auto-merged: two-way door' origin/main) ||
+		fail "git rev-list of the auto-merges failed"
+	reverts=$(git rev-list --basic-regexp --grep='^This reverts commit [0-9a-f]\{7,40\}' origin/main) ||
+		fail "git rev-list of the reverts failed"
+	nl='
+'
+	for r in $reverts; do
+		subject=$(git log --no-show-signature -1 --format=%s "$r") || fail "git log $r failed"
+		case $subject in 'Revert "'*) ;; *) continue ;; esac
+		body=$(git log --no-show-signature -1 --format=%b "$r") || fail "git log $r failed"
+		named=$(printf '%s\n' "$body" | sed -n 's/^This reverts commit \([0-9a-f]\{7,40\}\).*/\1/p')
+		for m in $autos; do
+			brought=$(git rev-list "$m^1..$m") || fail "git rev-list $m failed"
+			# A branch that reverts its own commit before it merges reverts no auto-merge.
+			case $nl$brought$nl in *"$nl$r$nl"*) continue ;; esac
+			for sha in $named; do
+				case $nl$brought in
+				*"$nl$sha"*) park "auto-merge stopped: $r $subject reverts an auto-merge" "$mine" ;;
+				esac
+			done
+		done
+	done
+fi
+
 # The verdict comes from main's copy of the script: the PR's own copy could say anything.
-door=$(git show origin/main:scripts/two-way-door) || { echo "no scripts/two-way-door on origin/main"; exit 1; }
+door=$(git show origin/main:scripts/two-way-door) || fail "no scripts/two-way-door on origin/main"
 paths=$(printf '%s\n' "$door" | sh -s -- origin/main HEAD)
 case $? in
 0)
-	gh pr merge --merge --body "auto-merged: two-way door (rung 6 trial)" || exit 1
+	gh pr merge --merge --body "auto-merged: two-way door" || exit 1
 	echo "merged: two-way door"
 	exit 0 ;;
 1) ;;
-*) echo "two-way-door failed: $paths"; exit 1 ;;
+*) fail "two-way-door failed: $paths" ;;
 esac
-summary="one-way door: merge the PR yourself, then berimbau approve $BERIMBAU_CARD_ID"
-printf '%s\n%s\n' "$summary" "$paths"
-python3 -c 'import json,sys; json.dump({"text": {"summary": sys.argv[1] + "\n" + sys.argv[2]}}, open(sys.argv[3], "w"))' \
-	"$summary" "$paths" "$BERIMBAU_RUN_DIR/meta.json"
-exit 76
+park "one-way door: merge the PR yourself, then berimbau approve $BERIMBAU_CARD_ID" "$paths"

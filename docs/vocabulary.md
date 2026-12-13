@@ -143,6 +143,10 @@ several roles has one row that lists them in `kind`.
 | `ai-jail` | value of `sandbox` and of `--sandbox` | the sandbox program the runner wraps a harness call in |
 | `--sandbox` | flag of `scripts/verify` | with `--harness`, the real run goes inside that sandbox |
 | `board.toml` | file | the board: its steps, agents, checks and limits |
+| `auto-merge` | file, value of `--scenario` | `.berimbau/auto-merge` of this repository's board: the policy its `merge` step reads from `origin/main`; the scenario runs that step on real cards |
+| `enabled` | `auto-merge` key | whether the board merges two-way doors itself |
+| `review_by` | `auto-merge` key | the last day it merges; a person then sets a new one |
+| `stop_on_revert` | `auto-merge` key | whether a revert of an auto-merge on main stops merging |
 | `config.toml` | file | this machine's settings |
 | `min_engine` | `board.toml` key | the oldest engine that may run the board |
 | `runner` | `board.toml` key, concept | the program that runs Markdown agents and checks |
