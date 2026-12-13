@@ -1,0 +1,15 @@
+# berimbau
+
+Every user-facing name is English and listed in docs/vocabulary.md; the vocabulary test enforces it. Card text may quote the owner in Portuguese; never copy Portuguese words into names.
+
+Stored wall-clock stamps are `stamp.Wall`; never order or compare them: use event ids or `proc.Instant`.
+
+| rule | enforced by |
+|---|---|
+| Every user-facing name is listed in `docs/vocabulary.md` | `TestVocabularyListsEveryName` |
+| No Portuguese word copied from a card into a name | `TestVocabularyListsEveryName` and review |
+| No ordering or comparing of stored wall-clock stamps | the compiler (`internal/stamp`), `TestWallClockUsesAreListed`, `TestStoredStampsAreWall` |
+| Tests see no `BERIMBAU_*` variable they did not set: every directory with tests has a `testenv_test.go` importing `internal/testenv` | `TestEveryTestDirectoryImportsTestenv` |
+| No killing by process name or pattern: only by a pid you started | `TestNoKillByPattern` |
+| No test names the default ai-memory address or data dir, or execs the real `claude` | `TestTestsStayAwayFromRealServices` |
+| `berimbau flow --help` names every edge the engine can emit | `TestFlowHelpNamesEveryEdge` |
