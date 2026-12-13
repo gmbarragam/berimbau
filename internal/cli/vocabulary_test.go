@@ -73,7 +73,7 @@ func userNames(t *testing.T) []userName {
 	}
 
 	tomlKeys(reflect.TypeOf(board.Board{}), map[reflect.Type]bool{}, func(k string) { add("board.toml key", k) })
-	tomlKeys(reflect.TypeOf(config.Schema()), map[reflect.Type]bool{}, func(k string) { add("config.toml key", k) })
+	tomlKeys(reflect.TypeOf(config.File{}), map[reflect.Type]bool{}, func(k string) { add("config.toml key", k) })
 
 	slices.SortFunc(names, func(a, b userName) int {
 		return strings.Compare(a.name+"\x00"+a.source, b.name+"\x00"+b.source)

@@ -116,14 +116,11 @@ var (
 	holdRE = regexp.MustCompile(`<(?:sha|card|path|n)>`)
 )
 
-// Normalize lower-cases s and replaces what changes from one failure to the next with
-// fixed tokens: card ids (<card>, the 26-character id and card/<id8>) first, so an id
-// made only of hex digits is not taken for a sha; then shas that contain a digit
-// (<sha>); paths (<path>); numbers (<n>). Whitespace collapses, each line is trimmed
-// and empty lines are dropped.
-func Normalize(s string) string { return strings.Join(Lines(s), "\n") }
-
-// Lines is the normalized, non-empty lines of s.
+// Lines is the normalized, non-empty lines of s. Normalizing lower-cases s and replaces
+// what changes from one failure to the next with fixed tokens: card ids (<card>, the
+// 26-character id and card/<id8>) first, so an id made only of hex digits is not taken
+// for a sha; then shas that contain a digit (<sha>); paths (<path>); numbers (<n>).
+// Whitespace collapses, each line is trimmed and empty lines are dropped.
 func Lines(s string) []string {
 	var out []string
 	for _, l := range strings.Split(strings.ToLower(s), "\n") {

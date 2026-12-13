@@ -14,7 +14,7 @@ import (
 
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
-	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 	"berimbau/internal/report"
 	"berimbau/internal/stamp"
 	"berimbau/internal/state"
@@ -45,7 +45,7 @@ type story struct {
 
 func newStory(t *testing.T, step, role string) *story {
 	clk := &clock{t: time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)}
-	s := &story{t: t, step: step, log: &eventlog.Log{IDs: ids.NewSeeded(clk, 7), Clock: clk, Engine: "0.5.0", Flow: "9f2c1e0d"}}
+	s := &story{t: t, step: step, log: &eventlog.Log{IDs: idstest.NewSeeded(clk, 7), Clock: clk, Engine: "0.5.0", Flow: "9f2c1e0d"}}
 	e := s.event(ana, event.CardCreated, nil, event.CardCreatedData{Step: step, Role: role},
 		map[string]string{"title": "Fix the `login` redirect", "body": "Users land on /home after login.\n\n```\nGET /login -> 302 /home\n```"})
 	s.h.Card = e.Card

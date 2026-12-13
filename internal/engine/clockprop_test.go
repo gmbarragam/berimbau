@@ -20,6 +20,7 @@ import (
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 	"berimbau/internal/page"
 	"berimbau/internal/proc"
 	"berimbau/internal/stamp"
@@ -152,7 +153,7 @@ func (w *written) Create(ctx context.Context, p store.NewPage) error {
 
 // steppedBench is a bench whose engine and ids read clock, with none of the wrappers that
 // hide a step back, and whose stored events are kept in order.
-func steppedBench(t *testing.T, clock *ids.FakeClock, boardTOML string, scripts map[string]string) (*bench, *written) {
+func steppedBench(t *testing.T, clock *idstest.FakeClock, boardTOML string, scripts map[string]string) (*bench, *written) {
 	t.Helper()
 	b := newBench(t, boardTOML, scripts)
 	w := &written{Pages: b.deps.Pages}
@@ -171,7 +172,7 @@ const runAgent = `while [ ! -f "$OUT/go-$BERIMBAU_RUN_ID" ] && [ ! -f "$OUT/stop
 type clockWorld struct {
 	t     *testing.T
 	seed  int64
-	clock *ids.FakeClock
+	clock *idstest.FakeClock
 	done  []clockOp // the ops so far
 
 	// The turns project: wip 1 and a check that says 75, so its cards take turns.
@@ -196,7 +197,7 @@ type clockWorld struct {
 
 func newClockWorld(t *testing.T, seed int64) *clockWorld {
 	t.Helper()
-	w := &clockWorld{t: t, seed: seed, clock: ids.NewFakeClock(time.Now()),
+	w := &clockWorld{t: t, seed: seed, clock: idstest.NewFakeClock(time.Now()),
 		live: map[string]string{}, exited: map[string]string{}, expired: map[string]string{}, lostOnce: map[string]bool{}}
 	t.Cleanup(func() { // the bench's own helpers fail without knowing the seed
 		if t.Failed() && !w.reported {

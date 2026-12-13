@@ -101,6 +101,26 @@ func TestImportCheckRejects(t *testing.T) {
 	}
 }
 
+// TestBinaryLinksNoTestSupport: fakes and test helpers live in <owner>test packages
+// (and testenv), none of which the binary links.
+func TestBinaryLinksNoTestSupport(t *testing.T) {
+	cmd := exec.Command("go", "list", "-deps", "./cmd/berimbau")
+	cmd.Dir = filepath.Join("..", "..")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go list: %v", err)
+	}
+	deps := strings.Fields(string(out))
+	if len(deps) == 0 {
+		t.Fatal("go list printed no packages")
+	}
+	for _, p := range deps {
+		if strings.HasPrefix(p, "berimbau/") && (strings.HasSuffix(p, "test") || p == "berimbau/internal/testenv") {
+			t.Errorf("cmd/berimbau depends on the test support package %s", p)
+		}
+	}
+}
+
 // TestSuperviseNeverImportsTheStore: the supervisor of a run cannot reach the store,
 // even through another package.
 func TestSuperviseNeverImportsTheStore(t *testing.T) {

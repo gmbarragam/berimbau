@@ -8,6 +8,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
@@ -25,7 +26,7 @@ type boardLog struct {
 	head string
 }
 
-func newBoardLog() *boardLog { return &boardLog{gen: ids.NewSeeded(ids.NewFakeClock(t0), 2)} }
+func newBoardLog() *boardLog { return &boardLog{gen: idstest.NewSeeded(idstest.NewFakeClock(t0), 2)} }
 
 func (b *boardLog) set(tree, prev string, actor event.Actor, author string) string {
 	b.head = b.gen.New(b.head)

@@ -8,7 +8,7 @@ import (
 
 	"berimbau/internal/contract"
 	"berimbau/internal/event"
-	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 	"berimbau/internal/state"
 )
 
@@ -31,7 +31,7 @@ func TestDurationsSurviveAWallClockStepBack(t *testing.T) {
 			}
 			b := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"nap\" }]\nexit = [{ check = \"slow\" }]\n",
 				map[string]string{"agents/nap": held("nap"), "checks/slow": held("slow")})
-			clk := ids.NewFakeClock(time.Now())
+			clk := idstest.NewFakeClock(time.Now())
 			b.deps.Clock = clk
 			b.deps.Config.InlineWait = 0 // a check is recorded on a later tick, after the step back
 			c := b.newCard("")

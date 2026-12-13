@@ -14,6 +14,7 @@ import (
 
 	"berimbau/internal/cli"
 	"berimbau/internal/flow"
+	"berimbau/internal/flow/flowtest"
 )
 
 const flowBoard = "[[step]]\nid = \"build\"\nagents = [{ name = \"ok\" }]\nexit = [{ check = \"tests\" }]\n"
@@ -41,7 +42,7 @@ func TestFlowJSON(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(top)); !slices.Equal(got, []string{"edges", "flow", "steps"}) {
 		t.Errorf("keys %v", got)
 	}
-	if m.Flow != flow.Short(flow.FakeTree(flowBoard)) || len(m.Steps) != 1 {
+	if m.Flow != flow.Short(flowtest.FakeTree(flowBoard)) || len(m.Steps) != 1 {
 		t.Fatalf("flow %q, %d steps", m.Flow, len(m.Steps))
 	}
 	want := []string{"agents", "enter", "exit", "gate", "id", "max_attempts", "on_exhausted", "role"}

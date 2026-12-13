@@ -20,7 +20,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/graph"
-	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 	"berimbau/internal/state"
 )
 
@@ -45,7 +45,7 @@ type story struct {
 
 func newStory(step string) *story {
 	clk := &clock{t: time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)}
-	s := &story{step: step, log: &eventlog.Log{IDs: ids.NewSeeded(clk, 7), Clock: clk, Engine: "0.5.0", Flow: "9f2c1e0d"}}
+	s := &story{step: step, log: &eventlog.Log{IDs: idstest.NewSeeded(clk, 7), Clock: clk, Engine: "0.5.0", Flow: "9f2c1e0d"}}
 	r := s.event(ana, event.CardCreated, nil, event.CardCreatedData{Step: step}, map[string]string{"title": "a card"})
 	s.h.Card = r.Card
 	return s

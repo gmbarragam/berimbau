@@ -1,4 +1,4 @@
-package ids
+package ids_test
 
 import (
 	"strings"
@@ -6,15 +6,18 @@ import (
 	"time"
 
 	"github.com/oklog/ulid/v2"
+
+	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 )
 
 func TestNewIsLowercaseAndAfterTheGivenID(t *testing.T) {
-	clock := NewFakeClock(time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC))
-	gen := NewSeeded(clock, 1)
+	clock := idstest.NewFakeClock(time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC))
+	gen := idstest.NewSeeded(clock, 1)
 	prev := ""
 	for range 1000 {
 		id := gen.New(prev)
-		if !Valid(id) || id != strings.ToLower(id) {
+		if !ids.Valid(id) || id != strings.ToLower(id) {
 			t.Fatalf("%q is not a lowercase ULID", id)
 		}
 		if id <= prev {
@@ -27,7 +30,7 @@ func TestNewIsLowercaseAndAfterTheGivenID(t *testing.T) {
 func TestNewBumpsTimeWhenTheClockIsBehind(t *testing.T) {
 	now := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
 	ahead := strings.ToLower(ulid.MustNew(ulid.Timestamp(now.Add(time.Hour)), ulid.DefaultEntropy()).String())
-	id := NewSeeded(NewFakeClock(now), 1).New(ahead)
+	id := idstest.NewSeeded(idstest.NewFakeClock(now), 1).New(ahead)
 	if id <= ahead {
 		t.Fatalf("New(%s) = %s with the clock an hour behind", ahead, id)
 	}
@@ -38,41 +41,41 @@ func TestNewBumpsTimeWhenTheClockIsBehind(t *testing.T) {
 
 func TestNewUsesTheClockWhenItIsAhead(t *testing.T) {
 	now := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
-	before := NewSeeded(NewFakeClock(now.Add(-time.Hour)), 1).New("")
-	id := NewSeeded(NewFakeClock(now), 2).New(before)
+	before := idstest.NewSeeded(idstest.NewFakeClock(now.Add(-time.Hour)), 1).New("")
+	id := idstest.NewSeeded(idstest.NewFakeClock(now), 2).New(before)
 	if got := ulid.Time(ulid.MustParse(id).Time()); !got.Equal(now) {
 		t.Errorf("time = %v, want %v", got, now)
 	}
 }
 
 func TestValidRejectsUppercase(t *testing.T) {
-	if Valid("01KEAAK4X0RBG97TRYSN275HMF") || !Valid("01keaak4x0rbg97trysn275hmf") {
+	if ids.Valid("01KEAAK4X0RBG97TRYSN275HMF") || !ids.Valid("01keaak4x0rbg97trysn275hmf") {
 		t.Error("Valid must accept only the lowercase form")
 	}
 }
 
 func TestTimeIsTheMintingMillisecond(t *testing.T) {
 	now := time.Date(2026, 12, 3, 14, 0, 0, 123_000_000, time.UTC)
-	got, err := Time(NewSeeded(NewFakeClock(now), 1).New(""))
+	got, err := ids.Time(idstest.NewSeeded(idstest.NewFakeClock(now), 1).New(""))
 	if err != nil || !got.Equal(now) {
 		t.Fatalf("Time = %s, %v; want %s", got, err, now)
 	}
-	if _, err := Time("not-an-id"); err == nil {
+	if _, err := ids.Time("not-an-id"); err == nil {
 		t.Fatal("Time accepted a non-id")
 	}
 }
 
 func TestLastBoundsTheIDsOfItsMillisecond(t *testing.T) {
 	now := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
-	last := Last(now)
-	if !Valid(last) {
+	last := ids.Last(now)
+	if !ids.Valid(last) {
 		t.Fatalf("Last = %q, not an id", last)
 	}
 	for range 100 {
-		if id := NewSeeded(NewFakeClock(now), 1).New(""); id > last {
+		if id := idstest.NewSeeded(idstest.NewFakeClock(now), 1).New(""); id > last {
 			t.Fatalf("%s minted at the same millisecond sorts above Last %s", id, last)
 		}
-		if id := New().New(Last(now)); id <= last {
+		if id := ids.New().New(ids.Last(now)); id <= last {
 			t.Fatalf("%s minted after it sorts below Last %s", id, last)
 		}
 	}
@@ -84,7 +87,7 @@ func TestLastBoundsTheIDsOfItsMillisecond(t *testing.T) {
 func TestNewGeneratorsSortInMintingOrder(t *testing.T) {
 	prev := ""
 	for i := range 2000 {
-		id := New().New("")
+		id := ids.New().New("")
 		if id <= prev {
 			t.Fatalf("id %d %s does not sort after %s", i, id, prev)
 		}

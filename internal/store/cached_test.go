@@ -10,6 +10,7 @@ import (
 
 	"berimbau/internal/store"
 	"berimbau/internal/store/filestore"
+	"berimbau/internal/store/filestore/filestoretest"
 )
 
 var ctx = context.Background()
@@ -26,7 +27,7 @@ func (c *counting) Latest(ctx context.Context, path string) (store.Version, erro
 
 // stores returns two people's file stores on one root, with a clock that moves a
 // second per write so every version has its own UpdatedAt.
-func stores(t *testing.T) (alice, bob *filestore.Store) {
+func stores(t *testing.T) (alice, bob *filestoretest.Store) {
 	var mu sync.Mutex
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	clock := func() time.Time {
@@ -36,8 +37,8 @@ func stores(t *testing.T) (alice, bob *filestore.Store) {
 		return now
 	}
 	root := t.TempDir()
-	alice = &filestore.Store{Root: root, Workspace: "ws", Project: "proj", Author: "alice", Now: clock}
-	bob = &filestore.Store{Root: root, Workspace: "ws", Project: "proj", Author: "bob", Now: clock}
+	alice = &filestoretest.Store{Store: &filestore.Store{Root: root, Workspace: "ws", Project: "proj", Author: "alice", Now: clock}}
+	bob = &filestoretest.Store{Store: &filestore.Store{Root: root, Workspace: "ws", Project: "proj", Author: "bob", Now: clock}}
 	return alice, bob
 }
 
@@ -72,9 +73,9 @@ func TestCachedHitAvoidsLatest(t *testing.T) {
 }
 
 func TestCachedKeepsTheFirstVersion(t *testing.T) {
-	for name, tamper := range map[string]func(alice, bob *filestore.Store) error{
-		"overwrite": func(_, bob *filestore.Store) error { return bob.Overwrite("p.md", "# P\n\nforged\n") },
-		"delete and recreate": func(_, bob *filestore.Store) error {
+	for name, tamper := range map[string]func(alice, bob *filestoretest.Store) error{
+		"overwrite": func(_, bob *filestoretest.Store) error { return bob.Overwrite("p.md", "# P\n\nforged\n") },
+		"delete and recreate": func(_, bob *filestoretest.Store) error {
 			if err := bob.Delete("p.md"); err != nil {
 				return err
 			}
