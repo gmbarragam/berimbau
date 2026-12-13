@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"berimbau"
 )
 
 const (
@@ -78,27 +80,61 @@ func (r mainRepo) revert(args ...string) string {
 // branch, with a fake gh on PATH that logs its arguments.
 func mergerRepo(t *testing.T, path, text string, onMain ...func(mainRepo)) (dir, ghLog string, env []string) {
 	t.Helper()
+	return variantRepo(t, thisRepo(t), path, text, onMain...)
+}
+
+// variant is one copy of the merger with the door script it runs.
+type variant struct {
+	name     string
+	merger   string // the merger's text; "" is this repository's file
+	doorPath string // where main has the door script
+	door     string
+	base     string
+}
+
+// thisRepo is this repository's board.
+func thisRepo(t *testing.T) variant {
+	t.Helper()
+	return variant{name: "this repository", doorPath: "scripts/two-way-door", door: readFile(t, "two-way-door"), base: "main"}
+}
+
+// initCopy is what `berimbau init --auto-merge` writes for the base branch base.
+func initCopy(t *testing.T, base string) variant {
+	t.Helper()
+	const path = ".berimbau/two-way-door"
+	merger, err := berimbau.Merger(base, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	door := strings.ReplaceAll(readFile(t, "../internal/cli/initfiles/auto-merge/two-way-door"), "@BASE_SH@", "'"+base+"'")
+	return variant{name: "init copy on " + base, merger: string(merger), doorPath: path, door: door, base: base}
+}
+
+func variants(t *testing.T) []variant {
+	t.Helper()
+	return []variant{thisRepo(t), initCopy(t, "main"), initCopy(t, "trunk")}
+}
+
+// variantRepo is mergerRepo for v.
+func variantRepo(t *testing.T, v variant, path, text string, onMain ...func(mainRepo)) (dir, ghLog string, env []string) {
+	t.Helper()
 	root := t.TempDir()
 	origin, dir, bin := filepath.Join(root, "origin.git"), filepath.Join(root, "work"), filepath.Join(root, "bin")
 	repo := mainRepo{t, dir}
-	if out, err := exec.Command("git", "init", "-q", "--bare", "-b", "main", origin).CombinedOutput(); err != nil {
+	if out, err := exec.Command("git", "init", "-q", "--bare", "-b", v.base, origin).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	repo.git("init", "-q", "-b", "main")
+	repo.git("init", "-q", "-b", v.base)
 	repo.git("remote", "add", "origin", origin)
-	door, err := os.ReadFile("two-way-door")
-	if err != nil {
-		t.Fatal(err)
-	}
 	repo.write(policyPath, validPolicy)
-	repo.commit("scripts/two-way-door", string(door), "base")
+	repo.commit(v.doorPath, v.door, "base")
 	for _, hook := range onMain {
 		hook(repo)
 	}
-	repo.git("push", "-q", "origin", "main")
+	repo.git("push", "-q", "origin", v.base)
 	repo.git("checkout", "-q", "-b", "card/x")
 	repo.commit(path, text, "change")
 
@@ -116,6 +152,13 @@ func mergerRepo(t *testing.T, path, text string, onMain ...func(mainRepo)) (dir,
 	}
 	env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + root,
 		"BERIMBAU_WORKSPACE=" + dir, "BERIMBAU_CARD_ID=01card", "BERIMBAU_RUN_DIR=" + runDir}
+	if v.merger != "" {
+		script := filepath.Join(root, "merger")
+		if err := os.WriteFile(script, []byte(v.merger), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, "MERGER_UNDER_TEST="+script)
+	}
 	return dir, ghLog, env
 }
 
@@ -145,6 +188,11 @@ func runMerger(t *testing.T, env []string) (string, int) {
 	merger, err := filepath.Abs("../.berimbau/agents/merger")
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, v := range env {
+		if p, ok := strings.CutPrefix(v, "MERGER_UNDER_TEST="); ok {
+			merger = p
+		}
 	}
 	cmd := exec.Command("sh", merger)
 	cmd.Env = env
@@ -516,6 +564,106 @@ func TestMergerReadsThePolicyFromMain(t *testing.T) {
 				t.Errorf("summary %q: want the one-way door on %s", got, policyPath)
 			}
 		})
+	}
+}
+
+func TestMergerVariantsParkWhenDisabled(t *testing.T) {
+	for _, v := range variants(t) {
+		t.Run(v.name, func(t *testing.T) {
+			_, ghLog, env := variantRepo(t, v, "file", "change\n",
+				onPolicy("enabled = false\nreview_by = 9999-12-31\nstop_on_revert = true\n"))
+			parks(t, env, ghLog, "enabled = false")
+		})
+	}
+}
+
+func TestMergerVariantsMergeATwoWayDoor(t *testing.T) {
+	for _, v := range variants(t) {
+		t.Run(v.name, func(t *testing.T) {
+			_, ghLog, env := variantRepo(t, v, "src/a.go", "change\n")
+			merges(t, env, ghLog)
+		})
+	}
+}
+
+func TestMergerVariantsParkAOneWayDoor(t *testing.T) {
+	const off = "enabled = false\nreview_by = 9999-12-31\nstop_on_revert = true\n"
+	const lenient = "#!/bin/sh\necho two-way door\nexit 0\n"
+	for _, v := range variants(t) {
+		cases := []struct {
+			path, text, want string
+			onMain           []func(mainRepo)
+		}{{"internal/event/event.go", "change\n", "one-way door", nil}}
+		if v.merger != "" {
+			cases = []struct {
+				path, text, want string
+				onMain           []func(mainRepo)
+			}{
+				{".github/workflows/ci.yml", "change\n", "one-way door", nil},
+				{v.doorPath, lenient, "one-way door", nil},
+				{policyPath, validPolicy, "enabled = false", []func(mainRepo){onPolicy(off)}},
+			}
+		}
+		for _, c := range cases {
+			t.Run(v.name+" "+c.path, func(t *testing.T) {
+				_, ghLog, env := variantRepo(t, v, c.path, c.text, c.onMain...)
+				parks(t, env, ghLog, c.want)
+			})
+		}
+	}
+}
+
+// runDoor runs the door script init writes, for main, in dir with stdin.
+func runDoor(t *testing.T, dir, stdin string, args ...string) (string, int) {
+	t.Helper()
+	door := filepath.Join(t.TempDir(), "two-way-door")
+	if err := os.WriteFile(door, []byte(initCopy(t, "main").door), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", append([]string{door}, args...)...)
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.CombinedOutput()
+	if err != nil && cmd.ProcessState == nil {
+		t.Fatal(err)
+	}
+	return string(out), cmd.ProcessState.ExitCode()
+}
+
+func TestInitDoorPaths(t *testing.T) {
+	for _, c := range []struct {
+		paths string
+		code  int
+	}{
+		{"src/a.go\n", 0},
+		{"", 0},
+		{".github/x\n", 1},
+		{".berimbau/board.toml\n", 1},
+		{`"\303\251"` + "\n", 1},
+		{".github/a b.yml\n", 1},
+	} {
+		out, code := runDoor(t, "", c.paths, "-")
+		if code != c.code {
+			t.Errorf("%q: exit %d, want %d:\n%s", c.paths, code, c.code, out)
+		}
+		if p := strings.TrimSuffix(c.paths, "\n"); c.code == 1 && !strings.HasPrefix(out, p+": ") {
+			t.Errorf("%q: want the path whole:\n%s", c.paths, out)
+		}
+	}
+}
+
+func TestInitDoorSeesNonASCIINames(t *testing.T) {
+	dir, _, _ := variantRepo(t, initCopy(t, "main"), ".github/é.yml", "change\n")
+	out, code := runDoor(t, dir, "")
+	if code != 1 || !strings.HasPrefix(out, ".github/é.yml: CI") {
+		t.Errorf("exit %d, want 1 for the CI path:\n%s", code, out)
+	}
+}
+
+func TestInitDoorBadBase(t *testing.T) {
+	dir, _, _ := variantRepo(t, initCopy(t, "main"), "file", "change\n")
+	if out, code := runDoor(t, dir, "", "no-such-ref"); code != 2 {
+		t.Errorf("exit %d, want 2:\n%s", code, out)
 	}
 }
 

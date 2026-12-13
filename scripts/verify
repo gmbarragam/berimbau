@@ -180,7 +180,12 @@ scenarios:
                 auto-merge and its revert on origin/main, each card parks. Each
                 card's status and summary are printed.
 
-  merge-refused  this checkout's .berimbau/agents/merger and checks/merged as a
+  init-auto-merge  init --platform github --runner none --auto-merge, a bare
+                remote and a fake gh that logs its arguments. A card parks with
+                "auto-merge is off"; enabled = true, commit, push and update
+                --yes; a second card ends done after one pr merge call.
+
+  merge-refused this checkout's .berimbau/agents/merger and checks/merged as a
                 one-step board, with a local bare origin and a fake gh that refuses
                 pr merge and reports OPEN: the card waits (awaiting_human,
                 agent_needs_human) with gh's reason after one merge call. The fake
@@ -2233,6 +2238,64 @@ def auto_merge(w):
     expect("gh calls after the parked cards", merged, gh_calls())
 
 
+def init_auto_merge(w):
+    """The merge step `init --auto-merge` writes: a card waits while it is off and merges once on."""
+    remote, ghlog = os.path.join(w.dir, "remote.git"), os.path.join(w.dir, "gh.log")
+    write(os.path.join(w.bin, "gh"),  # never the real gh: w.bin is first on PATH
+          f'#!/bin/sh\necho "$*" >> {shlex.quote(ghlog)}\n[ "$1 $2" = "pr view" ] && echo MERGED\nexit 0\n', 0o755)
+    w.git("init", "-q", "--bare", "-b", "main", remote, cwd=w.dir)
+    first_commit(w)
+    w.git("remote", "add", "origin", ORIGIN)
+    out = w.berimbau("init", "--platform", "github", "--runner", "none", "--auto-merge").stdout
+    say(f"[{w.name}] init said:\n{out.strip()}")
+    # Only now: init reads the origin through insteadOf, and would see a local path.
+    w.git("config", f"url.{remote}.insteadOf", ORIGIN)
+
+    def publish(message):
+        w.git("add", ".berimbau", ".gitignore")
+        w.git("commit", "-q", "-m", message)
+        w.git("push", "-q", "-u", "origin", "main")
+        w.berimbau("update", "--yes")
+
+    def merges():
+        with open(ghlog, encoding="utf-8") as f:
+            return [line for line in f.read().splitlines() if line.startswith("pr merge")]
+
+    def card(title, status):
+        card = w.json("add", title, "--json").get("id")
+        if not card:
+            raise Failure("add", "the id of the new card", "none")
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            w.berimbau("tick")
+            view = w.json("card", card, "--json")
+            if view.get("status") in ("done", "awaiting_human", "failed"):
+                break
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"card {card} done or parked within {DONE_TIMEOUT}s", view.get("status"))
+            time.sleep(0.2)
+        summaries = [e["text"]["summary"] for e in view.get("events", []) if (e.get("text") or {}).get("summary")]
+        summary = summaries[-1] if summaries else ""
+        say(f"[{w.name}] {title}: step {view.get('step')}, status {view.get('status')}, summary {summary!r}")
+        expect(f"{title}: status", status, view.get("status"))
+        return view, summary
+
+    publish("add berimbau board")
+    view, summary = card("while it is off", "awaiting_human")
+    expect("the parked card's step", "merge", view.get("step"))
+    if "auto-merge is off" not in summary:
+        raise Failure("while it is off", "'auto-merge is off' in the summary", repr(summary))
+
+    policy = os.path.join(w.repo, ".berimbau", "auto-merge")
+    with open(policy, encoding="utf-8") as f:
+        text = f.read()
+    write(policy, text.replace("\nenabled = false\n", "\nenabled = true\n"))
+    publish("turn auto-merge on")
+    card("once it is on", "done")
+    say(f"[{w.name}] gh merges: {merges()}")
+    expect("gh merges", ["pr merge --merge --body auto-merged: two-way door"], merges())
+
+
 SCENARIOS = {
     "agent-setup": agent_setup,
     "local": local,
@@ -2259,6 +2322,7 @@ SCENARIOS = {
     "sandbox": sandbox,
     "release-pr": release_pr,
     "auto-merge": auto_merge,
+    "init-auto-merge": init_auto_merge,
     "merge-refused": merge_refused,
 }
 

@@ -13,9 +13,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
+	"berimbau"
 	"berimbau/internal/boards"
 	"berimbau/internal/config"
 	"berimbau/internal/flow"
@@ -24,8 +26,9 @@ import (
 
 // The files `berimbau init` writes. initfiles/shared/ holds what both templates have
 // (all/ for any runner, claude/ and none/ for one), initfiles/local/ and github/
-// hold each platform's board.toml and its own files. Their @NAME@ placeholders are
-// replaced as plain text, so an agent file keeps {{card_id}} for the kit. The runner
+// hold each platform's board.toml and its own files, and initfiles/auto-merge/ holds
+// what --auto-merge adds to the merger and merged check of the root package. Their
+// @NAME@ placeholders are replaced as plain text, so an agent file keeps {{card_id}} for the kit. The runner
 // is not among them: kit/runner embeds it itself, and it is the one file whose
 // placeholders are not replaced.
 //
@@ -35,7 +38,10 @@ var initFiles embed.FS
 // ignored are the local data directories of a project: never part of the flow.
 var ignored = []string{".berimbau/runs/", ".berimbau/store/"}
 
-const initUsage = "berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>]"
+const initUsage = "berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>] [--auto-merge]"
+
+// noLocalMerge is why --auto-merge and the local platform do not go together.
+const noLocalMerge = "--auto-merge needs a GitHub repository: the merge step merges a pull request with gh, and the local platform has none"
 
 // runners are the values of --runner.
 var runners = []string{"claude", "none"}
@@ -48,6 +54,7 @@ type initOptions struct {
 	evidence      string // evidence command; "" ⇒ evidence not wired
 	evidencePaths string // space-separated paths, relative to the root
 	base          string // the base branch, detected
+	autoMerge     bool   // add the merge step, its door script and its policy, off
 }
 
 // initFile is one file init writes, relative to the project root.
@@ -70,7 +77,32 @@ func initPlan(o initOptions) ([]initFile, error) {
 			"runner = \"claude\"\n"
 		md = ".md"
 	}
+	after, whoMerges := "", "A card ends with a green PR; you merge it."
+	validate, merge := "a green PR is where the card ends; you merge it", ""
+	if o.autoMerge {
+		after = "merge -> "
+		whoMerges = "A card ends with a merged PR: the merge step\n" +
+			"# merges a two-way door when .berimbau/auto-merge allows it, and you merge the rest."
+		validate = "a green PR, which the merge step takes"
+		merge = `
+next = "merge"
+
+# Merges a two-way door (.berimbau/two-way-door) while .berimbau/auto-merge on the base
+# branch says enabled = true; otherwise the card waits for you. It does not wait for CI:
+# require CI with branch protection, or add a CI check to enter.
+[[step]]
+id = "merge"
+role = "execution"
+agents = [{ name = "merger" }]
+enter = [{ check = "pr-synced" }]   # the default board has no CI check
+exit = [{ check = "merged" }]`
+	}
 	fill := strings.NewReplacer(
+		"@AFTER@", after,
+		"@WHO_MERGES@", whoMerges,
+		"@VALIDATE@", validate,
+		"@MERGE@", merge,
+		"@REVIEW_BY@", time.Now().AddDate(0, 0, 30).Format(time.DateOnly),
 		"@BASE@", o.base,
 		"@BASE_SH@", shQuote(o.base),
 		"@REMOTE@", remote,
@@ -87,7 +119,7 @@ func initPlan(o initOptions) ([]initFile, error) {
 			return err
 		}
 		mode := os.FileMode(0o755)
-		if strings.HasSuffix(to, ".md") || strings.HasSuffix(to, ".toml") {
+		if strings.HasSuffix(to, ".md") || strings.HasSuffix(to, ".toml") || to == "auto-merge" {
 			mode = 0o644
 		}
 		files = append(files, initFile{path.Join(".berimbau", to), []byte(fill.Replace(string(data))), mode})
@@ -112,6 +144,20 @@ func initPlan(o initOptions) ([]initFile, error) {
 	}
 	if o.runner == "claude" {
 		files = append(files, initFile{".berimbau/runners/claude", runner.Script, 0o755})
+	}
+	if o.autoMerge {
+		merger, err := berimbau.Merger(o.base, ".berimbau/two-way-door")
+		if err != nil {
+			return nil, err
+		}
+		files = append(files,
+			initFile{".berimbau/agents/merger", merger, 0o755},
+			initFile{".berimbau/checks/merged", berimbau.MergedCheck, 0o755})
+		for _, name := range []string{"two-way-door", "auto-merge"} {
+			if err := add("initfiles/auto-merge/"+name, name); err != nil {
+				return nil, err
+			}
+		}
 	}
 	slices.SortFunc(files, func(a, b initFile) int { return strings.Compare(a.path, b.path) })
 	return files, nil
@@ -172,8 +218,8 @@ func tomlString(s string) string {
 
 // initArgs reads init's command line.
 func initArgs(args []string) (initOptions, error) {
-	a, err := parse("init", command{max: 0, flags: "runner platform test evidence evidence-paths"}, args)
-	o := initOptions{runner: a.runner, platform: a.platform, test: a.test, evidence: a.evidence, evidencePaths: a.evidencePaths}
+	a, err := parse("init", command{max: 0, flags: "runner platform test evidence evidence-paths auto-merge"}, args)
+	o := initOptions{runner: a.runner, platform: a.platform, test: a.test, evidence: a.evidence, evidencePaths: a.evidencePaths, autoMerge: a.autoMerge}
 	switch {
 	case err != nil:
 	case a.json:
@@ -182,6 +228,8 @@ func initArgs(args []string) (initOptions, error) {
 		err = fmt.Errorf("--runner %q must be claude or none", o.runner)
 	case o.platform != "" && !slices.Contains(platforms, o.platform):
 		err = fmt.Errorf("--platform %q must be local or github", o.platform)
+	case o.autoMerge && o.platform == platformLocal:
+		err = errors.New(noLocalMerge)
 	case strings.ContainsAny(o.test+o.evidence+o.evidencePaths, "\r\n"):
 		err = errors.New("--test, --evidence and --evidence-paths are one line each")
 	case (strings.TrimSpace(o.evidence) == "") != (strings.TrimSpace(o.evidencePaths) == ""):
@@ -238,6 +286,10 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 			warnings = append(warnings, "the pr, review and validate steps need an origin on github.com and gh installed and\n"+
 				"         logged in (gh auth login): "+reason)
 		}
+	}
+
+	if o.autoMerge && o.platform == platformLocal {
+		return fmt.Errorf("%s (%s)", noLocalMerge, why)
 	}
 
 	var tests string
@@ -438,6 +490,13 @@ func nextSteps(o initOptions, gitignore ignoreChange) string {
 		commit += " && git push"
 		after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
 			"A card ends at done with a green pull request; you merge it.\n"
+	}
+	if o.autoMerge {
+		after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
+			"auto-merge is off: a card waits for you at the merge step; merge its pull request, then\n" +
+			"berimbau ok <card>. To turn it on: set enabled = true in .berimbau/auto-merge, commit and\n" +
+			"push, then `berimbau update --yes` (the policy is part of .berimbau/, so cards hold\n" +
+			"until you do).\n"
 	}
 	fmt.Fprintf(&b, `
 next:

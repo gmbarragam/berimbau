@@ -37,7 +37,7 @@ import (
 
 // commandList is the usage lines, shared by the usage error and the help overview.
 const commandList = `  berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>]
-                [--evidence <cmd> --evidence-paths <paths>]
+                [--evidence <cmd> --evidence-paths <paths>] [--auto-merge]
   berimbau add <words> [--no-take] [--json]
   berimbau take <card> [--json]
   berimbau ok [<card>] [<note>] [--json]
@@ -136,6 +136,7 @@ type call struct {
 	platform, test          string // init's
 	evidence                string
 	evidencePaths           string
+	autoMerge               bool
 	noTake, yes, step, mine bool
 	all                     bool // every registered board (status, inbox)
 	watch, forever          bool
@@ -704,6 +705,7 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 	"test":           func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.test, "test", "", "") },
 	"evidence":       func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.evidence, "evidence", "", "") },
 	"evidence-paths": func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.evidencePaths, "evidence-paths", "", "") },
+	"auto-merge":     func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.autoMerge, "auto-merge", false, "") },
 	"card": func(fs *flag.FlagSet, a *call) {
 		fs.Func("card", "", func(v string) error {
 			a.card, a.cardSet = v, true

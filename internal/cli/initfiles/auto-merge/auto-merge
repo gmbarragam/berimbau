@@ -1,0 +1,10 @@
+# Auto-merge policy, read by .berimbau/agents/merger from origin/@BASE@, so a pull request
+# cannot change its own. To turn auto-merge on, set enabled = true, commit, push and run
+# `berimbau update --yes`. A comment takes a line of its own. Reference: berimbau help flow
+#
+# Whether the merger merges two-way doors itself.
+enabled = false
+# The last day it merges: after it every PR parks until a person sets a new date.
+review_by = @REVIEW_BY@
+# Stop merging once @BASE@ reverts an auto-merge.
+stop_on_revert = true

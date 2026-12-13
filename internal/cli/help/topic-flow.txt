@@ -92,7 +92,28 @@ GATES AND OWNERS
   else the step's `owner`, else anyone; others are refused. Approvals are
   kept per step with the fingerprint of the run they judged (an agent may
   write one to meta.json) and are listed in BERIMBAU_APPROVALS, so a check can
-  tell that the code changed after approval. Merge and deploy stay human.
+  tell that the code changed after approval. Merge and deploy stay human,
+  unless a board owner opts in to merging two-way doors (AUTO-MERGE).
+
+AUTO-MERGE
+  A two-way door is a change that is cheap to revert. On GitHub only,
+  `berimbau init --auto-merge` writes a merge step after validate that merges
+  the pull request of such a change: the merger agent, the merged check, the
+  door script .berimbau/two-way-door and the policy .berimbau/auto-merge.
+  It is off until you turn it on. The policy has three keys:
+    enabled         false: every card waits for you at the merge step
+    review_by       the last day it merges (init: 30 days away); after it
+                    every card waits until you set a new date
+    stop_on_revert  true: once the base branch reverts an auto-merge, every
+                    card waits
+  A card that waits there is yours: merge its pull request, then ok. The
+  merger reads the policy and the door script from the base branch on origin,
+  so a pull request cannot loosen its own gate. The door script holds
+  .berimbau/ and .github/ one-way: add your project's own one-way paths in its
+  reason(). To turn auto-merge on, set enabled = true, commit, push, then
+  `berimbau update --yes`. The default step does not wait for CI: require CI
+  with branch protection, or add a CI check to the step's enter. The merger
+  needs git, gh and python3.
 
 WORKSPACES
   Without a workspace hook every check and agent runs in the project root,
