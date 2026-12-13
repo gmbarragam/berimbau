@@ -41,6 +41,8 @@ func TestUpdateMovesOpenCards(t *testing.T) {
 		return stdout
 	}
 	// The check records which version of itself ran for which card.
+	// Each version differs in length from the one before: git can miss a same-size
+	// rewrite when the wall clock steps back and the file's times repeat.
 	check := func(version string) {
 		t.Helper()
 		path := filepath.Join(root, ".berimbau", "checks", "tests")
@@ -61,7 +63,7 @@ func TestUpdateMovesOpenCards(t *testing.T) {
 		strings.Fields(show("add", "one"))[0],
 		strings.Fields(show("add", "two"))[0],
 	}
-	check("new")
+	check("second")
 	git("git commit -qam check")
 
 	var rep struct {
@@ -91,7 +93,7 @@ func TestUpdateMovesOpenCards(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 			show("tick")
 		}
-		if ran, err := os.ReadFile(filepath.Join(out, id)); err != nil || string(ran) != "new\n" {
+		if ran, err := os.ReadFile(filepath.Join(out, id)); err != nil || string(ran) != "second\n" {
 			t.Errorf("card %s ran check %q (%v), want the new one", id, ran, err)
 		}
 	}
@@ -100,8 +102,8 @@ func TestUpdateMovesOpenCards(t *testing.T) {
 	moving := strings.Fields(show("add", "three"))[0]
 	stopped := strings.Fields(show("add", "four"))[0]
 	show("stop", stopped)
-	check("newer")
-	git("git commit -qam newer")
+	check("third")
+	git("git commit -qam third")
 	text := show("update", "--yes")
 	if !strings.Contains(text, "card "+moving+" continues on flow ") ||
 		!strings.Contains(text, "card "+stopped+" stays on its flow: it is stopped") {
