@@ -59,7 +59,7 @@ func (w *boardWorld) register() {
 func (w *boardWorld) taken(title string) (machine, checkout string) {
 	w.t.Helper()
 	var n struct{ ID string }
-	if err := json.Unmarshal([]byte(w.ok("new", title, "--json")), &n); err != nil || n.ID == "" {
+	if err := json.Unmarshal([]byte(w.ok("add", "--no-take", title, "--json")), &n); err != nil || n.ID == "" {
 		w.t.Fatalf("new --json: %v", err)
 	}
 	w.ok("take", n.ID)
@@ -165,13 +165,13 @@ func TestBoardConfigMissingBoardsFile(t *testing.T) {
 
 func TestStatusInBoardReadsBoardsStore(t *testing.T) {
 	w := newBoardWorld(t)
-	w.ok("new", "machine card")
+	w.ok("add", "--no-take", "machine card")
 	boardStore := t.TempDir()
 	w.config(w.other, "laptop", boardStore)
 	w.register()
 	t.Setenv("BERIMBAU_CONFIG", w.other)
 	var n struct{ ID string }
-	if err := json.Unmarshal([]byte(w.ok("new", "board card", "--json")), &n); err != nil {
+	if err := json.Unmarshal([]byte(w.ok("add", "--no-take", "board card", "--json")), &n); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("BERIMBAU_CONFIG", "")

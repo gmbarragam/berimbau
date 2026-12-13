@@ -16,7 +16,7 @@ store.Pages (a file store or ai-memory, with store.Cached in front)
 ```
 
 - **R1. One transition is one event.** No transition needs two writes to be valid, so a crash never leaves half a
-  state. `new --take` is two transitions: the card stays created if the take is refused.
+  state. `add` is two transitions: the card stays created if the take is refused. `add --no-take` is only the first.
 - **R2. The fold never reads `board.toml`.** What depends on the board (caps, routing, `next`, gate, role, step
   owner) is decided by the writer and recorded in an event, so a replay gives the same state on any flow version.
 - **R3. Only tick and people's commands write events.** A supervisor and an agent write only local files. Those

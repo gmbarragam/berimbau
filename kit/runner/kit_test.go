@@ -303,7 +303,7 @@ func (b *board) newCard() string {
 	var c struct {
 		ID string `json:"id"`
 	}
-	if err := json.Unmarshal([]byte(b.run("new", "card", "--body", "do it", "--take", "--json")), &c); err != nil || c.ID == "" {
+	if err := json.Unmarshal([]byte(b.run("add", "card\ndo it", "--json")), &c); err != nil || c.ID == "" {
 		b.t.Fatalf("new card: %v", err)
 	}
 	return c.ID

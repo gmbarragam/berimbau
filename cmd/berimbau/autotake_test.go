@@ -49,7 +49,7 @@ func TestInitConfigAutoTakesACard(t *testing.T) {
 	write(t, cfg, string(written)+"identity = \"github:ana\"\nmachine = \"laptop\"\n")
 	git("git add .berimbau .gitignore && git commit -qm board")
 	show("update", "--yes")
-	id := strings.Fields(show("new", "hello"))[0]
+	id := strings.Fields(show("add", "--no-take", "hello"))[0]
 	first := show("tick")
 	if !strings.Contains(first, "auto-take: took card "+id+` "hello"`) || !strings.Contains(first, "(shown once)") {
 		t.Errorf("the first tick did not announce the take:\n%s", first)

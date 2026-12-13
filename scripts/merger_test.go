@@ -126,7 +126,7 @@ func TestMergerParksAOneWayDoorForTheOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := strings.SplitN(meta.Text.Summary, "\n", 2)[0]
-	if !strings.Contains(first, "berimbau approve 01card") || !strings.Contains(meta.Text.Summary, "internal/event/event.go") {
+	if !strings.Contains(first, "berimbau ok 01card") || !strings.Contains(meta.Text.Summary, "internal/event/event.go") {
 		t.Errorf("summary %q: want the approve command first and the one-way path", meta.Text.Summary)
 	}
 }

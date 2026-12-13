@@ -112,7 +112,7 @@ func capture(t *testing.T, root string) []string {
 	run("git", "add", ".gitignore", ".berimbau")
 	run("git", "commit", "-q", "-m", "add berimbau board")
 	run(binary, "update", "--yes")
-	run(binary, "new", "hermetic", "--take")
+	run(binary, "add", "hermetic")
 
 	for deadline := time.Now().Add(time.Minute); ; time.Sleep(200 * time.Millisecond) {
 		run(binary, "tick")

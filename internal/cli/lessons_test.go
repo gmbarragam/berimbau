@@ -44,7 +44,7 @@ func lessonsBoard(t *testing.T) (*repo, []string) {
 	var ids []string
 	for _, title := range []string{"a", "b", "c"} {
 		var c struct{ ID string }
-		if err := json.Unmarshal([]byte(r.ok("new", title, "--take", "--json")), &c); err != nil {
+		if err := json.Unmarshal([]byte(r.ok("add", title, "--json")), &c); err != nil {
 			t.Fatal(err)
 		}
 		ids = append(ids, c.ID)

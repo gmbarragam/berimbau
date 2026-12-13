@@ -13,8 +13,44 @@ func (p *project) body(id string) string {
 	return v.Body
 }
 
-const newNotice = "berimbau: \"new\" is now \"add\"; the old name stops working in the next version\n"
-const approveNotice = "berimbau: \"approve\" is now \"ok\"; the old name stops working in the next version\n"
+func TestAddNoTake(t *testing.T) {
+	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"}) // no update: no active flow
+	var c card
+	p.ok(&c, "add", "--no-take", "t\nbody")
+	if c.Title != "t" || p.body(c.ID) != "body" || c.Consent != nil {
+		t.Errorf("add --no-take: title %q, body %q, consent %+v", c.Title, p.body(c.ID), c.Consent)
+	}
+	before := p.pages()
+	_, errOut, code := p.run("add", "--no-take")
+	if code != 1 || !strings.Contains(errOut, "usage: berimbau add <words>") || p.pages() != before {
+		t.Errorf("add --no-take with no words: exit %d, %q, %d new pages", code, errOut, p.pages()-before)
+	}
+	_, errOut, code = p.run("add", "--no-take", "\nbody")
+	if code != 1 || !strings.Contains(errOut, "title is empty") || p.pages() != before {
+		t.Errorf("add --no-take with an empty title: exit %d, %q, %d new pages", code, errOut, p.pages()-before)
+	}
+	var a, b card
+	p.ok(&a, "add", "--no-take", "twice")
+	p.ok(&b, "add", "--no-take", "twice")
+	if a.ID == b.ID {
+		t.Errorf("two identical calls made one card: %s", a.ID)
+	}
+}
+
+func TestAddNoTakeInsideAgent(t *testing.T) {
+	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	t.Setenv("BERIMBAU_CONTRACT", "1")
+	out, errOut, code := p.run("add", "--no-take", "x", "--json")
+	if code != 0 {
+		t.Fatalf("add --no-take in an agent: exit %d, %q", code, errOut)
+	}
+	var c card
+	p.ok(&c, "card", p.listed()[0])
+	if c.Title != "x" || c.Consent != nil {
+		t.Errorf("card: %+v\n%s", c, out)
+	}
+}
 
 func TestAddCreatesAndTakes(t *testing.T) {
 	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
@@ -153,10 +189,10 @@ func TestOkWithSeveralFailsAndNamesThem(t *testing.T) {
 
 func TestOkUnknownCard(t *testing.T) {
 	p, _ := parked(t, gateOnly, nil)
-	_, okErr, okCode := p.run("ok", "nosuch")
-	_, apErr, apCode := p.run("approve", "nosuch")
-	if okCode != 1 || apCode != 1 || strings.TrimPrefix(okErr, "berimbau ok: ") != strings.TrimPrefix(strings.TrimPrefix(apErr, approveNotice), "berimbau approve: ") {
-		t.Errorf("ok: %d %q; approve: %d %q", okCode, okErr, apCode, apErr)
+	before := p.pages()
+	_, errOut, code := p.run("ok", "nosuch")
+	if code != 1 || !strings.HasPrefix(errOut, "berimbau ok: ") || p.pages() != before {
+		t.Errorf("ok nosuch: exit %d, %q, %d new pages", code, errOut, p.pages()-before)
 	}
 }
 
@@ -174,30 +210,33 @@ func TestOkOnlyGatesIDecide(t *testing.T) {
 	}
 }
 
-func TestOldNamesPrintTheNewName(t *testing.T) {
+func TestRemovedNamesNameTheNewOne(t *testing.T) {
 	p, id := parked(t, gateOnly, nil)
-	out, errOut, code := p.run("approve", id)
-	if code != 0 || errOut != approveNotice || strings.Contains(out, "is now") {
-		t.Errorf("approve: exit %d, stdout %q, stderr %q", code, out, errOut)
+	before := p.pages()
+	for _, c := range []struct {
+		args      []string
+		old, want string
+	}{
+		{[]string{"new", "x"}, "new", "add"},
+		{[]string{"approve", id}, "approve", "ok"},
+		{[]string{"reject", id, "why"}, "reject", "back"},
+		{[]string{"new"}, "new", "add"},
+		{[]string{"new", "--help"}, "new", "add"},
+		{[]string{"approve", "--help"}, "approve", "ok"},
+		{[]string{"reject", "--help"}, "reject", "back"},
+		{[]string{"help", "new"}, "new", "add"},
+		{[]string{"help", "approve"}, "approve", "ok"},
+		{[]string{"help", "reject"}, "reject", "back"},
+	} {
+		out, errOut, code := p.run(c.args...)
+		want := `unknown command "` + c.old + `": use "berimbau ` + c.want + `"`
+		if code != 1 || out != "" || !strings.Contains(errOut, want) || p.pages() != before {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q, %d new pages", c.args, code, out, errOut, p.pages()-before)
+		}
 	}
-	if count(p.card(id), "approved") != 1 {
-		t.Error("approve did not approve")
-	}
-	out, errOut, code = p.run("new", "x")
-	if code != 0 || errOut != newNotice || strings.Contains(out, "is now") {
-		t.Errorf("new: exit %d, stdout %q, stderr %q", code, out, errOut)
-	}
-	// The notice comes also when the command then fails on usage.
-	if _, errOut, code = p.run("new"); code != 1 || !strings.HasPrefix(errOut, newNotice) {
-		t.Errorf("new with no title: exit %d, %q", code, errOut)
-	}
-	out, errOut, code = p.run("new", "--help")
-	if code != 0 || errOut != "" || strings.Contains(out, "is now") || !strings.Contains(out, "Deprecated: use `berimbau add`") {
-		t.Errorf("new --help: exit %d, stdout %q, stderr %q", code, out, errOut)
-	}
-	out, _, _ = p.run("approve", "--help")
-	if !strings.Contains(out, "Deprecated: use `berimbau ok`") {
-		t.Errorf("approve --help: %q", out)
+	_, errOut, code := p.run("nope")
+	if code != 1 || !strings.HasPrefix(errOut, "berimbau: unknown command \"nope\"\n") {
+		t.Errorf("nope: exit %d, %q", code, errOut)
 	}
 }
 
@@ -211,8 +250,8 @@ func TestHiddenAliasesNotListed(t *testing.T) {
 				t.Errorf("%s lacks %q", name, want)
 			}
 		}
-		for _, bad := range []string{"berimbau new", "berimbau approve"} {
-			if strings.Contains(text, bad) {
+		for old := range map[string]bool{"new": true, "approve": true, "reject": true} {
+			if bad := "berimbau " + old; strings.Contains(text, bad) {
 				t.Errorf("%s still lists %q", name, bad)
 			}
 		}

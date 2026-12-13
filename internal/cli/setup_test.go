@@ -157,7 +157,7 @@ func TestSetupGuideCheckerReports(t *testing.T) {
 		{"`.berimbau/pi/`", nil, 0},
 		{"`git commit -m \"add berimbau board\"`", nil, 0},
 		{"`berimbau help <topic>`", nil, 1},
-		{"`berimbau new \"a; b\" --take`", nil, 1},
+		{"`berimbau add \"a; b\"`", nil, 1},
 		{"", nil, 0},
 	} {
 		problems, invocations := checkGuide(c.in)
@@ -220,10 +220,11 @@ func TestSetupGuideExit127IsNotInstalled(t *testing.T) {
 	guideSays(t, guideSection(t, 1), "exit 127", "not installed", "not an error to stop on")
 }
 
-// checkGuide accepts an old name, as the binary still does: the guide must not use one.
+// internal/guard finds a removed name after "berimbau"; the guide's code must not name
+// one alone either.
 func TestSetupGuideUsesCurrentNames(t *testing.T) {
 	guide := readSetupGuide(t)
-	for old := range renamed {
+	for old := range removed {
 		if regexp.MustCompile(`berimbau ` + old + `\b`).MatchString(flat(guide)) {
 			t.Errorf("the guide says berimbau %s", old)
 		}

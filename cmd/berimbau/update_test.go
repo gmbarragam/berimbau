@@ -58,8 +58,8 @@ func TestUpdateMovesOpenCards(t *testing.T) {
 	git("git add .berimbau .gitignore && git commit -qm board")
 	show("update", "--yes")
 	ids := []string{
-		strings.Fields(show("new", "--take", "one"))[0],
-		strings.Fields(show("new", "--take", "two"))[0],
+		strings.Fields(show("add", "one"))[0],
+		strings.Fields(show("add", "two"))[0],
 	}
 	check("new")
 	git("git commit -qam check")
@@ -97,8 +97,8 @@ func TestUpdateMovesOpenCards(t *testing.T) {
 	}
 
 	// The text output says which card moved, and why another did not.
-	moving := strings.Fields(show("new", "--take", "three"))[0]
-	stopped := strings.Fields(show("new", "--take", "four"))[0]
+	moving := strings.Fields(show("add", "three"))[0]
+	stopped := strings.Fields(show("add", "four"))[0]
 	show("stop", stopped)
 	check("newer")
 	git("git commit -qam newer")

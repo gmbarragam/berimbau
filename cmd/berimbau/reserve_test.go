@@ -78,7 +78,7 @@ func newReserveSession(t *testing.T, heavy string, scripts map[string]string) re
 		if len(cards) > 0 {
 			waitPast(t, ids.System(), cards[len(cards)-1])
 		}
-		id := strings.Fields(s.show("new", title, "--take"))[0]
+		id := strings.Fields(s.show("add", title))[0]
 		cards = append(cards, id)
 		return id
 	}
