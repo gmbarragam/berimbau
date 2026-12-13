@@ -29,7 +29,9 @@ Import rules:
 - `event`, `page` and `state` do no I/O. `TestPurePackagesDoNoIO` lists the direct imports each may have; `state`
   still reaches `store` transitively through `eventlog.History`.
 - `supervise` cannot reach the store, even transitively (`TestSuperviseNeverImportsTheStore`).
-- The engine never depends on `kit/` and knows nothing about Claude (`TestEngineDoesNotDependOnKit`).
+- `internal/engine` never depends on `kit/` and knows nothing about Claude. The binary takes one thing from `kit/`:
+  the bytes of the runner file, through `berimbau/kit/runner`, which imports only `embed`, for `init` to write
+  (`TestEngineDoesNotDependOnKit`).
 - Only `flow/gitrepo` runs git (`TestOnlyGitrepoRunsGit`); the engine sees `flow.Repo`.
 - Stored wall-clock times are `stamp.Wall` and order nothing. Order comes from event ids (`ids.Gen` mints past the
   card's head) or from `proc.Instant`, the monotonic clock. Tests set time with `ids.FakeClock`.

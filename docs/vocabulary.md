@@ -136,7 +136,6 @@ several roles has one row that lists them in `kind`.
 | `text` | value of `--format` | a drawing for the terminal |
 | `shared` | directory of `initfiles/` | the files both templates have |
 | `all` | directory of `initfiles/shared/` | the files every runner has |
-| `claude-runner` | file of `initfiles/` | the copy of the Claude runner `init` writes |
 | `harness` | concept, key of an agent `.md` file | the agent CLI the runner runs an agent or a `.md` check with, chosen per agent: `claude`, `pi` or `agy` |
 | `sandbox` | key of an agent `.md` file, `meta.json` key, value of `--scenario` | the sandbox every harness call of the run goes into; absent means none |
 | `sandbox_hosts` | key of an agent `.md` file | the hosts the sandbox lets the calls reach |

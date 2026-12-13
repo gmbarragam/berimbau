@@ -19,14 +19,15 @@ import (
 	"berimbau/internal/boards"
 	"berimbau/internal/config"
 	"berimbau/internal/flow"
+	"berimbau/kit/runner"
 )
 
 // The files `berimbau init` writes. initfiles/shared/ holds what both templates have
 // (all/ for any runner, claude/ and none/ for one), initfiles/local/ and github/
-// hold each platform's board.toml and its own files, and claude-runner is a copy of
-// kit/runner/runner (a test keeps them equal: go:embed cannot reach outside this
-// package). Every file but the runner has its @NAME@ placeholders replaced as plain
-// text, so an agent file keeps {{card_id}} for the kit.
+// hold each platform's board.toml and its own files. Their @NAME@ placeholders are
+// replaced as plain text, so an agent file keeps {{card_id}} for the kit. The runner
+// is not among them: kit/runner embeds it itself, and it is the one file whose
+// placeholders are not replaced.
 //
 //go:embed initfiles
 var initFiles embed.FS
@@ -110,11 +111,7 @@ func initPlan(o initOptions) ([]initFile, error) {
 		}
 	}
 	if o.runner == "claude" {
-		data, err := initFiles.ReadFile("initfiles/claude-runner")
-		if err != nil {
-			return nil, err
-		}
-		files = append(files, initFile{".berimbau/runners/claude", data, 0o755})
+		files = append(files, initFile{".berimbau/runners/claude", runner.Script, 0o755})
 	}
 	slices.SortFunc(files, func(a, b initFile) int { return strings.Compare(a.path, b.path) })
 	return files, nil
