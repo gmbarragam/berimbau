@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -518,8 +519,11 @@ func TestMergerReadsThePolicyFromMain(t *testing.T) {
 	}
 }
 
+// The committed file must parse whatever the owner's switch says: stopping auto-merge
+// with enabled = false must not turn the tests check red.
 func TestCommittedPolicyParses(t *testing.T) {
-	policy := readFile(t, "../.berimbau/auto-merge")
+	off := regexp.MustCompile(`(?m)^([ \t]*enabled[ \t]*=[ \t]*)false([ \t]*)$`)
+	policy := off.ReplaceAllString(readFile(t, "../.berimbau/auto-merge"), "${1}true${2}")
 	_, ghLog, env := mergerRepo(t, "file", "change\n", onPolicy(policy))
 	merges(t, fakeDate(t, env, "20260101"), ghLog)
 }

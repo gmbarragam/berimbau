@@ -1167,7 +1167,7 @@ def stats(w):
     w.berimbau("stop", ids["stats stopped"], "hold on")
     w.berimbau("cancel", ids["stats cancelled"], "not needed")
     w.berimbau("move", ids["stats moved"], "build", "skip the plan")
-    # An auto-merge on main and its revert, as the two-way door trial leaves them.
+    # An auto-merge on main and its revert, as a two-way door merge leaves them.
     w.git("switch", "-q", "-c", "feature", "main")
     write(os.path.join(w.repo, "feature.txt"), "a change\n")
     w.git("add", "feature.txt")
