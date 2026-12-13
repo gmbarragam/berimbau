@@ -26,7 +26,7 @@ func TestTwoWayDoorSortsTheMergedPullRequests(t *testing.T) {
 			[]string{"docs/v1-brief.md", "kit/runner/runner"}},
 		{"kit", []string{"kit/runner/embed.go", "kit/runner/runner", "kit/runner/kit_test.go", "kit/runner/testdata/bin/claude"},
 			[]string{"kit/runner/embed.go", "kit/runner/runner"}},
-		{"#44", []string{"CLAUDE.md", "internal/guard/guard_test.go"}, []string{"CLAUDE.md", "internal/guard/guard_test.go"}},
+		{"#44", []string{"CLAUDE.md", "internal/archtest/scan_test.go"}, []string{"CLAUDE.md", "internal/archtest/scan_test.go"}},
 		{"#64", []string{"internal/testenv/testenv.go", "internal/testenv/state_test.go", "internal/engine/tick.go"},
 			[]string{"internal/testenv/testenv.go", "internal/testenv/state_test.go"}},
 		{"gate", []string{"scripts/two-way-door", "scripts/merger_test.go", "internal/archtest/imports_test.go", "internal/stamp/guard_test.go", "internal/cli/vocabulary_test.go"},

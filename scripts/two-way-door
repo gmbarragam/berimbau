@@ -13,7 +13,7 @@ reason() {
 	scripts/two-way-door | scripts/two_way_door_test.go | scripts/merger_test.go | internal/stats/* | \
 		scripts/release-check | scripts/install-check | scripts/ci_test.go)
 		echo "the gate that judges auto-merge: it can loosen itself" ;;
-	internal/archtest/* | internal/guard/* | internal/testenv/* | internal/stamp/* | internal/cli/vocabulary_test.go | \
+	internal/archtest/* |internal/testenv/* | internal/stamp/* | internal/cli/vocabulary_test.go | \
 		scripts/rules_test.go)
 		echo "the repo's rule tests (AGENTS.md): loosening one lets every later change through" ;;
 	*_test.go | */testdata/*) ;;
