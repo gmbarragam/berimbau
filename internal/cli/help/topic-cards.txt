@@ -135,6 +135,14 @@ REASONS (the reason of awaiting_human, or of failed)
 
 HOLDS (the HOLD column; checked in this order)
 
+  newer_engine
+      The card's history has an event kind this berimbau does not know: a
+      newer one wrote it. status, card and tick say "written by a newer
+      berimbau: upgrade". Nothing runs and no command changes the card, also
+      a done or cancelled one. The other cards go on: it takes WIP only while
+      an agent or check of it is still running here.
+      Do: upgrade berimbau.
+
   taken_elsewhere
       Another checkout or machine took the card. Nothing to do here; tick
       there runs it. To run it here instead: berimbau take <card>. take

@@ -9,7 +9,8 @@ this checkout's flow; without -i it writes nothing. The kinds:
   failed      your card failed
   stopped     your card is stopped
   needs_take  a card nobody took in this checkout that you may take
-  blocked     a card taken here that this checkout holds back (a flow hold)
+  blocked     a card taken here that this checkout holds back (a flow hold), or
+              yours or nobody's from a newer berimbau (newer_engine)
 
 "Your" card means you own it or you took it. Prints "nothing waits for you"
 when the list is empty.
@@ -46,6 +47,8 @@ inside an agent or a check.
   t    take     needs_take, assigned and stopped, unless the card is done
   s    stop     any kind, unless the card is stopped, failed or done
   o    PR       a card with a workspace in this checkout that has a PR
+
+A card from a newer berimbau (newer_engine) offers none of them but o.
 
 Each action does what the command of the same name does, with no note on
 approve and no reason on stop, prints the same lines, runs your notifiers and

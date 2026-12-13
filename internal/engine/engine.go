@@ -351,6 +351,9 @@ func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Lo
 	if err != nil {
 		return state.Card{}, err
 	}
+	if c.NewerEvent != "" {
+		return state.Card{}, fmt.Errorf("card %s: %s", c.ID, state.NewerMessage)
+	}
 	if c.Status == state.Cancelled {
 		return state.Card{}, fmt.Errorf("card %s is cancelled", c.ID)
 	}

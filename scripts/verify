@@ -7,7 +7,8 @@ Usage: scripts/verify [--scenario NAME]... [--keep]
 import sys
 
 try:
-    import argparse, copy, glob, json, os, re, shlex, shutil, signal, subprocess, tempfile, time
+    import argparse, copy, fcntl, glob, json, os, pty, re, select, shlex, shutil, signal, struct, subprocess
+    import tempfile, termios, time
 except ImportError as e:
     sys.exit(f"verify: FAIL setup: python modules: expected the standard library, got {e}")
 
@@ -133,6 +134,16 @@ scenarios:
                 unset (XDG_CONFIG_HOME finds boards.toml), new + take record
                 machine laptop and its checkout; with BERIMBAU_CONFIG set to
                 the machine config, a second take records pc and its checkout.
+
+  newer-engine  two cards of a file store, a hand-written from_the_future event
+                page on one: status, card and tick show newer_engine "written by
+                a newer berimbau: upgrade", cancel is refused with it, no page is
+                written for that card and the other one goes on to done. `inbox -i`
+                in a pseudo-terminal shows its row with no stop action.
+
+  newer-slot    two cards, wip 1: a from_the_future page on the one whose agent
+                runs. The other stays idle while that agent lives, and goes on to
+                done after it ends.
 
   harness-chain  the kit runner and the fake claude and pi of kit/runner/testdata/bin, an
                 agent with `harness: claude, pi`, three cards: claude reports a usage
@@ -1868,6 +1879,136 @@ def run_harness(args, tmp, binary):
         say("[installed] unchanged")
 
 
+def from_the_future(w, card):
+    """Hand-write a newer berimbau's page on card: its first one with another kind and a later id.
+    Returns the card's events directory and the new id."""
+    found = glob.glob(os.path.join(w.dir, "store", "**", "cards", card, "events", card + ".md"), recursive=True)
+    if len(found) != 1:
+        raise Failure("store", f"the page of card {card}", repr(found))
+    newer = "7" + card[1:]  # sorts after every id minted now
+    # The file store keeps a page as a directory of versions, v000001.json the first.
+    with open(os.path.join(found[0], "v000001.json"), encoding="utf-8") as f:
+        version = json.load(f)
+    body = version["body"]
+    if body.count('"kind":"card_created"') != 1 or body.count(f'"id":"{card}"') != 1:
+        raise Failure("store", "a card_created envelope", one_line(body))
+    body = body.replace('"kind":"card_created"', '"kind":"from_the_future"').replace(f'"id":"{card}"', f'"id":"{newer}"')
+    version.update(id=f"verify-{newer}", body=body, path=f"cards/{card}/events/{newer}.md")
+    events = os.path.dirname(found[0])
+    os.makedirs(os.path.join(events, newer + ".md"))
+    write(os.path.join(events, newer + ".md", "v000001.json"), json.dumps(version))
+    say(f"[{w.name}] hand-written from_the_future page {newer} on card {card}")
+    return events, newer
+
+
+def newer_slot(w):
+    """A held card keeps the only WIP slot while its agent lives, and no longer."""
+    first_commit(w)
+    init(w, "local")
+    release = os.path.join(w.dir, "release")
+    agents = os.path.join(w.repo, ".berimbau", "agents")
+    os.makedirs(agents, exist_ok=True)
+    write(os.path.join(agents, "wait"), f"#!/bin/sh\nwhile [ ! -f {shlex.quote(release)} ]; do sleep 0.1; done\n", 0o755)
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), '[[step]]\nid = "fix"\nagents = [{ name = "wait" }]\n')
+    commit_board(w)
+    w.berimbau("update", "--yes")
+
+    def status_of(card):
+        return next(c for c in w.cards() if c["id"] == card).get("status")
+
+    def tick_until(card, wanted):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while status_of(card) != wanted:
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"card {card} {wanted} within {DONE_TIMEOUT}s", one_line(w.cards()))
+            w.berimbau("tick")
+            time.sleep(0.2)
+
+    try:
+        held = w.json("add", "from a newer one", "--json").get("id")
+        tick_until(held, "running")
+        from_the_future(w, held)
+        other = w.json("add", "a plain card", "--json").get("id")
+        w.berimbau("tick")
+        expect("the other card while the held one's agent lives", "idle", status_of(other))
+    finally:
+        write(release, "")
+    tick_until(other, "done")
+
+
+def newer_engine(w):
+    """A card with an event kind from a newer berimbau is held; the other one goes on."""
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    held = w.json("add", "from a newer one", "--json").get("id")
+    other = w.json("add", "a plain card", "--json").get("id")
+    if not held or not other:
+        raise Failure("add", "the ids of two cards", f"{held!r} and {other!r}")
+
+    events, _ = from_the_future(w, held)
+
+    def card_files():
+        return sorted(glob.glob(os.path.join(os.path.dirname(events), "**", "*"), recursive=True))
+
+    pages = card_files()
+
+    message = "written by a newer berimbau: upgrade"
+    hold = {"reason": "newer_engine", "detail": message}
+    status = w.berimbau("status").stdout
+    if "newer_engine" not in status or message not in status:
+        raise Failure("status", f"newer_engine and {message!r}", one_line(status))
+    shown = w.berimbau("card", held).stdout
+    if f"hold: newer_engine: {message}" not in shown:
+        raise Failure("card", f"the hold {message!r}", one_line(shown))
+    ticked = w.berimbau("tick").stdout
+    if f"{held}  hold: newer_engine: {message}" not in ticked:
+        raise Failure("tick", f"the hold of {held}", one_line(ticked))
+    if not any(line.startswith(other) and "hold:" not in line for line in ticked.splitlines()):
+        raise Failure("tick", f"an act on the other card {other}", one_line(ticked))
+    refused = w.berimbau("cancel", held, want=1)
+    if f"card {held}: {message}" not in refused.stderr:
+        raise Failure("cancel", f"the refusal {message!r}", one_line(refused.stderr))
+    expect("card --json: hold", hold, w.json("card", held, "--json").get("hold"))
+
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while next(c for c in w.cards() if c["id"] == other).get("status") != "done":
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"card {other} done within {DONE_TIMEOUT}s", one_line(w.cards()))
+        w.berimbau("tick")
+        time.sleep(0.2)
+    expect("the held card's pages", pages, card_files())
+
+    footer = inbox_footer(w)
+    if "newer_engine" not in footer or "q quit" not in footer or "s stop" in footer:
+        raise Failure("inbox -i", "the newer_engine row and no stop action", one_line(footer))
+
+
+def inbox_footer(w):
+    """One screen of `inbox -i` in a pseudo-terminal, then q."""
+    main, side = pty.openpty()
+    fcntl.ioctl(side, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 200, 0, 0))
+    proc = subprocess.Popen([w.binary, "inbox", "-i"], cwd=w.repo, env=w.env(), stdin=side, stdout=side, stderr=side)
+    os.close(side)
+    screen = b""
+    deadline = time.monotonic() + COMMAND_TIMEOUT
+    try:
+        while b"q quit" not in screen:
+            if time.monotonic() > deadline or not select.select([main], [], [], COMMAND_TIMEOUT)[0]:
+                raise Failure("inbox -i", "a screen with 'q quit'", repr(screen))
+            screen += os.read(main, 4096)
+        os.write(main, b"q")
+        proc.wait(timeout=COMMAND_TIMEOUT)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        os.close(main)
+    text = screen.decode(errors="replace")
+    say(f"[{w.name}] $ berimbau inbox -i\n{text}")
+    return text
+
+
 def release_pr(w):
     """release-next's real answer in a throwaway repository drives scripts/release-pr."""
     release_next = go_build(w.name, os.path.join(w.dir, "release-next"), "./scripts/release-next")
@@ -1929,6 +2070,8 @@ SCENARIOS = {
     "back": back,
     "lessons": lessons,
     "board-config": board_config,
+    "newer-engine": newer_engine,
+    "newer-slot": newer_slot,
     "harness-chain": harness_chain,
     "agy-harness": agy_harness,
     "sandbox": sandbox,

@@ -79,6 +79,9 @@ type Card struct {
 	Open            []Run // claimed or started and not ended, including orphans of stop, move and cancel
 	Warnings        []string
 	Since           Stamp // the record that last changed Status, Phase or Reason
+	// NewerEvent is the id of the first record of a kind this berimbau does not know, ""
+	// when there is none. The fold skipped it and may be wrong, so the engine holds the card.
+	NewerEvent string
 
 	Consent      *Consent   // the latest accepted taken
 	FlowPin      string     // the flow of the latest accepted taken
@@ -187,6 +190,9 @@ func Replay(h eventlog.History, accepted func(before, after Card, r eventlog.Rec
 		if !r.Kind.People() && r.Author != "" && r.Actor.Kind == event.ActorHuman && !SameLogin(r.Actor.ID, r.Author) {
 			c.warn("%s %s: actor %s is not the author %s", r.Kind, r.ID, r.Actor.ID, r.Author)
 		}
+		if c.NewerEvent == "" && newer(r.Kind) {
+			c.NewerEvent = r.ID
+		}
 		prev := c
 		why := c.apply(r)
 		if why != "" {
@@ -248,7 +254,10 @@ func (c *Card) apply(r eventlog.Record) string {
 		return ""
 	}
 	f, ok := rules[r.Kind]
-	if !ok {
+	switch {
+	case newer(r.Kind):
+		return NewerMessage
+	case !ok: // a board event's kind
 		return "unknown kind"
 	}
 	if why := personCheck(r); why != "" {
@@ -263,6 +272,12 @@ func (c *Card) apply(r eventlog.Record) string {
 	}
 	return f(c, r, data)
 }
+
+// NewerMessage is what a person reads about a card with a NewerEvent.
+const NewerMessage = "written by a newer berimbau: upgrade"
+
+// newer reports whether k is a kind this berimbau does not know at all.
+func newer(k event.Kind) bool { return !k.Writable() && !k.Reserved() }
 
 // personCheck is the rule for a kind only people write: a human actor who is the
 // store's author, when the store gave one.
