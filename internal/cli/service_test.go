@@ -132,7 +132,9 @@ func TestServiceStatusBoards(t *testing.T) {
 	fakeSystemctl(t)
 	file, _ := boards.DefaultPath()
 	ticked, never, gone := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "gone")
-	when := time.Now().Add(-90 * time.Minute)
+	// Half a minute past 1h30m: the wall clock can step back a few seconds before
+	// status reads it, and the age would then say 1h29m.
+	when := time.Now().Add(-90*time.Minute - 30*time.Second)
 	write(t, filepath.Join(ticked, ".berimbau", "runs", "serve-tick"), "error: card x: boom\nmore\n", 0o644)
 	if err := os.Chtimes(filepath.Join(ticked, ".berimbau", "runs", "serve-tick"), when, when); err != nil {
 		t.Fatal(err)
