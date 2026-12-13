@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,7 +44,7 @@ func ruleRows(text string) []ruleRow {
 }
 
 // testFuncs is the set of top-level Test functions declared under root, leaving out
-// the directories whose tests "go test ./..." never runs.
+// the directories and files whose tests "go test ./..." never runs.
 func testFuncs(t *testing.T, root string) map[string]bool {
 	t.Helper()
 	funcs := map[string]bool{}
@@ -51,13 +52,14 @@ func testFuncs(t *testing.T, root string) map[string]bool {
 		if err != nil {
 			return err
 		}
+		ignored := strings.HasPrefix(d.Name(), ".") || strings.HasPrefix(d.Name(), "_")
 		if d.IsDir() {
-			if path != root && (d.Name() == "testdata" || strings.HasPrefix(d.Name(), ".")) {
+			if path != root && (ignored || d.Name() == "testdata") {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, "_test.go") {
+		if ignored || !strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
 		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
@@ -116,6 +118,31 @@ func TestClaudeMDPointsToAgentsMD(t *testing.T) {
 func TestEveryRuleNamesATest(t *testing.T) {
 	for _, e := range ruleErrors(ruleRows(readRepoFile(t, "AGENTS.md")), testFuncs(t, "..")) {
 		t.Errorf("AGENTS.md: %s", e)
+	}
+}
+
+func TestTestFuncsLeavesOutWhatGoTestIgnores(t *testing.T) {
+	root := t.TempDir()
+	for path, name := range map[string]string{
+		"pkg/a_test.go":          "TestRuns",
+		"pkg/_a_test.go":         "TestUnderscoreFile",
+		"pkg/.a_test.go":         "TestDotFile",
+		"_old/a_test.go":         "TestUnderscoreDir",
+		".old/a_test.go":         "TestDotDir",
+		"pkg/testdata/a_test.go": "TestTestdata",
+	} {
+		full := filepath.Join(root, path)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		src := "package p\n\nfunc " + name + "() {}\n"
+		if err := os.WriteFile(full, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := slices.Sorted(maps.Keys(testFuncs(t, root)))
+	if want := []string{"TestRuns"}; !slices.Equal(got, want) {
+		t.Errorf("testFuncs = %q, want %q", got, want)
 	}
 }
 
