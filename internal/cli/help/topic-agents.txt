@@ -48,6 +48,9 @@ Exit codes, from an agent and from a check:
   any other code, or a timeout: failed. An agent uses one attempt. A check's
        stdout and stderr become BERIMBAU_FEEDBACK for the next agent run
 
+An agent that merges should exit 76 with the reason when the merge is refused,
+so the card waits for a person instead of burning attempts.
+
 Optional files in $BERIMBAU_RUN_DIR, which the engine stores and never runs:
   meta.json      {"resume": "text a person can copy",
                   "resume_token": "opaque, comes back as BERIMBAU_RESUME",
