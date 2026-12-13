@@ -78,7 +78,8 @@ func (s Store) ID() string {
 	return hex.EncodeToString(sum[:8])
 }
 
-type file struct {
+// File is the shape of config.toml.
+type File struct {
 	Identity     string `toml:"identity"`
 	Machine      string `toml:"machine"`
 	Consent      string `toml:"consent"`
@@ -107,9 +108,6 @@ type file struct {
 	} `toml:"notifier"`
 }
 
-// Schema is an empty value of the shape of config.toml, for a reader of its keys.
-func Schema() any { return file{} }
-
 // DefaultPath is $BERIMBAU_CONFIG, else $XDG_CONFIG_HOME/berimbau/config.toml, else
 // ~/.config/berimbau/config.toml.
 func DefaultPath() (string, error) {
@@ -129,7 +127,7 @@ func DefaultPath() (string, error) {
 // Load reads path; a missing file is an empty one. A relative store root is relative
 // to project, a relative key_file to the directory of path.
 func Load(path, project string) (*Config, error) {
-	var f file
+	var f File
 	md, err := toml.DecodeFile(path, &f)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("config: %w", err)

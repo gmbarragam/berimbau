@@ -10,7 +10,6 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
-	mrand "math/rand"
 	"regexp"
 	"strings"
 	"sync"
@@ -104,11 +103,10 @@ func NewGen(clock Clock, entropy io.Reader) *Gen {
 
 // New is the generator on the real clock. Every id it mints sorts after every id
 // minted before it in this process, by any generator New returned.
-func New() *Gen { return &Gen{clock: System(), entropy: rand.Reader, proc: &process} }
-
-// NewSeeded is the deterministic IDGen for tests.
-func NewSeeded(clock Clock, seed int64) *Gen {
-	return NewGen(clock, mrand.New(mrand.NewSource(seed)))
+func New() *Gen {
+	g := NewGen(System(), rand.Reader)
+	g.proc = &process
+	return g
 }
 
 func (g *Gen) New(after string) string {
@@ -132,30 +130,4 @@ func (g *Gen) New(after string) string {
 		id = g.proc.after(id)
 	}
 	return strings.ToLower(id.String())
-}
-
-// FakeClock is a settable Clock for tests.
-type FakeClock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func NewFakeClock(t time.Time) *FakeClock { return &FakeClock{t: t} }
-
-func (c *FakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.t
-}
-
-func (c *FakeClock) Set(t time.Time) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.t = t
-}
-
-func (c *FakeClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.t = c.t.Add(d)
 }

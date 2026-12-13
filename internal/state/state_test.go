@@ -11,6 +11,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
@@ -46,7 +47,7 @@ type hist struct {
 }
 
 func newHist() *hist {
-	return &hist{gen: ids.NewSeeded(ids.NewFakeClock(t0), 1), h: eventlog.History{Card: card}}
+	return &hist{gen: idstest.NewSeeded(idstest.NewFakeClock(t0), 1), h: eventlog.History{Card: card}}
 }
 
 func (b *hist) add(e ev) eventlog.Record {

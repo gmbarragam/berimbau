@@ -20,7 +20,7 @@ import (
 	"berimbau/internal/contract"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
-	"berimbau/internal/flow"
+	"berimbau/internal/flow/flowtest"
 	"berimbau/internal/ids"
 	"berimbau/internal/proc"
 	"berimbau/internal/store"
@@ -147,7 +147,7 @@ func raceRound(t *testing.T, self, runner string, first int) (winner, starts, st
 	}
 
 	files := &filestore.Store{Root: t.TempDir(), Author: "github:ana"}
-	repo := flow.NewFake(raceBoard)
+	repo := flowtest.NewFake(raceBoard)
 	gen := ids.New()
 	var gates [2]*claimGate
 	var deps [2]engine.Deps

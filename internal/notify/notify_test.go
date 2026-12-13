@@ -13,13 +13,14 @@ import (
 
 	"berimbau/internal/config"
 	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 	"berimbau/internal/notify"
 )
 
 var t0 = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 
 // idAt mints an id at t.
-func idAt(t time.Time) string { return ids.NewGen(ids.NewFakeClock(t), rand.Reader).New("") }
+func idAt(t time.Time) string { return ids.NewGen(idstest.NewFakeClock(t), rand.Reader).New("") }
 
 func TestCursorWindow(t *testing.T) {
 	var c notify.Cursor

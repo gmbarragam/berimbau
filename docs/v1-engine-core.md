@@ -34,7 +34,7 @@ Import rules:
   (`TestEngineDoesNotDependOnKit`).
 - Only `flow/gitrepo` runs git (`TestOnlyGitrepoRunsGit`); the engine sees `flow.Repo`.
 - Stored wall-clock times are `stamp.Wall` and order nothing. Order comes from event ids (`ids.Gen` mints past the
-  card's head) or from `proc.Instant`, the monotonic clock. Tests set time with `ids.FakeClock`.
+  card's head) or from `proc.Instant`, the monotonic clock. Tests set time with `idstest.FakeClock`.
 
 ## 2. What the store forces
 

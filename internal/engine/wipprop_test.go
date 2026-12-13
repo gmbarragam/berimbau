@@ -14,6 +14,7 @@ import (
 
 	"berimbau/internal/engine"
 	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 	"berimbau/internal/state"
 )
 
@@ -134,7 +135,7 @@ type wipWorld struct {
 	seed    int64
 	cfg     wipConfig
 	benches [2]*bench
-	clk     *ids.FakeClock
+	clk     *idstest.FakeClock
 	cards   map[string]wipCard
 	bound   int            // reserveBound
 	waited  map[string]int // reserver card -> ticks it had room and did not launch
@@ -143,7 +144,7 @@ type wipWorld struct {
 
 func newWIPWorld(t *testing.T, seed int64, ops []wipOp) *wipWorld {
 	t.Helper()
-	w := &wipWorld{t: t, seed: seed, cfg: wipConfigOf(seed), clk: ids.NewFakeClock(time.Now()),
+	w := &wipWorld{t: t, seed: seed, cfg: wipConfigOf(seed), clk: idstest.NewFakeClock(time.Now()),
 		cards: map[string]wipCard{}, waited: map[string]int{}}
 	// reserveBound: a reserver with room at the start of a tick launches in it, unless
 	// older idle cards of its board launch first and use the room. Each such tick

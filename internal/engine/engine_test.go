@@ -16,7 +16,7 @@ import (
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
-	"berimbau/internal/flow"
+	"berimbau/internal/flow/flowtest"
 	"berimbau/internal/ids"
 	"berimbau/internal/state"
 	"berimbau/internal/store"
@@ -31,7 +31,7 @@ var (
 type project struct {
 	root  string
 	pages store.Pages
-	fake  *flow.Fake
+	fake  *flowtest.Fake
 	deps  engine.Deps
 }
 
@@ -49,7 +49,7 @@ func newProject(t *testing.T) *project {
 		t.Fatal(err)
 	}
 	pages := &filestore.Store{Root: filepath.Join(root, ".berimbau", "store"), Author: "github:ana"}
-	fake := flow.NewFake(board1)
+	fake := flowtest.NewFake(board1)
 	return &project{root: root, pages: pages, fake: fake, deps: engine.Deps{
 		Pages: pages, IDs: ids.New(), Clock: ids.System(), Repo: fake,
 		Config: &config.Config{Identity: "github:ana", Machine: "laptop", Consent: "card"},
@@ -60,7 +60,7 @@ func newProject(t *testing.T) *project {
 func (p *project) engine() *engine.Engine { return engine.Open(p.deps) }
 
 // localTree is the tree of the fake checkout's HEAD.
-func localTree(f *flow.Fake) string {
+func localTree(f *flowtest.Fake) string {
 	l, _ := f.Local(ctx)
 	return l.Tree
 }

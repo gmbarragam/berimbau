@@ -10,6 +10,7 @@ import (
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/flow"
+	"berimbau/internal/flow/flowtest"
 	"berimbau/internal/state"
 )
 
@@ -62,7 +63,7 @@ func TestUpdateRepinsConsentedCard(t *testing.T) {
 		t.Fatalf("events %v, hold %+v", kinds(v), v.Hold)
 	}
 	took := dataOf[event.TakenData](t, v, event.Taken)[1]
-	if took != (event.TakenData{Scope: c.Consent.Scope, Flow: flow.FakeTree(fixFlow + "# t2\n"), Epoch: c.Epoch, Renew: true}) || took.Scope != "card" {
+	if took != (event.TakenData{Scope: c.Consent.Scope, Flow: flowtest.FakeTree(fixFlow + "# t2\n"), Epoch: c.Epoch, Renew: true}) || took.Scope != "card" {
 		t.Fatalf("the update's taken: %+v", took)
 	}
 	b.until(c.ID, "done", is(state.Done))

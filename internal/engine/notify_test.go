@@ -17,6 +17,7 @@ import (
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/ids"
+	"berimbau/internal/ids/idstest"
 	"berimbau/internal/notify"
 )
 
@@ -279,7 +280,7 @@ func TestNotifierDeliversAnEventFromASlowClock(t *testing.T) {
 	b.untaken()
 	b.pass(b.deps)
 
-	slow := ids.NewFakeClock(time.Now().Add(-time.Hour))
+	slow := idstest.NewFakeClock(time.Now().Add(-time.Hour))
 	bob := b.as("github:bob", b.deps)
 	bob.IDs, bob.Clock = ids.NewGen(slow, rand.Reader), slow
 	late, err := engine.Open(bob).New(ctx, "from a slow clock", "")

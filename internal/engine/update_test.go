@@ -9,6 +9,7 @@ import (
 	"berimbau/internal/engine"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/flow"
+	"berimbau/internal/flow/flowtest"
 	"berimbau/internal/ids"
 	"berimbau/internal/state"
 )
@@ -64,7 +65,7 @@ func TestUpdateBootstraps(t *testing.T) {
 	p := newProject(t)
 	head := p.fake.Head()
 	rep := onePage(t, p, func() (engine.UpdateReport, error) { return p.engine().Update(ctx, yes) })
-	want := flow.Plan{Action: flow.Publish, To: flow.FakeTree(board1)}
+	want := flow.Plan{Action: flow.Publish, To: flowtest.FakeTree(board1)}
 	if rep.Plan != want || rep.Event == "" || rep.MinEngine != "" || rep.TooOld || rep.Diff == "" {
 		t.Fatalf("report %+v, want plan %+v", rep, want)
 	}
@@ -84,10 +85,10 @@ func TestUpdateBootstrapBehindFastForwards(t *testing.T) {
 	p := newProject(t)
 	pushed := p.fake.Push(board2)
 	rep := p.update(t)
-	if rep.Plan != (flow.Plan{Action: flow.Publish, FastForward: true, To: flow.FakeTree(board2)}) || p.fake.Head() != pushed {
+	if rep.Plan != (flow.Plan{Action: flow.Publish, FastForward: true, To: flowtest.FakeTree(board2)}) || p.fake.Head() != pushed {
 		t.Fatalf("report %+v, head %s, want %s", rep, p.fake.Head(), pushed)
 	}
-	if got := p.active(t); got.Tree != flow.FakeTree(board2) || got.Commit != pushed {
+	if got := p.active(t); got.Tree != flowtest.FakeTree(board2) || got.Commit != pushed {
 		t.Fatalf("active %+v", got)
 	}
 }
@@ -96,13 +97,13 @@ func TestUpdatePublishes(t *testing.T) {
 	p := newProject(t)
 	p.update(t)
 	pushed := p.fake.Push("min_engine = \"0.1.0\"\n" + board2)
-	tree := flow.FakeTree("min_engine = \"0.1.0\"\n" + board2)
+	tree := flowtest.FakeTree("min_engine = \"0.1.0\"\n" + board2)
 	rep := p.update(t)
-	if rep.Plan != (flow.Plan{Action: flow.Publish, FastForward: true, From: flow.FakeTree(board1), To: tree}) || rep.MinEngine != "0.1.0" || rep.TooOld {
+	if rep.Plan != (flow.Plan{Action: flow.Publish, FastForward: true, From: flowtest.FakeTree(board1), To: tree}) || rep.MinEngine != "0.1.0" || rep.TooOld {
 		t.Fatalf("report %+v", rep)
 	}
 	got := p.active(t)
-	if got.Tree != tree || got.Commit != pushed || got.Prev != flow.FakeTree(board1) || got.MinEngine != "0.1.0" || p.fake.Head() != pushed {
+	if got.Tree != tree || got.Commit != pushed || got.Prev != flowtest.FakeTree(board1) || got.MinEngine != "0.1.0" || p.fake.Head() != pushed {
 		t.Fatalf("active %+v, head %s", got, p.fake.Head())
 	}
 }
@@ -117,10 +118,10 @@ func TestUpdatePulls(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep := onePageless(t, p, func() (engine.UpdateReport, error) { return p.engine().Update(ctx, yes) })
-	if rep.Plan != (flow.Plan{Action: flow.Pull, FastForward: true, From: flow.FakeTree(board1), To: flow.FakeTree(board2)}) || rep.Event != "" {
+	if rep.Plan != (flow.Plan{Action: flow.Pull, FastForward: true, From: flowtest.FakeTree(board1), To: flowtest.FakeTree(board2)}) || rep.Event != "" {
 		t.Fatalf("report %+v", rep)
 	}
-	if l, _ := p.fake.Local(ctx); l.Tree != flow.FakeTree(board2) {
+	if l, _ := p.fake.Local(ctx); l.Tree != flowtest.FakeTree(board2) {
 		t.Fatalf("local %+v after the pull", l)
 	}
 }
@@ -163,12 +164,12 @@ func TestUpdateAfterAHistoryRewrite(t *testing.T) {
 	old := p.active(t).Commit
 	rewritten := p.fake.Rewrite(board2)
 	rep := p.update(t)
-	want := flow.Plan{Action: flow.Publish, From: flow.FakeTree(board1), To: flow.FakeTree(board2),
+	want := flow.Plan{Action: flow.Publish, From: flowtest.FakeTree(board1), To: flowtest.FakeTree(board2),
 		Reason: "the active flow's commit " + flow.Short(old) + " is not in upstream's history (rewritten?): publishing replaces it"}
 	if rep.Plan != want || rep.Event == "" {
 		t.Fatalf("report %+v", rep)
 	}
-	if got := p.active(t); got.Commit != rewritten || got.Tree != flow.FakeTree(board2) {
+	if got := p.active(t); got.Commit != rewritten || got.Tree != flowtest.FakeTree(board2) {
 		t.Fatalf("active %+v", got)
 	}
 }
@@ -214,13 +215,13 @@ func TestUpdateCrashAfterTheFastForwardConverges(t *testing.T) {
 	}
 	n := len(p.fake.Calls())
 	rep := onePage(t, p, func() (engine.UpdateReport, error) { return p.engine().Update(ctx, yes) })
-	if rep.Plan != (flow.Plan{Action: flow.Publish, From: flow.FakeTree(board1), To: flow.FakeTree(board2)}) {
+	if rep.Plan != (flow.Plan{Action: flow.Publish, From: flowtest.FakeTree(board1), To: flowtest.FakeTree(board2)}) {
 		t.Fatalf("rerun %+v", rep)
 	}
 	if calls := since(p.fake.Calls(), n); slices.Contains(calls, "FastForward") {
 		t.Fatalf("the rerun fast-forwarded again: %v", calls)
 	}
-	if got := p.active(t); got.Tree != flow.FakeTree(board2) || got.Event != rep.Event {
+	if got := p.active(t); got.Tree != flowtest.FakeTree(board2) || got.Event != rep.Event {
 		t.Fatalf("active %+v", got)
 	}
 }
@@ -245,11 +246,11 @@ func TestTwoUpdatesRace(t *testing.T) {
 		won.Store(rep.Event)
 	})
 	_, err := e.Update(ctx, yes)
-	want := "flow " + flow.Short(flow.FakeTree(board2)) + " was set by github:ana first: run `berimbau update` again"
+	want := "flow " + flow.Short(flowtest.FakeTree(board2)) + " was set by github:ana first: run `berimbau update` again"
 	if err == nil || err.Error() != want {
 		t.Fatalf("the slower update: %v, want %q", err, want)
 	}
-	if got := p.active(t); got == nil || got.Event != won.Load() || got.Tree != flow.FakeTree(board2) {
+	if got := p.active(t); got == nil || got.Event != won.Load() || got.Tree != flowtest.FakeTree(board2) {
 		t.Fatalf("active %+v, want the faster update's %v", got, won.Load())
 	}
 	if again := p.update(t); again.Plan.Action != flow.None {

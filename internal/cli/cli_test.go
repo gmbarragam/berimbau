@@ -17,6 +17,7 @@ import (
 	"berimbau/internal/cli"
 	"berimbau/internal/contract"
 	"berimbau/internal/flow"
+	"berimbau/internal/flow/flowtest"
 	"berimbau/internal/proc"
 )
 
@@ -33,7 +34,7 @@ func TestMain(m *testing.M) {
 type project struct {
 	t    *testing.T
 	root string
-	fake *flow.Fake
+	fake *flowtest.Fake
 	in   io.Reader
 }
 
@@ -52,7 +53,7 @@ func newProject(t *testing.T, board string, scripts map[string]string) *project 
 	}
 	t.Chdir(filepath.Join(root, "src"))
 	t.Cleanup(func() { nothingLeft(t, filepath.Join(root, ".berimbau", "runs")) })
-	return &project{t: t, root: root, fake: flow.NewFake(board), in: strings.NewReader("")}
+	return &project{t: t, root: root, fake: flowtest.NewFake(board), in: strings.NewReader("")}
 }
 
 func write(t *testing.T, path, data string, mode os.FileMode) {
@@ -134,7 +135,7 @@ func TestTickRunsACardToDone(t *testing.T) {
 	p := newProject(t, twoSteps, map[string]string{"agents/ok": `echo "$BERIMBAU_STEP" >> "$BERIMBAU_PROJECT/ran"`})
 	var upd struct{ Action, Event, To string }
 	p.ok(&upd, "update", "--yes")
-	if upd.Action != flow.Publish || upd.Event == "" || upd.To != flow.FakeTree(twoSteps) {
+	if upd.Action != flow.Publish || upd.Event == "" || upd.To != flowtest.FakeTree(twoSteps) {
 		t.Fatalf("update = %+v", upd)
 	}
 	var created card
@@ -219,10 +220,10 @@ func TestUpdateAsksOrNeedsYes(t *testing.T) {
 		t.Fatalf("update with no terminal: exit %d, %d new pages\nstdout %s\nstderr %s", code, p.pages()-before, out, errOut)
 	}
 	out, _, code = p.run("update", "--yes")
-	if code != 0 || !strings.Contains(out, "min_engine: none") || !strings.Contains(out, "flow "+flow.Short(flow.FakeTree(plainSteps))+" is active") {
+	if code != 0 || !strings.Contains(out, "min_engine: none") || !strings.Contains(out, "flow "+flow.Short(flowtest.FakeTree(plainSteps))+" is active") {
 		t.Fatalf("update --yes: exit %d\n%s", code, out)
 	}
-	if out, _, code := p.run("update"); code != 0 || out != "flow up to date ("+flow.Short(flow.FakeTree(plainSteps))+")\n" {
+	if out, _, code := p.run("update"); code != 0 || out != "flow up to date ("+flow.Short(flowtest.FakeTree(plainSteps))+")\n" {
 		t.Fatalf("update when up to date: exit %d, %q", code, out)
 	}
 }
