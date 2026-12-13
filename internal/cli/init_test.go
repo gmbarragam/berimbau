@@ -843,6 +843,36 @@ func TestInitIdentityAdvice(t *testing.T) {
 	})
 }
 
+func TestInitNextSaysBoardIsYours(t *testing.T) {
+	for _, platform := range []string{"local", "github"} {
+		for _, runner := range []string{"claude", "none"} {
+			t.Run(platform+" "+runner, func(t *testing.T) {
+				r := newRepo(t)
+				out := r.ok("init", "--platform", platform, "--runner", runner, "--test", "true")
+				lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+				var found []int
+				next := -1
+				for i, l := range lines {
+					if strings.TrimSpace(l) == "next:" {
+						next = i
+					}
+					if strings.HasPrefix(strings.TrimSpace(l), "the board is yours:") {
+						found = append(found, i)
+					}
+				}
+				if len(found) != 1 || next < 0 || found[0] != len(lines)-1 || found[0] < next {
+					t.Fatalf("want one 'the board is yours:' line, last and after next:, got lines %v:\n%s", found, out)
+				}
+				for _, want := range []string{".berimbau/board.toml", ".berimbau/agents/", "`berimbau update --yes`", "berimbau help flow"} {
+					if !strings.Contains(lines[found[0]], want) {
+						t.Errorf("the line lacks %q: %s", want, lines[found[0]])
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestInitSaysWhatItDidToGitignore(t *testing.T) {
 	const (
 		both  = ".berimbau/runs/\n.berimbau/store/\n"

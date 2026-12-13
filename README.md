@@ -108,10 +108,11 @@ GitHub repository, ends with a green pull request that you merge.
 `--platform local|github` forces either.
 
 For real agents, run `berimbau init` (Claude runner) and edit the agent files
-in `.berimbau/agents/`. To keep boards running, use `berimbau service install`
-(Linux, a systemd user unit that survives reboot), `berimbau serve` (every
-registered board, in a terminal) or `berimbau tick --watch --forever` (one
-board). All of them pick up new work and your answers without a restart.
+in `.berimbau/agents/`. The board `init` writes is a starting point you edit;
+see `berimbau help flow`. To keep boards running, use `berimbau service
+install` (Linux, a systemd user unit that survives reboot), `berimbau serve`
+(every registered board, in a terminal) or `berimbau tick --watch --forever`
+(one board). All of them pick up new work and your answers without a restart.
 
 ## Costs and safety
 

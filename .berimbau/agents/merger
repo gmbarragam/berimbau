@@ -2,6 +2,16 @@
 # Rung 6 trial (2026-12-08 to 2026-12-15): a two-way door merges itself; a one-way door
 # waits for the owner. scripts/two-way-door decides. Behind the enter checks ci-green and
 # pr-synced, so it merges only a PR whose CI passed at the head the board validated.
+# A merge GitHub refuses waits for the owner too.
+
+# park <summary> <detail>: the card waits for a person, with summary as its question.
+park() {
+	printf '%s\n%s\n' "$1" "$2"
+	python3 -c 'import json,sys; json.dump({"text": {"summary": sys.argv[1] + "\n" + sys.argv[2]}}, open(sys.argv[3], "w"))' \
+		"$1" "$2" "$BERIMBAU_RUN_DIR/meta.json"
+	exit 76
+}
+
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1
 git fetch -q origin main || { echo "git fetch origin main failed"; exit 1; }
 # The verdict comes from main's copy of the script: the PR's own copy could say anything.
@@ -9,14 +19,22 @@ door=$(git show origin/main:scripts/two-way-door) || { echo "no scripts/two-way-
 paths=$(printf '%s\n' "$door" | sh -s -- origin/main HEAD)
 case $? in
 0)
-	gh pr merge --merge --body "auto-merged: two-way door (rung 6 trial)" || exit 1
-	echo "merged: two-way door"
-	exit 0 ;;
-1) ;;
+	if out=$(gh pr merge --merge --body "auto-merged: two-way door (rung 6 trial)" 2>&1); then
+		printf '%s\n' "$out"
+		echo "merged: two-way door"
+		exit 0
+	fi
+	case $out in
+	*"already merged"*) state=MERGED ;;
+	*) state=$(gh pr view --json state --jq .state) || state= ;;
+	esac
+	if [ "$state" = MERGED ]; then
+		printf '%s\n' "$out"
+		echo "the PR is already merged"
+		exit 0
+	fi
+	first=$(printf '%s\n' "$out" | grep -m 1 '[^[:space:]]')
+	park "GitHub did not merge the PR: ${first:-gh printed nothing}; merge it yourself, then berimbau ok $BERIMBAU_CARD_ID" "$out" ;;
+1) park "one-way door: merge the PR yourself, then berimbau ok $BERIMBAU_CARD_ID" "$paths" ;;
 *) echo "two-way-door failed: $paths"; exit 1 ;;
 esac
-summary="one-way door: merge the PR yourself, then berimbau ok $BERIMBAU_CARD_ID"
-printf '%s\n%s\n' "$summary" "$paths"
-python3 -c 'import json,sys; json.dump({"text": {"summary": sys.argv[1] + "\n" + sys.argv[2]}}, open(sys.argv[3], "w"))' \
-	"$summary" "$paths" "$BERIMBAU_RUN_DIR/meta.json"
-exit 76
