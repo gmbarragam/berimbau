@@ -68,18 +68,22 @@ ref, so
 `go run ./scripts/timed --ref origin/main -- go test -count=1 ./scripts -run TestVerify -args -verify`
 gives before and after.
 
-## Two-way doors and the trial
+## Two-way doors
 
 `scripts/two-way-door` says whether a change is cheap to revert. It prints each
 path a person should see before merge: stored records, `.berimbau/`, `.github/`,
 the files `init` copies into projects, the brief and `CLAUDE.md`, the gate itself
 (this script, the release and install checks CI runs, and their tests) and the rule tests `CLAUDE.md` names.
-It exits 0 when there is none, and 1 when there is one. During the rung 6 trial
-(`docs/v1-brief.md` §3), the board's `merge` step runs main's copy of it, so a
-pull request cannot change the verdict on itself. `berimbau stats --since <duration>`
-lists the trial's auto-merges and their reverts from git history of `main`, with
-the rest of the board's counts; the stop rule holds while it says `reverts: 0`.
-Fetch first, because a stale local branch can miss a revert.
+It exits 0 when there is none, and 1 when there is one.
+
+The board's `merge` step merges a two-way door as `.berimbau/auto-merge` on main
+allows (`docs/v1-brief.md` §3); it reads that file and the script from main, so a
+pull request cannot change the verdict on itself. The file has three keys:
+`enabled`; `review_by` (after it every PR parks until a new date is set); and
+`stop_on_revert` (a revert of an auto-merge on main stops merging for as long as
+that commit is in history and the key is `true`). `berimbau stats --since <duration>`
+lists the auto-merges and their reverts from git history of `main`, with the rest of
+the board's counts. Fetch first, because a stale local branch can miss a revert.
 
 ```sh
 scripts/two-way-door origin/main HEAD
