@@ -15,7 +15,7 @@ case $? in
 1) ;;
 *) echo "two-way-door failed: $paths"; exit 1 ;;
 esac
-summary="one-way door: merge the PR yourself, then berimbau approve $BERIMBAU_CARD_ID"
+summary="one-way door: merge the PR yourself, then berimbau ok $BERIMBAU_CARD_ID"
 printf '%s\n%s\n' "$summary" "$paths"
 python3 -c 'import json,sys; json.dump({"text": {"summary": sys.argv[1] + "\n" + sys.argv[2]}}, open(sys.argv[3], "w"))' \
 	"$summary" "$paths" "$BERIMBAU_RUN_DIR/meta.json"
