@@ -118,7 +118,9 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
 - **An event kind the engine does not know holds its card `newer_engine` and nothing is written for it**, so a
   downgraded or second machine never acts on a fold that skipped an event. No row of `Decide` runs, not even the
   collecting ones, and people's commands and `update` refuse the card (`TestUnknownKindHoldsOnlyItsCard`,
-  `TestNewerCardRefusesPeopleCommands`, `TestNewerCardKeepsItsRunsAndJobs`). Unknown data fields are ignored
+  `TestNewerCardRefusesPeopleCommands`, `TestNewerCardKeepsItsRunsAndJobs`). It takes its step's weight of WIP only
+  while a run or check of it still has a process here, whatever its fold says
+  (`TestNewerCardKeepsItsSlotOnlyWhileItsAgentLives`). Unknown data fields are ignored
   (`TestFoldUnknownFieldIsIgnored`), so a version that gives a new field a meaning an older fold must not miss has to
   use a new kind or raise `min_engine`.
 

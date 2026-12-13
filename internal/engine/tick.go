@@ -203,12 +203,54 @@ const (
 
 func (t *ticker) slotOf(c state.Card, jobs map[JobID]RunFacts) slot {
 	switch {
+	// Nothing records that a newer card's run ended, so its fold may say running for
+	// ever: only its processes say what it takes.
+	case c.NewerEvent != "":
+		if t.liveHere(c) {
+			return slot{runningSlot, t.e.weight(c.Step)}
+		}
 	case runsHere(c, t.e.d.Actor.Checkout):
 		return slot{runningSlot, t.e.weight(c.Step)}
 	case isChecking(c, jobs, Env{Checkout: t.e.d.Actor.Checkout, Flow: t.flow}):
 		return slot{checkingSlot, t.e.weight(c.Step)}
 	}
 	return slot{}
+}
+
+// liveHere reports whether a run or check job of c may still have a process in this
+// checkout: a supervisor alive or still to start, or the agent group a dead one left.
+// A read error counts, since unknown is never more room.
+func (t *ticker) liveHere(c state.Card) bool {
+	f, err := t.observe(c)
+	if err != nil {
+		return true
+	}
+	live := func(rf RunFacts) bool {
+		switch lifeOf(rf, f) {
+		case alive, starting:
+			return true
+		case died:
+			id := rf.Proc.Agent
+			if !(proc.OS{}).GroupAlive(id.PID) {
+				return false
+			}
+			// Another process holding the pid means the group is gone and the pid reused.
+			tok, _ := proc.OS{}.Token(id.PID)
+			return tok == "" || tok == id.Start
+		}
+		return false
+	}
+	for _, rf := range f.Runs {
+		if live(rf) {
+			return true
+		}
+	}
+	for _, rf := range f.Jobs {
+		if live(rf) {
+			return true
+		}
+	}
+	return false
 }
 
 // slotOnDisk is slotOf for a card whose job directories are not read yet. A read error
@@ -255,7 +297,7 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 		}
 		// Before observe, so a card the log shows running here keeps its slot if observe
 		// fails, also one that started to since the tick read the slots.
-		if runsHere(c, t.e.d.Actor.Checkout) {
+		if c.NewerEvent == "" && runsHere(c, t.e.d.Actor.Checkout) {
 			t.slots[id] = slot{runningSlot, t.e.weight(c.Step)}
 		}
 		f, err := t.observe(c)

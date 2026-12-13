@@ -139,7 +139,8 @@ HOLDS (the HOLD column; checked in this order)
       The card's history has an event kind this berimbau does not know: a
       newer one wrote it. status, card and tick say "written by a newer
       berimbau: upgrade". Nothing runs and no command changes the card, also
-      a done or cancelled one. The other cards go on.
+      a done or cancelled one. The other cards go on: it takes WIP only while
+      an agent or check of it is still running here.
       Do: upgrade berimbau.
 
   taken_elsewhere
