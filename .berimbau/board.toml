@@ -44,9 +44,9 @@ role = "validation"
 exit = [{ check = "merged-tests" }, { check = "ci-green" }, { check = "pr-synced" }]
 next = "merge"
 
-[[step]]                       # rung 6 trial, 2026-12-08 to 2026-12-15: a two-way door (scripts/two-way-door) merges
-id = "merge"                   # itself; a one-way door parks for the owner, who merges and approves. Stops for good
-role = "execution"             # on the first revert of an auto-merge, or a bug on main the gate should have caught.
+[[step]]                       # a two-way door (scripts/two-way-door) merges itself while .berimbau/auto-merge
+id = "merge"                   # on main allows it; a one-way door, or a policy that says no, parks for the owner,
+role = "execution"             # who merges and approves.
 agents = [{ name = "merger" }]
 enter = [{ check = "ci-green" }, { check = "pr-synced" }]
 exit = [{ check = "merged" }]

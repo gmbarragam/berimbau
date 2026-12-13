@@ -6,55 +6,101 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
 
-// mergerRepo is a clone whose origin/main has scripts/two-way-door and whose HEAD adds
-// path, with text, on a branch, with a fake gh on PATH that logs its arguments.
-func mergerRepo(t *testing.T, path, text string) (dir, ghLog string, env []string) {
+const (
+	policyPath  = ".berimbau/auto-merge"
+	validPolicy = "enabled = true\nreview_by = 9999-12-31\nstop_on_revert = true\n" // never expires
+	autoBody    = "auto-merged: two-way door"
+)
+
+// mainRepo is the work tree of mergerRepo while it still is on main.
+type mainRepo struct {
+	t   *testing.T
+	dir string
+}
+
+func (r mainRepo) git(args ...string) string {
+	r.t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (r mainRepo) write(name, text string) {
+	r.t.Helper()
+	p := filepath.Join(r.dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// commit writes name and commits it, and returns the commit.
+func (r mainRepo) commit(name, text, message string) string {
+	r.t.Helper()
+	r.write(name, text)
+	r.git("add", ".")
+	r.git("commit", "-q", "-m", message)
+	return r.git("rev-parse", "HEAD")
+}
+
+// merge commits name on a branch and merges it into main with a merge commit whose body
+// is body. It returns the merge and the commit it brought in.
+func (r mainRepo) merge(name, body string) (merge, brought string) {
+	r.t.Helper()
+	r.git("checkout", "-q", "-b", "b/"+name)
+	brought = r.commit(name, "x\n", "add "+name)
+	r.git("checkout", "-q", "main")
+	r.git("merge", "-q", "--no-ff", "-m", "Merge pull request #1 from x/"+name, "-m", body, "b/"+name)
+	return r.git("rev-parse", "HEAD"), brought
+}
+
+// revert reverts a commit on main and returns the revert.
+func (r mainRepo) revert(args ...string) string {
+	r.t.Helper()
+	r.git(append([]string{"revert", "--no-edit"}, args...)...)
+	return r.git("rev-parse", "HEAD")
+}
+
+// mergerRepo is a clone whose origin/main has scripts/two-way-door and a valid policy,
+// after the onMain hooks had their say, and whose HEAD adds path, with text, on a
+// branch, with a fake gh on PATH that logs its arguments.
+func mergerRepo(t *testing.T, path, text string, onMain ...func(mainRepo)) (dir, ghLog string, env []string) {
 	t.Helper()
 	root := t.TempDir()
 	origin, dir, bin := filepath.Join(root, "origin.git"), filepath.Join(root, "work"), filepath.Join(root, "bin")
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	write := func(name, text string) {
-		t.Helper()
-		p := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(text), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
+	repo := mainRepo{t, dir}
 	if out, err := exec.Command("git", "init", "-q", "--bare", "-b", "main", origin).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	git("init", "-q", "-b", "main")
-	git("remote", "add", "origin", origin)
+	repo.git("init", "-q", "-b", "main")
+	repo.git("remote", "add", "origin", origin)
 	door, err := os.ReadFile("two-way-door")
 	if err != nil {
 		t.Fatal(err)
 	}
-	write("scripts/two-way-door", string(door))
-	git("add", ".")
-	git("commit", "-q", "-m", "base")
-	git("push", "-q", "origin", "main")
-	git("checkout", "-q", "-b", "card/x")
-	write(path, text)
-	git("add", ".")
-	git("commit", "-q", "-m", "change")
+	repo.write(policyPath, validPolicy)
+	repo.commit("scripts/two-way-door", string(door), "base")
+	for _, hook := range onMain {
+		hook(repo)
+	}
+	repo.git("push", "-q", "origin", "main")
+	repo.git("checkout", "-q", "-b", "card/x")
+	repo.commit(path, text, "change")
 
 	ghLog = filepath.Join(root, "gh.log")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
@@ -71,6 +117,27 @@ func mergerRepo(t *testing.T, path, text string) (dir, ghLog string, env []strin
 	env = []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "HOME=" + root,
 		"BERIMBAU_WORKSPACE=" + dir, "BERIMBAU_CARD_ID=01card", "BERIMBAU_RUN_DIR=" + runDir}
 	return dir, ghLog, env
+}
+
+// onPolicy is a hook that commits text as main's policy.
+func onPolicy(text string) func(mainRepo) {
+	return func(r mainRepo) { r.commit(policyPath, text, "policy") }
+}
+
+// fakeDate is env with a date on PATH, ahead of the real one, that prints day.
+func fakeDate(t *testing.T, env []string, day string) []string {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "date"), []byte("#!/bin/sh\necho "+day+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := ""
+	for _, v := range env {
+		if p, ok := strings.CutPrefix(v, "PATH="); ok {
+			path = p
+		}
+	}
+	return append(env[:len(env):len(env)], "PATH="+bin+":"+path)
 }
 
 func runMerger(t *testing.T, env []string) (string, int) {
@@ -106,9 +173,16 @@ func fakeGh(t *testing.T, ghLog, merge, view string) {
 
 // metaPath is the meta.json of the run that mergerRepo's env names.
 func metaPath(env []string) string {
-	return filepath.Join(strings.TrimPrefix(env[len(env)-1], "BERIMBAU_RUN_DIR="), "meta.json")
+	runDir := ""
+	for _, v := range env {
+		if d, ok := strings.CutPrefix(v, "BERIMBAU_RUN_DIR="); ok {
+			runDir = d
+		}
+	}
+	return filepath.Join(runDir, "meta.json")
 }
 
+// metaSummary is the text.summary of the run's meta.json.
 func metaSummary(t *testing.T, env []string) string {
 	t.Helper()
 	data, err := os.ReadFile(metaPath(env))
@@ -129,19 +203,6 @@ func wantNoMeta(t *testing.T, env []string) {
 	if data, err := os.ReadFile(metaPath(env)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("meta.json %q (%v), want none", data, err)
 	}
-}
-
-func TestMergerMergesATwoWayDoor(t *testing.T) {
-	_, ghLog, env := mergerRepo(t, "internal/engine/tick.go", "change\n")
-	out, code := runMerger(t, env)
-	if code != 0 {
-		t.Fatalf("exit %d, want 0:\n%s", code, out)
-	}
-	calls, _ := os.ReadFile(ghLog)
-	if !strings.HasPrefix(string(calls), "pr merge --merge") {
-		t.Errorf("gh calls %q, want a pr merge", calls)
-	}
-	wantNoMeta(t, env)
 }
 
 func TestMergerParksARefusedMerge(t *testing.T) {
@@ -248,29 +309,49 @@ func TestMergerFailsBeforeTheMerge(t *testing.T) {
 	}
 }
 
-func TestMergerParksAOneWayDoorForTheOwner(t *testing.T) {
-	_, ghLog, env := mergerRepo(t, "internal/event/event.go", "change\n")
+// parks runs the merger, which must exit 76 without calling gh, and returns the summary.
+func parks(t *testing.T, env []string, ghLog string, want ...string) string {
+	t.Helper()
 	out, code := runMerger(t, env)
 	if code != 76 {
 		t.Fatalf("exit %d, want 76 (needs a human):\n%s", code, out)
 	}
 	if calls, err := os.ReadFile(ghLog); err == nil {
-		t.Errorf("a one-way door called gh: %q", calls)
+		t.Errorf("a parked merger called gh: %q", calls)
 	}
-	var meta struct {
-		Text struct{ Summary string } `json:"text"`
+	got := metaSummary(t, env)
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			t.Errorf("summary %q: want %q in it", got, w)
+		}
 	}
-	runDir := strings.TrimPrefix(env[len(env)-1], "BERIMBAU_RUN_DIR=")
-	data, err := os.ReadFile(filepath.Join(runDir, "meta.json"))
-	if err != nil {
-		t.Fatal(err)
+	return got
+}
+
+// merges runs the merger, which must merge.
+func merges(t *testing.T, env []string, ghLog string) {
+	t.Helper()
+	out, code := runMerger(t, env)
+	if code != 0 {
+		t.Fatalf("exit %d, want 0:\n%s", code, out)
 	}
-	if err := json.Unmarshal(data, &meta); err != nil {
-		t.Fatal(err)
+	calls, _ := os.ReadFile(ghLog)
+	if want := "pr merge --merge --body " + autoBody + "\n"; string(calls) != want {
+		t.Errorf("gh calls %q, want %q", calls, want)
 	}
-	first := strings.SplitN(meta.Text.Summary, "\n", 2)[0]
-	if !strings.Contains(first, "berimbau ok 01card") || !strings.Contains(meta.Text.Summary, "internal/event/event.go") {
-		t.Errorf("summary %q: want the approve command first and the one-way path", meta.Text.Summary)
+}
+
+func TestMergerMergesATwoWayDoor(t *testing.T) {
+	_, ghLog, env := mergerRepo(t, "internal/engine/tick.go", "change\n")
+	merges(t, env, ghLog)
+	wantNoMeta(t, env)
+}
+
+func TestMergerParksAOneWayDoorForTheOwner(t *testing.T) {
+	_, ghLog, env := mergerRepo(t, "internal/event/event.go", "change\n")
+	got := parks(t, env, ghLog, "internal/event/event.go")
+	if first, _, _ := strings.Cut(got, "\n"); !strings.Contains(first, "berimbau ok 01card") {
+		t.Errorf("summary %q: want the ok command first", got)
 	}
 }
 
@@ -278,11 +359,171 @@ func TestMergerParksAOneWayDoorForTheOwner(t *testing.T) {
 // main's copy, which says the gate is one-way.
 func TestMergerJudgesWithMainsCopyOfTheGate(t *testing.T) {
 	_, ghLog, env := mergerRepo(t, "scripts/two-way-door", "#!/bin/sh\necho two-way door\nexit 0\n")
+	parks(t, env, ghLog, "one-way door")
+}
+
+func TestMergerParksWithoutAPolicy(t *testing.T) {
+	_, ghLog, env := mergerRepo(t, "file", "change\n", func(r mainRepo) {
+		r.git("rm", "-q", policyPath)
+		r.git("commit", "-q", "-m", "no policy")
+	})
+	parks(t, env, ghLog, "is not on origin/main", "berimbau ok 01card")
+}
+
+func TestMergerParksWhenDisabled(t *testing.T) {
+	_, ghLog, env := mergerRepo(t, "file", "change\n",
+		onPolicy("enabled = false\nreview_by = 9999-12-31\nstop_on_revert = true\n"))
+	parks(t, env, ghLog, "enabled = false", "berimbau ok 01card")
+}
+
+const reviewSummary = "auto-merge policy needs review: set a new review_by in .berimbau/auto-merge"
+
+func TestMergerParksPastReviewBy(t *testing.T) {
+	_, ghLog, env := mergerRepo(t, "file", "change\n",
+		onPolicy("enabled = true\nreview_by = 2000-01-01\nstop_on_revert = true\n"))
+	if first, _, _ := strings.Cut(parks(t, env, ghLog), "\n"); first != reviewSummary {
+		t.Errorf("first line %q, want %q", first, reviewSummary)
+	}
+}
+
+func TestMergerMergesOnTheReviewByDate(t *testing.T) {
+	policy := onPolicy("enabled = true\nreview_by = 2027-01-15\nstop_on_revert = true\n")
+	_, ghLog, env := mergerRepo(t, "file", "change\n", policy)
+	merges(t, fakeDate(t, env, "20270115"), ghLog)
+	_, ghLog, env = mergerRepo(t, "file", "change\n", policy)
+	parks(t, fakeDate(t, env, "20270116"), ghLog, reviewSummary)
+}
+
+func TestMergerParksOnAMalformedPolicy(t *testing.T) {
+	const rest = "review_by = 9999-12-31\nstop_on_revert = true\n"
+	for _, c := range []struct{ name, policy, want string }{
+		{"no equals", "enabled true\n" + rest, "malformed line 1 in .berimbau/auto-merge: enabled true"},
+		{"bad bool", "enabled = yes\n" + rest, "malformed line 1 in .berimbau/auto-merge: enabled = yes"},
+		{"bad date", "enabled = true\nreview_by = soon\n", "malformed line 2 in .berimbau/auto-merge: review_by = soon"},
+		{"unknown key", validPolicy + "colour = red\n", "malformed line 4 in .berimbau/auto-merge: colour = red"},
+		{"duplicate", validPolicy + "enabled = true\n", "malformed line 4 in .berimbau/auto-merge: enabled = true"},
+		{"trailing comment", "enabled = true # yes\n" + rest, "malformed line 1 in .berimbau/auto-merge: enabled = true # yes"},
+		{"empty file", "", "missing enabled in .berimbau/auto-merge"},
+		{"no stop_on_revert", "enabled = true\nreview_by = 9999-12-31\n", "missing stop_on_revert in .berimbau/auto-merge"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, ghLog, env := mergerRepo(t, "file", "change\n", onPolicy(c.policy))
+			parks(t, env, ghLog, c.want, "berimbau ok 01card")
+		})
+	}
+}
+
+func TestMergerAcceptsCommentsAndSpacing(t *testing.T) {
+	_, ghLog, env := mergerRepo(t, "file", "change\n",
+		onPolicy("  # indented\n\n\t\nenabled=true\n  review_by   =9999-12-31\nstop_on_revert= true"))
+	merges(t, env, ghLog)
+}
+
+func TestMergerStopsOnARevertOfAnAutoMerge(t *testing.T) {
+	for name, history := range map[string]func(mainRepo) string{
+		"the merge": func(r mainRepo) string {
+			m, _ := r.merge("feature", autoBody)
+			return r.revert("-m", "1", m)
+		},
+		"a commit it brought in": func(r mainRepo) string {
+			_, c := r.merge("feature", autoBody)
+			return r.revert(c)
+		},
+		"an old trial body": func(r mainRepo) string {
+			m, _ := r.merge("feature", autoBody+" (rung 6 trial)")
+			return r.revert("-m", "1", m)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var revert string
+			_, ghLog, env := mergerRepo(t, "file", "change\n", func(r mainRepo) { revert = history(r) })
+			parks(t, env, ghLog, "auto-merge stopped: "+revert+` Revert "`, "reverts an auto-merge")
+		})
+	}
+}
+
+func TestMergerIgnoresOtherReverts(t *testing.T) {
+	for name, history := range map[string]func(mainRepo){
+		"of a merge without the line": func(r mainRepo) {
+			m, _ := r.merge("feature", "by hand")
+			r.revert("-m", "1", m)
+		},
+		"that the auto-merge brought in": func(r mainRepo) {
+			r.git("checkout", "-q", "-b", "own")
+			r.commit("own", "x\n", "add own")
+			r.revert("HEAD")
+			r.git("checkout", "-q", "main")
+			r.git("merge", "-q", "--no-ff", "-m", "Merge pull request #2 from x/own", "-m", autoBody, "own")
+		},
+		"subject without the body line": func(r mainRepo) {
+			r.merge("feature", autoBody)
+			r.git("commit", "-q", "--allow-empty", "-m", `Revert "x"`)
+		},
+		"body line under another subject": func(r mainRepo) {
+			m, _ := r.merge("feature", autoBody)
+			r.git("commit", "-q", "--allow-empty", "-m", "fix: undo", "-m", "This reverts commit "+m+".")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, ghLog, env := mergerRepo(t, "file", "change\n", history)
+			merges(t, env, ghLog)
+		})
+	}
+}
+
+func TestMergerKeepsMergingWhenStopOnRevertIsFalse(t *testing.T) {
+	_, ghLog, env := mergerRepo(t, "file", "change\n",
+		onPolicy("enabled = true\nreview_by = 9999-12-31\nstop_on_revert = false\n"),
+		func(r mainRepo) {
+			m, _ := r.merge("feature", autoBody)
+			r.revert("-m", "1", m)
+		})
+	merges(t, env, ghLog)
+}
+
+// A shallow clone hides history, so it cannot say there was no revert.
+func TestMergerFailsOnAShallowClone(t *testing.T) {
+	dir, ghLog, env := mergerRepo(t, "file", "change\n")
+	repo := mainRepo{t, dir}
+	repo.write(".git/shallow", repo.git("rev-parse", "origin/main")+"\n")
 	out, code := runMerger(t, env)
-	if code != 76 {
-		t.Fatalf("exit %d, want 76 (needs a human):\n%s", code, out)
+	if code != 1 || !strings.Contains(out, "shallow clone") {
+		t.Fatalf("exit %d, want 1 naming the shallow clone:\n%s", code, out)
 	}
 	if calls, err := os.ReadFile(ghLog); err == nil {
-		t.Errorf("a PR that loosens the gate called gh: %q", calls)
+		t.Errorf("a shallow clone called gh: %q", calls)
 	}
+}
+
+func TestMergerReadsThePolicyFromMain(t *testing.T) {
+	const (
+		off  = "enabled = false\nreview_by = 9999-12-31\nstop_on_revert = true\n"
+		past = "enabled = true\nreview_by = 2000-01-01\nstop_on_revert = true\n"
+	)
+	for _, c := range []struct{ name, main, pr, want string }{
+		{"the PR turns it on", off, validPolicy, "auto-merge is off: enabled = false"},
+		{"the PR moves the review date", past, validPolicy, reviewSummary},
+		{"the PR turns it off", validPolicy, off, "one-way door"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var hooks []func(mainRepo)
+			if c.main != validPolicy {
+				hooks = append(hooks, onPolicy(c.main))
+			}
+			_, ghLog, env := mergerRepo(t, policyPath, c.pr, hooks...)
+			got := parks(t, env, ghLog, c.want)
+			if c.want == "one-way door" && (!strings.Contains(got, policyPath) || strings.Contains(got, "enabled = false")) {
+				t.Errorf("summary %q: want the one-way door on %s", got, policyPath)
+			}
+		})
+	}
+}
+
+// The committed file must parse whatever the owner's switch says: stopping auto-merge
+// with enabled = false must not turn the tests check red.
+func TestCommittedPolicyParses(t *testing.T) {
+	off := regexp.MustCompile(`(?m)^([ \t]*enabled[ \t]*=[ \t]*)false([ \t]*)$`)
+	policy := off.ReplaceAllString(readFile(t, "../.berimbau/auto-merge"), "${1}true${2}")
+	_, ghLog, env := mergerRepo(t, "file", "change\n", onPolicy(policy))
+	merges(t, fakeDate(t, env, "20260101"), ghLog)
 }
