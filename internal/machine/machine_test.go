@@ -32,7 +32,7 @@ func TestStateDirFollowsXDG(t *testing.T) {
 	}
 }
 
-func TestWakeCreatesAndAdvances(t *testing.T) {
+func TestWakeCreatesAndChanges(t *testing.T) {
 	stateHome(t)
 	if s := machine.WakeStamp(); s != 0 {
 		t.Fatalf("stamp before any wake = %d", s)
@@ -48,8 +48,10 @@ func TestWakeCreatesAndAdvances(t *testing.T) {
 	if err := machine.Wake(); err != nil {
 		t.Fatal(err)
 	}
-	if second := machine.WakeStamp(); second <= first {
-		t.Fatalf("second stamp %d not after %d", second, first)
+	// != as serve and the watch compare it: the mtime is wall clock from two sources (the
+	// filesystem on create, Go on touch), which can differ by seconds, so it is never ordered.
+	if second := machine.WakeStamp(); second == first {
+		t.Fatalf("the stamp did not change after a second wake: %d", second)
 	}
 }
 
