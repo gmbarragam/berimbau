@@ -950,7 +950,9 @@ func TestStopCancelOrMoveEndsARunningCheck(t *testing.T) {
 				if !eventually(t, "the check's supervisor, group and sleep to be gone", gone) {
 					return
 				}
-				if took := time.Since(began); took > 5*time.Second {
+				// The check sleeps 30 s, so one that ran out on its own takes longer than this. A
+				// tighter bound measures how loaded the machine is under the whole suite.
+				if took := time.Since(began); took > 20*time.Second {
 					t.Errorf("the check was stopped %s after the %s", took, tc.cmd)
 				}
 
