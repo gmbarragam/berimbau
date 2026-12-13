@@ -80,10 +80,22 @@ door=$(git show origin/main:scripts/two-way-door) || fail "no scripts/two-way-do
 paths=$(printf '%s\n' "$door" | sh -s -- origin/main HEAD)
 case $? in
 0)
-	gh pr merge --merge --body "auto-merged: two-way door" || exit 1
-	echo "merged: two-way door"
-	exit 0 ;;
-1) ;;
+	if out=$(gh pr merge --merge --body "auto-merged: two-way door" 2>&1); then
+		printf '%s\n' "$out"
+		echo "merged: two-way door"
+		exit 0
+	fi
+	case $out in
+	*"already merged"*) state=MERGED ;;
+	*) state=$(gh pr view --json state --jq .state) || state= ;;
+	esac
+	if [ "$state" = MERGED ]; then
+		printf '%s\n' "$out"
+		echo "the PR is already merged"
+		exit 0
+	fi
+	first=$(printf '%s\n' "$out" | grep -m 1 '[^[:space:]]')
+	park "GitHub did not merge the PR: ${first:-gh printed nothing}; merge it yourself, then berimbau ok $BERIMBAU_CARD_ID" "$out" ;;
+1) park "one-way door: $mine" "$paths" ;;
 *) fail "two-way-door failed: $paths" ;;
 esac
-park "one-way door: merge the PR yourself, then berimbau approve $BERIMBAU_CARD_ID" "$paths"

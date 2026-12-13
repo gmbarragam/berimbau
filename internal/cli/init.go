@@ -450,5 +450,6 @@ next:
   berimbau tick --watch           keep it moving until it is done or waits for you
 
 %s`, commit, after)
+	b.WriteString("  the board is yours: edit .berimbau/board.toml and .berimbau/agents/, commit, then `berimbau update --yes` (berimbau help flow)\n")
 	return b.String()
 }
