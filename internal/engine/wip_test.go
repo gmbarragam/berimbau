@@ -18,9 +18,12 @@ import (
 // waiting is an agent that holds its card running until $OUT/go exists.
 const waiting = `while [ ! -f "$OUT/go" ]; do sleep 0.02; done`
 
-// release lets every waiting agent of b end, also when the test fails first.
+// release lets every waiting agent and slowCheck of b end, also when the test fails first.
 func release(t *testing.T, b *bench) {
-	t.Cleanup(func() { os.WriteFile(filepath.Join(b.out, "go"), nil, 0o644) })
+	t.Cleanup(func() {
+		os.WriteFile(filepath.Join(b.out, "go"), nil, 0o644)
+		os.WriteFile(filepath.Join(b.out, "check"), nil, 0o644)
+	})
 }
 
 func runningCards(t *testing.T, b *bench, cards ...string) int {
@@ -71,7 +74,8 @@ func TestWIPLetsThatManyCardsRunAtOnce(t *testing.T) {
 const slowPR = "[[step]]\nid = \"plan\"\nagents = [{ name = \"wait\" }]\n" +
 	"[[step]]\nid = \"pr\"\nenter = [{ check = \"slow\" }]\nagents = [{ name = \"wait\" }]\n"
 
-// slowCheck blocks until $OUT/check exists.
+// slowCheck blocks until $OUT/check exists. A test that needs a tick to reach its inline
+// wait uses it and ends it from there: under load, a check that sleeps can end first.
 const slowCheck = `while [ ! -f "$OUT/check" ]; do sleep 0.02; done`
 
 // checking is a bench with wip 1 where card a is at pr, whose enter check runs after

@@ -43,8 +43,9 @@ scenarios:
                 tick warns that it stopped, tick --watch ends with the card done
                 and no such warning.
   local        a repository with only git: init --runner none must choose platform
-                local; a card is taken and ticked to done, then read back with
-                status --json and card --json.
+                local and say the board is yours to edit, as help flow does; a
+                card is taken and ticked to done, then read back with status
+                --json and card --json.
   short-names   a local board whose first step has a human gate: add "title\nbody"
                 creates and takes a card (card shows title and body); ok with no
                 card approves the one at the gate; with two cards waiting ok fails
@@ -169,6 +170,19 @@ scenarios:
                 request, or updates the open one; docs alone, or a VERSION already at
                 the answer and not tagged yet, closes it or does nothing; body lists
                 the feat and fix commits.
+
+  auto-merge   a board whose one step runs a copy of this checkout's
+                .berimbau/agents/merger, a bare origin and a fake gh that logs its
+                arguments. Cards through new --take, tick and card: a two-way door
+                merges; with enabled = false, then a past review_by, then an
+                auto-merge and its revert on origin/main, each card parks. Each
+                card's status and summary are printed.
+
+  merge-refused  this checkout's .berimbau/agents/merger and checks/merged as a
+                one-step board, with a local bare origin and a fake gh that refuses
+                pr merge and reports OPEN: the card waits (awaiting_human,
+                agent_needs_human) with gh's reason after one merge call. The fake
+                then reports MERGED, ok <card> and tick end it done.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -338,10 +352,11 @@ def first_commit(w):
 
 
 def init(w, platform):
-    """Run init and check which platform it chose by itself."""
+    """Run init, check which platform it chose by itself and return its output."""
     out = w.berimbau("init", "--runner", "none").stdout  # no --platform: the choice is under test
     if not out.startswith(f"platform {platform}:"):
         raise Failure("init", f"output starting 'platform {platform}:'", repr(one_line(out.split("\n")[0])))
+    return out
 
 
 def commit_board(w):
@@ -381,7 +396,12 @@ def card_to_done(w, title, last_step):
 
 def local(w):
     first_commit(w)
-    init(w, "local")
+    out = init(w, "local")
+    if "\n  the board is yours:" not in out:
+        raise Failure("init", "a 'the board is yours:' line", one_line(out))
+    flow = w.berimbau("help", "flow").stdout
+    if "every file it put in .berimbau/ is\nmeant to be edited." not in flow:
+        raise Failure("help flow", "the sentence that the starting board is meant to be edited", one_line(flow[:400]))
     commit_board(w)
     return card_to_done(w, f"verify {w.name}", "review")
 
@@ -1147,7 +1167,7 @@ def stats(w):
     w.berimbau("stop", ids["stats stopped"], "hold on")
     w.berimbau("cancel", ids["stats cancelled"], "not needed")
     w.berimbau("move", ids["stats moved"], "build", "skip the plan")
-    # An auto-merge on main and its revert, as the two-way door trial leaves them.
+    # An auto-merge on main and its revert, as a two-way door merge leaves them.
     w.git("switch", "-q", "-c", "feature", "main")
     write(os.path.join(w.repo, "feature.txt"), "a change\n")
     w.git("add", "feature.txt")
@@ -1901,6 +1921,69 @@ def from_the_future(w, card):
     return events, newer
 
 
+def merge_refused(w):
+    """This checkout's merger parks a card when gh refuses the merge; ok after a person merged ends it."""
+    remote = os.path.join(w.dir, "remote.git")
+    log, state = os.path.join(w.dir, "gh.log"), os.path.join(w.dir, "pr.state")
+    refusal = "X Pull request #1 is not mergeable: the base branch policy prohibits the merge."
+    write(state, "OPEN\n")
+    write(os.path.join(w.bin, "gh"),  # never the real gh: w.bin is first on PATH
+          f'#!/bin/sh\necho "$*" >> {shlex.quote(log)}\ncase "$1 $2" in\n'
+          f'"pr view") cat {shlex.quote(state)} ;;\n'
+          f'"pr merge") echo {shlex.quote(refusal)} >&2; echo "add the --auto flag" >&2; exit 1 ;;\nesac\n', 0o755)
+
+    w.git("init", "-q", "--bare", "-b", "main", remote, cwd=w.dir)
+    first_commit(w)
+    for name in (".berimbau/agents/merger", ".berimbau/checks/merged", "scripts/two-way-door"):
+        os.makedirs(os.path.dirname(os.path.join(w.repo, name)), exist_ok=True)
+        shutil.copy(os.path.join(CHECKOUT, name), os.path.join(w.repo, name))
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "merge"\nagents = [{ name = "merger" }]\nexit = [{ check = "merged" }]\n')
+    write(os.path.join(w.repo, ".berimbau", "auto-merge"),
+          "enabled = true\nreview_by = 9999-12-31\nstop_on_revert = true\n")
+    write(os.path.join(w.repo, ".gitignore"), ".berimbau/runs/\n")
+    w.git("add", "scripts")
+    commit_board(w)
+    w.git("remote", "add", "origin", remote)
+    w.git("push", "-q", "origin", "main")
+    w.berimbau("update", "--yes")
+
+    def merges():
+        with open(log, encoding="utf-8") as f:
+            return sum(line.startswith("pr merge") for line in f)
+
+    card = w.json("add", "a card GitHub will not merge", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the card", "none")
+    at_gate(w, card)
+    w.berimbau("tick")  # a parked card is not tried again
+    expect("pr merge calls", 1, merges())
+    view = w.json("card", card, "--json")
+    expect("card --json: status", "awaiting_human", view.get("status"))
+    expect("card --json: reason", "agent_needs_human", view.get("reason"))
+    question = f"GitHub did not merge the PR: {refusal}; merge it yourself, then berimbau ok {card}"
+    shown = w.berimbau("card", card).stdout
+    if question not in shown:
+        raise Failure("card", f"the question {question!r}", one_line(shown))
+
+    write(state, "MERGED\n")  # the person merged it
+    w.berimbau("ok", card)
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while next(c for c in w.cards() if c["id"] == card).get("status") != "done":
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"card {card} done within {DONE_TIMEOUT}s", one_line(w.cards()))
+        w.berimbau("tick")
+        time.sleep(0.2)
+
+    helped = subprocess.run([w.binary, "help", "agents"], cwd=w.repo, env=w.env(), stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=COMMAND_TIMEOUT).stdout  # not echoed: it is long
+    sentence = ("An agent that merges should exit 76 with the reason when the merge is refused, "
+                "so the card waits for a person instead of burning attempts.")
+    if sentence not in " ".join(helped.split()):
+        raise Failure("help agents", repr(sentence), "no such sentence")
+    say(f"[{w.name}] berimbau help agents says: {sentence}")
+
+
 def newer_slot(w):
     """A held card keeps the only WIP slot while its agent lives, and no longer."""
     first_commit(w)
@@ -2051,6 +2134,98 @@ def release_pr(w):
     plan("0.2.0", "", "nothing")
 
 
+def auto_merge(w):
+    """Real cards run this checkout's merger; main's .berimbau/auto-merge decides what it does."""
+    remote, other = (os.path.join(w.dir, n) for n in ("remote.git", "other"))
+    ghlog = os.path.join(w.dir, "gh.log")
+    write(os.path.join(w.bin, "gh"), f'#!/bin/sh\necho "$*" >> {shlex.quote(ghlog)}\n', 0o755)
+    w.git("init", "-q", "--bare", "-b", "main", remote, cwd=w.dir)
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+
+    def policy(enabled="true", review_by="9999-12-31"):
+        return f"enabled = {enabled}\nreview_by = {review_by}\nstop_on_revert = true\n"
+
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "merge"\nagents = [{ name = "merger" }]\n')
+    for name, source, mode in ((".berimbau/agents/merger", ".berimbau/agents/merger", 0o755),
+                               ("scripts/two-way-door", "scripts/two-way-door", 0o755)):
+        os.makedirs(os.path.dirname(os.path.join(w.repo, name)), exist_ok=True)
+        with open(os.path.join(CHECKOUT, source), encoding="utf-8") as f:
+            write(os.path.join(w.repo, name), f.read(), mode)
+    write(os.path.join(w.repo, ".berimbau", "auto-merge"), policy())
+    w.git("add", ".berimbau", ".gitignore", "scripts")
+    w.git("commit", "-q", "-m", "add the merge board")
+    w.git("remote", "add", "origin", remote)
+    w.git("push", "-q", "-u", "origin", "main")
+    w.berimbau("update", "--yes")
+    w.git("checkout", "-q", "-b", "card/harmless")
+    write(os.path.join(w.repo, "notes.txt"), "a harmless change\n")
+    w.git("add", "notes.txt")
+    w.git("commit", "-q", "-m", "add notes")
+    # main moves from another clone, so the project's own tree keeps the first policy.
+    w.git("clone", "-q", remote, other, cwd=w.dir)
+
+    def main_commit(path, text, message):
+        write(os.path.join(other, path), text)
+        w.git("add", path, cwd=other)
+        w.git("commit", "-q", "-m", message, cwd=other)
+        w.git("push", "-q", "origin", "main", cwd=other)
+
+    def card(title, status, want):
+        card = w.json("new", title, "--take", "--json").get("id")
+        if not card:
+            raise Failure("new", "the id of the new card", "none")
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            w.berimbau("tick")
+            view = w.json("card", card, "--json")
+            if view.get("status") in ("done", "awaiting_human"):
+                break
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"card {card} done or parked within {DONE_TIMEOUT}s", view.get("status"))
+            time.sleep(0.2)
+        summaries = [e["text"]["summary"] for e in view.get("events", []) if (e.get("text") or {}).get("summary")]
+        summary = summaries[-1] if summaries else ""
+        say(f"[{w.name}] {title}: status {view.get('status')}, summary {summary!r}")
+        expect(f"{title}: status", status, view.get("status"))
+        if want not in summary:
+            raise Failure(title, f"{want!r} in the summary", repr(summary))
+
+    def gh_calls():
+        if not os.path.exists(ghlog):
+            return []
+        with open(ghlog, encoding="utf-8") as f:
+            return f.read().splitlines()
+
+    card("a two-way door", "done", "")
+    merged = ["pr merge --merge --body auto-merged: two-way door"]
+    say(f"[{w.name}] gh log: {gh_calls()}")
+    expect("gh calls", merged, gh_calls())
+
+    main_commit(".berimbau/auto-merge", policy(enabled="false"), "turn auto-merge off")
+    card("off on main", "awaiting_human", "auto-merge is off: enabled = false in .berimbau/auto-merge")
+
+    main_commit(".berimbau/auto-merge", policy(review_by="2000-01-01"), "an old review date")
+    card("review is due", "awaiting_human",
+         "auto-merge policy needs review: set a new review_by in .berimbau/auto-merge")
+
+    main_commit(".berimbau/auto-merge", policy(), "renew the policy")
+    w.git("checkout", "-q", "-b", "feature", cwd=other)
+    write(os.path.join(other, "feature.txt"), "a feature\n")
+    w.git("add", "feature.txt", cwd=other)
+    w.git("commit", "-q", "-m", "add a feature", cwd=other)
+    w.git("checkout", "-q", "main", cwd=other)
+    w.git("merge", "-q", "--no-ff", "-m", "Merge pull request #1 from example/feature", "-m",
+          "auto-merged: two-way door", "feature", cwd=other)
+    w.git("revert", "--no-edit", "-m", "1", "HEAD", cwd=other)
+    w.git("push", "-q", "origin", "main", cwd=other)
+    revert = w.git("rev-parse", "HEAD", cwd=other).stdout.strip()
+    card("an auto-merge was reverted", "awaiting_human", f"auto-merge stopped: {revert} Revert ")
+
+    expect("gh calls after the parked cards", merged, gh_calls())
+
+
 SCENARIOS = {
     "agent-setup": agent_setup,
     "local": local,
@@ -2076,6 +2251,8 @@ SCENARIOS = {
     "agy-harness": agy_harness,
     "sandbox": sandbox,
     "release-pr": release_pr,
+    "auto-merge": auto_merge,
+    "merge-refused": merge_refused,
 }
 
 

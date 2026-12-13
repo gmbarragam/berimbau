@@ -3,6 +3,8 @@ berimbau help flow: steps, gates, checks, routing, limits, flow versions
 The flow is .berimbau/ in git: board.toml plus the agents, checks and runners
 it names. A card walks the steps in order. Every key below is read from
 board.toml; an unknown key is an error, and every problem is reported at once.
+`berimbau init` wrote a starting board: every file it put in .berimbau/ is
+meant to be edited.
 
 TOP LEVEL
   min_engine = "0.1.0"  oldest engine that may run this board

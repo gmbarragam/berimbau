@@ -173,7 +173,7 @@ func TestVocabularyCollectsEverySource(t *testing.T) {
 		"init", "status",
 		"--platform", "--json", "-i",
 		"local", "github", "claude", "none", "mermaid",
-		"claude-runner", "board.toml", "shared", "all",
+		"board.toml", "shared", "all",
 		"min_engine", "max_attempts", "isolated_home", "check",
 		"auto_take", "key_file", "argv",
 	} {
