@@ -22,6 +22,16 @@ under `.berimbau/`, as code.
 
 ## Install
 
+The easiest way to set up Berimbau is to ask a coding agent. Paste this:
+
+```text
+Install Berimbau in this project following https://github.com/gmbarragam/berimbau/blob/main/docs/agent-setup.md
+```
+
+The agent detects the machine, installs, asks a few questions, runs a trial card that spends no tokens, removes it, then does the real setup.
+
+To install by hand:
+
 ```sh
 curl -fsSL https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh | sh
 ```
@@ -30,9 +40,6 @@ This downloads the release binary for your system (linux or darwin, amd64 or
 arm64), checks its sha256 against the release's `checksums.txt`, refuses to
 install on a mismatch and puts `berimbau` in `~/.local/bin`. Set
 `BERIMBAU_BIN_DIR` to install somewhere else.
-
-To have your coding agent do it, give it
-https://raw.githubusercontent.com/gmbarragam/berimbau/main/docs/agent-setup.md
 
 On Debian, Ubuntu, Fedora and other distributions with `apt` or `dnf`, the
 release also has packages, which put `berimbau` in `/usr/bin` and pull in `git`
