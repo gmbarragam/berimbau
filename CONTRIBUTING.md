@@ -21,6 +21,10 @@ push to main:
 - `install-check`: `scripts/install-check`, on `ubuntu-24.04` and `macos-15`, so
   the install is tested on darwin.
 
+`.berimbau/` here is this repository's own board, which differs from the default
+(it adds a merge step and `ci-green`); the default lives in
+`internal/cli/initfiles/`.
+
 The validate step waits for CI (`.berimbau/checks/ci-green`), and each run
 spends GitHub Actions minutes.
 

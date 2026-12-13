@@ -43,8 +43,9 @@ scenarios:
                 tick warns that it stopped, tick --watch ends with the card done
                 and no such warning.
   local        a repository with only git: init --runner none must choose platform
-                local; a card is taken and ticked to done, then read back with
-                status --json and card --json.
+                local and say the board is yours to edit, as help flow does; a
+                card is taken and ticked to done, then read back with status
+                --json and card --json.
   short-names   a local board whose first step has a human gate: add "title\nbody"
                 creates and takes a card (card shows title and body); ok with no
                 card approves the one at the gate; with two cards waiting ok fails
@@ -338,10 +339,11 @@ def first_commit(w):
 
 
 def init(w, platform):
-    """Run init and check which platform it chose by itself."""
+    """Run init, check which platform it chose by itself and return its output."""
     out = w.berimbau("init", "--runner", "none").stdout  # no --platform: the choice is under test
     if not out.startswith(f"platform {platform}:"):
         raise Failure("init", f"output starting 'platform {platform}:'", repr(one_line(out.split("\n")[0])))
+    return out
 
 
 def commit_board(w):
@@ -381,7 +383,12 @@ def card_to_done(w, title, last_step):
 
 def local(w):
     first_commit(w)
-    init(w, "local")
+    out = init(w, "local")
+    if "\n  the board is yours:" not in out:
+        raise Failure("init", "a 'the board is yours:' line", one_line(out))
+    flow = w.berimbau("help", "flow").stdout
+    if "every file it put in .berimbau/ is\nmeant to be edited." not in flow:
+        raise Failure("help flow", "the sentence that the starting board is meant to be edited", one_line(flow[:400]))
     commit_board(w)
     return card_to_done(w, f"verify {w.name}", "review")
 
