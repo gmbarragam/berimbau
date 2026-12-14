@@ -1,6 +1,3 @@
-// Package archtest_test holds tests about the repository as a whole: that section
-// references name a heading, and that the import rules of docs/v1-engine-core.md
-// hold.
 package archtest_test
 
 import (

@@ -220,7 +220,7 @@ func TestSetupGuideExit127IsNotInstalled(t *testing.T) {
 	guideSays(t, guideSection(t, 1), "exit 127", "not installed", "not an error to stop on")
 }
 
-// internal/guard finds a removed name after "berimbau"; the guide's code must not name
+// internal/archtest finds a removed name after "berimbau"; the guide's code must not name
 // one alone either.
 func TestSetupGuideUsesCurrentNames(t *testing.T) {
 	guide := readSetupGuide(t)

@@ -4,7 +4,7 @@
 
 # The tests of the repo's own rules (AGENTS.md): `make rules` runs these packages,
 # `make test` every other one.
-RULE_PKGS = ./internal/archtest ./internal/guard ./internal/stamp ./internal/testenv ./scripts
+RULE_PKGS = ./internal/archtest ./internal/stamp ./internal/testenv ./scripts
 # The rule tests of internal/cli, a product package too: `make test` runs all of it.
 CLI_RULES = ^(TestVocabularyListsEveryName|TestFlowHelpNamesEveryEdge)$$
 

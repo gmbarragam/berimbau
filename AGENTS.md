@@ -13,3 +13,5 @@ Stored wall-clock stamps are `stamp.Wall`; never order or compare them: use even
 | No killing by process name or pattern: only by a pid you started | `TestNoKillByPattern` |
 | No test names the default ai-memory address or data dir, or execs the real `claude` | `TestTestsStayAwayFromRealServices` |
 | `berimbau flow --help` names every edge the engine can emit | `TestFlowHelpNamesEveryEdge` |
+| Every package is in the layer map, `internal/archtest/layers.go` | `TestEveryPackageIsInTheMap` |
+| A package imports only packages of its own layer or below | `TestImportsOnlyGoDown` |

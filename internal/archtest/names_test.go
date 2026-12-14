@@ -1,4 +1,4 @@
-package guard_test
+package archtest_test
 
 import (
 	"errors"

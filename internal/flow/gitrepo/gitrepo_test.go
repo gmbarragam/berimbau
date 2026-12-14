@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -304,8 +303,8 @@ func TestSHA256Repository(t *testing.T) {
 // exec.Command or exec.CommandContext whose program is "git" is in this package.
 // The walk covers only those two trees: kit/ is not the engine, and other
 // checkouts nested in the repo (agent worktrees under .claude/) are not this code.
-// The tests of internal/guard and internal/archtest are not the engine either: they
-// list files with git. The other files of both are held to the rule.
+// The tests of internal/archtest are not the engine either: they list files with git.
+// Its other files are held to the rule.
 func TestOnlyGitrepoRunsGit(t *testing.T) {
 	top, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
@@ -366,9 +365,9 @@ func TestOnlyGitrepoRunsGit(t *testing.T) {
 	if len(found) == 0 {
 		t.Fatal("found no call that runs git; the scan is broken")
 	}
-	scans := []string{filepath.Join(top, "internal", "guard"), filepath.Join(top, "internal", "archtest")}
+	scans := filepath.Join(top, "internal", "archtest")
 	for _, path := range found {
-		if slices.Contains(scans, filepath.Dir(path)) && strings.HasSuffix(path, "_test.go") {
+		if filepath.Dir(path) == scans && strings.HasSuffix(path, "_test.go") {
 			continue
 		}
 		if filepath.Dir(path) != here {
