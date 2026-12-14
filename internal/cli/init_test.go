@@ -87,6 +87,13 @@ func (r *repo) commit(msg string) {
 	r.git("commit", "-q", "--allow-empty", "-m", msg)
 }
 
+// publish commits the board and makes it the active flow, which add needs.
+func (r *repo) publish() {
+	r.t.Helper()
+	r.commit("board")
+	r.ok("update", "--yes")
+}
+
 // sh runs a script of the project as the engine would, and returns its output and status.
 func (r *repo) sh(env []string, args ...string) (string, int) {
 	r.t.Helper()

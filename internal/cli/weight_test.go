@@ -28,6 +28,7 @@ func TestStatusShowsCapacity(t *testing.T) {
 		}
 	}
 	check("empty board", "no cards (wip 0/1)", 0)
+	p.run("update", "--yes")
 	var c card
 	p.ok(&c, "add", "--no-take", "a card")
 	check("one card", "TITLE (wip 0/1)", 1)

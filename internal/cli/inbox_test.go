@@ -283,6 +283,7 @@ func TestInboxEmptyAndEOF(t *testing.T) {
 
 func TestInboxScrollsAndCuts(t *testing.T) {
 	p := newProject(t, gateOnly, nil)
+	p.run("update", "--yes")
 	for _, title := range []string{"oldest", "middle", "newest " + strings.Repeat("x", 80)} {
 		p.run("add", "--no-take", title)
 	}

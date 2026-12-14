@@ -141,6 +141,16 @@ func (e *Engine) view(c state.Card, env Env) View {
 	return v
 }
 
+// HasActiveFlow reports whether the board has an active flow version, which Take needs.
+// New does not ask: add does, before it creates a card nobody could take.
+func (e *Engine) HasActiveFlow(ctx context.Context) (bool, error) {
+	h, err := e.log().LoadBoard(ctx)
+	if err != nil {
+		return false, err
+	}
+	return state.FoldBoard(h).Flow != nil, nil
+}
+
 // New creates a card in the board's first step.
 func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error) {
 	title = strings.TrimSpace(title)

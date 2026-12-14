@@ -31,8 +31,9 @@ picks fewer (repeat it for more).
 scenarios:
   first-run     no config file and no gh on PATH: init --runner none writes a
                 local:<user> identity and names it and the file; the board is
-                committed, then update --yes, add and tick until the one card is
-                done. No config or board file is written by hand.
+                committed; add exits 1 and creates no card before update --yes;
+                then update --yes, add and tick until the one card is done. No
+                config or board file is written by hand.
   agent-setup  help setup prints docs/agent-setup.md; the guide's trial with no
                 tokens (init --runner none --platform local, update, add,
                 tick --watch to done) runs on a branch that tracks a remote, with
@@ -831,6 +832,9 @@ def neighbour(w):
         run(w.name, ["git", "add", "README.md"], repo, env)
         run(w.name, ["git", "commit", "-q", "-m", "first commit"], repo, env)
         at(repo, "init", "--runner", "none")
+    run(w.name, ["git", "add", ".berimbau", ".gitignore"], repos[0], env)
+    run(w.name, ["git", "commit", "-q", "-m", "add berimbau board"], repos[0], env)
+    at(repos[0], "update", "--yes")
     at(repos[0], "add", "--no-take", "neighbour card")
     # The second board has a config of its own with no identity; a gh that logs its calls.
     other = os.path.join(w.dir, "other.toml")
@@ -1603,6 +1607,10 @@ def first_run(w):
     if not written:
         raise Failure("init", f"a line naming the local: identity and {w.config}", one_line(out))
     commit_board(w)
+    refused = w.berimbau("add", "first card", want=1)
+    expect("add before update: stderr",
+           "berimbau add: no active flow: run `berimbau update --yes` first (berimbau help flow)\n", refused.stderr)
+    expect("add before update: the cards", [], w.cards())
     w.berimbau("update", "--yes")
     card = w.json("add", "first card", "--json").get("id")
     if not card:
