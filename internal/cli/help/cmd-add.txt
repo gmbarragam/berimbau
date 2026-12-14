@@ -1,4 +1,4 @@
-usage: berimbau add <words> [--no-take] [--json]
+usage: berimbau add <words> [--repo <name>] [--no-take] [--json]
 
 Creates a card in the board's first step and takes it in this checkout, as
 `berimbau take` does. The words are joined with spaces, so quoting is optional.
@@ -19,7 +19,9 @@ A person's command: refused inside an agent or a check. Only `add --no-take`
 runs there, since it takes nothing. A board that does not load makes it fail.
 
 flags:
-  --no-take  create the card without taking it
+  --repo     the card's repository, on a board with [repos] (help config); the
+             default entry without it. A name the board lacks creates nothing.
+  --no-take create the card without taking it
   --json     print the card as JSON
 
 example:

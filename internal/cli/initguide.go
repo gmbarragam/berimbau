@@ -158,6 +158,12 @@ func (g guide) questions(dir, originURL string, o initOptions) (initOptions, err
 		o.test, o.testFrom = command, from
 	}
 
+	if len(o.repos) == 0 {
+		if o.repos, err = g.askRepos(dir); err != nil {
+			return o, err
+		}
+	}
+
 	if o.platform == platformGithub {
 		o.autoMerge, err = g.confirm("Merge the pull requests of two-way doors by itself (auto-merge)?", false)
 	}

@@ -26,6 +26,9 @@ type Facts struct {
 	// checkout, "" when none was. A recorded directory that is not there counts as
 	// none (the fact reader checks), except for an ended card, which keeps it to release.
 	Workspace string
+	// RepoGone is why the card's repository is not on this checkout's board, "" when it
+	// is. Such a card starts no job.
+	RepoGone string
 }
 
 // RunFacts describe one run or check-job directory. A directory that does not exist
@@ -263,6 +266,14 @@ const backstopAfter = 60 * time.Second
 // in the same commit.
 func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
 	a := decide(c, st, lim, f, env)
+	// A card whose repository the board lacks parks instead of starting a job, even
+	// with a workspace recorded: it never falls back to the default repository.
+	switch a.(type) {
+	case RunCheck, Launch:
+		if f.RepoGone != "" {
+			return Park{Status: state.AwaitingHuman, Reason: ReasonWorkspaceFailed, Detail: f.RepoGone}
+		}
+	}
 	if !env.Workspaces {
 		return a
 	}

@@ -68,6 +68,7 @@ type heldJSON struct {
 	Hold          *holdJSON       `json:"hold"`
 	Progress      json.RawMessage `json:"progress"`
 	ReservedSince string          `json:"reserved_since,omitempty"`
+	Repo          string          `json:"repo,omitempty"` // only on a board with more than one
 }
 
 type tookJSON struct {
@@ -162,6 +163,7 @@ func toHoldJSON(h *engine.Hold) *holdJSON {
 
 func toHeldJSON(v engine.View) heldJSON {
 	j := heldJSON{cardJSON: toJSON(v.Card), Hold: toHoldJSON(v.Hold), Progress: v.Progress}
+	j.Repo = v.Repo
 	if at := v.ReservedSince; at != nil {
 		j.ReservedSince = at.Format(time.RFC3339)
 	}

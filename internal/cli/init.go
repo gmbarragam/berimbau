@@ -39,7 +39,7 @@ var initFiles embed.FS
 // ignored are the local data directories of a project: never part of the flow.
 var ignored = []string{".berimbau/runs/", ".berimbau/store/"}
 
-const initUsage = "berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>] [--auto-merge]"
+const initUsage = "berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>] [--repo <name>=<remote> --repo-test <name>=<cmd>]... [--auto-merge]"
 
 // noLocalMerge is why --auto-merge and the local platform do not go together.
 const noLocalMerge = "--auto-merge needs a GitHub repository: the merge step merges a pull request with gh, and the local platform has none"
@@ -49,15 +49,17 @@ var runners = []string{"claude", "none"}
 
 // initOptions is what the files are filled with.
 type initOptions struct {
-	runner        string // claude | none
-	platform      string // "" (pick) | local | github
-	test          string // "" ⇒ detect
-	evidence      string // evidence command; "" ⇒ evidence not wired
-	evidencePaths string // space-separated paths, relative to the root
-	base          string // the base branch, detected
-	autoMerge     bool   // add the merge step, its door script and its policy, off
-	platformWhy   string // the guide's reason for platform; "" ⇒ init's own
-	testFrom      string // where the guide got test; "" ⇒ --test
+	runner        string     // claude | none
+	platform      string     // "" (pick) | local | github
+	test          string     // "" ⇒ detect
+	evidence      string     // evidence command; "" ⇒ evidence not wired
+	evidencePaths string     // space-separated paths, relative to the root
+	base          string     // the base branch, detected
+	autoMerge     bool       // add the merge step, its door script and its policy, off
+	platformWhy   string     // the guide's reason for platform; "" ⇒ init's own
+	testFrom      string     // where the guide got test; "" ⇒ --test
+	repos         []initRepo // the other repositories; any ⇒ [repos]
+	hub           string     // the hub's name in [repos], set when repos is not empty
 }
 
 // initFile is one file init writes, relative to the project root.
@@ -131,6 +133,9 @@ exit = [{ check = "merged" }]`
 	if err := add("initfiles/"+o.platform+"/board.toml", "board.toml"); err != nil {
 		return nil, err
 	}
+	if len(o.repos) > 0 {
+		files[0].data = append(files[0].data, reposTable(o.hub, o.test, o.repos)...)
+	}
 	for _, root := range []string{"initfiles/shared/all", "initfiles/shared/" + o.runner, "initfiles/" + o.platform + "/" + o.runner} {
 		err := fs.WalkDir(initFiles, root, func(p string, d fs.DirEntry, err error) error {
 			switch {
@@ -141,7 +146,7 @@ exit = [{ check = "merged" }]`
 			}
 			to := strings.TrimPrefix(p, root+"/")
 			// Given a --test, the echo board runs it, with the claude runner's tests check.
-			if o.runner == "none" && o.test != "" && to == "checks/tests" {
+			if o.runner == "none" && (o.test != "" || len(o.repos) > 0) && to == "checks/tests" {
 				p = "initfiles/shared/claude/checks/tests"
 			}
 			return add(p, to)
@@ -226,8 +231,11 @@ func tomlString(s string) string {
 
 // initArgs reads init's command line.
 func initArgs(args []string) (initOptions, error) {
-	a, err := parse("init", command{max: 0, flags: "runner platform test evidence evidence-paths auto-merge"}, args)
+	a, err := parse("init", command{max: 0, flags: "runner platform test evidence evidence-paths repo repo-test auto-merge"}, args)
 	o := initOptions{runner: a.runner, platform: a.platform, test: a.test, evidence: a.evidence, evidencePaths: a.evidencePaths, autoMerge: a.autoMerge}
+	if err == nil {
+		o.repos, err = parseRepos(a.repos, a.repoTests)
+	}
 	switch {
 	case err != nil:
 	case a.json:
@@ -330,6 +338,17 @@ func writeBoard(dir, originURL string, o initOptions, stdout io.Writer) (initOpt
 		return o, none, fmt.Errorf("%s (%s)", noLocalMerge, why)
 	}
 
+	if len(o.repos) > 0 {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return o, none, err
+		}
+		o.hub = hubName(abs)
+		if slices.ContainsFunc(o.repos, func(r initRepo) bool { return r.name == o.hub }) {
+			return o, none, fmt.Errorf("--repo %s: that is this project's name in [repos]; give the other another one", o.hub)
+		}
+	}
+
 	var tests string
 	switch {
 	case o.test != "":
@@ -338,6 +357,8 @@ func writeBoard(dir, originURL string, o initOptions, stdout io.Writer) (initOpt
 			from = "--test"
 		}
 		tests = o.test + " (from " + from + ")"
+	case o.runner == "none" && len(o.repos) > 0:
+		tests = "each repository's own (--repo-test); none for this project (pass --test <cmd> to run one)"
 	case o.runner == "none":
 		tests = "not run (runner none: the tests check only echoes; pass --test <cmd> to run one)"
 	default:

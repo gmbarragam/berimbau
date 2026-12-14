@@ -1,6 +1,6 @@
 usage: berimbau init [--platform local|github] [--runner claude|none]
          [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>]
-         [--auto-merge]
+         [--repo <name>=<remote> --repo-test <name>=<cmd>]... [--auto-merge]
 
 Starts a board in the current directory, which must be inside a git
 repository. It writes a .berimbau/ that loads and runs, adds .berimbau/runs/
@@ -22,6 +22,8 @@ and only writes the board, as described above.
               none (pi and agy are set in the agent files afterwards)
   test        the detected command; typed text replaces it. With runner none
               the default is to run no tests
+  repos       another repository for the board (name, remote, test command),
+              asked again until the name is empty
   auto-merge  github only; no by default
   commit      it writes the board, lists the files and asks (yes by default) to
               commit .berimbau and .gitignore alone, as "add berimbau board".
@@ -99,6 +101,11 @@ flags:
           separated list, and a change under one needs a passing run of
           sh .berimbau/bin/evidence '<cmd>'. Without the two flags, the entry
           is a comment in board.toml.
+  --repo <name>=<remote>, --repo-test <name>=<cmd>
+          another repository of the board, repeated once per repository; each
+          needs both. board.toml gets [repos] (help config), whose default is
+          this project, the hub, named after its directory (else "hub"), with
+          --test as its test. With --runner none, checks/tests runs them.
   --auto-merge
           github only: add a merge step after validate that merges the pull
           request of a two-way door (cheap to revert). It writes

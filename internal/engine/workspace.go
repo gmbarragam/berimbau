@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"berimbau/internal/atomicfile"
+	"berimbau/internal/board"
 	"berimbau/internal/contract"
 	"berimbau/internal/event"
 	"berimbau/internal/proc"
@@ -103,6 +104,22 @@ func (t *ticker) releaseWorkspace(c state.Card, a ReleaseWorkspace, ct *CardTick
 	return os.Remove(filepath.Join(t.cardDir(c.ID), workspaceName))
 }
 
+// repoOf is what c's jobs and hook are told of its repository. A card naming one the
+// board lacks keeps its name (only its release runs), so it never reads as the hub.
+func (t *ticker) repoOf(c state.Card) (name, remote, test string) {
+	name, r, _ := t.e.d.Board.Repo(c.Repo)
+	return name, r.Remote, r.Test
+}
+
+// repoGone is why c cannot run a job on b, "" when b has its repository.
+func repoGone(c state.Card, b *board.Board) string {
+	name, _, ok := b.Repo(c.Repo)
+	if ok {
+		return ""
+	}
+	return fmt.Sprintf("repository %q is not in board.toml", name)
+}
+
 // runHook runs `<hook> <verb> <card>` in the project, in a process group of its own,
 // for at most timeout.
 func (t *ticker) runHook(c state.Card, verb string, timeout time.Duration) (stdout, stderr []byte, err error) {
@@ -111,8 +128,10 @@ func (t *ticker) runHook(c state.Card, verb string, timeout time.Duration) (stdo
 	}
 	var out, errOut bytes.Buffer
 	hook := t.e.d.Board.WorkspaceHook()
+	in := contract.EnvInput{Project: t.e.d.Root, CardID: c.ID, Step: c.Step, Config: t.e.d.Config.Path}
+	in.Repo, in.RepoRemote, _ = t.repoOf(c)
 	cmd := &exec.Cmd{Path: hook, Args: []string{hook, verb, c.ID}, Dir: t.e.d.Root, Stdout: &out, Stderr: &errOut,
-		Env: contract.HookEnv(contract.EnvInput{Project: t.e.d.Root, CardID: c.ID, Step: c.Step, Config: t.e.d.Config.Path}, os.LookupEnv)}
+		Env: contract.HookEnv(in, os.LookupEnv)}
 	err = proc.RunGroup(cmd, timeout, max(t.e.d.Config.KillGrace, time.Second))
 	return out.Bytes(), errOut.Bytes(), err
 }

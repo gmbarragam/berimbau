@@ -62,6 +62,7 @@ type Feedback struct{ From, Source, Text string }
 
 type Card struct {
 	ID, Title, Body string
+	Repo            string // the repository card_created named, "" without [repos]
 	Step            string
 	Visited         []string // every step this card entered, oldest first; a step entered again repeats
 	Status          Status
@@ -299,6 +300,7 @@ func cardCreated(c *Card, r eventlog.Record, d any) string {
 	}
 	data := d.(*event.CardCreatedData)
 	c.Title, c.Body = r.Text["title"], r.Text["body"]
+	c.Repo = data.Repo
 	c.enterStep(r, data.Step, data.StepOwner, false)
 	return ""
 }

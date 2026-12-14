@@ -197,6 +197,17 @@ several roles has one row that lists them in `kind`.
 | `check_timeout` | `board.toml` key | time limit of one check |
 | `on_exhausted` | `board.toml` key | what happens when attempts run out |
 | `weight` | `board.toml` key | units of `wip` a card of the step occupies |
+| `repos` | `board.toml` key, value of `--scenario` | the repositories cards work in, one board over several; the scenario runs a card in each of three |
+| `repo` | JSON key of `status` and of `card_created` | a card's repository, a name of `[repos]` |
+| `default` | `board.toml` key in `[repos]` | the repository of a card added with no `--repo` |
+| `remote` | `board.toml` key in `[repos]` | a repository's git address; the entry without one is the hub |
+| `hub` | concept | the project that holds the board, among the repositories of `[repos]` |
+| `--repo` | flag of `add` and `init` | the card's repository; for `init`, `<name>=<remote>` of another repository |
+| `--repo-test` | flag of `init` | `<name>=<command>`, another repository's test command |
+| `BERIMBAU_REPO` | variable of jobs and of the workspace hook | the card's repository |
+| `BERIMBAU_REPO_REMOTE` | variable of jobs and of the workspace hook | its git address; absent for the hub |
+| `BERIMBAU_REPO_TEST` | variable of jobs | its test command |
+| `clones` | directory of the state directory | the workspace hook's clone of each other repository |
 | `identity` | `config.toml` key | who is acting, as `github:<login>`, or `local:<user>` when `init` found no gh login |
 | `machine` | `config.toml` key; JSON key of `status --all --json` | the name of this machine; in the JSON, `{"used", "wip"}`: the units the boards use of the machine's `wip`, and `error` when the machine config does not load; `service status --json` has `machine_error` for the same |
 | `consent` | `config.toml` key | whether a take covers a card or one step |

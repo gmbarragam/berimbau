@@ -146,6 +146,21 @@ service, use `berimbau tick --watch` (with `--forever` it stays when nothing is
 left to do). `serve`, the service and a `--forever` watch pick up new work and
 your answers without a restart.
 
+## One board over several repositories
+
+When a project is a main repository and independent parts, run `init` in the main
+one (the hub, which holds the board) and name the others:
+
+```sh
+berimbau init --repo core=git@host:x/core.git --repo-test core="make test"
+berimbau add --repo core "Add a retry to the client"
+```
+
+Each card's worktree, commits, tests and pull request checks are in its own
+repository; `status` shows which. Auto-merge covers the hub only. The format of
+`[repos]`, adding a repository later and the files an existing board must replace:
+`berimbau help config`.
+
 ## Costs and safety
 
 - Agents spend tokens on your Claude account; `--runner none` spends none.

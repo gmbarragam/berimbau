@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,6 +29,107 @@ type Board struct {
 	Workspace string `toml:"workspace"` // the workspace hook, relative to Root; "" runs every job in Root
 	Defaults  Limits `toml:"defaults"`
 	Steps     []Step `toml:"step"` // Steps[0] is where `add` puts a card
+	Repos     Repos  `toml:"-"`    // [repos], empty without the table
+	// RawRepos is [repos] as decoded: it mixes a string and tables. decodeRepos empties it.
+	RawRepos map[string]toml.Primitive `toml:"repos"`
+}
+
+// Repos are the repositories a board's cards work in.
+type Repos struct {
+	Default string // the repository of a card that names none
+	ByName  map[string]Repo
+}
+
+// Repo is one entry of [repos]. The one without Remote is the hub, the project itself.
+type Repo struct {
+	Remote string `toml:"remote"`
+	Test   string `toml:"test"`
+}
+
+var repoName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// ValidRepoName reports whether name can be an entry of [repos].
+func ValidRepoName(name string) bool {
+	return name != "default" && repoName.MatchString(name) && page.SafeName(name) == nil
+}
+
+// Repo resolves a card's repository: name, else the default. ok is false when the
+// board has no such entry; without [repos] only "" is ok, and names nothing.
+func (b *Board) Repo(name string) (resolved string, r Repo, ok bool) {
+	if len(b.Repos.ByName) == 0 {
+		return name, Repo{}, name == ""
+	}
+	if name == "" {
+		name = b.Repos.Default
+	}
+	r, ok = b.Repos.ByName[name]
+	return name, r, ok
+}
+
+// decodeRepos fills Repos from RawRepos, and reports the values of a wrong type.
+func (b *Board) decodeRepos(md toml.MetaData) []error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(b.RawRepos)) {
+		if name == "default" {
+			if err := md.PrimitiveDecode(b.RawRepos[name], &b.Repos.Default); err != nil {
+				errs = append(errs, fmt.Errorf("[repos] default: %w", err))
+			}
+			continue
+		}
+		var r Repo
+		if err := md.PrimitiveDecode(b.RawRepos[name], &r); err != nil {
+			errs = append(errs, fmt.Errorf("[repos] %q: %w", name, err))
+		}
+		if b.Repos.ByName == nil {
+			b.Repos.ByName = map[string]Repo{}
+		}
+		b.Repos.ByName[name] = r
+	}
+	return errs
+}
+
+func (b *Board) validateRepos() []error {
+	var errs []error
+	add := func(format string, args ...any) { errs = append(errs, fmt.Errorf("[repos] "+format, args...)) }
+	switch {
+	case b.Repos.Default == "":
+		add("needs default = \"<name>\", naming one of its entries")
+	case !hasKey(b.Repos.ByName, b.Repos.Default):
+		add("default %q is not an entry", b.Repos.Default)
+	}
+	if b.Workspace == "" {
+		add("needs workspace = \"<hook>\" in board.toml")
+	}
+	var hubs []string
+	for _, name := range slices.Sorted(maps.Keys(b.Repos.ByName)) {
+		r := b.Repos.ByName[name]
+		if !ValidRepoName(name) {
+			add("%q: name must match %s, in at most 64 characters", name, repoName)
+		}
+		if r.Remote == "" {
+			hubs = append(hubs, name)
+		} else if r.Test == "" {
+			add("%q: an entry with a remote needs test", name)
+		}
+		if strings.HasPrefix(r.Remote, "-") {
+			add("%q: remote must not start with -", name)
+		}
+		if strings.ContainsAny(r.Remote, "\r\n") {
+			add("%q: remote must be one line", name)
+		}
+		if strings.ContainsAny(r.Test, "\r\n") {
+			add("%q: test must be one line", name)
+		}
+	}
+	if len(hubs) > 1 {
+		add("%s: only one entry, the hub, may have no remote", strings.Join(hubs, ", "))
+	}
+	return errs
+}
+
+func hasKey(m map[string]Repo, k string) bool {
+	_, ok := m[k]
+	return ok
 }
 
 type Step struct {
@@ -109,11 +211,15 @@ func Load(root string) (*Board, error) {
 	if err != nil {
 		return nil, fmt.Errorf("board: %w", err)
 	}
-	var errs []error
+	errs := b.decodeRepos(md)
 	for _, k := range md.Undecoded() {
 		errs = append(errs, fmt.Errorf("unknown key %q", k.String()))
 	}
 	errs = append(errs, b.validate()...)
+	if md.IsDefined("repos") {
+		errs = append(errs, b.validateRepos()...)
+	}
+	b.RawRepos = nil
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("board: %s:\n%w", path, errors.Join(errs...))
 	}
@@ -415,11 +521,17 @@ func Parse(data []byte) (*Board, error) {
 			ID     string       `toml:"id"`
 			Agents []AgentEntry `toml:"agents"`
 		} `toml:"step"`
+		Repos map[string]toml.Primitive `toml:"repos"`
 	}
-	if _, err := toml.Decode(string(data), &in); err != nil {
+	md, err := toml.Decode(string(data), &in)
+	if err != nil {
 		return nil, fmt.Errorf("board: %w", err)
 	}
-	b := &Board{}
+	b := &Board{RawRepos: in.Repos}
+	if errs := b.decodeRepos(md); len(errs) > 0 {
+		return nil, fmt.Errorf("board: %w", errors.Join(errs...))
+	}
+	b.RawRepos = nil
 	for _, s := range in.Steps {
 		b.Steps = append(b.Steps, Step{ID: s.ID, Agents: s.Agents})
 	}

@@ -3,10 +3,14 @@
 # would merge, not only the branch. A branch can pass alone, then conflict or fail once a
 # sibling card has merged. Output goes to stdout so a failure reaches the next run as feedback.
 base=@BASE_SH@
-fix="run: git fetch origin $base; git merge --no-edit origin/$base
-then resolve each conflict keeping both changes' intent, fix what fails, and run: git push"
 ws="${BERIMBAU_WORKSPACE:-${BERIMBAU_PROJECT:-.}}"
 cd "$ws" || { echo "cannot enter $ws: run: berimbau tick"; exit 1; }
+if [ -n "${BERIMBAU_REPO_REMOTE:-}" ]; then   # another repository: its default branch
+	base=$(git rev-parse --abbrev-ref origin/HEAD) || { echo "no origin/HEAD: run: git remote set-head origin -a"; exit 1; }
+	base=${base#origin/}
+fi
+fix="run: git fetch origin $base; git merge --no-edit origin/$base
+then resolve each conflict keeping both changes' intent, fix what fails, and run: git push"
 git fetch -q origin "$base" || { echo "could not fetch $base from origin"; echo "$fix"; exit 1; }
 if git merge-base --is-ancestor "origin/$base" HEAD; then
 	exec sh "$BERIMBAU_PROJECT/.berimbau/checks/tests"

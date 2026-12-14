@@ -134,7 +134,8 @@ type command struct {
 type call struct {
 	pos                     []string
 	to, runner              string
-	platform, test          string // init's
+	platform, test          string   // init's
+	repos, repoTests        []string // add's one --repo; init's pairs
 	evidence                string
 	evidencePaths           string
 	autoMerge               bool
@@ -157,7 +158,7 @@ type call struct {
 }
 
 var commands = map[string]command{
-	"add": {"<words>", 1, -1, "no-take", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"add": {"<words>", 1, -1, "no-take repo", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		title, body, _ := strings.Cut(strings.Join(a.pos, " "), "\n")
 		title, body = strings.TrimSpace(title), strings.TrimSpace(body)
 		if title == "" {
@@ -169,7 +170,10 @@ var commands = map[string]command{
 		case !active:
 			return nil, errors.New("no active flow: run `berimbau update --yes` first (berimbau help flow)")
 		}
-		c, err := e.New(ctx, title, body)
+		if len(a.repos) > 1 {
+			return nil, errors.New("a card has one repository: give --repo once")
+		}
+		c, err := e.NewIn(ctx, title, body, strings.Join(a.repos, ""))
 		if err != nil {
 			return c, err
 		}
@@ -729,6 +733,12 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 	"evidence":       func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.evidence, "evidence", "", "") },
 	"evidence-paths": func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.evidencePaths, "evidence-paths", "", "") },
 	"auto-merge":     func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.autoMerge, "auto-merge", false, "") },
+	"repo": func(fs *flag.FlagSet, a *call) {
+		fs.Func("repo", "", func(v string) error { a.repos = append(a.repos, v); return nil })
+	},
+	"repo-test": func(fs *flag.FlagSet, a *call) {
+		fs.Func("repo-test", "", func(v string) error { a.repoTests = append(a.repoTests, v); return nil })
+	},
 	"card": func(fs *flag.FlagSet, a *call) {
 		fs.Func("card", "", func(v string) error {
 			a.card, a.cardSet = v, true

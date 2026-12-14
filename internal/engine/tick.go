@@ -566,6 +566,7 @@ func (t *ticker) observe(c state.Card) (Facts, error) {
 		return Facts{}, err
 	}
 	f.Jobs = jobs
+	f.RepoGone = repoGone(c, t.e.d.Board)
 	f.Workspace, err = readWorkspace(t.runs, c.ID)
 	switch c.Status {
 	case state.Done, state.Failed, state.Cancelled:

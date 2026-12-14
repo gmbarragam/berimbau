@@ -76,6 +76,7 @@ type CardCreatedData struct {
 	Step      string `json:"step"`
 	StepOwner string `json:"step_owner"`
 	Role      string `json:"role"`
+	Repo      string `json:"repo,omitempty"` // a name of the board's [repos], never a path
 }
 
 type StepEnteredData struct {

@@ -2,10 +2,14 @@
 # The current branch's pull request is open, its head is the local HEAD and its body is the
 # card's report.
 base=@BASE_SH@
-create="run: git push -u origin HEAD
-then: berimbau report $BERIMBAU_CARD_ID | gh pr create --base $base --title '<title>' --body-file -"
 ws="${BERIMBAU_WORKSPACE:-${BERIMBAU_PROJECT:-.}}"
 cd "$ws" || { echo "cannot enter $ws: run: berimbau tick"; exit 1; }
+if [ -n "${BERIMBAU_REPO_REMOTE:-}" ]; then   # another repository: its default branch
+	base=$(git rev-parse --abbrev-ref origin/HEAD) || { echo "no origin/HEAD: run: git remote set-head origin -a"; exit 1; }
+	base=${base#origin/}
+fi
+create="run: git push -u origin HEAD
+then: berimbau report $BERIMBAU_CARD_ID | gh pr create --base $base --title '<title>' --body-file -"
 head=$(git rev-parse HEAD) || { echo "no HEAD: run: git status"; exit 1; }
 if ! pr=$(gh pr view --json state,headRefOid --jq '.state + " " + .headRefOid' 2>&1); then
 	echo "no PR for this branch: $(printf '%s\n' "$pr" | head -n 1)"

@@ -228,6 +228,10 @@ scenarios:
   pause         two boards with a card each: boards pause one; serve --once
                 runs only the other; boards, boards --json, status and inbox
                 say which is paused; boards resume, and serve --once runs it.
+  repos         one board over three local repositories with bare remotes: a card
+                in each reaches done, its commit and its test command's marker
+                are its own repository's, status shows the repository, and the
+                hub's tree and branches are untouched by the other two.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -2024,6 +2028,72 @@ def cut_short(w):
     expect("status after tick --watch of the long card", ["done"], [c.get("status") for c in w.cards()])
 
 
+def repos(w):
+    """One board over three repositories, the hub and two cloned from bare remotes: each
+    card's commit and tests are in its own, and the other two leave the hub alone."""
+    names = ["repo", "core", "web"]  # the hub is named after its directory
+    bare, marker = {}, {}
+    for name in names:
+        src = w if name == "repo" else another_repo(w, name)
+        if name == "repo":
+            first_commit(src)
+        write(os.path.join(src.repo, f"in-{name}"), name + "\n")
+        src.git("add", f"in-{name}")
+        src.git("commit", "-q", "-m", f"the file of {name}")
+        bare[name] = os.path.join(w.dir, f"{name}.git")
+        src.git("clone", "-q", "--bare", src.repo, bare[name])
+        src.git("remote", "add", "origin", bare[name])
+        marker[name] = os.path.join(w.dir, f"marker-{name}")
+    test = {name: f"test -f in-{name} && touch {shlex.quote(marker[name])}" for name in names}
+    others = [a for name in names[1:] for a in
+              ("--repo", f"{name}={bare[name]}", "--repo-test", f"{name}={test[name]}")]
+    w.berimbau("init", "--platform", "local", "--runner", "none", "--test", test["repo"], *others)
+    write(os.path.join(w.repo, ".berimbau", "agents", "builder"),
+          '#!/bin/sh\nset -e\nid=${BERIMBAU_CARD_ID%"${BERIMBAU_CARD_ID#????????}"}\n'
+          'git switch -q -c "card/$id"\necho done > "work-$BERIMBAU_REPO"\n'
+          'git add "work-$BERIMBAU_REPO"\ngit commit -q -m "work of $BERIMBAU_REPO"\n', 0o755)
+    commit_board(w)
+    head = w.git("rev-parse", "HEAD").stdout
+    w.berimbau("update", "--yes")
+    cards = {name: w.json("add", "--repo", name, f"a card of {name}", "--json").get("id") for name in names}
+
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while True:
+        w.berimbau("tick")
+        now = w.cards()
+        if all(c.get("status") == "done" for c in now):
+            break
+        if time.monotonic() > deadline:
+            raise Failure("tick", "three cards done", one_line(
+                [(c.get("repo"), c.get("status"), c.get("reason"), c.get("detail")) for c in now]))
+        time.sleep(0.2)
+    w.berimbau("tick")  # releases the last workspace
+
+    expect("status --json: repo by card", {cards[n]: n for n in names}, {c.get("id"): c.get("repo") for c in now})
+    text = w.berimbau("status", "--all").stdout
+    for name in names:
+        if not any(f" {name} " in line and f"a card of {name}" in line for line in text.split("\n")):
+            raise Failure("status --all", f"a row showing repository {name}", one_line(text))
+        expect(f"the marker of {name}'s test command", True, os.path.exists(marker[name]))
+        card_branch = f"card/{cards[name][:8]}"
+        if name == "repo":
+            gitdir = os.path.join(w.repo, ".git")
+        else:
+            clones = os.path.join(w.home, ".local", "state", "berimbau", "clones")
+            found = [d for d in os.listdir(clones) if d.startswith(name + "-")]
+            expect(f"clones of {name}", 1, len(found))
+            gitdir = os.path.join(clones, found[0], ".git")
+        files = w.git(f"--git-dir={gitdir}", "log", "-1", "--name-only", "--format=%s", card_branch).stdout.split()
+        expect(f"{card_branch} of {name}: its commit", ["work", "of", name, f"work-{name}"], files)
+    expect("the hub's HEAD", head, w.git("rev-parse", "HEAD").stdout)
+    expect("the hub's working tree", "", w.git("status", "--porcelain").stdout)
+    expect("the hub's branches", sorted(["main", f"card/{cards['repo'][:8]}"]),
+           sorted(w.git("for-each-ref", "--format=%(refname:short)", "refs/heads").stdout.split()))
+    board = open(os.path.join(w.repo, ".berimbau", "board.toml"), encoding="utf-8").read()
+    expect("board.toml names no clone", False, "clones" in board)
+    say(f"[{w.name}] repos: status --all:\n{text.rstrip()}")
+
+
 def board_config(w):
     """A command run in a registered board uses that board's config; BERIMBAU_CONFIG still wins."""
     first_commit(w)
@@ -2848,7 +2918,7 @@ def init_guided(w):
     w.extra = {"PATH": w.bin}
     out = on_terminal(w, [w.binary, "init"], [
         (question, "\n") for question in ("Platform local|github", "Runner claude|none", "Test command",
-                                          "Commit these?", "Install the service", "Run a trial card")], w.env())
+                                          "Another repository", "Commit these?", "Install the service", "Run a trial card")], w.env())
     for want in ("committed: add berimbau board", " is active (", "sudo loginctl enable-linger ",
                  "$ berimbau status --done", "daily use:"):
         if want not in out:
@@ -2906,6 +2976,7 @@ SCENARIOS = {
     "merge-refused": merge_refused,
     "status-board": status_board,
     "pause": pause,
+    "repos": repos,
 }
 
 

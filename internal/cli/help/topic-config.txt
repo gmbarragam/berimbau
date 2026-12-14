@@ -116,6 +116,45 @@ a command.
   argv = ["notify-send", "berimbau"]
   kinds = ["parked", "run_ended"]
 
+[repos] in board.toml: ONE BOARD OVER SEVERAL REPOSITORIES
+  Unlike the rest of this topic, this is in the project's .berimbau/board.toml.
+  A project made of a main repository, the hub, which holds the board, and of
+  independent parts runs from one board. Each card names its repository
+  (`berimbau add --repo <name>`): its worktree, commits, tests and pull request
+  checks are there. Without the table a board has one repository.
+
+  [repos]
+  default = "app"
+  app  = { test = "go test ./..." }
+  core = { remote = "git@host:x/core.git", test = "make test" }
+
+  default   required. The entry of a card added with no --repo. The card records
+            the name, so changing default later moves no card.
+  <name>    one entry per repository: lower case letters, digits, - and _.
+    remote  its git address, one line, not starting with "-". The entry without
+            one is the hub, this project; at most one.
+    test    its test command, one line. Required with a remote.
+  [repos] needs a workspace hook. Jobs get BERIMBAU_REPO, BERIMBAU_REPO_REMOTE
+  and BERIMBAU_REPO_TEST (berimbau help agents). A card whose repository the
+  board no longer has parks, and runs nothing until the entry is back.
+
+  The workspace hook init writes clones a repository once per machine into
+  $XDG_STATE_HOME/berimbau/clones (else ~/.local/state/berimbau/clones), and the
+  card's branch card/<id8> is in that clone, not in the hub. It puts the hub's
+  committed .berimbau/ into the card's worktree, so a repository that tracks a
+  .berimbau/ of its own is refused. The hub's .berimbau/deps does not run there.
+
+  To add a repository later: edit [repos], commit, `berimbau update`. A board
+  written before [repos] existed must also replace .berimbau/workspace and
+  .berimbau/checks/tests (on github also checks/merged-tests, checks/pr-synced,
+  checks/review.md, agents/shipper.md and agents/fixer.md) with what
+  `berimbau init` writes now: AN OLD HOOK IGNORES BERIMBAU_REPO AND WOULD WORK
+  IN THE HUB.
+
+  Limits: auto-merge and deps cover the hub only (a person merges the pull
+  request of another repository), and the command of an evidence check is the
+  hub's.
+
 boards.toml  the boards on this machine, in the directory of config.toml
 (so BERIMBAU_CONFIG moves it too). berimbau init adds the project it writes;
 serve and status/inbox --all read it, and so does every command run inside a
