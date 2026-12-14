@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,11 +15,17 @@ import (
 	"testing"
 	"time"
 
+	"berimbau/internal/board"
 	"berimbau/internal/cli"
+	"berimbau/internal/config"
 	"berimbau/internal/contract"
+	"berimbau/internal/engine"
+	"berimbau/internal/event"
 	"berimbau/internal/flow"
 	"berimbau/internal/flow/flowtest"
+	"berimbau/internal/ids"
 	"berimbau/internal/proc"
+	"berimbau/internal/store/filestore"
 )
 
 // TestMain makes the test binary the `berimbau __run` supervisor that tick launches.
@@ -171,6 +178,44 @@ func TestTickRunsACardToDone(t *testing.T) {
 	want := []string{"card_created", "taken", "claimed", "run_started", "run_ended", "step_entered", "claimed", "run_started", "run_ended", "card_done"}
 	if !slices.Equal(view.kinds(), want) {
 		t.Fatalf("events %v, want %v", view.kinds(), want)
+	}
+}
+
+// TestNeedsTakeDetail: take is refused while no flow is active, so the hold names
+// update. add creates no such card, so it is seeded through the engine.
+func TestNeedsTakeDetail(t *testing.T) {
+	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
+	cfg, err := config.Load(filepath.Join(p.root, "config.toml"), p.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := board.Load(p.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded, err := engine.Open(engine.Deps{
+		Pages: &filestore.Store{Root: cfg.Store.Root, Author: cfg.Identity},
+		IDs:   ids.New(), Clock: ids.System(), Repo: p.fake, Config: cfg, Root: p.root, Board: b,
+		Actor: event.Actor{Kind: event.ActorHuman, ID: cfg.Identity, Machine: cfg.Machine},
+	}).New(context.Background(), "seeded", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := func() string {
+		t.Helper()
+		var status struct{ Cards []card }
+		p.ok(&status, "status")
+		if len(status.Cards) != 1 || status.Cards[0].Hold == nil || status.Cards[0].Hold.Reason != "needs_take" {
+			t.Fatalf("status --json: %+v", status)
+		}
+		return status.Cards[0].Hold.Detail
+	}
+	if got, want := detail(), "no active flow version: run `berimbau update --yes`"; got != want {
+		t.Errorf("with no active flow: %q, want %q", got, want)
+	}
+	p.ok(&struct{}{}, "update", "--yes")
+	if got, want := detail(), "run `berimbau take "+seeded.ID+"`"; got != want {
+		t.Errorf("after update: %q, want %q", got, want)
 	}
 }
 

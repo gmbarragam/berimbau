@@ -39,9 +39,11 @@ func two(t *testing.T) []*repo {
 	t.Helper()
 	a := newRepo(t)
 	a.ok("init", "--runner", "none")
+	a.publish()
 	a.ok("add", "--no-take", "card in a")
 	b := another(t)
 	b.ok("init", "--runner", "none")
+	b.publish()
 	b.ok("add", "--no-take", "card in b")
 	return []*repo{a, b}
 }
@@ -244,9 +246,6 @@ func TestStatusAllEmptyRegistry(t *testing.T) {
 
 func TestStatusAllMine(t *testing.T) {
 	rs := two(t)
-	rs[1].git("add", "-A")
-	rs[1].git("commit", "-q", "-m", "board")
-	rs[1].ok("update", "--yes")
 	rs[1].ok("take", firstCard(t, rs[1]))
 	s := statusAll(t, rs[0], "--mine")
 	if len(s.Boards[0].Cards) != 0 || len(s.Boards[1].Cards) != 1 {

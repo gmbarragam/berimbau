@@ -151,6 +151,8 @@ HOLDS (the HOLD column; checked in this order)
   needs_take
       No checkout holds a valid take. Nothing runs.
       Do: berimbau take <card>
+      With no active flow version the detail says to run berimbau update --yes
+      instead, since take is refused: do that, then take.
       With auto_take = true in config.toml, tick takes it by itself when it is
       yours or nobody's and its step fits; `card` then says "taken
       automatically by <machine>".

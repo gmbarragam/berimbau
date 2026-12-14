@@ -14,7 +14,8 @@ func (p *project) body(id string) string {
 }
 
 func TestAddNoTake(t *testing.T) {
-	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"}) // no update: no active flow
+	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
 	var c card
 	p.ok(&c, "add", "--no-take", "t\nbody")
 	if c.Title != "t" || p.body(c.ID) != "body" || c.Consent != nil {
@@ -98,13 +99,41 @@ func TestAddNeedsWords(t *testing.T) {
 }
 
 func TestAddTakeFailureKeepsCard(t *testing.T) {
-	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"}) // no update: no active flow
+	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	p.fake.SetDirty(true) // the flow is active, and this checkout cannot take on it
 	_, errOut, code := p.run("add", "kept")
 	if code != 1 || !strings.Contains(errOut, "is created, but not taken") {
 		t.Fatalf("add: exit %d, %q", code, errOut)
 	}
 	if out := p.text("status"); !strings.Contains(out, "kept") {
 		t.Errorf("the card does not exist after the failed take:\n%s", out)
+	}
+}
+
+// A card nobody can take is not created: add says what to run instead.
+func TestAddWithoutActiveFlowCreatesNothing(t *testing.T) {
+	const want = "berimbau add: no active flow: run `berimbau update --yes` first (berimbau help flow)\n"
+	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
+	for _, args := range [][]string{{"add", "a"}, {"add", "a"}, {"add", "--no-take", "a"}} {
+		out, errOut, code := p.run(args...)
+		if code != 1 || out != "" || errOut != want {
+			t.Errorf("%v: exit %d, %q, %q", args, code, out, errOut)
+		}
+		if ids := p.listed(); len(ids) != 0 {
+			t.Errorf("%v: status --json lists %v", args, ids)
+		}
+	}
+	if p.pages() != 0 {
+		t.Errorf("%d pages written", p.pages())
+	}
+	if _, errOut, code := p.run("add", "   "); code != 1 || !strings.Contains(errOut, "title is empty") {
+		t.Errorf("an empty title: exit %d, %q", code, errOut)
+	}
+	p.ok(&struct{}{}, "update", "--yes")
+	p.ok(&card{}, "add", "a")
+	if ids := p.listed(); len(ids) != 1 {
+		t.Errorf("after update: cards %v", ids)
 	}
 }
 

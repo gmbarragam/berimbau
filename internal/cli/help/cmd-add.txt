@@ -6,9 +6,9 @@ The first line of the words is the title; the rest, after the first newline, is
 the card's body (an agent in the first step, a planner, may replace it with the
 task it writes). An empty title is a usage error.
 
-If the take fails the card still exists, and the error says so. The first take
-of a project needs an active flow version: run `berimbau update` once (see:
-berimbau help flow).
+add needs an active flow version: without one it exits 1 and creates nothing,
+with --no-take too. Run `berimbau update --yes` once (see: berimbau help flow).
+If the take fails the card still exists, and the error says so.
 
 With --no-take the card is only created: it does nothing until a checkout takes
 it and tick runs it. With auto_take = true in config.toml the next tick takes it

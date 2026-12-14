@@ -48,9 +48,11 @@ $BERIMBAU_CONFIG if set, else $XDG_CONFIG_HOME/berimbau/config.toml, else
 
   identity = "github:your-login"
 
-With gh installed and logged in you need not write it: the first command that
-needs it asks `gh api user` and writes the line. Otherwise add it yourself;
-without it every command fails and says so. Agents and checks get the path in
+You need not write it. With gh installed and logged in, the first command that
+needs it asks `gh api user` and writes the line. Otherwise `berimbau init`
+(step 4) writes identity = "local:<user>" from your OS user name; change it by
+editing the line. Without `init` and without gh, add it yourself: every command
+fails with `identity is not set`. Agents and checks get the path in
 BERIMBAU_CONFIG. All keys: berimbau help config.
 
 4. A BOARD

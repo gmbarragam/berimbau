@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"berimbau/internal/board"
 	"berimbau/internal/cli"
+	"berimbau/internal/config"
 	"berimbau/internal/flow/gitrepo"
 )
 
@@ -83,6 +85,13 @@ func (r *repo) commit(msg string) {
 	r.t.Helper()
 	r.git("add", "-A")
 	r.git("commit", "-q", "--allow-empty", "-m", msg)
+}
+
+// publish commits the board and makes it the active flow, which add needs.
+func (r *repo) publish() {
+	r.t.Helper()
+	r.commit("board")
+	r.ok("update", "--yes")
 }
 
 // sh runs a script of the project as the engine would, and returns its output and status.
@@ -930,12 +939,21 @@ func TestInitIdentityAdvice(t *testing.T) {
 	const (
 		advice  = "first, say who you are: "
 		promise = "will be taken from gh"
+		written = "; edit that line to change it"
 	)
-	init := func(t *testing.T, config, gh string) (out, file string, asked bool) {
+	line := "identity = \"" + localUser(t) + "\"\n"
+	// run runs init with that config.toml, nil for none, and gh, "" for none.
+	run := func(t *testing.T, before *string, gh string) (r *repo, out, file, after string, asked bool) {
 		t.Helper()
-		r := newRepo(t)
+		r = newRepo(t)
 		file = os.Getenv("BERIMBAU_CONFIG")
-		write(t, file, config, 0o644)
+		if before == nil {
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			write(t, file, *before, 0o644)
+		}
 		log := filepath.Join(t.TempDir(), "gh.log")
 		t.Setenv("GH_LOG", log)
 		if gh != "" {
@@ -943,37 +961,191 @@ func TestInitIdentityAdvice(t *testing.T) {
 		}
 		fakeGH(t, gh)
 		out = r.ok("init", "--runner", "none", "--platform", "local")
-		_, err := os.Stat(log)
-		return out, file, err == nil
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = os.Stat(log)
+		return r, out, file, string(data), err == nil
 	}
-	const none = "machine = \"laptop\"\n"
+	none := "machine = \"laptop\"\n"
+	says := func(file string) string {
+		return strings.TrimSuffix(line, "\n") + " written to " + file + written + " (berimbau help config)\n"
+	}
 	for _, c := range []struct{ name, gh string }{
 		{"gh not installed", ""},
 		{"gh not logged in", "exit 1\n"},
 		{"gh prints nothing", "exit 0\n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			out, file, _ := init(t, none, c.gh)
-			if !strings.Contains(out, advice+file+" needs the line\n  identity = \"github:your-login\"") || strings.Contains(out, promise) {
-				t.Errorf("want the advice naming %s:\n%s", file, out)
+			_, out, file, after, _ := run(t, &none, c.gh)
+			if !strings.Contains(out, says(file)) || strings.Contains(out, promise) || strings.Contains(out, advice) {
+				t.Errorf("want the written line naming %s:\n%s", file, out)
+			}
+			if after != line+none {
+				t.Errorf("config %q, want %q", after, line+none)
 			}
 		})
 	}
-	t.Run("gh logged in", func(t *testing.T) {
-		out, file, _ := init(t, none, "echo ana\n")
-		if !strings.Contains(out, promise) || strings.Contains(out, advice) {
-			t.Errorf("want the identity promised from gh:\n%s", out)
+	t.Run("no config file", func(t *testing.T) {
+		_, out, file, after, _ := run(t, nil, "")
+		if !strings.Contains(out, says(file)) || !strings.Contains(out, "wrote "+file) {
+			t.Errorf("output:\n%s", out)
 		}
-		if data, err := os.ReadFile(file); err != nil || string(data) != none {
-			t.Errorf("init changed the config: %q, %v", data, err)
+		if !strings.Contains(after, "\nauto_take = true\n"+line) || strings.Contains(after, "# identity") {
+			t.Errorf("config:\n%s", after)
 		}
 	})
+	t.Run("a config with a store table", func(t *testing.T) {
+		before := "# mine\nauto_take = true\n\n[store]\nkind = \"file\"\n"
+		_, out, _, after, _ := run(t, &before, "")
+		if after != line+before {
+			t.Errorf("config %q, want %q", after, line+before)
+		}
+		if strings.Contains(out, "was not changed") || !strings.Contains(out, "auto-take is on") {
+			t.Errorf("output:\n%s", out)
+		}
+	})
+	for _, c := range []struct{ name, config, gh string }{
+		{"gh logged in", none, "echo ana\n"},
+		{"an ai-memory store", "[store]\nkind = \"ai-memory\"\n", ""},
+		{"a config that does not parse", "machine = = \n", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, out, _, after, _ := run(t, &c.config, c.gh)
+			want, not := advice, promise
+			if c.gh != "" {
+				want, not = promise, advice
+			}
+			if !strings.Contains(out, want) || strings.Contains(out, not) || strings.Contains(out, written) {
+				t.Errorf("want %q:\n%s", want, out)
+			}
+			if after != c.config {
+				t.Errorf("init changed the config: %q", after)
+			}
+		})
+	}
+	// Neither gh nor a second line can fill a key that is there: the advice is to edit it.
+	for name, gh := range map[string]string{"an empty identity": "", "an empty identity, gh logged in": "echo ana\n"} {
+		t.Run(name, func(t *testing.T) {
+			before := "identity = \"\"\n"
+			_, out, file, after, _ := run(t, &before, gh)
+			if !strings.Contains(out, "identity is empty in "+file+"; set that line to") ||
+				strings.Contains(out, promise) || strings.Contains(out, written) || strings.Contains(out, "needs the line") {
+				t.Errorf("want the advice to edit the line:\n%s", out)
+			}
+			if after != before {
+				t.Errorf("init changed the config: %q", after)
+			}
+		})
+	}
 	t.Run("identity in the config", func(t *testing.T) {
-		out, _, asked := init(t, "identity = \"github:ana\"\n"+none, "echo ana\n")
-		if strings.Contains(out, promise) || strings.Contains(out, advice) || asked {
-			t.Errorf("gh asked=%v, want neither message and no call:\n%s", asked, out)
+		before := "identity = \"github:ana\"\n" + none
+		_, out, _, after, asked := run(t, &before, "echo ana\n")
+		if strings.Contains(out, promise) || strings.Contains(out, advice) || strings.Contains(out, written) || asked {
+			t.Errorf("gh asked=%v, want no message and no call:\n%s", asked, out)
+		}
+		if after != before {
+			t.Errorf("init changed the config: %q", after)
 		}
 	})
+	t.Run("again after removing the board", func(t *testing.T) {
+		r, _, file, _, _ := run(t, &none, "")
+		if err := os.RemoveAll(filepath.Join(r.root, ".berimbau")); err != nil {
+			t.Fatal(err)
+		}
+		r.ok("init", "--runner", "none", "--platform", "local")
+		if data, err := os.ReadFile(file); err != nil || string(data) != line+none {
+			t.Errorf("config %q, %v, want one identity line", data, err)
+		}
+	})
+}
+
+// A config init cannot write does not fail init, whose board is written by then: it
+// says what line is missing, and claims none was written.
+func TestInitConfigThatCannotBeWritten(t *testing.T) {
+	r := newRepo(t)
+	file := os.Getenv("BERIMBAU_CONFIG")
+	before := "machine = \"laptop\"\n"
+	// The directory of config.toml takes boards.toml, so the read-only one is where a
+	// symlinked config.toml lives, as in a read-only store of dotfiles.
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "config.toml"), before, 0o644)
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "config.toml"), file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	if f, err := os.CreateTemp(dir, "probe"); err == nil {
+		f.Close()
+		t.Skip("a read-only directory is writable to this user")
+	}
+	fakeGH(t, "")
+	localUser(t)
+	out := r.ok("init", "--runner", "none", "--platform", "local")
+	for _, want := range []string{"could not be written: ", "first, say who you are: ", "exists and was not changed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "; edit that line to change it") {
+		t.Errorf("init claims a line it did not write:\n%s", out)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != before {
+		t.Errorf("config %q, %v", data, err)
+	}
+}
+
+// localUser is the identity init writes for the OS user of this test.
+func localUser(t *testing.T) string {
+	t.Helper()
+	u, err := user.Current()
+	if err != nil {
+		t.Skip("no OS user: ", err)
+	}
+	id := config.LocalIdentity(u.Username)
+	if id == "" {
+		t.Skipf("no identity from the OS user %q", u.Username)
+	}
+	return id
+}
+
+func TestInitWithoutGHThenAdd(t *testing.T) {
+	r := newRepo(t)
+	if err := os.Remove(os.Getenv("BERIMBAU_CONFIG")); err != nil {
+		t.Fatal(err)
+	}
+	fakeGH(t, "")
+	want := localUser(t)
+	r.ok("init", "--runner", "none", "--platform", "local")
+	r.commit("board")
+	r.ok("update", "--yes")
+	var c struct {
+		ID     string
+		Events []struct {
+			Kind  string
+			Actor struct{ ID string }
+		}
+	}
+	if err := json.Unmarshal([]byte(r.ok("add", "a", "--json")), &c); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(r.ok("card", c.ID, "--json")), &c); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Events) == 0 {
+		t.Fatal("the card has no events")
+	}
+	for _, e := range c.Events {
+		if e.Actor.ID != want {
+			t.Errorf("event %s by %q, want %q", e.Kind, e.Actor.ID, want)
+		}
+	}
 }
 
 func TestInitNextSaysBoardIsYours(t *testing.T) {

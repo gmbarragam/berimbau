@@ -309,7 +309,8 @@ func TestSetupGuideIdentityComesFirst(t *testing.T) {
 	if edit < 0 || first < 0 || edit > first {
 		t.Errorf("the identity edit is at %d, want it before the first berimbau add at %d", edit, first)
 	}
-	guideSays(t, guideSection(t, 3), "before the first command that needs it: `berimbau update`",
+	guideSays(t, guideSection(t, 3), "`berimbau init` writes `identity = \"local:<user>\"`",
+		"replace that line before the first card", "before the first command that needs it: `berimbau update`",
 		"above the first `[table]` line", `identity = "github:<login>" [store]`,
 		"with no table, the line goes at the end", "replacing `# identity = \"github:your-login\"`")
 	trial := flat(guideSection(t, 4))

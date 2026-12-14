@@ -66,6 +66,8 @@ func HoldFor(c state.Card, env Env) *Hold {
 	switch valid, elsewhere := c.ConsentFor(env.Checkout); {
 	case !valid && elsewhere:
 		return &Hold{HoldTakenElsewhere, fmt.Sprintf("taken by %s on %s", c.Consent.By, c.Consent.Machine)}
+	case !valid && env.Flow.Active == nil: // take is refused until there is a flow
+		return &Hold{HoldNeedsTake, "no active flow version: run `berimbau update --yes`"}
 	case !valid:
 		detail := fmt.Sprintf("run `berimbau take %s`", c.ID)
 		if c.Consent != nil && c.Consent.Scope == "step" {
