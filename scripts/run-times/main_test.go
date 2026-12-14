@@ -131,6 +131,7 @@ func TestFullSuiteDetection(t *testing.T) {
 	}
 	for _, c := range []string{
 		"go test ./internal/x", `grep -rn "make quick" .`, "grep make Makefile", "make verify", "make test",
+		"make changed", "go run ./scripts/changed",
 		"cat .berimbau/checks/tests", "sh -n .berimbau/checks/tests", "go run ./scripts/timed -- go test ./...",
 		"echo ok # ; make quick", "cat <<'EOF'\nmake quick\nEOF", `git commit -m "fix: x" -m "ran:
 make quick"`,
