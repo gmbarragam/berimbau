@@ -1,0 +1,13 @@
+proj · 2 running · 2 wait for you · 2 queued · 2 failed (wip 1/2)
+waits for you
+  card0002  build  1m  head 2
+  card0001  build  1m  head 1
+running
+  card0004  build  1m  head 2
+  card0003  build  1m  head 1
+queued
+  card0006  build  1m  head 2
+  card0005  build  1m  head 1
+stopped or failed
+  card0008  build  1m  head 2
+  card0007  build  1m  head 1

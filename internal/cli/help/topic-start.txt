@@ -115,8 +115,9 @@ To write a board by hand, this is the smallest one:
       launchd unit yet. berimbau help service has the rest.
 
   berimbau status
-      One line per card: step, status, hold. On a board of init, the card ends
-      at "done".
+      The open cards, grouped by what they need, with step and age; finished
+      ones are only counted. On a board of init, the card ends done: status
+      --done lists it.
 
   berimbau card <id>
       The card in full, with every event. Use it to learn why a card waits.

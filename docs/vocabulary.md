@@ -80,7 +80,13 @@ several roles has one row that lists them in `kind`.
 | `--to` | flag | the step a card sent back goes to |
 | `--step` | flag | assign the owner of the step, not of the card |
 | `--mine` | flag | only the cards taken here |
-| `--all` | flag | every registered board |
+| `--all` | flag | every registered board; in `status`, also every card of each, the finished ones last |
+| `--done` | flag | `status` lists the cards done or cancelled in the last 24 hours too |
+| `waits for you` | `status` group and summary | the cards `awaiting_human` |
+| `queued` | `status` group and summary | the cards `idle` or `interrupted`: a tick goes on with them |
+| `stopped or failed` | `status` group | the cards `stopped` or `failed` |
+| `hidden` | `status` footer | the finished cards `status` counts and does not list |
+| `waiting for room` | `status` line under a card | an idle card with no hold that this checkout has no capacity for |
 | `setup` | help topic | `berimbau help setup`: the guide a coding agent follows to install and set up berimbau, `docs/agent-setup.md` |
 | `boards.toml` | file | next to `config.toml`: the registry of the boards on this machine |
 | `[[board]]` | TOML table | one registered board in `boards.toml` |

@@ -56,7 +56,7 @@ func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) i
 			mi.WIP = wip
 		}
 	}
-	if err := renderAll(stdout, reads, mi, a.json); err != nil {
+	if err := renderAll(stdout, reads, mi, a); err != nil {
 		return exitCode(stderr, name, err)
 	}
 	return code
@@ -94,8 +94,8 @@ type machineInfo struct {
 	Error string `json:"error,omitempty"` // the machine's config.toml does not load; WIP is then 0
 }
 
-func renderAll(w io.Writer, reads []boardRead, mi *machineInfo, asJSON bool) error {
-	if asJSON {
+func renderAll(w io.Writer, reads []boardRead, mi *machineInfo, a call) error {
+	if a.json {
 		list := []any{}
 		for _, r := range reads {
 			item := map[string]any{"path": r.path}
@@ -128,7 +128,7 @@ func renderAll(w io.Writer, reads []boardRead, mi *machineInfo, asJSON bool) err
 			_, err = fmt.Fprintf(w, "%s: error: %v\n", r.path, r.err)
 		default:
 			if _, err = fmt.Fprintln(w, r.path); err == nil {
-				err = render(w, r.out, false)
+				err = showStatus(w, r.out, a)
 			}
 		}
 		if err != nil {

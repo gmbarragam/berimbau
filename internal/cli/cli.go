@@ -46,7 +46,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau move <card> <step> [<reason>] [--json]
   berimbau stop <card> [<reason>] [--json]
   berimbau cancel <card> [<reason>] [--json]
-  berimbau status [--mine] [--all] [--json]
+  berimbau status [--mine] [--done] [--all] [--json]
   berimbau inbox [-i] [--all] [--json]
   berimbau card <card> [--json]
   berimbau report <card>
@@ -122,7 +122,7 @@ type command struct {
 	args   string // positional arguments, for the usage error
 	min    int    // fewest positional arguments
 	max    int    // most, or -1 for no limit
-	flags  string // what it takes besides --json: no-take, yes, to, step, mine, all, interactive
+	flags  string // what it takes besides --json: no-take, yes, to, step, mine, done, all, interactive
 	board  bool   // needs board.toml; the others run, with a warning, when it does not load
 	people bool   // a person's command: refused inside an agent or a check
 	writes bool   // writes events, so a notifier pass follows it
@@ -139,6 +139,7 @@ type call struct {
 	autoMerge               bool
 	noTake, yes, step, mine bool
 	all                     bool // every registered board (status, inbox)
+	done                    bool // status: the cards finished in the last day too
 	watch, forever          bool
 	once                    bool          // serve's: one pass, then exit
 	from                    string        // upgrade's
@@ -210,7 +211,7 @@ var commands = map[string]command{
 	"cancel": {"<card> [<reason>]", 1, -1, "", false, false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Cancel(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
 	}},
-	"status": {"[--mine] [--all]", 0, 0, "mine all", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"status": {"[--mine] [--done] [--all]", 0, 0, "mine done all", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Overview(ctx, a.mine)
 	}},
 	"inbox": {"[-i] [--all]", 0, 0, "interactive all", false, false, false, func(ctx context.Context, e *engine.Engine, _ call) (any, error) {
@@ -408,7 +409,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 	if err == nil {
 		var out any
 		if out, err = cmd.run(context.Background(), e, a); err == nil {
-			err = render(stdout, out, a.json)
+			err = showStatus(stdout, out, a)
 		}
 		if cmd.writes {
 			notifyPass(stderr, name, e)
@@ -685,6 +686,7 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 	"to":      func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.to, "to", "", "") },
 	"step":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.step, "step", false, "") },
 	"mine":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.mine, "mine", false, "") },
+	"done":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.done, "done", false, "") },
 	"all":     func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.all, "all", false, "") },
 	"watch":   func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.watch, "watch", false, "") },
 	"interactive": func(fs *flag.FlagSet, a *call) {

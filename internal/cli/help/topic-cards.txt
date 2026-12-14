@@ -1,10 +1,10 @@
 berimbau help cards: every status and hold, and what to do next
 
-Read a card with `berimbau status` (STATUS and HOLD columns), `berimbau card
-<id>` (detail and every event) or `berimbau inbox` (what waits for you).
-STATUS reads "status (reason)", for example "awaiting_human (gate)". A HOLD is
-a fact about this checkout, not about the card; tick does nothing for the card
-until it is fixed, and it clears itself once fixed.
+Read a card with `berimbau status` (its group, and the `hold:` line under it),
+`berimbau card <id>` (detail and every event) or `berimbau inbox` (what waits
+for you). card reads "status (reason)", for example "awaiting_human (gate)". A
+hold is a fact about this checkout, not about the card; tick does nothing for
+the card until it is fixed, and it clears itself once fixed.
 
 Entries below are in the form "name, then what to do". Commands that decide
 a card are a person's: `ok`, `back`, `move`, `assign`, `take`.
@@ -13,7 +13,7 @@ STATUSES
 
   idle
       Waiting for the next tick: to start an agent, run checks, or retry. If
-      the HOLD column shows a name, read HOLDS below. A checkout runs cards'
+      status shows a hold under it, read HOLDS below. A checkout runs cards'
       checks and agents while their steps' weights fit in its wip (berimbau
       help config), so the others wait idle. status shows (wip used/wip).
       Do: berimbau tick
@@ -133,7 +133,7 @@ REASONS (the reason of awaiting_human, or of failed)
       card lists it under skipped pages. The engine will not guess.
       Do: look at that page in the store; cancel the card if it is lost.
 
-HOLDS (the HOLD column; checked in this order)
+HOLDS (the `hold:` line; checked in this order)
 
   newer_engine
       The card's history has an event kind this berimbau does not know: a
