@@ -29,7 +29,10 @@ With no --scenario every scenario below runs, in the order listed; --scenario
 picks fewer (repeat it for more).
 
 scenarios:
-  agent-setup   help setup prints docs/agent-setup.md; the guide's trial with no
+  agent-setup   help setup prints docs/agent-setup.md; help search puts the page
+                with both words first, as text and --json, lists the topics when
+                no page matches, and bolds the words only on a terminal. The
+                guide's trial with no
                 tokens (init --runner none --platform local, update, add,
                 tick --watch to done) runs on a branch that tracks a remote, with
                 no config and no gh login: the guide's update line, run by sh,
@@ -1579,6 +1582,50 @@ def sandbox(w):
     expect("claude calls without ai-jail", before, len(logged("claude")))
 
 
+def help_search(w):
+    """`help search` ranks the page with both words first, in text and as JSON, and bolds only on a terminal."""
+    first = w.berimbau("help", "search", "Mermaid", "graphviz").stdout
+    if not first.startswith("graph  berimbau help graph\n    "):
+        raise Failure("help search", "the graph page first", one_line(first))
+    done = w.berimbau("help", "search", "mermaid", "graphviz", "--json")
+    try:
+        found = json.loads(done.stdout)
+        top = (found[0]["page"], found[0]["command"], found[0]["words"], bool(found[0]["lines"]))
+    except (ValueError, LookupError, TypeError) as e:
+        raise Failure("help search --json", "a list of page, command, words, lines", f"{e!r}: {one_line(done.stdout)}")
+    expect("help search --json: first match", ("graph", "berimbau help graph", ["mermaid", "graphviz"], True), top)
+    none = w.berimbau("help", "search", "zzqxv").stdout
+    for topic in ("setup", "start", "flow", "cards", "agents", "config"):
+        if f"\n  {topic}\n" not in none:
+            raise Failure("help search, no match", f"the topic {topic}", one_line(none))
+    expect("help search, piped: escape codes", False, "\x1b" in first + done.stdout + none)
+
+    main, side = pty.openpty()
+    proc = subprocess.Popen([w.binary, "help", "search", "graphviz"], cwd=w.repo, env=w.env(), stdin=side,
+                            stdout=side, stderr=side)
+    os.close(side)
+    screen = b""
+    try:
+        while True:
+            if not select.select([main], [], [], COMMAND_TIMEOUT)[0]:
+                raise Failure("help search on a terminal", "the output to end", repr(screen))
+            try:
+                chunk = os.read(main, 4096)
+            except OSError:  # EIO: the program closed the terminal
+                break
+            if not chunk:
+                break
+            screen += chunk
+        proc.wait(timeout=COMMAND_TIMEOUT)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        os.close(main)
+    say(f"[{w.name}] $ berimbau help search graphviz  (on a terminal)\n{screen.decode(errors='replace')!r}")
+    if b"\x1b[1mGraphviz\x1b[0m" not in screen:
+        raise Failure("help search on a terminal", "Graphviz in bold", repr(screen))
+
+
 def agent_setup(w):
     """`help setup` is the guide, and its trial (step 4) runs and is removed without a trace."""
     with open(os.path.join(CHECKOUT, "docs", "agent-setup.md"), encoding="utf-8") as f:
@@ -1590,6 +1637,7 @@ def agent_setup(w):
         raise Failure("help setup", "docs/agent-setup.md byte for byte",
                       f"exit {printed.returncode}, {len(printed.stdout)} bytes")
     say(f"[{w.name}] help setup equals docs/agent-setup.md ({len(printed.stdout)} bytes)")
+    help_search(w)
 
     # A project like most: a .gitignore of its own and a branch that tracks a remote.
     remote = os.path.join(w.dir, "remote.git")

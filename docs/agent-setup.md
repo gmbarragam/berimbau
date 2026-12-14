@@ -444,3 +444,22 @@ berimbau back <card> <reason>
 
 Show them what `inbox` and `card` say. `ok` and `back` are their
 decisions.
+
+## 8. Tell the person
+
+End with a message that says what they got. The commands in it are theirs to
+use: do not run `add`, `ok` or `back` yourself to show them (steps 6 and 7).
+
+Say that cards now move across the board's steps. Agents run each step, checks
+decide when the card moves on, and the board lives in `.berimbau/`.
+
+Give the five daily commands:
+
+- `berimbau add "<title>"`: a new card, which the next tick runs.
+- `berimbau status`: where every card is.
+- `berimbau inbox`: what waits for them.
+- `berimbau ok <card>`: approve it.
+- `berimbau back <card> <reason>`: send it back with the reason.
+
+And how to find more: `berimbau help` lists every page, and
+`berimbau help search <words>` finds one by words, offline.

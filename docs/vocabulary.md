@@ -39,6 +39,7 @@ several roles has one row that lists them in `kind`.
 | `berimbau.service` | unit name | the systemd user unit `service install` writes |
 | `VERSION` | file | the release number at the root of the repository |
 | `help` | command | explains the topics and the commands |
+| `search` | argument of `help` | `berimbau help search <words>`: searches every help page for words |
 | `init` | command | writes a new board |
 | `tick` | command, concept | one pass over the board that starts, collects and checks runs |
 | `report` | command | a card's merge-decision record, from its events |
