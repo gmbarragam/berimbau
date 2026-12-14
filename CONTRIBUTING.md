@@ -4,17 +4,26 @@ This file is for people who change the code. To use it, read [README.md](README.
 
 ## Tests
 
-One command runs every check: gofmt, `go vet` for linux and darwin and
-`go test -race` of the whole repo. It is the one the board runs.
+The checks live in the `Makefile`. `make all` is what the board and CI run; it
+needs make, Go and python3.
+
+- `make` (= `make all`): the whole gate: gofmt, `go vet` for linux and darwin,
+  then the three targets below.
+- `make test`: the product's tests with `-race`, and the runner's Python unit tests.
+- `make rules`: the tests of the repo's own rules (`AGENTS.md`).
+- `make verify`: every scenario of `scripts/verify`.
+
+An agent whose allow list has no `make` runs a target (`test`, `rules` or
+`verify`) through `go test`:
 
 ```sh
-BERIMBAU_WORKSPACE=$PWD sh .berimbau/checks/tests
+go test -count=1 -v -timeout 20m ./scripts -run 'TestMakeTargets/rules' -args -make
 ```
 
 `.github/workflows/ci.yml` runs three jobs on every pull request and on every
 push to main:
 
-- `tests`: that same check, on `ubuntu-24.04`. Darwin is vetted there but the
+- `tests`: `make all`, on `ubuntu-24.04`. Darwin is vetted there but the
   tests do not run on macOS. The test against an ai-memory server is skipped,
   with no `ai-memory` on `PATH`.
 - `release-check`: `scripts/release-check`, on `ubuntu-24.04`.
@@ -75,8 +84,8 @@ gives before and after.
 path a person should see before merge: stored records, `.berimbau/`, `.github/`,
 the files `init` copies into projects (and `embed.go`, which says what some of them
 are), the brief, `AGENTS.md` and the `CLAUDE.md`
-that points to it, the gate itself (this script, the release and install checks CI
-runs, and their tests) and the rule tests `AGENTS.md` names plus `scripts/rules_test.go`.
+that points to it, the gate itself (this script, the `Makefile`, the release and
+install checks CI runs, and their tests) and the rule tests `AGENTS.md` names plus `scripts/rules_test.go`.
 It exits 0 when there is none, and 1 when there is one.
 
 The board's `merge` step merges a two-way door as `.berimbau/auto-merge` on main

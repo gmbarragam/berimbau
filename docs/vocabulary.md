@@ -124,7 +124,12 @@ several roles has one row that lists them in `kind`.
 | `store-switch` | value of `--scenario` | a card of one store must be gone after `[store] root` changes (#34) |
 | `.github/workflows/ci.yml` | file | runs the tests check on every pull request and on main |
 | `ci` | GitHub Actions workflow | the workflow of `.github/workflows/ci.yml` |
-| `tests` | job of the `ci` workflow, check of this repository's board | runs `.berimbau/checks/tests` |
+| `tests` | job of the `ci` workflow, check of this repository's board | runs `make all` |
+| `Makefile` | file | this repository's checks, run by the board and CI |
+| `test` | target of `Makefile` | the product's tests and the runner's Python unit tests |
+| `rules` | target of `Makefile` | the tests of the repository's own rules (`AGENTS.md`) |
+| `verify` | target of `Makefile` | runs `scripts/verify` |
+| `-make` | flag of `go test ./scripts` | also run the `Makefile`'s targets |
 | `.github/workflows/release-pr.yml` | file | keeps the release pull request up to date on every push to main |
 | `release-pr` | GitHub Actions workflow, value of `--scenario` | the workflow of `.github/workflows/release-pr.yml`; the scenario runs `scripts/release-pr` on the answer of `release-next` |
 | `scripts/release-pr` | file | what the `release-pr` workflow does with the pull request, and its body |
@@ -137,7 +142,7 @@ several roles has one row that lists them in `kind`.
 | `dot` | value of `--format` | a Graphviz diagram |
 | `text` | value of `--format` | a drawing for the terminal |
 | `shared` | directory of `initfiles/` | the files both templates have |
-| `all` | directory of `initfiles/shared/` | the files every runner has |
+| `all` | directory of `initfiles/shared/`, target of `Makefile` | the files every runner has; the target is the whole gate, also what plain `make` runs: gofmt, `go vet`, then `test`, `rules` and `verify` |
 | `harness` | concept, key of an agent `.md` file | the agent CLI the runner runs an agent or a `.md` check with, chosen per agent: `claude`, `pi` or `agy` |
 | `sandbox` | key of an agent `.md` file, `meta.json` key, value of `--scenario` | the sandbox every harness call of the run goes into; absent means none |
 | `sandbox_hosts` | key of an agent `.md` file | the hosts the sandbox lets the calls reach |

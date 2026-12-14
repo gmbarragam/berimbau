@@ -1,4 +1,4 @@
-# The checks live in .berimbau/checks/tests, the script the board runs. Do not repeat them here:
+# The checks live in the Makefile, whose `make all` the board runs too. Do not repeat them here:
 # a failure from something this runner lacks is fixed in the test or the code.
 name: ci
 
@@ -19,9 +19,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - env:
-          BERIMBAU_PROJECT: ${{ github.workspace }}
-        run: sh .berimbau/checks/tests
+      - run: make all
 
   release-check:
     runs-on: ubuntu-24.04
