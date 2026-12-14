@@ -51,16 +51,18 @@ func TestStatusShowsReservation(t *testing.T) {
 			}
 			out := mustRun(args...)
 			if id == "" {
-				if len(marked) != 0 || strings.Contains(out, "waiting for room") {
+				if len(marked) != 0 || strings.Contains(out, "reserved since") {
 					t.Fatalf("%s: %v marks %v\n%s", when, args, marked, out)
 				}
 				continue
 			}
 			lines := strings.Split(out, "\n")
-			at := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, id) })
-			want := "waiting for room (reserved since " + since.Local().Format("15:04") + ")"
-			if !slices.Equal(marked, []string{id}) || strings.Count(out, "waiting for room") != 1 || at < 0 ||
-				strings.TrimSpace(lines[at+1]) != want || strings.Index(lines[at+1], want) != strings.Index(lines[0], "TITLE") {
+			// The rows are newest first, and the ids are cut: the marked card is the one whose
+			// row is above the line.
+			want := "      waiting for room (reserved since " + since.Local().Format("15:04") + ")"
+			at := slices.Index(lines, want)
+			if !slices.Equal(marked, []string{id}) || strings.Count(out, "reserved since") != 1 || at < 1 ||
+				!strings.HasPrefix(id, strings.Fields(lines[at-1])[0]) {
 				t.Fatalf("%s: %v marks %v, want %s with %q\n%s", when, args, marked, id, want, out)
 			}
 		}

@@ -252,7 +252,8 @@ func TestHoldsShowInTickStatusAndCard(t *testing.T) {
 		t.Fatalf("tick with a dirty flow: exit %d\n%s", code, out)
 	}
 	out, _, _ = p.run("status")
-	if strings.Count(out, "flow_dirty") != 3 || !strings.Contains(out, "\nhold: flow_dirty: `.berimbau/` has uncommitted changes\n") {
+	if strings.Count(out, "      hold: flow_dirty\n") != 2 || strings.Count(out, "flow_dirty") != 3 ||
+		!strings.HasSuffix(out, "\nhold: flow_dirty: `.berimbau/` has uncommitted changes\n") {
 		t.Fatalf("status with a dirty flow:\n%s", out)
 	}
 }
@@ -656,7 +657,8 @@ exec sleep 30`})
 	line := string(want[:119]) + "…"
 	out, _, _ := p.run("status")
 	rows := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(rows) != 3 || !strings.HasPrefix(rows[1], c.ID) || strings.TrimSpace(rows[2]) != line || strings.ContainsRune(out, '\x1b') {
+	if len(rows) != 4 || rows[1] != "running" || !strings.HasPrefix(c.ID, strings.Fields(rows[2])[0]) ||
+		strings.TrimSpace(rows[3]) != line || strings.ContainsRune(out, '\x1b') {
 		t.Fatalf("status:\n%s", out)
 	}
 
@@ -670,7 +672,7 @@ exec sleep 30`})
 			write(t, filepath.Join(runs, e.Name(), "progress.json"), `{"line":7}`, 0o644)
 		}
 	}
-	if out, _, _ := p.run("status"); strings.Count(out, "\n") != 2 {
+	if out, _, _ := p.run("status"); strings.Count(out, "\n") != 3 {
 		t.Fatalf("status with a line that is not a string:\n%s", out)
 	}
 
