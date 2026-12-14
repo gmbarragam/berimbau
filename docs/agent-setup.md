@@ -316,6 +316,8 @@ and go to step 6, with no removal and no second `init`. First:
   `<branch>`.
 - Commit what changed, if anything, and run `update` again, as above. When the
   branch has an upstream, ask before you push, and push before `update`.
+- Apply the step 3 choice to keep the board running, as the last paragraph of
+  step 5 says.
 
 A person who wants the `github` platform does not keep it: the trial is `local`.
 

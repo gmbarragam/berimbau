@@ -360,6 +360,12 @@ func TestSetupGuideWiresTheKeptTrialsTests(t *testing.T) {
 		"If you do not wire it, say in your final report that tests are not wired")
 }
 
+func TestSetupGuideKeptTrialKeepsRunning(t *testing.T) {
+	// The kept trial skips step 5, where the service or serve choice is applied.
+	guideSays(t, guideSection(t, 4), "Apply the step 3 choice to keep the board running, as the last paragraph of step 5 says")
+	guideSays(t, guideSection(t, 5), "Last, the choice of step 3 to keep the board running: `berimbau service install`")
+}
+
 func TestSetupGuideShowsAGate(t *testing.T) {
 	guideSays(t, guideSection(t, 4), `gate = "human"`, "`berimbau help cards`")
 }
