@@ -238,6 +238,16 @@ func jsonOf(out any) any {
 		if v.Paused {
 			m["paused"] = true
 		}
+		if v.FlowBehind != nil {
+			m["flow_behind"] = v.FlowBehind
+		}
+		if f := v.FetchFailed; f != nil {
+			failed := map[string]any{"upstream": f.Upstream}
+			if !f.Worked.IsZero() {
+				failed["worked"] = f.Worked
+			}
+			m["fetch_failed"] = failed
+		}
 		return m
 	case []engine.InboxItem:
 		return map[string]any{"items": v}

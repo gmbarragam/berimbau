@@ -9,6 +9,13 @@ that failed) is written to stderr as 'berimbau serve: <path>: <error>' and
 skipped; the others still tick. A registry that does not load, or is empty, is
 logged and the pass sleeps.
 
+serve also fetches each board's upstream, when it first sees the board and then
+every 5 minutes (--once always fetches). It fetches refs only: it never pulls
+and never moves the board. status and inbox then say when the upstream's
+.berimbau/ is ahead of the board's flow, and notifiers are told once per new
+upstream (berimbau help flow). A fetch that fails is a warning on stderr: it
+fails no pass and leaves serve-tick as the tick left it.
+
 After each board, serve writes .berimbau/runs/serve-tick there: the first line
 is ok or error: <message>, and the file's modification time is when it last
 ticked. At start it writes serve.json next to boards.toml with its pid, version

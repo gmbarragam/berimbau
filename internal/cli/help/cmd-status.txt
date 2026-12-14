@@ -15,6 +15,14 @@ counts.
 A board that boards.toml pauses says "paused" after its name, and under the
 summary how to resume it (berimbau help boards).
 
+Under the summary, when they apply:
+  flow behind origin/main: 2 commits change .berimbau/; run berimbau update
+  fetch of origin/main fails; last one worked 3h ago
+  fetch of origin/main fails; none has worked yet
+The first says the upstream's .berimbau/ has changes the board's flow lacks
+("1 commit changes" for one). status makes no network call: it shows what the
+last fetch saw, serve's or your own, and whether serve's last one failed.
+
 The groups, each shown only when it has cards:
   waits for you      awaiting_human
   running            running
@@ -73,7 +81,10 @@ flags:
           directory and has no interactive form.
   --json  print {"cards": [...], "used": n, "wip": n}, every card whatever
           --done says; the reserving card also has "reserved_since" (RFC3339),
-          which the others omit. A paused board has "paused": true. With --all:
+          which the others omit. A paused board has "paused": true. When they
+          apply it has "flow_behind": {"upstream": s, "tree": s, "commits": n}
+          and "fetch_failed": {"upstream": s, "worked": RFC3339} ("worked"
+          only when a fetch has). With --all:
           {"boards": [{"path": p, "cards": [...], "used": n, "wip": n}, ...],
           "machine": {"used": n, "wip": n, "error": s}} ("error" only when the
           machine config does not load, then wip is 0) with one object per

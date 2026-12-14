@@ -89,6 +89,31 @@ func TestStatusEmptyBoard(t *testing.T) {
 	golden(t, "empty", got)
 }
 
+func TestStatusFlowBehindLines(t *testing.T) {
+	behind := func(n int) *engine.FlowBehind { return &engine.FlowBehind{Upstream: "origin/main", Commits: n} }
+	worked := stamp.Of(statusNow.Add(-3 * time.Hour))
+	const head = "proj · no cards (wip 1/2)\n"
+	for _, tc := range []struct {
+		name   string
+		behind *engine.FlowBehind
+		failed *engine.FetchFailure
+		want   string
+	}{
+		{"neither", nil, nil, ""},
+		{"one commit", behind(1), nil, "flow behind origin/main: 1 commit changes .berimbau/; run berimbau update\n"},
+		{"three commits", behind(3), nil, "flow behind origin/main: 3 commits change .berimbau/; run berimbau update\n"},
+		{"failed after a success", nil, &engine.FetchFailure{Upstream: "origin/main", Worked: worked},
+			"fetch of origin/main fails; last one worked 3h ago\n"},
+		{"failed with none", nil, &engine.FetchFailure{Upstream: "origin/main"}, "fetch of origin/main fails; none has worked yet\n"},
+	} {
+		o := statusBoard()
+		o.FlowBehind, o.FetchFailed = tc.behind, tc.failed
+		if got := rendered(t, o, statusOpts{}); got != head+tc.want {
+			t.Errorf("%s:\n%s\nwant\n%s", tc.name, got, head+tc.want)
+		}
+	}
+}
+
 func TestStatusOneCardPerState(t *testing.T) {
 	golden(t, "one_per_state", rendered(t, onePerState(), statusOpts{}))
 }

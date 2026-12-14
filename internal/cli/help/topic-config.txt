@@ -110,7 +110,12 @@ a command.
             card_created step_entered moved claimed run_started resumed
             run_ended check_result interrupted parked card_done stopped
             cancelled taken approved rejected assigned flow_version_set
-  about     "me" (default): events about you; "all": every event
+            flow_behind
+            flow_behind is no written event: serve sends it, once per new
+            upstream, when the upstream's .berimbau/ is ahead of the board's
+            flow. Its "why" is "board", its "card" null, and event.data is
+            {"upstream": s, "tree": s, "commits": n}.
+  about    "me" (default): events about you; "all": every event
   self      true: also deliver the events you wrote yourself (default false)
   timeout   default "5s". Per delivery.
   env       variable names it may see, besides PATH, HOME and

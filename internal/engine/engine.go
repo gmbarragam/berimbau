@@ -235,25 +235,25 @@ func (e *Engine) Cancel(ctx context.Context, ref, reason string) (state.Card, er
 
 // Status folds every card, in id order, with its hold here. The views carry no records.
 func (e *Engine) Status(ctx context.Context) ([]View, error) {
-	views, _, err := e.status(ctx)
+	views, _, _, err := e.status(ctx)
 	return views, err
 }
 
-// status is Status with the Env the holds were read from.
-func (e *Engine) status(ctx context.Context) ([]View, Env, error) {
+// status is Status with the Env the holds were read from and the board's history.
+func (e *Engine) status(ctx context.Context) ([]View, Env, eventlog.History, error) {
 	snap, err := e.log().Snapshot(ctx)
 	if err != nil {
-		return nil, Env{}, err
+		return nil, Env{}, eventlog.History{}, err
 	}
 	env, err := e.holdEnv(ctx, snap.Board)
 	if err != nil {
-		return nil, Env{}, err
+		return nil, Env{}, eventlog.History{}, err
 	}
 	views := make([]View, len(snap.Cards))
 	for i, h := range snap.Cards {
 		views[i] = e.view(state.Fold(h), env)
 	}
-	return views, env, nil
+	return views, env, snap.Board, nil
 }
 
 func takenHere(views []View) []View {
@@ -268,13 +268,16 @@ type Overview struct {
 	Name      string
 	Now       stamp.Wall
 	Paused    bool
+	// FlowBehind and FetchFailed are nil when there is nothing to say (upstream.go).
+	FlowBehind  *FlowBehind
+	FetchFailed *FetchFailure
 }
 
 // Overview is Status, or Status limited to the cards taken in this checkout when mine, with the capacity and the reservation. Used
 // counts every card of the board either way, and so does the choice of the reserver.
 // It writes nothing.
 func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
-	views, env, err := e.status(ctx)
+	views, env, board, err := e.status(ctx)
 	if err != nil {
 		return Overview{}, err
 	}
@@ -298,6 +301,7 @@ func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
 		views = takenHere(views)
 	}
 	o.Cards = views
+	o.FlowBehind, o.FetchFailed = e.flowBehind(ctx, board), e.fetchFailure(ctx)
 	return o, nil
 }
 

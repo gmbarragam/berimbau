@@ -19,6 +19,25 @@ type Fake struct {
 	head  string
 	dirty bool
 	calls []string
+	fails map[string]error
+	alone bool // no upstream
+}
+
+// Fail makes method (Fetch, Upstream or Commits) return err from now on; nil ends it.
+func (f *Fake) Fail(method string, err error) {
+	f.o.mu.Lock()
+	defer f.o.mu.Unlock()
+	if f.fails == nil {
+		f.fails = map[string]error{}
+	}
+	f.fails[method] = err
+}
+
+// DropUpstream leaves this checkout's branch with no upstream.
+func (f *Fake) DropUpstream() {
+	f.o.mu.Lock()
+	defer f.o.mu.Unlock()
+	f.alone = true
 }
 
 // origin is what the clones of one repository share.
@@ -133,12 +152,36 @@ func (f *Fake) Local(context.Context) (flow.Local, error) {
 
 func (f *Fake) Fetch(context.Context) error {
 	defer f.call("Fetch")()
-	return nil
+	return f.fails["Fetch"]
 }
 
 func (f *Fake) Upstream(context.Context) (flow.Ref, error) {
 	defer f.call("Upstream")()
+	if err := f.fails["Upstream"]; err != nil {
+		return flow.Ref{}, err
+	}
 	return flow.Ref{Commit: f.o.upstream, Tree: f.o.commits[f.o.upstream].tree}, nil
+}
+
+// UpstreamName is origin/main, "" after DropUpstream.
+func (f *Fake) UpstreamName(context.Context) (string, error) {
+	defer f.call("UpstreamName")()
+	if f.alone {
+		return "", nil
+	}
+	return "origin/main", nil
+}
+
+// Commits counts the commits from to back to from that change the tree of their parent.
+func (f *Fake) Commits(_ context.Context, from, to string) (int, error) {
+	defer f.call("Commits")()
+	n := 0
+	for c := to; c != "" && c != from; c = f.o.commits[c].parent {
+		if f.o.commits[c].tree != f.o.commits[f.o.commits[c].parent].tree {
+			n++
+		}
+	}
+	return n, f.fails["Commits"]
 }
 
 func (f *Fake) Diff(_ context.Context, from, to string) (string, error) {
