@@ -1,10 +1,15 @@
 #!/bin/sh
-# A two-way door merges itself while .berimbau/auto-merge on origin/main allows it; a
-# one-way door waits for the owner. scripts/two-way-door decides. Behind the enter checks
-# ci-green and pr-synced, so it merges only a PR whose CI passed at the head the board
-# validated.
+# A two-way door merges itself while .berimbau/auto-merge on the base branch of origin
+# allows it; a one-way door waits for the owner. The door script decides. It merges behind
+# the step's enter checks, so what they require is what a merged PR has passed. It needs
+# git, gh and python3.
+
+# The base branch, and the door script from the root of the repository.
+base=main
+door=scripts/two-way-door
+
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1
-git fetch -q origin main || { echo "git fetch origin main failed"; exit 1; }
+git fetch -q origin "$base" || { echo "git fetch origin $base failed"; exit 1; }
 
 fail() { echo "$1"; exit 1; }
 # park <summary> <detail>: the card waits for the owner.
@@ -16,9 +21,9 @@ park() {
 }
 mine="merge the PR yourself, then berimbau ok $BERIMBAU_CARD_ID"
 
-# The policy is main's copy, so a PR cannot change its own. Read, never sourced.
-policy=$(git show origin/main:.berimbau/auto-merge) ||
-	park "no auto-merge policy: .berimbau/auto-merge is not on origin/main" "$mine"
+# The policy is the base branch's copy, so a PR cannot change its own. Read, never sourced.
+policy=$(git show "origin/$base:.berimbau/auto-merge") ||
+	park "no auto-merge policy: .berimbau/auto-merge is not on origin/$base" "$mine"
 bad() { park "malformed line $n in .berimbau/auto-merge: $line" "$mine"; }
 enabled= review_by= stop_on_revert= n=0
 while IFS= read -r line || [ -n "$line" ]; do
@@ -46,14 +51,14 @@ EOF
 [ "$(date +%Y%m%d)" -le "$(printf %s "$review_by" | tr -d -)" ] ||
 	park "auto-merge policy needs review: set a new review_by in .berimbau/auto-merge" "$mine"
 
-# An auto-merge and a revert of one mean what they do in berimbau stats
-# (internal/stats/git.go), but here a revert also needs git's Revert "..." subject.
+# An auto-merge and a revert of one mean what they do in berimbau stats, but here a
+# revert also needs git's Revert "..." subject.
 if [ "$stop_on_revert" = true ]; then
 	[ "$(git rev-parse --is-shallow-repository)" = false ] ||
 		fail "shallow clone: the history is cut (git fetch --unshallow)"
-	autos=$(git rev-list --merges --basic-regexp --grep='^auto-merged: two-way door' origin/main) ||
+	autos=$(git rev-list --merges --basic-regexp --grep='^auto-merged: two-way door' "origin/$base") ||
 		fail "git rev-list of the auto-merges failed"
-	reverts=$(git rev-list --basic-regexp --grep='^This reverts commit [0-9a-f]\{7,40\}' origin/main) ||
+	reverts=$(git rev-list --basic-regexp --grep='^This reverts commit [0-9a-f]\{7,40\}' "origin/$base") ||
 		fail "git rev-list of the reverts failed"
 	nl='
 '
@@ -75,9 +80,10 @@ if [ "$stop_on_revert" = true ]; then
 	done
 fi
 
-# The verdict comes from main's copy of the script: the PR's own copy could say anything.
-door=$(git show origin/main:scripts/two-way-door) || fail "no scripts/two-way-door on origin/main"
-paths=$(printf '%s\n' "$door" | sh -s -- origin/main HEAD)
+# The verdict comes from the base branch's copy of the script: the PR's own copy could say
+# anything.
+script=$(git show "origin/$base:$door") || fail "no $door on origin/$base"
+paths=$(printf '%s\n' "$script" | sh -s -- "origin/$base" HEAD)
 case $? in
 0)
 	if out=$(gh pr merge --merge --body "auto-merged: two-way door" 2>&1); then

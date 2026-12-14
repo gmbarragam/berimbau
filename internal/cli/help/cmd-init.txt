@@ -1,5 +1,6 @@
 usage: berimbau init [--platform local|github] [--runner claude|none]
          [--test <cmd>] [--evidence <cmd> --evidence-paths <paths>]
+         [--auto-merge]
 
 Starts a board in the current directory, which must be inside a git
 repository. It writes a .berimbau/ that loads and runs, adds .berimbau/runs/
@@ -17,7 +18,8 @@ THE TWO TEMPLATES
 
 The platform is where the repository is hosted. init picks github when origin's
 host is github.com and gh repo view works, else local, and prints which and
-why. Neither template has a human gate. In both, you merge: no agent does.
+why. Neither template has a human gate. In both, you merge: no agent does,
+unless you ask for it with --auto-merge and then turn it on.
 
 steps:
   plan      the planner writes the task into the card
@@ -67,7 +69,14 @@ flags:
           separated list, and a change under one needs a passing run of
           sh .berimbau/bin/evidence '<cmd>'. Without the two flags, the entry
           is a comment in board.toml.
-  --json  not supported: init prints plain text
+  --auto-merge
+          github only: add a merge step after validate that merges the pull
+          request of a two-way door (cheap to revert). It writes
+          agents/merger, checks/merged, two-way-door and auto-merge, with
+          enabled = false: a card waits for you there until you turn it on.
+          With the local platform, forced or detected, init refuses and
+          writes nothing (berimbau help flow, AUTO-MERGE).
+  --json not supported: init prints plain text
 
 init also registers the project in boards.toml, next to config.toml (once: a
 project already listed stays as it is), which status --all and inbox --all

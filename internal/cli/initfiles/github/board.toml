@@ -1,8 +1,8 @@
 # The board: the steps a card walks through. It is code: change it, commit it, push it, then
 # run `berimbau update --yes` so every machine runs the new version. Reference: berimbau help flow
 #
-# Platform "github": plan -> build -> pr -> review (with fixes) -> validate -> done, on a GitHub
-# pull request (it needs gh). A card ends with a green PR; you merge it.
+# Platform "github": plan -> build -> pr -> review (with fixes) -> validate -> @AFTER@done, on a GitHub
+# pull request (it needs gh). @WHO_MERGES@
 @RUNNER@
 # One git worktree per card, so a card's branch never starts on another card's.
 workspace = ".berimbau/workspace"
@@ -52,7 +52,7 @@ exit = [
 max_attempts = 3
 next = "validate"
 
-[[step]]                         # checks only: a green PR is where the card ends; you merge it
+[[step]]                         # checks only: @VALIDATE@
 id = "validate"
 role = "validation"
-exit = [{ check = "merged-tests" }, { check = "pr-synced" }]
+exit = [{ check = "merged-tests" }, { check = "pr-synced" }]@MERGE@

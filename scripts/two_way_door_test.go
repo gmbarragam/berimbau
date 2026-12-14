@@ -37,6 +37,7 @@ func TestTwoWayDoorSortsTheMergedPullRequests(t *testing.T) {
 			[]string{"scripts/release-check", "scripts/install-check", "scripts/ci_test.go"}},
 		{"rules file", []string{"AGENTS.md", "CLAUDE.md", "scripts/rules_test.go", "README.md"},
 			[]string{"AGENTS.md", "CLAUDE.md", "scripts/rules_test.go"}},
+		{"init copy", []string{"embed.go", "internal/cli/init.go"}, []string{"embed.go"}},
 		{"#36", []string{"README.md", "scripts/verify", "docs/vocabulary.md"}, nil},
 		{"#49", []string{"internal/state/fuzz_test.go", "internal/state/testdata/fuzz/FuzzFoldModel/consent-root-claim"}, nil},
 		{"#51", []string{"internal/engine/act.go", "internal/engine/tick.go", "docs/v1-engine-core.md"}, nil},

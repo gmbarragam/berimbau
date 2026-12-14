@@ -253,6 +253,139 @@ func TestInitBoardsLoad(t *testing.T) {
 	}
 }
 
+// autoMergeFiles are what --auto-merge adds, with their modes.
+var autoMergeFiles = map[string]fs.FileMode{
+	".berimbau/agents/merger": 0o755, ".berimbau/checks/merged": 0o755,
+	".berimbau/two-way-door": 0o755, ".berimbau/auto-merge": 0o644,
+}
+
+func TestInitAutoMergeWritesTheFourPieces(t *testing.T) {
+	const steps = "validate [] [] [merged-tests pr-synced]; merge [merger] [pr-synced] [merged]"
+	for _, runner := range []string{"claude", "none"} {
+		t.Run(runner, func(t *testing.T) {
+			r := newRepo(t)
+			before := time.Now()
+			r.ok("init", "--platform", "github", "--runner", runner, "--test", "true", "--auto-merge")
+			after := time.Now()
+			for name, mode := range autoMergeFiles {
+				fi, err := os.Stat(filepath.Join(r.root, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if (fi.Mode()&0o111 != 0) != (mode&0o111 != 0) {
+					t.Errorf("%s has mode %v, want %v", name, fi.Mode(), mode)
+				}
+			}
+			b, err := board.Load(r.root)
+			if err != nil {
+				t.Fatalf("the board init wrote does not load: %v", err)
+			}
+			if b.Workspace == "" {
+				t.Error("no workspace")
+			}
+			r.commit("board")
+			r.ok("update", "--yes")
+			var m struct {
+				Steps []struct {
+					ID                  string
+					Agents, Enter, Exit []string
+				}
+			}
+			if err := json.Unmarshal([]byte(r.ok("flow", "--json")), &m); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, s := range m.Steps {
+				got = append(got, fmt.Sprintf("%s %v %v %v", s.ID, s.Agents, s.Enter, s.Exit))
+			}
+			if !strings.HasSuffix(strings.Join(got, "; "), steps) {
+				t.Errorf("steps\n%s\nwant to end with\n%s", strings.Join(got, "; "), steps)
+			}
+			if toml := r.read(".berimbau/board.toml"); !strings.Contains(toml, "next = \"merge\"\n") {
+				t.Errorf("validate does not go to merge:\n%s", toml)
+			}
+			var lines []string
+			for _, l := range strings.Split(r.read(".berimbau/auto-merge"), "\n") {
+				if l != "" && !strings.HasPrefix(l, "#") {
+					lines = append(lines, l)
+				}
+			}
+			policy := func(now time.Time) string {
+				return "enabled = false; review_by = " + now.AddDate(0, 0, 30).Format("2006-01-02") + "; stop_on_revert = true"
+			}
+			if got := strings.Join(lines, "; "); got != policy(before) && got != policy(after) {
+				t.Errorf("policy %q, want %q", got, policy(after))
+			}
+		})
+	}
+}
+
+func TestInitWithoutAutoMergeWritesNoMergeStep(t *testing.T) {
+	r := newRepo(t)
+	r.ok("init", "--platform", "github", "--test", "true")
+	for name := range autoMergeFiles {
+		if _, err := os.Stat(filepath.Join(r.root, name)); !os.IsNotExist(err) {
+			t.Errorf("%s: %v, want no such file", name, err)
+		}
+	}
+	toml := r.read(".berimbau/board.toml")
+	if strings.Contains(toml, `"merge"`) || strings.Contains(toml, "auto-merge") || !strings.Contains(toml, "a green PR; you merge it.\n") {
+		t.Errorf("want the board without a merge step:\n%s", toml)
+	}
+}
+
+func TestInitAutoMergeRefusesLocal(t *testing.T) {
+	for _, c := range []struct {
+		name, why string
+		args      []string
+	}{
+		{"forced", "the local platform has none", []string{"--platform", "local"}},
+		{"detected", "there is no origin remote", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRepo(t)
+			out, errOut, code := r.run(append([]string{"init", "--auto-merge", "--test", "true"}, c.args...)...)
+			if code == 0 || !strings.Contains(errOut, "--auto-merge needs a GitHub repository") || !strings.Contains(errOut, c.why) {
+				t.Errorf("exit %d, want a refusal saying %q:\n%s%s", code, c.why, out, errOut)
+			}
+			for _, name := range []string{".berimbau", ".gitignore"} {
+				if _, err := os.Stat(filepath.Join(r.root, name)); !os.IsNotExist(err) {
+					t.Errorf("%s: %v, want nothing written", name, err)
+				}
+			}
+		})
+	}
+}
+
+func TestInitAutoMergeBaseBranch(t *testing.T) {
+	r := newRepo(t)
+	r.git("checkout", "-q", "-b", "trunk")
+	r.commit("start")
+	r.git("update-ref", "refs/remotes/origin/trunk", "HEAD")
+	r.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	r.ok("init", "--platform", "github", "--test", "true", "--auto-merge")
+	merger := r.read(".berimbau/agents/merger")
+	if !strings.Contains(merger, "\nbase='trunk'\ndoor='.berimbau/two-way-door'\n") || strings.Contains(merger, "origin/main") {
+		t.Errorf("the merger does not use trunk and init's door:\n%s", merger)
+	}
+	if door := r.read(".berimbau/two-way-door"); !strings.Contains(door, "\nbase='trunk'\n") || !strings.Contains(door, "origin/$base}") {
+		t.Errorf("the door does not default to origin/trunk:\n%s", door)
+	}
+}
+
+func TestInitAutoMergeNextSteps(t *testing.T) {
+	r := newRepo(t)
+	out := r.ok("init", "--platform", "github", "--test", "true", "--auto-merge")
+	for _, want := range []string{"auto-merge is off", "enabled = true in .berimbau/auto-merge", "commit and\npush, then `berimbau update --yes`"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("next steps lack %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "green pull request; you merge it") {
+		t.Errorf("next steps do not allow for the merge step:\n%s", out)
+	}
+}
+
 func TestInitClaudeBoardLoads(t *testing.T) {
 	kit, err := os.ReadFile("../../kit/runner/runner")
 	if err != nil {
