@@ -4,14 +4,25 @@ This file is for people who change the code. To use it, read [README.md](README.
 
 ## Tests
 
-The checks live in the `Makefile`. `make all` is what the board and CI run; it
-needs make, Go and python3.
+The checks live in the `Makefile`. `make all` is what CI runs; the board runs
+`make quick`, the same gate without `-race` and with Go's test cache for product
+packages. Both need make, Go and python3.
 
 - `make` (= `make all`): the whole gate: gofmt, `go vet` for linux and darwin,
-  then the three targets below.
+  then the last three targets below.
+- `make quick`: `make all` without `-race`, and a product package that did not
+  change comes from Go's test cache, also one another worktree left there. A test
+  that opens files of the repository runs again in a new worktree.
 - `make test`: the product's tests with `-race`, and the runner's Python unit tests.
 - `make rules`: the tests of the repo's own rules (`AGENTS.md`).
 - `make verify`: every scenario of `scripts/verify`.
+
+Two product packages never come from the cache (`UNCACHED_PKGS`): `kit/runner`,
+whose tests build `cmd/berimbau` in a subprocess and run the Python runner and
+import none of `internal/`, so a cached pass would survive an engine change; and
+`internal/store/aimemory`, which runs whatever `ai-memory` is on `PATH`. The rule
+packages never do either: they list files and packages with `git` and `go`, and
+run scripts, `make` and `git`.
 
 An agent whose allow list has no `make` runs a target (`test`, `rules` or
 `verify`) through `go test`:
@@ -72,8 +83,9 @@ go test -count=1 -v ./scripts -args -verify
 
 `go run ./scripts/timed [--nice] [--ref <git-ref>] -- <command...>` is the way to
 time a command (the shell of an agent refuses `time`). It prints
-`timed: exit N, S.S s` after the command's output and exits with the command's
-code. `--ref origin/main` runs the command first in a throwaway worktree of that
+`timed: exit N, W.W s, C.C s cpu` (wall time, then the CPU time of the command
+and the children it waited for) after the command's output and exits with the
+command's code. `--ref origin/main` runs the command first in a throwaway worktree of that
 ref, so
 `go run ./scripts/timed --ref origin/main -- go test -count=1 ./scripts -run TestVerify -args -verify`
 gives before and after.

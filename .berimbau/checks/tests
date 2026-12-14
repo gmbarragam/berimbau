@@ -1,7 +1,8 @@
 #!/bin/sh
-# Every test passes: the Makefile's `make all` (gofmt, go vet for linux and darwin, make test,
-# make rules, make verify), the same command CI runs. Output goes to stdout so a failure
-# reaches the next run as feedback.
+# Every test passes: the Makefile's `make quick` (gofmt, go vet for linux and darwin, make test,
+# make rules, make verify), the gate CI runs as `make all`, without -race and with unchanged
+# packages from Go's test cache. Output goes to stdout so a failure reaches the next run as
+# feedback.
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1   # the card's worktree when the board has one
 PATH=$HOME/.local/go/bin:$PATH
 export PATH
@@ -9,4 +10,4 @@ if [ ! -f Makefile ]; then
 	echo "no Makefile: merge origin/main into the card branch"
 	exit 1
 fi
-exec make all 2>&1
+exec make quick 2>&1
