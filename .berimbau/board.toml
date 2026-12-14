@@ -5,7 +5,7 @@ workspace = ".berimbau/workspace"   # one git worktree per card, so cards can ru
 [defaults]
 max_attempts  = 2
 max_resumes   = 1
-timeout       = "20m"
+timeout       = "30m"          # 2026-12-14: five builds and reviews in a row hit 20m with the work nearly done (card 01m9sgxp8qvh investigates)
 check_timeout = "10m"          # measured 2026-12-13: with two cards running, go test -race alone took 208 s and the whole tests check passed 300 s
 on_exhausted  = "awaiting_human"
 
