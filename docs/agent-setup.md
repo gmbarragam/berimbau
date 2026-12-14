@@ -68,8 +68,13 @@ three, offer `--runner none`: a board whose agents only echo.
 
 ## 2. Install
 
-If `berimbau version` already works, compare it with the latest release. This
-prints a URL that ends in the latest tag:
+A version that starts with `dev`, such as `dev (commit unknown)`, is a dev
+build: a build from source or a prerelease. Do not compare it with the latest
+release, and do not run `berimbau upgrade` or `install.sh` over it unless the
+person asks.
+
+If `berimbau version` already works with any other version, compare it with the
+latest release. This prints a URL that ends in the latest tag:
 
 ```sh
 curl -fsSL -o /dev/null -w '%{url_effective}\n' https://github.com/gmbarragam/berimbau/releases/latest

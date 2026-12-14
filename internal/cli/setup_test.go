@@ -340,6 +340,11 @@ func TestSetupGuideNamesReleaseURL(t *testing.T) {
 	guideSays(t, guideSection(t, 2), "BERIMBAU_RELEASE_URL", "berimbau_<os>_<arch>.tar.gz", "checksums.txt", "install.sh")
 }
 
+func TestSetupGuideDevBuildIsNotUpgraded(t *testing.T) {
+	guideSays(t, guideSection(t, 2), "starts with `dev`", "`dev (commit unknown)`", "from source", "prerelease",
+		"do not run `berimbau upgrade` or `install.sh` over it unless the person asks")
+}
+
 func TestSetupGuideUpgradesAnOldBinary(t *testing.T) {
 	install := guideSection(t, 2)
 	// Not "releases/latest" alone: the installer's URL holds that too.
