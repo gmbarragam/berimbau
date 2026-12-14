@@ -5,7 +5,7 @@ digraph berimbau {
   "plan" [label="plan\nplanner"];
   "build" [label="build\nbuilder\nexit: tests"];
   "pr" [label="pr\nshipper\nexit: pr-synced"];
-  "review" [label="review\nfixer\nexit: merged-tests · review · pr-synced"];
+  "review" [label="review\nfixer\nexit: merges-clean · pr-synced · ci-green · review"];
   "validate" [label="validate\nchecks only\nexit: ci-green · pr-synced"];
   "merge" [label="merge\nmerger\nenter: ci-green · pr-synced\nexit: merged"];
   "@done" [label="done", shape=oval];

@@ -33,14 +33,14 @@ next = "review"
 id = "review"
 role = "execution"
 agents = [{ name = "fixer" }]
-exit = [{ check = "merged-tests" }, { check = "review" }, { check = "pr-synced" }]
+exit = [{ check = "merges-clean" }, { check = "pr-synced" }, { check = "ci-green" }, { check = "review" }]   # CI runs the tests on the merge with main, not this machine
 max_attempts = 3
 next = "validate"
 
 [[step]]                       # checks-only: a green PR with a green CI
 id = "validate"
 role = "validation"
-exit = [{ check = "ci-green" }, { check = "pr-synced" }]   # review just ran merged-tests; CI tests the merge with main
+exit = [{ check = "ci-green" }, { check = "pr-synced" }]   # review waited for ci-green; this sees main moved since
 next = "merge"
 
 [[step]]                       # a two-way door (scripts/two-way-door) merges itself while .berimbau/auto-merge

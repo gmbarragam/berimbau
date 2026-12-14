@@ -25,8 +25,9 @@ push to main:
 (it adds a merge step and `ci-green`); the default lives in
 `internal/cli/initfiles/`.
 
-The validate step waits for CI (`.berimbau/checks/ci-green`), and each run
-spends GitHub Actions minutes.
+The review and validate steps wait for CI (`.berimbau/checks/ci-green`): the
+whole suite runs on GitHub, on the merge with main, not on the board machine.
+The repository is public, so the standard runners cost nothing.
 
 The tests ignore the caller's `BERIMBAU_*` variables, so they give the same result
 in a shell, inside an agent and inside a check. This runs the whole suite under the
