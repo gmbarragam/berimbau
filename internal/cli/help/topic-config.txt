@@ -60,10 +60,11 @@ TOP-LEVEL KEYS
                "off" never does. `status` shows "waiting for room (reserved
                since HH:MM)" under that card.
   auto_take    true | false; absent is false. berimbau init writes true into a
-               new config.toml and never sets it in yours (it may add the
-               identity line there: see identity). With true, each tick takes
-               the free cards that fit in wip, so you need not run `take` card
-               by card. Every card taken runs an agent and spends tokens. A
+               new config.toml, false with --runner none, and never sets it in
+               yours (it may add the identity line there: see identity). With
+               true, each tick takes the free cards that fit in wip, so you
+               need not run `take` card by card. Every card taken runs an agent
+               and spends tokens. A
                free card is idle, held only needs_take, and unowned or owned by
                you. It never takes a card taken elsewhere, parked or stopped,
                and never approves or sends back. A card behind a reservation, or

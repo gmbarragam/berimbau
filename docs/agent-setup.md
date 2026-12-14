@@ -68,8 +68,13 @@ three, offer `--runner none`: a board whose agents only echo.
 
 ## 2. Install
 
-If `berimbau version` already works, compare it with the latest release. This
-prints a URL that ends in the latest tag:
+A version that starts with `dev`, such as `dev (commit unknown)`, is a dev
+build: a build from source or a prerelease. Do not compare it with the latest
+release, and do not run `berimbau upgrade` or `install.sh` over it unless the
+person asks.
+
+If `berimbau version` already works with any other version, compare it with the
+latest release. This prints a URL that ends in the latest tag:
 
 ```sh
 curl -fsSL -o /dev/null -w '%{url_effective}\n' https://github.com/gmbarragam/berimbau/releases/latest
@@ -254,12 +259,17 @@ Then read all of init's output; it is short. Note these lines:
 
 Now settle `auto_take`:
 
-- init wrote a new config with auto_take = true: there was no config file. Edit
-  it to `auto_take = false` right away, unless the person chose it on.
+- init wrote a new config with auto_take = true (only without `--runner none`):
+  there was no config file. Edit it to `auto_take = false` right away, unless
+  the person chose it on.
+- init wrote a new config with `auto_take = false` (`--runner none`): nothing to
+  turn off. If the person keeps this board (below) and chose it on in step 3,
+  set it to `true`.
 - `exists and was not changed`, or only the identity line written to a file
   that was there: do not change anything else without asking. If it says
   auto-take is on, tell the person that ticks will take free cards by
-  themselves and spend tokens.
+  themselves and spend tokens. With `--runner none` init says these agents spend
+  no tokens, but the setting also covers the person's other boards.
 
 Settle the identity now too, before the commands below. If `init` printed that
 it wrote `identity = "local:<user>"`, keep it, or replace that line with the
@@ -405,7 +415,10 @@ takes the current one as the base. Read all of the output, as in step 4:
   `.berimbau/checks/tests`.
 - Never finish setup with the tests check unwired without saying so in your
   final report to the person.
-- Settle `auto_take` and the identity again, as in step 4.
+- Settle `auto_take`: the trial's `init` leaves `auto_take = false` in a config
+  that stays after the removal. If the person chose it on in step 3, set it to
+  `true` there, with their consent. Otherwise leave it.
+- Settle the identity again, as in step 4.
 
 The agents run `claude`, as written. For agy:
 
