@@ -96,9 +96,43 @@ To write a board by hand, this is the smallest one:
       once per project, and again after every flow change you commit. Without
       it, cards wait with the hold no_active_flow.
 
+  berimbau service install
+      Runs berimbau serve as a systemd user unit that survives reboot, so
+      boards keep running with no terminal open. Once per machine: it runs
+      every registered board, and init registers the project. It is for Linux
+      and WSL with systemd user services. On macOS (there is no launchd unit
+      yet), or without them (some WSL setups), run berimbau serve in a
+      terminal instead: it ticks every registered board, forever, and skips a
+      board that fails. serve blocks, so run add in another terminal.
+      berimbau help service has the rest.
+
   berimbau add "Add a health endpoint"
       Creates the card in the first step and takes it: this checkout now runs
       it. Prints the card id. Later commands take the id or a unique prefix.
+
+  berimbau status
+      The open cards, grouped by what they need, with step and age; finished
+      ones are only counted. On a board of init, the card ends done: status
+      --done lists it.
+
+  berimbau report <id>
+      The merge-decision record of the card, rebuilt from its events.
+
+When a card waits:
+
+  berimbau card <id>
+      The card in full, with every event. Use it to learn why a card waits.
+
+  berimbau ok [<id>]
+      Only on a board with a gate (gate = "human", like the one above), or for
+      a card parked with needs_human. It passes the gate. The running service
+      or serve then moves the card to the step's next, or to done when there
+      is none, by itself. Only with tick --watch do you run it again (one
+      started with --forever is still there). berimbau help cards says what to
+      do in every other state.
+
+To watch one board in the foreground, or to try berimbau without installing a
+service:
 
   berimbau tick --watch
       Does a pass every 15 seconds (--interval 5s changes it): it launches the
@@ -106,36 +140,8 @@ To write a board by hand, this is the smallest one:
       pass. Prints only what changes, and stops by itself when nothing waits
       on berimbau any more: the card is done, or parked for you.
       Ctrl-C stops it; agents keep running. With --forever it stays instead and
-      picks up your answer, so one watch is enough (to keep every board
-      running without a terminal, see serve and service install below). One
-      pass, with no waiting, is berimbau tick, by hand or from a timer.
-
-  berimbau serve
-      Ticks every registered board, forever, and skips a board that fails.
-
-  berimbau service install
-      Runs berimbau serve as a systemd user unit that survives reboot, so
-      boards keep running with no terminal open. Linux only: there is no
-      launchd unit yet. berimbau help service has the rest.
-
-  berimbau status
-      The open cards, grouped by what they need, with step and age; finished
-      ones are only counted. On a board of init, the card ends done: status
-      --done lists it.
-
-  berimbau card <id>
-      The card in full, with every event. Use it to learn why a card waits.
-
-  berimbau ok [<id>]
-      Only on a board with a gate (gate = "human", like the one above), or for
-      a card parked with needs_human. It passes the gate. The next tick moves
-      the card to the step's next, or to done when there is none: run
-      berimbau tick --watch again (a running serve, a service or a watch
-      started with --forever is still there and does it by itself).
-      berimbau help cards says what to do in every other state.
-
-  berimbau report <id>
-      The merge-decision record of the card, rebuilt from its events.
+      picks up your answer, so one watch is enough. One pass, with no waiting,
+      is berimbau tick, by hand or from a timer.
 
 Other useful commands: inbox (what waits for you), back (send a card back
 with a reason), stop, cancel, move, assign, take. berimbau help <command>.

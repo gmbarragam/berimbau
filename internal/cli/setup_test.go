@@ -371,6 +371,15 @@ func TestSetupGuideKeptTrialKeepsRunning(t *testing.T) {
 	guideSays(t, guideSection(t, 5), "Last, the choice of step 3 to keep the board running: `berimbau service install`")
 }
 
+func TestSetupGuideDefaultsToTheService(t *testing.T) {
+	ask := guideSection(t, 3)
+	guideSays(t, ask, "Default: `berimbau service install`", "`berimbau serve`, in a terminal the person keeps open, on macOS")
+	if strings.Contains(flat(ask), "Default: by hand") {
+		t.Error("section 3 still defaults to ticking by hand")
+	}
+	guideSays(t, guideSection(t, 4), "berimbau tick --watch", "the trial installs no service")
+}
+
 func TestSetupGuideShowsAGate(t *testing.T) {
 	guideSays(t, guideSection(t, 4), `gate = "human"`, "`berimbau help cards`")
 }
