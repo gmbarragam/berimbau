@@ -46,7 +46,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau move <card> <step> [<reason>] [--json]
   berimbau stop <card> [<reason>] [--json]
   berimbau cancel <card> [<reason>] [--json]
-  berimbau status [--mine] [--all] [--json]
+  berimbau status [--mine] [--done] [--all] [--json]
   berimbau inbox [-i] [--all] [--json]
   berimbau card <card> [--json]
   berimbau report <card>
@@ -60,7 +60,8 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau upgrade [--from <checkout>]
   berimbau serve [--interval <duration>] [--once]
   berimbau service install|uninstall|status [--json]
-  berimbau help [<topic>|<command>]
+  berimbau boards [pause|resume <board>] [--json]
+  berimbau help [<topic>|<command>|search <words> [--all] [--json]]
 `
 
 const usage = `berimbau sets the rhythm of a board of cards.
@@ -122,7 +123,7 @@ type command struct {
 	args   string // positional arguments, for the usage error
 	min    int    // fewest positional arguments
 	max    int    // most, or -1 for no limit
-	flags  string // what it takes besides --json: no-take, yes, to, step, mine, all, interactive
+	flags  string // what it takes besides --json: no-take, yes, to, step, mine, done, all, interactive
 	board  bool   // needs board.toml; the others run, with a warning, when it does not load
 	people bool   // a person's command: refused inside an agent or a check
 	writes bool   // writes events, so a notifier pass follows it
@@ -139,6 +140,7 @@ type call struct {
 	autoMerge               bool
 	noTake, yes, step, mine bool
 	all                     bool // every registered board (status, inbox)
+	done                    bool // status: the cards finished in the last day too
 	watch, forever          bool
 	once                    bool          // serve's: one pass, then exit
 	from                    string        // upgrade's
@@ -160,6 +162,12 @@ var commands = map[string]command{
 		title, body = strings.TrimSpace(title), strings.TrimSpace(body)
 		if title == "" {
 			return nil, errors.New("the title is empty: the first line of the words is the title")
+		}
+		switch active, err := e.HasActiveFlow(ctx); {
+		case err != nil:
+			return nil, err
+		case !active:
+			return nil, errors.New("no active flow: run `berimbau update --yes` first (berimbau help flow)")
 		}
 		c, err := e.New(ctx, title, body)
 		if err != nil {
@@ -192,6 +200,10 @@ var commands = map[string]command{
 		if len(a.pos) >= 2 && e.IsCard(ctx, a.pos[0]) {
 			return e.Back(ctx, a.pos[0], strings.Join(a.pos[1:], " "), a.to)
 		}
+		// A card alone is not a reason for the one that waits.
+		if len(a.pos) == 1 && e.IsCard(ctx, a.pos[0]) {
+			return nil, errors.New(`a reason is required: berimbau back <card> "<reason>"`)
+		}
 		id, err := e.Waiting(ctx)
 		if err != nil {
 			return nil, err
@@ -210,11 +222,11 @@ var commands = map[string]command{
 	"cancel": {"<card> [<reason>]", 1, -1, "", false, false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Cancel(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
 	}},
-	"status": {"[--mine] [--all]", 0, 0, "mine all", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"status": {"[--mine] [--done] [--all]", 0, 0, "mine done all", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Overview(ctx, a.mine)
 	}},
 	"inbox": {"[-i] [--all]", 0, 0, "interactive all", false, false, false, func(ctx context.Context, e *engine.Engine, _ call) (any, error) {
-		return e.Inbox(ctx)
+		return inboxOf(ctx, e)
 	}},
 	"card": {"<card>", 1, 1, "", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Card(ctx, a.pos[0])
@@ -277,23 +289,33 @@ func removedName(name string) string {
 
 // ownCommands are the commands that do not run on an opened engine as commands do:
 // each reads its own arguments.
-var ownCommands = map[string]func(args []string, stdout, stderr io.Writer, newRepo NewRepo) int{
-	"help": func(args []string, stdout, stderr io.Writer, _ NewRepo) int { return help(args, stdout, stderr) },
+var ownCommands = map[string]ownCommand{
+	"help": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int { return help(args, stdout, stderr) }),
 	"init": initCmd,
-	"tick": tick,
-	"report": func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
+	"tick": noStdin(tick),
+	"report": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printReport(args, stdout, stderr)
-	},
-	"stats":   statsCmd,
-	"lessons": lessonsCmd,
-	"flow":    printFlow,
-	"version": printVersion,
-	"upgrade": upgradeCmd,
-	"serve":   serveCmd,
-	"service": serviceCmd,
-	"graph": func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
+	}),
+	"stats":   noStdin(statsCmd),
+	"lessons": noStdin(lessonsCmd),
+	"flow":    noStdin(printFlow),
+	"version": noStdin(printVersion),
+	"upgrade": noStdin(upgradeCmd),
+	"serve":   noStdin(serveCmd),
+	"service": noStdin(serviceCmd),
+	"graph": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printGraph(args, stdout, stderr)
-	},
+	}),
+	"boards": noStdin(boardsCmd),
+}
+
+type ownCommand func(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int
+
+// noStdin is run as an ownCommand that reads no input.
+func noStdin(run func(args []string, stdout, stderr io.Writer, newRepo NewRepo) int) ownCommand {
+	return func(args []string, _ io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
+		return run(args, stdout, stderr, newRepo)
+	}
 }
 
 // confirm shows the update about to happen and asks for it, unless --yes. With no
@@ -359,7 +381,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 		return supervise.Main(args[1])
 	}
 	if run, ok := ownCommands[name]; ok {
-		return run(args[1:], stdout, stderr, newRepo)
+		return run(args[1:], stdin, stdout, stderr, newRepo)
 	}
 	cmd, ok := commands[name]
 	if !ok {
@@ -408,7 +430,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 	if err == nil {
 		var out any
 		if out, err = cmd.run(context.Background(), e, a); err == nil {
-			err = render(stdout, out, a.json)
+			err = showStatus(stdout, out, a)
 		}
 		if cmd.writes {
 			notifyPass(stderr, name, e)
@@ -685,6 +707,7 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 	"to":      func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.to, "to", "", "") },
 	"step":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.step, "step", false, "") },
 	"mine":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.mine, "mine", false, "") },
+	"done":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.done, "done", false, "") },
 	"all":     func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.all, "all", false, "") },
 	"watch":   func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.watch, "watch", false, "") },
 	"interactive": func(fs *flag.FlagSet, a *call) {
@@ -793,7 +816,8 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 	if os.Getenv("BERIMBAU_CONTRACT") != "" {
 		cfg.AutoTake = false
 	}
-	mach, maxWIP := machineFor(root, configPath, cfg, newRepo)
+	mach, entry := machineFor(root, configPath, cfg, newRepo)
+	maxWIP := entry.MaxWIP
 	capacity := cfg.WIP
 	if maxWIP > 0 {
 		capacity = maxWIP
@@ -813,6 +837,7 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 	return engine.Open(engine.Deps{
 		Machine:    mach,
 		MaxWIP:     maxWIP,
+		Paused:     entry.Paused,
 		Released:   func() { _ = machine.Wake() }, // a tick woken under the lock was turned away
 		Pages:      store.Cached(machine.Waking{Pages: pages}, filepath.Join(root, ".berimbau", "runs", "cache", cfg.Store.ID())),
 		IDs:        ids.New(),

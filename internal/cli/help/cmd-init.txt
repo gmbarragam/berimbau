@@ -9,6 +9,35 @@ says whether it created .gitignore, added lines to it (and which) or left it
 unchanged. It never overwrites: it refuses when this directory or one above it
 already has a .berimbau/, and outside a git repository.
 
+GUIDED, WITH NO ARGUMENT
+
+berimbau init alone, with stdin and stdout on a terminal and outside an agent
+or a check, asks and takes the project to a running board. Enter takes the
+default it shows, an answer it does not know is asked again, and end of input
+(Ctrl-D) stops with exit 1. With any flag, or with no terminal, it asks nothing
+and only writes the board, as described above.
+
+  platform    local or github; the default is the one it would pick
+  runner      claude or none; claude when claude and python3 are on PATH, else
+              none (pi and agy are set in the agent files afterwards)
+  test        the detected command; typed text replaces it. With runner none
+              the default is to run no tests
+  auto-merge  github only; no by default
+  commit      it writes the board, lists the files and asks (yes by default) to
+              commit .berimbau and .gitignore alone, as "add berimbau board".
+              What else you staged stays staged. After n it prints the next
+              steps and stops
+  push        only when the branch has an upstream, and always asked. Declined
+              or failed, it prints the commands and runs no update and no trial
+
+Then it runs update --yes. On Linux and WSL it offers the service (yes by
+default; berimbau help service) and, when lingering is off, prints the sudo
+loginctl enable-linger command that you run yourself: it never runs sudo. On
+macOS it names berimbau serve. Last it offers a trial card that spends no
+tokens (yes by default): a throwaway repository with runner none and its own
+HOME and config.toml, removed afterwards, so your project gets no card. It is
+not offered when your [store] is not a file store.
+
 THE TWO TEMPLATES
 
   platform  steps                                      needs         ends with
@@ -55,15 +84,16 @@ flags:
           kit, which needs python3 and the claude CLI, and spends tokens
           from your Claude account.
           none: agents and checks are shell scripts that only echo, so a card
-          reaches done with no model, network or gh.
+          reaches done with no model, network or gh, and with no branch or
+          pull request. checks/tests runs --test when it is given.
   --test <cmd>
-          the test command. Without it: sh scripts/test if scripts/test
-          exists, else go test ./... (go.mod), npm test (package.json with a
-          test script), pytest (pytest.ini, conftest.py or [tool.pytest in
-          pyproject.toml), python3 -m unittest (a test_*.py at the top level
-          with a TestCase class; one only under tests/ does not count). If none
-          applies, checks/tests says so in a comment and passes without
-          checking until you edit it.
+          the test command. Without it, the claude runner detects one:
+          sh scripts/test if scripts/test exists, else go test ./... (go.mod),
+          npm test (package.json with a test script), pytest (pytest.ini,
+          conftest.py or [tool.pytest in pyproject.toml), python3 -m unittest
+          (a test_*.py at the top level with a TestCase class; one only under
+          tests/ does not count). If none applies, checks/tests says so in a
+          comment and passes without checking until you edit it.
   --evidence <cmd>, --evidence-paths <paths>
           wire the evidence check into build and review: <paths> is a space
           separated list, and a change under one needs a passing run of
@@ -83,16 +113,27 @@ project already listed stays as it is), which status --all and inbox --all
 read (berimbau help config). It prints the line "registered <path> in <file>".
 
 init does not need config.toml, but every other command does. If it is missing,
-init writes it with auto_take = true, so each tick takes free cards that fit,
-and each one spends tokens; auto_take = false turns that off. identity comes
-from a logged-in gh on first use, or you add the line; init says which. An
-existing config.toml is never changed: init says whether auto-take is on there
-(berimbau help config).
+init writes it. With the claude runner the new file has auto_take = true, so
+each tick takes free cards that fit, and each one spends tokens; auto_take =
+false turns that off. With --runner none it has auto_take = false: those agents
+only echo. identity comes from a logged-in gh on first use; when gh gives no
+login, init writes identity = "local:<user>" from your OS user name, and you
+change it by editing the line. init says which. In an existing config.toml that
+line, put first, is the only change init makes, and only when the file has no
+identity; init also says whether auto-take is on there (berimbau help config).
 
 example:
+  cd <project> && berimbau init      asks, and ends with a running board
+
   git init
   berimbau init --runner none
   git add .berimbau .gitignore && git commit -m "add berimbau board"
   berimbau update --yes
+  berimbau service install    # once per machine; macOS: berimbau serve
   berimbau add "hello"
-  berimbau tick --watch
+  berimbau status             # finished cards: status --done
+  berimbau report <card>
+
+The service runs every registered board; without systemd user services, run
+berimbau serve in a terminal. To watch this board in the foreground, or to try
+berimbau without a service: berimbau tick --watch.

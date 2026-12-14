@@ -197,7 +197,7 @@ func TestInstallPutsBinaryInPlace(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(out)) != installVersionLine {
 		t.Errorf("berimbau version: %q, %v", out, err)
 	}
-	if !strings.Contains(r.stdout, installVersionLine) || !strings.Contains(r.stdout, "berimbau help start") {
+	if !strings.Contains(r.stdout, installVersionLine) || !strings.Contains(r.stdout, "berimbau init") {
 		t.Errorf("output lacks the version line or the next step:\n%s", r.stdout)
 	}
 }
@@ -278,7 +278,7 @@ func TestInstallSaysWhenBinDirNotOnPath(t *testing.T) {
 	if r.code != 0 || !strings.Contains(r.all(), "not on your PATH") {
 		t.Errorf("exit %d, want 0 and 'not on your PATH':\n%s", r.code, r.all())
 	}
-	if !strings.Contains(r.stdout, "Next: "+filepath.Join(r.bin, "berimbau")+" help start") {
+	if !strings.HasSuffix(r.stdout, "Next: cd <your project> && "+filepath.Join(r.bin, "berimbau")+" init\n") {
 		t.Errorf("the hint lacks the full path:\n%s", r.stdout)
 	}
 	bin := t.TempDir()
@@ -287,7 +287,7 @@ func TestInstallSaysWhenBinDirNotOnPath(t *testing.T) {
 	if r.code != 0 || strings.Contains(r.all(), "not on your PATH") {
 		t.Errorf("exit %d, want 0 and no PATH warning:\n%s", r.code, r.all())
 	}
-	if !strings.Contains(r.stdout, "Next: berimbau help start") {
+	if !strings.HasSuffix(r.stdout, "Next: cd <your project> && berimbau init\n") {
 		t.Errorf("the hint is not the bare command:\n%s", r.stdout)
 	}
 }

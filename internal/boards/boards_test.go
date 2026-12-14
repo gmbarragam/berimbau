@@ -34,6 +34,114 @@ func TestLoadMissingFileIsEmpty(t *testing.T) {
 	}
 }
 
+func TestPausedRoundTrips(t *testing.T) {
+	p := writeFile(t, "[[board]]\npath = \"/a\"\nconfig = \"/c.toml\"\nmax_wip = 2\npaused = true\n\n[[board]]\npath = \"/b\"\n")
+	want := []boards.Board{{Path: "/a", Config: "/c.toml", MaxWIP: 2, Paused: true}, {Path: "/b"}}
+	for _, load := range []func(string) (*boards.Registry, error){boards.Load, boards.LoadReal} {
+		r, err := load(p)
+		if err != nil || !reflect.DeepEqual(r.Boards, want) {
+			t.Fatalf("got %+v, %v", r, err)
+		}
+	}
+	r, _ := boards.Load(p)
+	if added, err := r.Add("/a"); added || err != nil || !r.Boards[0].Paused {
+		t.Fatalf("Add lost the pause: %v %v %+v", added, err, r.Boards[0])
+	}
+	if err := r.Save(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(p)
+	if strings.Count(string(data), "paused") != 1 || !strings.Contains(string(data), "paused = true\n") {
+		t.Fatalf("saved:\n%s", data)
+	}
+	if again, err := boards.Load(p); err != nil || !reflect.DeepEqual(again.Boards, want) {
+		t.Fatalf("reloaded %+v, %v", again, err)
+	}
+}
+
+func TestSetPausedIsIdempotent(t *testing.T) {
+	p := writeFile(t, "[[board]]\npath = \"/a\"\n")
+	save := func(paused bool) (bool, string) {
+		t.Helper()
+		r, err := boards.Load(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := r.SetPaused("/a", paused)
+		if err := r.Save(); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := os.ReadFile(p)
+		return changed, string(data)
+	}
+	if changed, _ := save(false); changed {
+		t.Error("resume of an active board changed it")
+	}
+	first, one := save(true)
+	second, two := save(true)
+	if !first || second || one != two {
+		t.Errorf("changed %v then %v; files:\n%s\n%s", first, second, one, two)
+	}
+}
+
+func TestSetPausedCoversSymlinkDuplicates(t *testing.T) {
+	root, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Fatal(err)
+	}
+	r := &boards.Registry{Boards: []boards.Board{{Path: link}, {Path: "/other"}, {Path: root}}}
+	if !r.SetPaused(root, true) || !r.Boards[0].Paused || r.Boards[1].Paused || !r.Boards[2].Paused {
+		t.Fatalf("%+v", r.Boards)
+	}
+}
+
+func TestNameAndLookup(t *testing.T) {
+	dir := boards.Real(t.TempDir())
+	mk := func(rel string) boards.Board {
+		t.Helper()
+		p := filepath.Join(dir, rel)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return boards.Board{Path: p}
+	}
+	shop, one, two := mk("shop"), mk("1/app"), mk("2/app")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(shop.Path, link); err != nil {
+		t.Fatal(err)
+	}
+	r := &boards.Registry{Boards: []boards.Board{shop, one, two}}
+	for b, want := range map[boards.Board]string{shop: "shop", one: one.Path, two: two.Path} {
+		if got := r.Name(b); got != want {
+			t.Errorf("Name(%s) = %q, want %q", b.Path, got, want)
+		}
+	}
+	t.Chdir(dir)
+	for _, arg := range []string{"shop", shop.Path, "./shop", link, "./link", "link", shop.Path + "/"} {
+		if b, err := r.Lookup(arg); err != nil || b != shop {
+			t.Errorf("Lookup(%q) = %+v, %v", arg, b, err)
+		}
+	}
+	if b, err := r.Lookup(two.Path); err != nil || b != two {
+		t.Errorf("Lookup(%q) = %+v, %v", two.Path, b, err)
+	}
+	if _, err := r.Lookup("app"); err == nil || !strings.Contains(err.Error(), one.Path) || !strings.Contains(err.Error(), two.Path) {
+		t.Errorf("a shared name: %v", err)
+	}
+	for _, arg := range []string{"nope", "", "./nope", "..", "."} {
+		if _, err := r.Lookup(arg); err == nil || !strings.Contains(err.Error(), "berimbau boards") {
+			t.Errorf("Lookup(%q): %v", arg, err)
+		}
+	}
+	t.Chdir(shop.Path)
+	if b, err := r.Lookup("."); err != nil || b != shop {
+		t.Errorf("Lookup(.) = %+v, %v", b, err)
+	}
+	if _, err := (&boards.Registry{}).Lookup("shop"); err == nil {
+		t.Error("an empty registry found a board")
+	}
+}
+
 func TestAddTwiceIsOneEntry(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "boards.toml")
 	r, _ := boards.Load(p)

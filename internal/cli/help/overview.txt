@@ -6,6 +6,8 @@ project provides, and everything that happens is an event in a store.
 
 commands:
 {commands}
+berimbau boards lists the boards of this machine; boards pause <board> stops
+new runs on one, and boards resume <board> restarts them.
 
 topics (berimbau help <topic>):
   setup   for a coding agent: install berimbau and set it up in a project
@@ -18,5 +20,7 @@ topics (berimbau help <topic>):
 berimbau help <command>, or berimbau <command> --help, shows one command: its
 usage, what it does, its flags and an example. flow is both a topic and a
 command: berimbau help flow is the topic, berimbau flow --help the command.
+
+berimbau help search <words> finds a page by words.
 
 New here? Read: berimbau help start

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oklog/ulid/v2"
+
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/flow"
@@ -336,9 +338,19 @@ func TestTwoCheckoutsAutoTakeOneCard(t *testing.T) {
 	t.Parallel()
 	b := autoBench(t, soloStep+"next = \"review\"\n[[step]]\nid = \"review\"\ngate = \"human\"\n")
 	other := b.checkout()
-	// Two takes after one head may share a millisecond and sort by chance. The other
-	// checkout's clock is ahead, so b's take always has the earlier id.
+	// Two takes after one head may share a millisecond and sort by chance. In a race the
+	// other checkout's clock is a minute past the card's id, so b's take always has the
+	// earlier id. A lead over the wall clock is not enough: the board's ids run ahead of
+	// it, past what the other checkout wrote before. b mints from a generator of its own:
+	// the process's one also stays past the ids of other tests' later clocks.
+	b.deps.IDs = ids.NewGen(ahead(0), rand.Reader)
 	other.IDs = ids.NewGen(ahead(time.Minute), rand.Reader)
+	racing := func(card string) engine.Deps {
+		d := other
+		at := ulid.Time(ulid.MustParse(card).Time())
+		d.IDs = ids.NewGen(ahead(time.Until(at)+time.Minute), rand.Reader)
+		return d
+	}
 	var ran []string
 	const take, claim = "before auto take", "before claimed"
 	// a, in b's checkout, holds the earlier event id.
@@ -367,7 +379,7 @@ func TestTwoCheckoutsAutoTakeOneCard(t *testing.T) {
 	for round := range 4 {
 		for _, order := range orders {
 			card := b.untaken().ID
-			a, c := &racer{e: engine.Open(b.deps)}, &racer{e: engine.Open(other)}
+			a, c := &racer{e: engine.Open(b.deps)}, &racer{e: engine.Open(racing(card))}
 			a.start(t, take)
 			a.held(t)
 			c.start(t, take)
@@ -383,7 +395,7 @@ func TestTwoCheckoutsAutoTakeOneCard(t *testing.T) {
 
 	// Both read their own take as accepted; the later id wins the claim.
 	card := b.untaken().ID
-	a, c := &racer{e: engine.Open(b.deps)}, &racer{e: engine.Open(other)}
+	a, c := &racer{e: engine.Open(b.deps)}, &racer{e: engine.Open(racing(card))}
 	a.start(t, take, claim)
 	a.held(t)
 	c.start(t, take, claim)

@@ -2,12 +2,24 @@
 
 You are a coding agent and a person asked you to install berimbau and set it up
 in their project. This page is all you need. Follow the steps in order. Ask the
-person only for the decisions that are theirs (step 3 and step 6). Once
+person only for the decisions that are theirs; each step says when. Once
 berimbau is installed, `berimbau help setup` prints this page.
 
 berimbau moves "cards" (pieces of work) across the steps of a board (plan,
 build, review). Agents run each step in headless sessions, checks decide when
 the work may move on, and the board lives in the project under `.berimbau/`.
+
+A person setting it up without an agent needs none of this page: install
+(step 2), then run this in the project, in a terminal.
+
+```sh
+cd <project> && berimbau init
+```
+
+It asks a few questions, where Enter takes the default, and ends with a
+committed board, an active flow, a running service (Linux and WSL) and a free
+trial card. You have no terminal, so you follow the steps below, which give
+`init` flags: with any flag it asks nothing.
 
 ## 0. Rules
 
@@ -68,7 +80,25 @@ three, offer `--runner none`: a board whose agents only echo.
 
 ## 2. Install
 
-If `berimbau version` already works, skip the download.
+A version that starts with `dev`, such as `dev (commit unknown)`, is a dev
+build: a build from source or a prerelease. Do not compare it with the latest
+release, and do not run `berimbau upgrade` or `install.sh` over it unless the
+person asks.
+
+If `berimbau version` already works with any other version, compare it with the
+latest release. This prints a URL that ends in the latest tag:
+
+```sh
+curl -fsSL -o /dev/null -w '%{url_effective}\n' https://github.com/gmbarragam/berimbau/releases/latest
+```
+
+When the installed version is older, run `berimbau upgrade`; when it is the
+same, skip the download. `upgrade` has no check-only flag: it downloads the
+latest release, and changes nothing when that one is already running. With a
+checkout remembered in `upgrade-from` it builds that checkout instead. See
+below for a package-manager install and for an active service.
+
+When `berimbau version` does not work, install it:
 
 ```sh
 curl -fsSL https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh | sh
@@ -76,7 +106,8 @@ curl -fsSL https://github.com/gmbarragam/berimbau/releases/latest/download/insta
 
 It downloads the release for this system, checks its sha256 and puts
 `berimbau` in `~/.local/bin`, or in `BERIMBAU_BIN_DIR` when that is set. It
-ends with the version and a `Next:` line. Then check:
+ends with the version and the line `Next: cd <your project> && berimbau init`,
+which is for a person at a terminal: you go on with the steps here. Then check:
 
 ```sh
 berimbau version
@@ -109,7 +140,8 @@ Failures:
 A berimbau that a package manager installed (`/usr/bin/berimbau`) is upgraded
 with a newer package, not with `berimbau upgrade`, which refuses it.
 `berimbau upgrade` restarts an active service (the one `berimbau service
-install` wrote) so that it runs the new version.
+install` wrote) so that it runs the new version: when there is one, ask the
+person before you upgrade.
 
 `berimbau upgrade --from <checkout>` builds from source. If it fails because
 `go` is not found, put go on PATH, or use `install.sh` instead.
@@ -137,14 +169,16 @@ Ask these together, each with its choices and a default.
    with `--test` and any `--platform` filled in (for pi or agy, also name the
    `harness:` and `model:` edits of step 5). The trial (step 4) needs no
    harness.
-3. How the board keeps running. Default: by hand, with
-   `berimbau tick --watch`. Or `berimbau service install` (Linux, needs systemd
-   user services), or `berimbau serve` in a terminal the person keeps open
-   (macOS).
+3. How the board keeps running. Default: `berimbau service install` on Linux
+   and WSL (needs systemd user services; once per machine, it runs every
+   registered board), and `berimbau serve`, in a terminal the person keeps
+   open, on macOS. Without a service: `berimbau tick --watch`, which watches
+   this one board. Installing the service needs the person's yes (step 0).
 4. `auto_take`: should each tick take free cards by itself and spend tokens?
    Default: off.
-5. Only when there is no logged-in `gh`: their GitHub login. berimbau needs an
-   identity, the line `identity = "github:<login>"` in its config file.
+5. Only when there is no logged-in `gh`: their GitHub login, if they want to be
+   known by it. berimbau needs an identity, a line in its config file. Without
+   `gh`, `init` writes `identity = "local:<user>"` from the OS user name.
 
 The config file is `$BERIMBAU_CONFIG` if set, else
 `$XDG_CONFIG_HOME/berimbau/config.toml`, else `~/.config/berimbau/config.toml`.
@@ -152,10 +186,15 @@ Inside a project whose `boards.toml` entry names a `config`, commands use that
 file instead, unless `$BERIMBAU_CONFIG` is set.
 With a logged-in `gh`, berimbau writes the identity there itself on first use.
 
-Otherwise you add the line, before the first command that needs it:
-`berimbau update`, which fails with `identity is not set` without it, as
-`berimbau add` and the rest do. `init` does not need it. In a file with tables,
-the line goes above the first `[table]` line. Before:
+Otherwise `berimbau init` writes `identity = "local:<user>"` there and says so.
+To use a GitHub login instead, replace that line before the first card:
+`identity = "github:<login>"`. A board on an ai-memory store gets no `local:`
+line, since its author must be the GitHub login.
+
+Where `init` does not run (step 0, an existing board) or wrote no line, you add
+it, before the first command that needs it: `berimbau update`, which fails with
+`identity is not set` without it, as `berimbau add` and the rest do. In a file
+with tables, the line goes above the first `[table]` line. Before:
 
 ```toml
 auto_take = false
@@ -188,9 +227,9 @@ identity = "github:<login>"
 ```
 
 In a file that `init` just wrote, replacing
-`# identity = "github:your-login"` with the person's line is enough. If there is
-no file and `init` will not run (step 0, an existing board), create it with that
-one line.
+`# identity = "github:your-login"` with the person's line is enough (that
+comment is there when `init` wrote no identity). If there is no file and `init`
+will not run (step 0, an existing board), create it with that one line.
 
 ## 4. Trial with no tokens
 
@@ -213,11 +252,18 @@ Before you start:
 berimbau init --runner none --platform local
 ```
 
+When the person already chose `--runner none`, find and check the test command
+as step 5 says, and add `--test "<command>"` to this `init`.
+
+To show the person a gate, add `gate = "human"` to a step in
+`.berimbau/board.toml` before the trial commit: the card then waits in
+`berimbau inbox` for their `berimbau ok <card>` (`berimbau help cards`).
+
 Then read all of init's output; it is short. Note these lines:
 
 - `platform`: the template it chose, and why.
 - `test command:`: what the tests check runs. With `--runner none` it only
-  echoes.
+  echoes unless `--test` is given.
 - `registered`: `registered <path> in <file>`. Keep it: `<file>` is
   `boards.toml`.
 - the config line: what it did with the config file.
@@ -227,15 +273,22 @@ Then read all of init's output; it is short. Note these lines:
 
 Now settle `auto_take`:
 
-- init wrote a new config with auto_take = true: there was no config file. Edit
-  it to `auto_take = false` right away, unless the person chose it on.
-- `exists and was not changed`: do not change it without asking. If it says
+- init wrote a new config with auto_take = true (only without `--runner none`):
+  there was no config file. Edit it to `auto_take = false` right away, unless
+  the person chose it on.
+- init wrote a new config with `auto_take = false` (`--runner none`): nothing to
+  turn off. If the person keeps this board (below) and chose it on in step 3,
+  set it to `true`.
+- `exists and was not changed`, or only the identity line written to a file
+  that was there: do not change anything else without asking. If it says
   auto-take is on, tell the person that ticks will take free cards by
-  themselves and spend tokens.
+  themselves and spend tokens. With `--runner none` init says these agents spend
+  no tokens, but the setting also covers the person's other boards.
 
-Settle the identity now too. If step 3 needed the line, add it to the config
-file as shown there, before the commands below: `update` already fails without
-it.
+Settle the identity now too, before the commands below. If `init` printed that
+it wrote `identity = "local:<user>"`, keep it, or replace that line with the
+person's GitHub login, as step 3 says. If it printed `say who you are`, add the
+line as shown there: `update` already fails without it.
 
 ```sh
 git add .berimbau .gitignore
@@ -250,8 +303,10 @@ and read all of it, and do not go on. Then:
 ```sh
 berimbau add "trial card"
 berimbau tick --watch
-berimbau status
+berimbau status --done
 ```
+
+The trial uses `berimbau tick --watch` because the trial installs no service.
 
 - `update --yes` makes the committed board the active flow: it shows the diff of
   `.berimbau/` and records the version. It has no quiet or summary flag, and on
@@ -261,8 +316,8 @@ berimbau status
   prints its id. `<id8>` below is the first 8 characters of that id.
 - `tick --watch` prints each act (`launch ...`) and stops by itself when the
   card is done. It usually takes seconds.
-- `status` shows the card as `done`. `berimbau report <card>` tells what
-  happened.
+- `status --done` lists the card under `done`. `berimbau report <card>` tells
+  what happened.
 
 Failures:
 
@@ -273,7 +328,26 @@ Failures:
   again.
 - `identity is not set`: see step 3.
 
-Then ask the person: keep the trial board, or remove it? Remove it before a
+When the person chose `--runner none`, the trial board is their board: keep it
+and go to step 6, with no removal and no second `init`. First:
+
+- Remove a `gate` line you added for the trial, if the person does not want it.
+- If `init` ran without `--test`, wire the tests check: edit
+  `.berimbau/checks/tests` so that it runs the test command in
+  `$BERIMBAU_WORKSPACE` and exits with its status. If you do not wire it, say
+  in your final report that tests are not wired.
+- If you made `berimbau-trial`: `git switch <branch>` back,
+  `git merge --ff-only berimbau-trial`, `git branch -d berimbau-trial`, and if
+  `base=` in `.berimbau/workspace` names `berimbau-trial`, set it to
+  `<branch>`.
+- Commit what changed, if anything, and run `update` again, as above. When the
+  branch has an upstream, ask before you push, and push before `update`.
+- Apply the step 3 choice to keep the board running, as the last paragraph of
+  step 5 says.
+
+A person who wants the `github` platform does not keep it: the trial is `local`.
+
+Otherwise ask the person: keep the trial board, or remove it? Remove it before a
 real setup, because `berimbau init` refuses over it.
 
 To remove, delete only what the trial made:
@@ -348,7 +422,7 @@ berimbau init --test "<command>"
 
 Add `--platform local` or `--platform github` if the person chose one, or
 `--runner none` when there is no claude, pi or agy (then skip the pi and agy
-parts and the model; the tests check only echoes, whatever `--test` says). Run it on the
+parts and the model; `--test` wires the tests check there too). Run it on the
 branch cards should start from: unless `origin` names a default branch, init
 takes the current one as the base. Read all of the output, as in step 4:
 
@@ -357,7 +431,10 @@ takes the current one as the base. Read all of the output, as in step 4:
   `.berimbau/checks/tests`.
 - Never finish setup with the tests check unwired without saying so in your
   final report to the person.
-- Settle `auto_take` and the identity again, as in step 4.
+- Settle `auto_take`: the trial's `init` leaves `auto_take = false` in a config
+  that stays after the removal. If the person chose it on in step 3, set it to
+  `true` there, with their consent. Otherwise leave it.
+- Settle the identity again, as in step 4.
 
 The agents run `claude`, as written. For agy:
 
@@ -406,8 +483,10 @@ push. A repository rule may ask for a pull request instead; then run `update`
 after it is merged.
 
 Last, the choice of step 3 to keep the board running: `berimbau service install`
-(it ticks every registered board, and agents get the PATH of this shell), or
-tell the person to run `berimbau serve` in a terminal, or nothing.
+(once per machine: it ticks every registered board, and agents get the PATH of
+this shell). On macOS, or when the machine has no systemd user services (some
+WSL setups), tell the person to run `berimbau serve` in a terminal instead, and
+to `add` from another one. Without either, `berimbau tick --watch`, or nothing.
 
 ## 6. Consent
 
@@ -417,7 +496,8 @@ A card spends tokens only after the person agrees.
   next tick runs it and spends tokens (`tick`, `serve` or the service): add a
   card only when the person agrees.
 - For a card that is not taken here, only when the person says so:
-  `berimbau take <card>` and then `berimbau tick --watch`.
+  `berimbau take <card>`. The service or `serve` then runs it; without them,
+  `berimbau tick --watch`.
 - With `auto_take` on, `tick`, `serve` and the service also take free cards by
   themselves. `serve` and the service tick every registered board.
 
@@ -444,3 +524,22 @@ berimbau back <card> <reason>
 
 Show them what `inbox` and `card` say. `ok` and `back` are their
 decisions.
+
+## 8. Tell the person
+
+End with a message that says what they got. The commands in it are theirs to
+use: do not run `add`, `ok` or `back` yourself to show them (steps 6 and 7).
+
+Say that cards now move across the board's steps. Agents run each step, checks
+decide when the card moves on, and the board lives in `.berimbau/`.
+
+Give the five daily commands:
+
+- `berimbau add "<title>"`: a new card, which the service or `serve` runs.
+- `berimbau status`: where every card is.
+- `berimbau inbox`: what waits for them.
+- `berimbau ok <card>`: approve it.
+- `berimbau back <card> <reason>`: send it back with the reason.
+
+And how to find more: `berimbau help` lists every page, and
+`berimbau help search <words>` finds one by words, offline.

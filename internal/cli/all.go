@@ -18,7 +18,7 @@ type boardRead struct {
 	path    string
 	missing bool
 	err     error
-	out     any // engine.Overview or []engine.InboxItem
+	out     any // engine.Overview, []engine.InboxItem or pausedInbox
 }
 
 // allBoards is status --all and inbox --all: it reads every registered board, in file
@@ -34,13 +34,7 @@ func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) i
 	}
 	code := exitOK
 	for _, r := range reads {
-		switch {
-		case r.err == nil:
-		case errors.Is(r.err, store.ErrUnavailable):
-			code = exitUnavailable
-		case code == exitOK:
-			code = exitInvalid
-		}
+		code = codeOfBoard(code, r.err)
 	}
 	var mi *machineInfo
 	if name == "status" {
@@ -56,8 +50,21 @@ func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) i
 			mi.WIP = wip
 		}
 	}
-	if err := renderAll(stdout, reads, mi, a.json); err != nil {
+	if err := renderAll(stdout, reads, mi, a); err != nil {
 		return exitCode(stderr, name, err)
+	}
+	return code
+}
+
+// codeOfBoard is the exit code of a command that read every board, after one more whose
+// read ended in err: a store that is unavailable wins over any other failure.
+func codeOfBoard(code int, err error) int {
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrUnavailable):
+		return exitUnavailable
+	case code == exitOK:
+		return exitInvalid
 	}
 	return code
 }
@@ -76,7 +83,7 @@ func readBoard(name string, a call, b boards.Board, newRepo NewRepo) boardRead {
 	if name == "status" {
 		r.out, r.err = e.Overview(context.Background(), a.mine)
 	} else {
-		r.out, r.err = e.Inbox(context.Background())
+		r.out, r.err = inboxOf(context.Background(), e)
 	}
 	return r
 }
@@ -94,8 +101,8 @@ type machineInfo struct {
 	Error string `json:"error,omitempty"` // the machine's config.toml does not load; WIP is then 0
 }
 
-func renderAll(w io.Writer, reads []boardRead, mi *machineInfo, asJSON bool) error {
-	if asJSON {
+func renderAll(w io.Writer, reads []boardRead, mi *machineInfo, a call) error {
+	if a.json {
 		list := []any{}
 		for _, r := range reads {
 			item := map[string]any{"path": r.path}
@@ -128,7 +135,7 @@ func renderAll(w io.Writer, reads []boardRead, mi *machineInfo, asJSON bool) err
 			_, err = fmt.Fprintf(w, "%s: error: %v\n", r.path, r.err)
 		default:
 			if _, err = fmt.Fprintln(w, r.path); err == nil {
-				err = render(w, r.out, false)
+				err = showStatus(w, r.out, a)
 			}
 		}
 		if err != nil {

@@ -15,28 +15,28 @@ import (
 )
 
 // machineFor is what the board at root shares with the others: the machine's wip, the
-// launch lock and the count of the other registered boards' units. maxWIP is the cap
-// boards.toml gives this board, 0 when none or when the registry does not load (Elsewhere
-// then reports it).
-func machineFor(root, configPath string, cfg *config.Config, newRepo NewRepo) (*engine.Machine, int) {
+// launch lock and the count of the other registered boards' units. entry is what
+// boards.toml says of this board, zero when it is not registered or when the registry does
+// not load (Elsewhere then reports it). It is read even with no launch lock, so that a
+// pause is never lost.
+func machineFor(root, configPath string, cfg *config.Config, newRepo NewRepo) (*engine.Machine, boards.Board) {
 	wip := cfg.WIP
 	var wipErr error
 	if configPath != "" {
 		// A board with a config of its own still shares the machine's capacity.
 		wip, wipErr = machineWIP(root)
 	}
+	var entry boards.Board
+	if reg, err := boards.LoadDefault(); err == nil {
+		entry, _ = reg.Find(root)
+	}
 	lockPath, err := machine.LockPath()
 	if err != nil {
-		return nil, 0
-	}
-	maxWIP := 0
-	if reg, err := boards.LoadDefault(); err == nil {
-		b, _ := reg.Find(root)
-		maxWIP = b.MaxWIP
+		return nil, entry
 	}
 	return &engine.Machine{WIP: max(wip, 1), LockPath: lockPath, Elsewhere: func(ctx context.Context) (int, error) {
 		return machineUsed(ctx, boards.Real(root), newRepo)
-	}, Err: wipErr}, maxWIP
+	}, Err: wipErr}, entry
 }
 
 // machineWIP is the machine's capacity from its config.toml. A missing file is the

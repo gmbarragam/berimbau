@@ -135,6 +135,7 @@ func TestGraphRefusals(t *testing.T) {
 	})
 	t.Run("cards", func(t *testing.T) {
 		p := flowProject(t)
+		p.run("update", "--yes")
 		var a, b card
 		p.ok(&a, "add", "--no-take", "one")
 		p.ok(&b, "add", "--no-take", "two")
@@ -157,6 +158,7 @@ func TestGraphRefusals(t *testing.T) {
 // agent; with it, the project and the store are unchanged.
 func TestGraphWritesNothing(t *testing.T) {
 	p := flowProject(t)
+	p.run("update", "--yes")
 	var c card
 	p.ok(&c, "add", "--no-take", "a card")
 	unchanged := func(args ...string) {

@@ -1,5 +1,5 @@
 // Package systemd is the one place that writes a systemd user unit file or runs
-// systemctl. The unit puts `berimbau serve` under `systemctl --user`.
+// systemctl or loginctl. The unit puts `berimbau serve` under `systemctl --user`.
 package systemd
 
 import (
@@ -244,6 +244,31 @@ func Active(ctx context.Context, name string) (string, error) {
 		return "", fmt.Errorf("systemd: systemctl --user is-active %s printed nothing (exit %d)", name, code)
 	}
 	return state, nil
+}
+
+// Linger reports whether user's services outlive their sessions (loginctl enable-linger).
+// Without it a user unit does not survive a reboot or a WSL restart. An error is a
+// loginctl that cannot say, never a "no".
+func Linger(ctx context.Context, user string) (bool, error) {
+	path, err := exec.LookPath("loginctl")
+	if err != nil {
+		return false, errors.New("systemd: loginctl is not on PATH")
+	}
+	var errOut bytes.Buffer
+	cmd := exec.CommandContext(ctx, path, "show-user", user, "--property=Linger", "--value")
+	cmd.Stderr = &errOut
+	out, err := cmd.Output()
+	if err != nil {
+		return false, fmt.Errorf("systemd: loginctl show-user: %w: %s", err, strings.TrimSpace(errOut.String()))
+	}
+	switch v := strings.TrimSpace(string(out)); v {
+	case "yes":
+		return true, nil
+	case "no":
+		return false, nil
+	default:
+		return false, fmt.Errorf("systemd: loginctl show-user said %q, not yes or no", v)
+	}
 }
 
 // MainPID is the pid systemd has for the unit's main process; 0 when it has none.

@@ -198,9 +198,10 @@ func TestInitWritesAutoTakeConfig(t *testing.T) {
 	r := newRepo(t)
 	path := filepath.Join(t.TempDir(), "sub", "config.toml")
 	t.Setenv("BERIMBAU_CONFIG", path)
-	fakeGH(t, "") // no gh: init then tells the person to add the identity line
-	out := r.ok("init", "--runner", "none")
-	for _, want := range []string{"wrote " + path, "auto_take = true", "auto_take = false", "say who you are"} {
+	fakeGH(t, "") // no gh: init then writes a local: identity
+	who := localUser(t)
+	out := r.ok("init", "--runner", "claude")
+	for _, want := range []string{"wrote " + path, "auto_take = true", "auto_take = false", `identity = "` + who + `" written to`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("init output lacks %q:\n%s", want, out)
 		}
@@ -209,29 +210,111 @@ func TestInitWritesAutoTakeConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# Each tick takes the free cards", "spends tokens", "\nauto_take = true\n", "# identity = "} {
+	for _, want := range []string{"# Each tick takes the free cards", "spends tokens", "\nauto_take = true\n"} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("config.toml lacks %q:\n%s", want, got)
 		}
 	}
-	write(t, path, string(got)+"identity = \"github:ana\"\n", 0o644)
+	write(t, path, strings.Replace(string(got), who, "github:ana", 1), 0o644)
 	if c, err := config.Load(path, r.root); err != nil || !c.AutoTake {
 		t.Errorf("the written config: %+v, %v", c, err)
 	}
 }
 
+func TestInitRunnerNoneSpendsNoTokens(t *testing.T) {
+	for _, c := range []struct{ name, gh, identity string }{
+		{name: "no gh", identity: `identity = "` + localUser(t) + `"`},
+		{name: "gh logged in", gh: "echo ana\n", identity: `# identity = "github:your-login"`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRepo(t)
+			path := filepath.Join(t.TempDir(), "config.toml")
+			t.Setenv("BERIMBAU_CONFIG", path)
+			fakeGH(t, c.gh)
+			out := r.ok("init", "--runner", "none")
+			wants := []string{"wrote " + path, "auto_take = false", "spend no tokens"}
+			if c.gh == "" {
+				wants = append(wants, c.identity+" written to")
+			}
+			for _, want := range wants {
+				if !strings.Contains(out, want) {
+					t.Errorf("init output lacks %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "runs an agent and spends tokens") {
+				t.Errorf("init says these agents spend tokens:\n%s", out)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(got), "\nauto_take = false\n"+c.identity+"\n") || strings.Contains(string(got), "\nauto_take = true\n") {
+				t.Errorf("config.toml:\n%s", got)
+			}
+			if c.gh != "" {
+				return // the identity is gh's, on first use
+			}
+			if cfg, err := config.Load(path, r.root); err != nil || cfg.AutoTake {
+				t.Errorf("the written config: %+v, %v", cfg, err)
+			}
+		})
+	}
+}
+
+// A second init reads the config a none init wrote, which holds auto_take already.
+func TestInitAfterRunnerNoneKeepsItsConfig(t *testing.T) {
+	first := newRepo(t)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	t.Setenv("BERIMBAU_CONFIG", path)
+	fakeGH(t, "")
+	first.ok("init", "--runner", "none")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := newRepo(t)
+	t.Setenv("BERIMBAU_CONFIG", path)
+	out := second.ok("init", "--runner", "none")
+	if !strings.Contains(out, "auto-take is off") || !strings.Contains(out, "set auto_take = true") {
+		t.Errorf("init output:\n%s", out)
+	}
+	if got, _ := os.ReadFile(path); string(got) != string(before) {
+		t.Errorf("init changed the config:\n%s", got)
+	}
+}
+
 func TestInitKeepsExistingConfig(t *testing.T) {
-	for line, want := range map[string]string{"": "auto-take is off", "auto_take = true\n": "auto-take is on"} {
-		r := newRepo(t)
-		path := os.Getenv("BERIMBAU_CONFIG")
-		before := "# mine\nidentity = \"github:ana\"\n" + line
-		write(t, path, before, 0o644)
-		out := r.ok("init", "--runner", "none")
-		if !strings.Contains(out, want) || !strings.Contains(out, "was not changed") || strings.Contains(out, "say who you are") {
-			t.Errorf("%q: init output:\n%s", line, out)
-		}
-		if got, _ := os.ReadFile(path); string(got) != before {
-			t.Errorf("init changed the config:\n%s", got)
+	for _, runner := range []string{"none", "claude"} {
+		for _, line := range []string{"", "auto_take = false\n", "auto_take = true\n"} {
+			r := newRepo(t)
+			path := os.Getenv("BERIMBAU_CONFIG")
+			before := "# mine\nidentity = \"github:ana\"\n" + line
+			write(t, path, before, 0o644)
+			out := r.ok("init", "--runner", runner)
+
+			wants, lacks := []string{"was not changed", "auto-take is off", "set auto_take = true"}, []string{"say who you are", "add the line"}
+			if line == "auto_take = true\n" {
+				wants = []string{"was not changed", "auto-take is on", "set auto_take = false"}
+				if runner == "none" {
+					wants = append(wants, "spend no tokens")
+					lacks = append(lacks, "each one spends tokens")
+				} else {
+					wants = append(wants, "each one spends tokens")
+				}
+			}
+			for _, want := range wants {
+				if !strings.Contains(out, want) {
+					t.Errorf("%s, %q: init output lacks %q:\n%s", runner, line, want, out)
+				}
+			}
+			for _, lack := range lacks {
+				if strings.Contains(out, lack) {
+					t.Errorf("%s, %q: init output has %q:\n%s", runner, line, lack, out)
+				}
+			}
+			if got, _ := os.ReadFile(path); string(got) != before {
+				t.Errorf("init changed the config:\n%s", got)
+			}
 		}
 	}
 }

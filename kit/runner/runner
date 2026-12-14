@@ -1842,16 +1842,21 @@ def pi_digest(stream: str, home: str, project: str) -> str:
 
 # ---------------------------------------------------------------- harness: agy
 
-# agy has no permission system that holds in -p mode, so a PreToolUse hook in the work tree
-# calls `runner guard <dir>` before every tool call. A hook that crashes lets the call run,
-# hence three layers: the guard denies on any error of its own, preflight runs the hook
+# In -p mode agy denies every tool its settings do not allow, and it asks that before any
+# hook. So agent and check calls pass --settings allowing the names of the agent's tools: that
+# only lets agy get as far as the hook, and the hook decides. A PreToolUse hook in the work
+# tree calls `runner guard <dir>` before every tool call. A hook that crashes lets the call
+# run, hence three layers: the guard denies on any error of its own, preflight runs the hook
 # command once and wants a deny, and after an agent run the audit puts every tool step of
 # the stream through the same rules. The names below are agy's; one not listed is denied.
-AGY_TOOLS = {"Bash": ["run_command"], "Read": ["view_file"],
-             "Edit": ["replace_file_content", "multi_replace_file_content"], "Write": ["write_to_file"],
+# read_file and its Path argument: seen in a real agy 1.5.30 stream, whose init lists
+# view_file instead. write_file with Path: seen the same way, in a planner writing task.md;
+# that init lists write_to_file. The File argument: named by the card that asked for it, not seen.
+AGY_TOOLS = {"Bash": ["run_command"], "Read": ["view_file", "read_file"],
+             "Edit": ["replace_file_content", "multi_replace_file_content"], "Write": ["write_to_file", "write_file"],
              "Grep": ["grep_search"], "Glob": ["find_by_name"], "LS": ["list_dir"]}
 AGY_WRITES = AGY_TOOLS["Edit"] + AGY_TOOLS["Write"]
-AGY_PATH_KEYS = ("TargetFile", "AbsolutePath", "FilePath", "file_path", "path")
+AGY_PATH_KEYS = ("TargetFile", "AbsolutePath", "FilePath", "file_path", "path", "Path", "File")
 AGY_HOOK = "berimbau-guard"
 AGY_PROTECTED = (".agents", ".berimbau")
 AGY_GUARD_REASON = "berimbau: "
@@ -1898,11 +1903,31 @@ def protected(path: str) -> bool:
     return any(part.lower() in AGY_PROTECTED for part in path.split(os.sep))
 
 
-def write_problem(config: dict, path, cwd: str) -> str:
+def plain_problem(path) -> str:
     if not isinstance(path, str) or not path or "\0" in path:
         return "no path"
     if "://" in path or path.startswith("~"):
         return "not a plain path: " + path
+    return ""
+
+
+def root_problem(config: dict, path: str, cwd: str) -> str:
+    real = os.path.realpath(os.path.join(cwd, path))
+    for root in config["roots"]:
+        r = os.path.realpath(root)
+        if real == r or real.startswith(r + os.sep):
+            return ""
+    return "outside the work tree: " + path
+
+
+def read_problem(config: dict, path, cwd: str) -> str:
+    return plain_problem(path) or root_problem(config, path, cwd)
+
+
+def write_problem(config: dict, path, cwd: str) -> str:
+    why = plain_problem(path)
+    if why:
+        return why
     real = os.path.realpath(os.path.join(cwd, path))
     if config["task_md"]:
         # exactly task.md: a link there that leads elsewhere is not it
@@ -1912,17 +1937,23 @@ def write_problem(config: dict, path, cwd: str) -> str:
             return ""
     if protected(real):
         return ".agents and .berimbau are off limits: " + path
-    for root in config["roots"]:
-        r = os.path.realpath(root)
-        if real == r or real.startswith(r + os.sep):
-            return ""
-    return "outside the work tree: " + path
+    return root_problem(config, path, cwd)
+
+
+def tool_refusal(name: str) -> str:
+    """Why a tool outside the agent's list is denied, and what would allow it."""
+    for tool, names in AGY_TOOLS.items():
+        if name in names:
+            return "tool %s is not allowed: %s in the agent's tools allows it" % (name, tool)
+    tools = list(AGY_TOOLS)
+    return ("tool %s is not allowed: no berimbau tool maps to it; if it is agy's name for %s or %s, "
+            "add it to AGY_TOOLS in kit/runner/runner" % (name, ", ".join(tools[:-1]), tools[-1]))
 
 
 def guard_decision(config: dict, name: str, args, cwd: str) -> str:
     """Why this agy tool call is not allowed, or "". The guard hook and the audit share it."""
     if name not in config["tools"]:
-        return "tool %s is not allowed" % name
+        return tool_refusal(name)
     if not isinstance(args, dict):
         return "no arguments"
     if args.get("BypassSandbox") not in (None, False, "false"):
@@ -1936,12 +1967,13 @@ def guard_decision(config: dict, name: str, args, cwd: str) -> str:
                 isinstance(cwd_arg, str) and protected(os.path.realpath(os.path.join(cwd, cwd_arg)))):
             return ".agents and .berimbau are off limits"
         return bash_problem(config, command)
-    if name in AGY_WRITES:
+    if name in AGY_WRITES or name in AGY_TOOLS["Read"]:
+        check = write_problem if name in AGY_WRITES else read_problem
         paths = [args[k] for k in AGY_PATH_KEYS if k in args]
         if not paths:
             return "no path"
         for path in paths:
-            why = write_problem(config, path, cwd)
+            why = check(config, path, cwd)
             if why:
                 return why
     return ""
@@ -2133,23 +2165,30 @@ def agy_print_timeout(run: Run, reserve: float) -> int:
     return max(AGY_MIN_TIMEOUT_S, int(budget - spent - reserve))
 
 
-def agy_argv(agy: str, prompt: str, fmt: str, seconds: int, model: str) -> List[str]:
-    return [agy, "-p", prompt, "--output-format", fmt, "--print-timeout", "%ds" % seconds, "--model", model]
+def agy_argv(agy: str, prompt: str, fmt: str, seconds: int, model: str,
+             allow: Optional[List[str]] = None) -> List[str]:
+    argv = [agy, "-p", prompt, "--output-format", fmt, "--print-timeout", "%ds" % seconds, "--model", model]
+    if allow is not None:
+        argv += ["--settings", json.dumps({"permissions": {"allow": allow}})]
+    return argv
 
 
 def agy_agent_start(agy: str, spec: Spec, run: Run, sid: str, resuming: bool):
     prompt = agy_prompt(run)
     run.model = spec.model
     task_md = run.path("task.md") if spec.writes_card else ""
-    agy_hook_tree(run, agy_config(spec, [run.project, run.run_dir], task_md))
+    config = agy_config(spec, [run.project, run.run_dir], task_md)
+    agy_hook_tree(run, config)
     seconds = agy_print_timeout(run, SCRIBE_MAX_S + SCRIBE_MARGIN_S)
-    return agy_argv(agy, prompt, "stream-json", seconds, spec.model), dict(run.env)
+    return agy_argv(agy, prompt, "stream-json", seconds, spec.model, config["tools"]), dict(run.env)
 
 
 def agy_check_start(agy: str, spec: Spec, run: Run):
     prompt = agy_prompt(run)
-    agy_hook_tree(run, agy_config(spec, [run.project]))
-    return agy_argv(agy, prompt, "json", agy_print_timeout(run, SCRIBE_MARGIN_S), spec.model), dict(run.env)
+    config = agy_config(spec, [run.project])
+    agy_hook_tree(run, config)
+    seconds = agy_print_timeout(run, SCRIBE_MARGIN_S)
+    return agy_argv(agy, prompt, "json", seconds, spec.model, config["tools"]), dict(run.env)
 
 
 def agy_scribe_start(agy: str, spec: Spec, run: Run, prompt: str):
@@ -2199,7 +2238,11 @@ class AgyFold:
 
     def add(self, ev: dict) -> None:
         self.lines += 1
-        kind = ev.get("type")
+        kind = ev.get("event")
+        if isinstance(kind, str) and isinstance(ev.get(kind), dict):
+            ev = ev[kind]  # agy 1.5.30's stream-json: {"event": "result", "result": {...}}
+        else:
+            kind = ev.get("type")
         if kind == "init":
             self.session = str(ev.get("session_id") or ev.get("conversation_id") or "")
             self.model = str(ev.get("model") or "")
@@ -2214,6 +2257,9 @@ class AgyFold:
                 if key not in self.steps:
                     self.order.append(("tool", key))
                 info = ev.get("tool_info") if isinstance(ev.get("tool_info"), dict) else {}
+                if isinstance(info.get("parameters"), dict):  # agy 1.5.30: {"name", "parameters", "error"}
+                    info = dict({k: v for k, v in info.items() if k not in ("name", "parameters")},
+                                **info["parameters"])
                 name = str(ev.get("tool_name") or "")
                 self.steps[key] = (name, dict(self.steps.get(key, ("", {}))[1], **info))
                 self.last_tool = name

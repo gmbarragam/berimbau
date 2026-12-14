@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -83,6 +84,9 @@ func TestOverview(t *testing.T) {
 	if !strings.Contains(out, commandList) {
 		t.Error("the overview does not hold the command list")
 	}
+	if !strings.Contains(out, "\nberimbau help search <words> finds a page by words.\n") {
+		t.Error("the overview does not say how to search")
+	}
 	for _, flag := range []string{"--help", "-h"} {
 		if c, o, _ := run(flag); c != exitOK || o != out {
 			t.Errorf("%s differs from help", flag)
@@ -143,6 +147,86 @@ func TestStartHelpNamesServeAndService(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("help start does not name %q", want)
 		}
+	}
+}
+
+func TestHelpStartFirstCardPath(t *testing.T) {
+	_, out, _ := run("help", "start")
+	_, path, ok := strings.Cut(out, "5. A FIRST CARD")
+	if !ok {
+		t.Fatal("help start has no section 5. A FIRST CARD")
+	}
+	steps := []string{"berimbau update --yes", "berimbau service install", `berimbau add "`,
+		"berimbau status", "berimbau report"}
+	last := -1
+	for _, step := range steps {
+		at := strings.Index(path, step)
+		if at <= last {
+			t.Errorf("%q first at %d, want it after %d (the order is %q)", step, at, last, steps)
+		}
+		last = at
+	}
+	add := strings.Index(path, `berimbau add "`)
+	for _, want := range []string{"berimbau serve", "macOS"} {
+		if at := strings.Index(path, want); at < 0 || at > add {
+			t.Errorf("%q first at %d, want it before add at %d", want, at, add)
+		}
+	}
+}
+
+// TestPreviewIsMarked: README and help config define preview once, and each
+// place that names an unproven part says it is preview.
+func TestPreviewIsMarked(t *testing.T) {
+	const definition = "Preview: it works in tests; it has not been run by a team or with real agy work yet."
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, config, _ := run("help", "config")
+	for _, doc := range []struct {
+		name, text string
+		parts      [][2]string // where a part that names one starts and ends
+	}{
+		{"README", string(readme), [][2]string{
+			{"- A file store by default, an ai-memory store", "\n"},
+			{"| an ai-memory server", "\n"},
+			{"- Agents per step", "\n"},
+			{"| the `agy` CLI", "\n"},
+		}},
+		{"help config", config, [][2]string{
+			{"\n  ai-memory   ", "\n\n"},
+			{"\n  kind = \"ai-memory\"", "url "},
+			{"harness: agy", "\n"},
+		}},
+	} {
+		// help wraps at 80 columns, so the one line of the definition may wrap there.
+		if n := strings.Count(strings.Join(strings.Fields(doc.text), " "), definition); n != 1 {
+			t.Errorf("%s has the definition of preview %d times, want 1", doc.name, n)
+		}
+		for _, p := range doc.parts {
+			_, rest, ok := strings.Cut(doc.text, p[0])
+			part, _, closed := strings.Cut(rest, p[1])
+			if !ok || !closed {
+				t.Errorf("%s has no part starting %q", doc.name, p[0])
+				continue
+			}
+			if !strings.Contains(strings.ToLower(part), "preview") {
+				t.Errorf("%s does not mark preview: %q", doc.name, p[0]+part)
+			}
+		}
+	}
+}
+
+func TestHelpStartInstallSentence(t *testing.T) {
+	_, out, _ := run("help", "start")
+	text := strings.Join(strings.Fields(out), " ")
+	for _, want := range []string{"From a release, with no Go needed:", "From source, in a checkout of its repository:"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("help start does not say %q", want)
+		}
+	}
+	if strings.Contains(text, "From a checkout of its repository. From a release") {
+		t.Error("help start has a sentence with no verb before the release install")
 	}
 }
 

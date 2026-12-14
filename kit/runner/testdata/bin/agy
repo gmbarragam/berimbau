@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 """A fake agy for the kit's tests. It never calls a model and never opens a socket.
 
-It handles --version, `login --status` and -p with stream-json or json output, fails
-on any other flag, logs one JSON line per call (argv, env var names, cwd, stdin, the
-prompt, the hooks file) to $FAKE_AGY_LOG and replays testdata/streams/agy_<scenario>.jsonl.
-In json output it prints only the stream's result line.
+It handles --version, `login --status` and -p with stream-json or json output, with an
+optional --settings, and fails on any other flag, a repeated one or a missing one. It logs
+one JSON line per call (argv, env var names, cwd, stdin, the prompt, the hooks file) to
+$FAKE_AGY_LOG and replays testdata/streams/agy_<scenario>.jsonl. In json output it prints
+only the stream's result line.
 
-As agy does, it runs the PreToolUse command of <cwd>/.agents/hooks.json before each
+As agy does in -p, it first denies any tool that --settings' permissions.allow does not
+name (no --settings allows none): it says so on stderr, prints no result and exits 1,
+also in the skip_hook scenarios. The message is a real agy 1.5.30 one; the exit code
+was not measured.
+
+Then, as agy does, it runs the PreToolUse command of <cwd>/.agents/hooks.json before each
 tool step: on deny it says auto-denied on stderr and goes on; a hook that fails or
 prints nothing lets the call run.
 
 Scenario: $FAKE_AGY_SCENARIO, else `done`. signed_out fails `login --status`;
-guard_crash makes the hook crash; skip_hook never calls it; {"fake":"sleep","s":N}
-in a stream sleeps.
+guard_crash makes the hook crash; skip_hook never calls it, nor does skip_hook_read,
+which replays the `read` stream; {"fake":"sleep","s":N} in a stream sleeps.
 """
 
 import json
@@ -35,6 +41,17 @@ def log(entry):
     if path:
         with open(path, "a") as f:
             f.write(json.dumps(entry) + "\n")
+
+
+def allowed_tools(settings):
+    """permissions.allow of the --settings JSON."""
+    try:
+        allow = json.loads(settings)["permissions"]["allow"]
+    except (ValueError, KeyError, TypeError):
+        allow = None
+    if not isinstance(allow, list):
+        die("bad --settings %r" % settings)
+    return allow
 
 
 def hook_decision(command, name, info, scenario):
@@ -61,8 +78,9 @@ def main(argv):
         log(entry)
         return 1 if scenario == "signed_out" else 0
     opts = dict(zip(argv[::2], argv[1::2]))
-    if len(argv) != 2 * len(VALUED) or sorted(opts) != sorted(VALUED):
+    if len(argv) != 2 * len(opts) or set(opts) - {"--settings"} != set(VALUED):
         die("unexpected arguments %r" % argv[2:])
+    allow = allowed_tools(opts["--settings"]) if "--settings" in opts else []
     fmt = opts["--output-format"]
     if fmt not in ("json", "stream-json") or not opts["--print-timeout"].endswith("s"):
         die("bad --output-format or --print-timeout")
@@ -77,7 +95,7 @@ def main(argv):
         print(json.dumps({"status": "SUCCESS", "response": "Ran it.\n===DECISIONS===\n(none)",
                           "usage": {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110}}))
         return 0
-    name = {"guard_crash": "denied", "skip_hook": "denied"}.get(scenario, scenario)
+    name = {"guard_crash": "denied", "skip_hook": "denied", "skip_hook_read": "read"}.get(scenario, scenario)
     with open(os.path.join(HERE, "..", "streams", "agy_%s.jsonl" % name)) as f:
         lines = f.read().replace("{{CWD}}", os.getcwd()).replace("{{MODEL}}", opts["--model"]).splitlines()
     asked = set()  # the hook runs once per step, however many updates the step has
@@ -86,13 +104,23 @@ def main(argv):
         if "fake" in ev:
             time.sleep(ev["s"])
             continue
-        if ev.get("step_type") == "tool" and ev["step_index"] not in asked and scenario != "skip_hook" and hooks:
+        if ev.get("step_type") == "tool" and ev["tool_name"] not in allow:
+            sys.stderr.write('jetski: no output produced — a tool required the "%s" permission that headless '
+                             "mode cannot prompt for, so it was auto-denied.\n" % ev["tool_name"])
+            return 1
+        if ev.get("step_type") == "tool" and ev["step_index"] not in asked and not scenario.startswith("skip_hook") and hooks:
             asked.add(ev["step_index"])
             command = hooks["berimbau-guard"]["PreToolUse"][0]["hooks"][0]["command"]
             if hook_decision(command, ev["tool_name"], ev["tool_info"], scenario) == "deny":
                 sys.stderr.write("auto-denied %s\n" % ev["tool_name"])
         if fmt == "stream-json":
-            print(json.dumps(ev), flush=True)
+            # real agy 1.5.30 wraps each event: {"event": "result", "result": {...}}
+            kind = ev.pop("type")
+            if isinstance(ev.get("tool_info"), dict):  # and puts a tool's arguments in parameters
+                info = ev["tool_info"]
+                ev["tool_info"] = dict({k: info.pop(k) for k in ("output", "error") if k in info},
+                                       name=ev["tool_name"], parameters=info)
+            print(json.dumps({"event": kind, kind: ev}), flush=True)
         elif ev["type"] == "result":
             del ev["type"]
             print(json.dumps(ev))

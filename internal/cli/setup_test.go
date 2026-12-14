@@ -111,6 +111,8 @@ func checkGuide(markdown string) (problems []string, invocations int) {
 				report("command %s does not exist", name)
 				continue
 			}
+			// What follows `help search` are words, not topics.
+			search := name == "help" && len(rest) > 0 && rest[0] == "search"
 			for _, arg := range rest {
 				if arg == "--" || strings.HasPrefix(arg, "#") {
 					break
@@ -122,7 +124,7 @@ func checkGuide(markdown string) (problems []string, invocations int) {
 					if !slices.Contains(commandFlags(name), flag) {
 						report("command %s has no flag %s", name, flag)
 					}
-				case name == "help" && !slices.Contains(topics, arg) && !slices.Contains(commandNames(), arg):
+				case name == "help" && !search && !slices.Contains(topics, arg) && !slices.Contains(commandNames(), arg):
 					report("topic %s does not exist", arg)
 				}
 			}
@@ -157,6 +159,9 @@ func TestSetupGuideCheckerReports(t *testing.T) {
 		{"`.berimbau/pi/`", nil, 0},
 		{"`git commit -m \"add berimbau board\"`", nil, 0},
 		{"`berimbau help <topic>`", nil, 1},
+		{"`berimbau help search <words>`", nil, 1},
+		{"`berimbau help search gate`", nil, 1},
+		{"`berimbau help search --nope`", []string{"command help has no flag --nope"}, 1},
 		{"`berimbau add \"a; b\"`", nil, 1},
 		{"", nil, 0},
 	} {
@@ -309,7 +314,8 @@ func TestSetupGuideIdentityComesFirst(t *testing.T) {
 	if edit < 0 || first < 0 || edit > first {
 		t.Errorf("the identity edit is at %d, want it before the first berimbau add at %d", edit, first)
 	}
-	guideSays(t, guideSection(t, 3), "before the first command that needs it: `berimbau update`",
+	guideSays(t, guideSection(t, 3), "`berimbau init` writes `identity = \"local:<user>\"`",
+		"replace that line before the first card", "before the first command that needs it: `berimbau update`",
 		"above the first `[table]` line", `identity = "github:<login>" [store]`,
 		"with no table, the line goes at the end", "replacing `# identity = \"github:your-login\"`")
 	trial := flat(guideSection(t, 4))
@@ -332,6 +338,64 @@ func TestSetupGuideNamesTrialLeftovers(t *testing.T) {
 
 func TestSetupGuideNamesReleaseURL(t *testing.T) {
 	guideSays(t, guideSection(t, 2), "BERIMBAU_RELEASE_URL", "berimbau_<os>_<arch>.tar.gz", "checksums.txt", "install.sh")
+}
+
+func TestSetupGuideDevBuildIsNotUpgraded(t *testing.T) {
+	guideSays(t, guideSection(t, 2), "starts with `dev`", "`dev (commit unknown)`", "from source", "prerelease",
+		"do not run `berimbau upgrade` or `install.sh` over it unless the person asks")
+}
+
+func TestSetupGuideUpgradesAnOldBinary(t *testing.T) {
+	install := guideSection(t, 2)
+	// Not "releases/latest" alone: the installer's URL holds that too.
+	guideSays(t, install, "%{url_effective}\\n' https://github.com/gmbarragam/berimbau/releases/latest ```", "`berimbau upgrade`")
+	if strings.Contains(flat(install), "already works, skip the download") {
+		t.Error("section 2 skips the download whatever the version is")
+	}
+}
+
+func TestSetupGuideKeepsTheNoneTrial(t *testing.T) {
+	guideSays(t, guideSection(t, 4), "keep it and go to step 6")
+}
+
+func TestSetupGuideWiresTheKeptTrialsTests(t *testing.T) {
+	// "Otherwise say ... not wired" read as the report for a trial that had --test.
+	guideSays(t, guideSection(t, 4), "If `init` ran without `--test`, wire the tests check: edit `.berimbau/checks/tests`",
+		"runs the test command in `$BERIMBAU_WORKSPACE` and exits with its status",
+		"If you do not wire it, say in your final report that tests are not wired")
+}
+
+func TestSetupGuideKeptTrialKeepsRunning(t *testing.T) {
+	// The kept trial skips step 5, where the service or serve choice is applied.
+	guideSays(t, guideSection(t, 4), "Apply the step 3 choice to keep the board running, as the last paragraph of step 5 says")
+	guideSays(t, guideSection(t, 5), "Last, the choice of step 3 to keep the board running: `berimbau service install`")
+}
+
+func TestSetupGuideDefaultsToTheService(t *testing.T) {
+	ask := guideSection(t, 3)
+	guideSays(t, ask, "Default: `berimbau service install`", "`berimbau serve`, in a terminal the person keeps open, on macOS")
+	if strings.Contains(flat(ask), "Default: by hand") {
+		t.Error("section 3 still defaults to ticking by hand")
+	}
+	guideSays(t, guideSection(t, 4), "berimbau tick --watch", "the trial installs no service")
+}
+
+func TestSetupGuideShowsAGate(t *testing.T) {
+	guideSays(t, guideSection(t, 4), `gate = "human"`, "`berimbau help cards`")
+}
+
+func TestSetupGuideEndsByTellingThePerson(t *testing.T) {
+	_, last, ok := strings.Cut(readSetupGuide(t), "\n## 8. Tell the person\n")
+	if !ok {
+		t.Fatal("the guide has no section 8, Tell the person")
+	}
+	if strings.Contains(last, "\n## ") {
+		t.Error("section 8 is not the last section")
+	}
+	guideSays(t, last, "cards now move across the board's steps", "Agents run each step", "checks decide", "`.berimbau/`",
+		"`berimbau add \"<title>\"`", "`berimbau status`", "`berimbau inbox`", "`berimbau ok <card>`",
+		"`berimbau back <card> <reason>`", "`berimbau help`", "`berimbau help search <words>`",
+		"do not run `add`, `ok` or `back` yourself")
 }
 
 func TestSetupGuideIsPlain(t *testing.T) {

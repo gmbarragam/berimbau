@@ -14,6 +14,7 @@ import (
 
 // The targets take minutes, so go test ./... leaves them out. One per call:
 // go test -count=1 -v -timeout 20m ./scripts -run 'TestMakeTargets/rules' -args -make
+// quick has no subtest: it runs what test, rules and verify run.
 var makeTargets = flag.Bool("make", false, "run the tests that run the Makefile's targets")
 
 // makeCommand runs make at the repo root as a person would: these tests run inside
@@ -153,6 +154,61 @@ func TestMakeAllRunsTheWholeGate(t *testing.T) {
 	}
 	if plain := dryRun(t); plain != all {
 		t.Errorf("make -n:\n%s\nwant what make -n all prints:\n%s", plain, all)
+	}
+}
+
+// recipeLines returns the fields of each command in what "make -n" printed, without
+// make's own recursion and directory lines.
+func recipeLines(out string) [][]string {
+	var lines [][]string
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || strings.HasPrefix(path.Base(fields[0]), "make") {
+			continue
+		}
+		lines = append(lines, fields)
+	}
+	return lines
+}
+
+// The board runs make quick and CI runs make all: -race everywhere, and -count=1 on the
+// cached product packages, are all that may differ.
+func TestQuickDiffersFromAllOnlyInRaceAndCount(t *testing.T) {
+	want := recipeLines(dryRun(t, "all"))
+	cached := 0
+	for i, fields := range want {
+		isCached := slices.Contains(fields, "$pkgs")
+		if isCached {
+			cached++
+			// The loop below would hide their absence: CI must not use cached results.
+			if !slices.Contains(fields, "-race") || !slices.Contains(fields, "-count=1") {
+				t.Errorf("make -n all runs %q, want -race and -count=1", fields)
+			}
+		}
+		want[i] = slices.DeleteFunc(fields, func(f string) bool {
+			return f == "-race" || f == "-count=1" && isCached
+		})
+	}
+	if cached != 1 {
+		t.Fatalf("make -n all has %d lines with $pkgs, want 1", cached)
+	}
+	got := recipeLines(dryRun(t, "quick"))
+	if !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("make -n quick runs:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+func TestQuickKeepsUncachedPackages(t *testing.T) {
+	quick := dryRun(t, "quick")
+	uncached := slices.ContainsFunc(recipeLines(quick), func(fields []string) bool {
+		return fields[0] == "go" && slices.Contains(fields, "-count=1") &&
+			slices.Contains(fields, "./kit/runner") && slices.Contains(fields, "./internal/store/aimemory")
+	})
+	if !uncached {
+		t.Errorf("make -n quick has no go test -count=1 line for ./kit/runner and ./internal/store/aimemory:\n%s", quick)
+	}
+	for _, e := range uncovered(ruleRows(readRepoFile(t, "AGENTS.md")), testFuncs(t, ".."), quick) {
+		t.Errorf("make quick: %s", e)
 	}
 }
 

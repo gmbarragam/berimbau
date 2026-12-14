@@ -1,0 +1,16 @@
+proj · 1 running · 1 waits for you · 2 queued · 1 stopped · 1 failed · 1 done, 1 cancelled (wip 1/2)
+waits for you
+  card0001  review  3h   review the plan
+      waits for your approval
+running
+  card0002  plan    12m  add the parser
+      turn 3 · Bash
+queued
+  card0004  build   2h   port to darwin
+      interrupted: the next tick resumes it
+  card0003  build   5m   rename the flag
+stopped or failed
+  card0006  build   2d   fix the race
+      used all its attempts
+  card0005  build   1d   try another store
+1 done and 1 cancelled hidden: berimbau status --all

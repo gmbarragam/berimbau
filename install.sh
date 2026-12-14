@@ -87,4 +87,4 @@ case ":$PATH:" in
 esac
 
 "$bin/berimbau" version
-echo "Next: $hint help start"
+echo "Next: cd <your project> && $hint init"

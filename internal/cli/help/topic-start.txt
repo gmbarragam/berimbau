@@ -2,21 +2,30 @@ berimbau help start: from zero to a first card
 
 1. INSTALL
 
-berimbau is one static Go binary for Linux, macOS and WSL. From a checkout of
-its repository. From a release, with no Go needed:
+berimbau is one static Go binary for Linux, macOS and WSL. From a release, with
+no Go needed:
 
   curl -fsSL \
     https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh \
     | sh
 
 (it checks the sha256 and installs to ~/.local/bin, or BERIMBAU_BIN_DIR). From
-source:
+source, in a checkout of its repository:
 
   go build -o berimbau ./cmd/berimbau
 
 Put the binary on your PATH. The engine needs nothing else. Agents and checks
 are programs your project provides; the Claude runner kit needs python3 (3.9
 or newer) and the claude CLI (see: berimbau help agents).
+
+Then, in your project, a git repository with a commit:
+
+  cd <project> && berimbau init
+
+It asks a few questions, and Enter takes each default. It ends with a committed
+board, an active flow, a running service (Linux and WSL) and a free trial card
+(berimbau help init). That is all you need to start; then berimbau add
+"<title>". The rest of this page is what it did, and how to do it by hand.
 
 2. WHAT A PROJECT IS
 
@@ -48,24 +57,29 @@ $BERIMBAU_CONFIG if set, else $XDG_CONFIG_HOME/berimbau/config.toml, else
 
   identity = "github:your-login"
 
-With gh installed and logged in you need not write it: the first command that
-needs it asks `gh api user` and writes the line. Otherwise add it yourself;
-without it every command fails and says so. Agents and checks get the path in
+You need not write it. With gh installed and logged in, the first command that
+needs it asks `gh api user` and writes the line. Otherwise `berimbau init`
+(step 4) writes identity = "local:<user>" from your OS user name; change it by
+editing the line. Without `init` and without gh, add it yourself: every command
+fails with `identity is not set`. Agents and checks get the path in
 BERIMBAU_CONFIG. All keys: berimbau help config.
 
 4. A BOARD
 
-In a git repository, let berimbau write one:
+In a git repository, let berimbau write one, with no questions when you give a
+flag:
 
   berimbau init --runner none     no model, no cost: scripts that only echo
-  berimbau init                   the Claude kit (python3 and the claude CLI)
+  berimbau init --runner claude   the Claude kit (python3 and the claude CLI)
 
 Both write .berimbau/ with one of two templates, and the .gitignore lines for
-store/ and runs/. "local" (plan, build, review) needs only git and ends with
-a branch card/<id8> for you to merge. "github" (plan, build, pr, review,
-validate), picked for a GitHub repository when gh works, ends with a green pull
-request. --platform forces either: see berimbau help init. It refuses if
-.berimbau/ exists. Then commit it (and push it, for github):
+store/ and runs/. "local" (plan, build, review) needs only git; with the claude
+runner it ends with a branch card/<id8> for you to merge. "github" (plan, build,
+pr, review, validate), picked for a GitHub repository when gh works, ends with a
+green pull request with the claude runner. The echo agents of --runner none make
+no branch and no pull request. --platform forces either template: see berimbau
+help init. It refuses if .berimbau/ exists. Then commit it (and push it, for
+github):
 
   git add .berimbau .gitignore && git commit -m "add berimbau board"
 
@@ -92,9 +106,43 @@ To write a board by hand, this is the smallest one:
       once per project, and again after every flow change you commit. Without
       it, cards wait with the hold no_active_flow.
 
+  berimbau service install
+      Runs berimbau serve as a systemd user unit that survives reboot, so
+      boards keep running with no terminal open. Once per machine: it runs
+      every registered board, and init registers the project. It is for Linux
+      and WSL with systemd user services. On macOS (there is no launchd unit
+      yet), or without them (some WSL setups), run berimbau serve in a
+      terminal instead: it ticks every registered board, forever, and skips a
+      board that fails. serve blocks, so run add in another terminal.
+      berimbau help service has the rest.
+
   berimbau add "Add a health endpoint"
       Creates the card in the first step and takes it: this checkout now runs
       it. Prints the card id. Later commands take the id or a unique prefix.
+
+  berimbau status
+      The open cards, grouped by what they need, with step and age; finished
+      ones are only counted. On a board of init, the card ends done: status
+      --done lists it.
+
+  berimbau report <id>
+      The merge-decision record of the card, rebuilt from its events.
+
+When a card waits:
+
+  berimbau card <id>
+      The card in full, with every event. Use it to learn why a card waits.
+
+  berimbau ok [<id>]
+      Only on a board with a gate (gate = "human", like the one above), or for
+      a card parked with needs_human. It passes the gate. The running service
+      or serve then moves the card to the step's next, or to done when there
+      is none, by itself. Only with tick --watch do you run it again (one
+      started with --forever is still there). berimbau help cards says what to
+      do in every other state.
+
+To watch one board in the foreground, or to try berimbau without installing a
+service:
 
   berimbau tick --watch
       Does a pass every 15 seconds (--interval 5s changes it): it launches the
@@ -102,35 +150,8 @@ To write a board by hand, this is the smallest one:
       pass. Prints only what changes, and stops by itself when nothing waits
       on berimbau any more: the card is done, or parked for you.
       Ctrl-C stops it; agents keep running. With --forever it stays instead and
-      picks up your answer, so one watch is enough (to keep every board
-      running without a terminal, see serve and service install below). One
-      pass, with no waiting, is berimbau tick, by hand or from a timer.
-
-  berimbau serve
-      Ticks every registered board, forever, and skips a board that fails.
-
-  berimbau service install
-      Runs berimbau serve as a systemd user unit that survives reboot, so
-      boards keep running with no terminal open. Linux only: there is no
-      launchd unit yet. berimbau help service has the rest.
-
-  berimbau status
-      One line per card: step, status, hold. On a board of init, the card ends
-      at "done".
-
-  berimbau card <id>
-      The card in full, with every event. Use it to learn why a card waits.
-
-  berimbau ok [<id>]
-      Only on a board with a gate (gate = "human", like the one above), or for
-      a card parked with needs_human. It passes the gate. The next tick moves
-      the card to the step's next, or to done when there is none: run
-      berimbau tick --watch again (a running serve, a service or a watch
-      started with --forever is still there and does it by itself).
-      berimbau help cards says what to do in every other state.
-
-  berimbau report <id>
-      The merge-decision record of the card, rebuilt from its events.
+      picks up your answer, so one watch is enough. One pass, with no waiting,
+      is berimbau tick, by hand or from a timer.
 
 Other useful commands: inbox (what waits for you), back (send a card back
 with a reason), stop, cancel, move, assign, take. berimbau help <command>.

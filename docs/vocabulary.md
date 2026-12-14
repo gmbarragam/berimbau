@@ -34,11 +34,20 @@ several roles has one row that lists them in `kind`.
 | `serve.json` | file | next to `boards.toml`: the pid, version and commit of the running `serve` |
 | `serve-tick` | file | in a board's `.berimbau/runs/`: how the last tick of `serve` went; its mtime is when |
 | `service` | command | puts `serve` under `systemctl --user` |
+| `boards` | command; JSON key of `boards`, `status --all` and `inbox --all` | lists the registered boards of this machine |
+| `pause` | `boards` subcommand | stops new runs on one board |
+| `resume` | `boards` subcommand | lets a paused board start runs again |
+| `paused` | TOML key of `boards.toml`; JSON key of `boards`, `status` and `inbox`; board state | the board starts no new run |
+| `active` | board state of `boards`; JSON key of a card | the board may start runs; on a card, its running run |
+| `state` | JSON key of `boards` | `active`, `paused` or `missing` |
+| `running` | JSON key of `boards` | how many cards are running |
+| `waiting` | JSON key of `boards` | how many cards wait for a person |
 | `install` | `service` subcommand | writes and starts the unit, with the PATH of the installing shell |
 | `uninstall` | `service` subcommand | stops and removes the unit |
 | `berimbau.service` | unit name | the systemd user unit `service install` writes |
 | `VERSION` | file | the release number at the root of the repository |
 | `help` | command | explains the topics and the commands |
+| `search` | argument of `help` | `berimbau help search <words>`: searches every help page for words |
 | `init` | command | writes a new board |
 | `tick` | command, concept | one pass over the board that starts, collects and checks runs |
 | `report` | command | a card's merge-decision record, from its events |
@@ -57,8 +66,8 @@ several roles has one row that lists them in `kind`.
 | `since` | JSON key of `stats` and `lessons` | the window's length |
 | `from` | JSON key of `stats` and `lessons` | the window's start |
 | `to` | JSON key of `stats` and `lessons` | the window's end |
-| `missing` | JSON key of `stats` and `lessons` | the registered path has no `.berimbau/` |
-| `error` | JSON key of `stats` and `lessons` | why a registered board does not read |
+| `missing` | JSON key of `stats` and `lessons`; board state of `boards` | the registered path has no `.berimbau/` |
+| `error` | JSON key of `stats`, `lessons` and `boards` | why a registered board does not read |
 | `created` | JSON key of `stats` | cards created in the window |
 | `done` | JSON key of `stats` | cards that went done in the window |
 | `cancelled` | JSON key of `stats` | cards cancelled in the window |
@@ -80,11 +89,17 @@ several roles has one row that lists them in `kind`.
 | `--to` | flag | the step a card sent back goes to |
 | `--step` | flag | assign the owner of the step, not of the card |
 | `--mine` | flag | only the cards taken here |
-| `--all` | flag | every registered board |
+| `--all` | flag | every registered board; in `status`, also every card of each, the finished ones last; in `help search`, every matching page |
+| `--done` | flag | `status` lists the cards done or cancelled in the last 24 hours too |
+| `waits for you` | `status` group and summary | the cards `awaiting_human` |
+| `queued` | `status` group and summary | the cards `idle` or `interrupted`: a tick goes on with them |
+| `stopped or failed` | `status` group | the cards `stopped` or `failed` |
+| `hidden` | `status` footer | the finished cards `status` counts and does not list |
+| `waiting for room` | `status` line under a card | an idle card with no hold that this checkout has no capacity for |
 | `setup` | help topic | `berimbau help setup`: the guide a coding agent follows to install and set up berimbau, `docs/agent-setup.md` |
 | `boards.toml` | file | next to `config.toml`: the registry of the boards on this machine |
 | `[[board]]` | TOML table | one registered board in `boards.toml` |
-| `path` | TOML key of `boards.toml`; JSON key of `stats` and `lessons` | the absolute project root of a registered board |
+| `path` | TOML key of `boards.toml`; JSON key of `stats`, `lessons` and `boards` | the absolute project root of a registered board |
 | `config` | TOML key of `boards.toml` | optional absolute path of the `config.toml` this board runs with, for `serve` and `--all`; default the machine's |
 | `max_wip` | TOML key of `boards.toml` | optional cap of the board's units of the machine's `wip` |
 | `launch.lock` | file | in the state directory (`$XDG_STATE_HOME/berimbau`): the machine lock a tick holds while it counts the other boards and launches |
@@ -118,8 +133,9 @@ several roles has one row that lists them in `kind`.
 | `store-switch` | value of `--scenario` | a card of one store must be gone after `[store] root` changes (#34) |
 | `.github/workflows/ci.yml` | file | runs the tests check on every pull request and on main |
 | `ci` | GitHub Actions workflow | the workflow of `.github/workflows/ci.yml` |
-| `tests` | job of the `ci` workflow, check of this repository's board | runs `make all` |
+| `tests` | job of the `ci` workflow, check of this repository's board | the job runs `make all`, the check `make quick` |
 | `Makefile` | file | this repository's checks, run by the board and CI |
+| `quick` | target of `Makefile` | `make all` without `-race`, unchanged packages from Go's test cache; the board's `tests` check |
 | `test` | target of `Makefile` | the product's tests and the runner's Python unit tests |
 | `rules` | target of `Makefile` | the tests of the repository's own rules (`AGENTS.md`) |
 | `verify` | target of `Makefile` | runs `scripts/verify` |
@@ -146,6 +162,7 @@ several roles has one row that lists them in `kind`.
 | `auto-merge` | file, value of `--scenario`, directory of `initfiles/` | `.berimbau/auto-merge` of this repository's board and of a board `init --auto-merge` writes: the policy the `merge` step reads from the base branch on origin; the scenario runs that step on real cards |
 | `--auto-merge` | flag | `init` writes the merge step, its door script and its policy, off |
 | `init-auto-merge` | value of `--scenario` | a card goes through the board `init --auto-merge` wrote, off and then on |
+| `init-guided` | value of `--scenario` | a bare `init` on a terminal, Enter on every question, ends with a committed board, an active flow and a trial card done |
 | `two-way-door` | file, entry of `initfiles/auto-merge/` | the script that says whether a change is cheap to revert: `scripts/two-way-door` here, `.berimbau/two-way-door` in a board `init` wrote |
 | `merge` | step id | merges the pull request of a two-way door while auto-merge is on |
 | `merger` | agent | the script agent of the `merge` step |
@@ -162,7 +179,7 @@ several roles has one row that lists them in `kind`.
 | `step` | `board.toml` key, concept | one column of the board |
 | `id` | `board.toml` key | the name of a step |
 | `agents` | `board.toml` key | the agents of a step; the first whose `when` passes runs |
-| `name` | `board.toml` key, `config.toml` key | the name of an agent or of a notifier |
+| `name` | `board.toml` key, `config.toml` key, JSON key of `boards` | the name of an agent or of a notifier; of a board, its directory's base name (its path when shared) |
 | `when` | `board.toml` key | the checks that choose an agent |
 | `params` | `board.toml` key | values passed to an agent or a check |
 | `isolated_home` | `board.toml` key | give the agent its own `HOME` |
@@ -180,7 +197,7 @@ several roles has one row that lists them in `kind`.
 | `check_timeout` | `board.toml` key | time limit of one check |
 | `on_exhausted` | `board.toml` key | what happens when attempts run out |
 | `weight` | `board.toml` key | units of `wip` a card of the step occupies |
-| `identity` | `config.toml` key | who is acting, as `github:<login>` |
+| `identity` | `config.toml` key | who is acting, as `github:<login>`, or `local:<user>` when `init` found no gh login |
 | `machine` | `config.toml` key; JSON key of `status --all --json` | the name of this machine; in the JSON, `{"used", "wip"}`: the units the boards use of the machine's `wip`, and `error` when the machine config does not load; `service status --json` has `machine_error` for the same |
 | `consent` | `config.toml` key | whether a take covers a card or one step |
 | `kill_grace` | `config.toml` key | time between TERM and KILL |

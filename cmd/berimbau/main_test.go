@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -105,9 +106,23 @@ type card struct {
 
 const config = "identity = \"github:ana\"\nmachine = \"laptop\"\n"
 
+// publish commits the project and makes its board the active flow, which add needs.
+func (c *cli) publish() {
+	c.t.Helper()
+	git := exec.Command("/bin/sh", "-c", "git init -q -b main && git add .berimbau/board.toml && git commit -qm board")
+	git.Dir = c.root()
+	git.Env = []string{"PATH=/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com"}
+	if out, err := git.CombinedOutput(); err != nil {
+		c.t.Fatalf("git: %v\n%s", err, out)
+	}
+	c.ok(&struct{}{}, "update", "--yes")
+}
+
 func TestCLI(t *testing.T) {
 	c := newCLI(t, build(t), config)
 
+	c.publish()
 	var created card
 	c.ok(&created, "add", "--no-take", "fix the login\nsteps to reproduce")
 	if created.Step != "plan" || created.Status != "idle" || created.Title != "fix the login" || len(created.ID) != 26 {
@@ -163,8 +178,15 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("move to an unknown step: exit %d, %q", code, errOut)
 	}
 	out, _, code := c.run("status")
-	if code != 0 || !strings.Contains(out, created.ID) || !strings.Contains(out, "cancelled") {
+	if code != 0 || strings.Contains(out, "fix the login") || !strings.HasSuffix(out, "1 cancelled hidden: berimbau status --all\n") {
 		t.Fatalf("status text: exit %d\n%s", code, out)
+	}
+	// --all reads the registered boards; this one is not until now.
+	project := filepath.Dir(c.configPath)
+	write(t, filepath.Join(project, "boards.toml"), fmt.Sprintf("[[board]]\npath = %q\n", project))
+	out, _, code = c.run("status", "--all")
+	if code != 0 || !strings.Contains(out, "\ncancelled\n  "+created.ID[:8]) || !strings.Contains(out, "fix the login") {
+		t.Fatalf("status --all text: exit %d\n%s", code, out)
 	}
 }
 
@@ -235,6 +257,7 @@ func TestCLIExitCodes(t *testing.T) {
 // the board and stop or cancel a card; the commands that need the board refuse.
 func TestCLIWithABrokenBoard(t *testing.T) {
 	c := newCLI(t, build(t), config)
+	c.publish()
 	var created card
 	c.ok(&created, "add", "--no-take", "a card")
 	write(t, filepath.Join(c.root(), ".berimbau", "board.toml"), "bogus = true\n\n[[step]]\nid = \"plan\"\n")

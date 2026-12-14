@@ -163,7 +163,7 @@ func TestHeavyCardReservesRoom(t *testing.T) {
 	s.show("move", heavy, "heavy")
 	second := s.newCard("light two")
 	s.show("tick")
-	if out := s.show("status"); strings.Contains(out, "waiting for room") {
+	if out := s.show("status"); strings.Contains(out, "reserved since") {
 		t.Fatal("reserved before reserve_after")
 	}
 

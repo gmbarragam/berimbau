@@ -1,26 +1,69 @@
-usage: berimbau status [--mine] [--all] [--json]
+usage: berimbau status [--mine] [--done] [--all] [--json]
 
-Lists every card, one line each: id, step, status (with the reason in
-parentheses), the hold in this checkout, and the title. Under a running card
-it shows the live progress line its agent writes. A hold that is the same for
-every card here (for example flow_outdated) is also printed once at the end.
+Shows the board at a glance: one summary line, then the open cards grouped by
+what they need, the latest activity first. Finished cards are counted and
+hidden.
 
-Under the one card that has waited reserve_after (config) for room, and so
-holds newer cards back, it shows "waiting for room (reserved since HH:MM)",
-the local time the reservation began.
+The summary line names the project's directory and counts the cards: running,
+waits for you, queued (idle and interrupted), stopped, failed, done and
+cancelled, each left out when zero. It ends with this checkout's capacity,
+(wip used/wip): the weight units its running and checking cards take, out of
+config wip. used counts every card, also with --mine; the other counts are of
+the cards --mine lists. With no cards it says "no cards" instead of the
+counts.
 
-The header line ends with this checkout's capacity, (wip used/wip): the weight
-units its running and checking cards take, out of config wip. With no cards
-the line is "no cards (wip 0/1)". used counts every card, also with --mine.
+A board that boards.toml pauses says "paused" after its name, and under the
+summary how to resume it (berimbau help boards).
+
+The groups, each shown only when it has cards:
+  waits for you      awaiting_human
+  running            running
+  queued             idle, interrupted
+  stopped or failed  stopped, failed
+  done, cancelled    only with --done or --all
+
+A card is one row: its short id (the start of the id, at least 8 characters,
+enough to be unique on the board; every command takes it), its step, its age
+(how long ago its status or reason last changed: 12m, 3h or 2d, rounded down)
+and its title. Under it, as they apply: why it waits, stopped or failed, in
+plain words; "interrupted: the next tick resumes it"; "hold: <reason>", the
+hold in this checkout; the live progress line its agent writes; and "waiting
+for room", a card this checkout has no capacity for. The one card that has
+waited reserve_after (config) for room, and so holds newer cards back, shows
+"waiting for room (reserved since HH:MM)", the local time the reservation
+began.
+
+After the groups, "64 done and 21 cancelled hidden: berimbau status --all"
+counts what is not listed. A hold that is the same for every card here (for
+example flow_outdated) is also printed once at the very end, with its detail.
+
+On a terminal, titles and the lines under a card are cut to its width, the
+cards that wait for you are yellow and the failed ones red; NO_COLOR, when
+set, turns the color off. Off a terminal nothing is cut or colored.
+
+sample (the summary's parts are separated by a middle dot, shown here as "-"):
+  shop - 1 running - 1 waits for you - 1 queued - 64 done (wip 1/2)
+  waits for you
+    01m9rya9  review  3h   add the export button
+        waits for your approval
+  running
+    01m9s11t  plan    12m  fix the login
+        turn 3, Read
+  queued
+    01m9s2b7  plan    1m   rename the flag
+        waiting for room
+  64 done hidden: berimbau status --all
 
 flags:
   --mine  only the cards taken in this checkout
+  --done  the cards done or cancelled in the last 24 hours too
   --all   every board in boards.toml (next to config.toml; init adds the
-          project it writes), not the one above this directory. It prints
-          each board's path, then what status prints for it: "<path>: missing
-          (no .berimbau/ there)" when the directory is gone, "<path>: error:
-          <text>" when the board does not read. One board's failure never hides
-          the others. With none registered it prints "no boards registered".
+          project it writes), not the one above this directory, and every card
+          of each, done and cancelled last. It prints each board's path, then
+          what status prints for it: "<path>: missing (no .berimbau/ there)"
+          when the directory is gone, "<path>: error: <text>" when the board
+          does not read. One board's failure never hides the others. With none
+          registered it prints "no boards registered".
           It ends with the machine line, "machine (wip <used>/<wip>)": the
           units the boards that read use of the machine config's wip. When
           that config.toml exists but does not load it reads "machine (wip
@@ -28,8 +71,9 @@ flags:
           Exit 0 when every board read or is missing, 1 when one has an error,
           3 when one's store is unavailable (3 wins). It works from any
           directory and has no interactive form.
-  --json  print {"cards": [...], "used": n, "wip": n}; the reserving card also
-          has "reserved_since" (RFC3339), which the others omit. With --all:
+  --json  print {"cards": [...], "used": n, "wip": n}, every card whatever
+          --done says; the reserving card also has "reserved_since" (RFC3339),
+          which the others omit. A paused board has "paused": true. With --all:
           {"boards": [{"path": p, "cards": [...], "used": n, "wip": n}, ...],
           "machine": {"used": n, "wip": n, "error": s}} ("error" only when the
           machine config does not load, then wip is 0) with one object per
@@ -41,4 +85,5 @@ Statuses, reasons and holds are explained by: berimbau help cards
 
 example:
   berimbau status
+  berimbau status --done
   berimbau status --mine --json

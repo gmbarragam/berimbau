@@ -56,6 +56,7 @@ type Deps struct {
 	Machine    *Machine      // nil: this checkout's wip is its own, with no launch lock
 	MaxWIP     int           // the board's cap from boards.toml; 0 means none
 	Released   func()        // called when a command frees the project lock; nil: nothing
+	Paused     bool          // boards.toml pauses this board: it starts nothing new
 }
 
 // Machine is what a board shares with the others on this machine. WIP is the capacity
@@ -92,6 +93,9 @@ func Open(d Deps) *Engine {
 // Me is config.identity, whose inbox this is.
 func (e *Engine) Me() string { return e.d.Config.Identity }
 
+// Paused reports whether boards.toml pauses this board.
+func (e *Engine) Paused() bool { return e.d.Paused }
+
 // Workspace is the directory the workspace hook prepared for card in this checkout, ""
 // when there is none.
 func (e *Engine) Workspace(card string) (string, error) {
@@ -125,6 +129,11 @@ type View struct {
 	// ReservedSince is when the card began to hold newer cards back in this checkout.
 	// Only Overview sets it, on at most one card.
 	ReservedSince *stamp.Wall
+	// Short is the shortest prefix of the card's id that no other card of the board
+	// shares, of at least shortID runes. ShortOfRoom is an idle card with no hold that
+	// waits for room here. Only Overview sets them.
+	Short       string
+	ShortOfRoom bool
 	// AutoTakeable is a free card that a tick here takes under auto_take once it fits.
 	AutoTakeable bool
 }
@@ -133,12 +142,22 @@ type View struct {
 func (e *Engine) view(c state.Card, env Env) View {
 	v := View{Card: c, Hold: HoldFor(c, env)}
 	v.Mine, _ = c.ConsentFor(e.d.Actor.Checkout)
-	v.AutoTakeable = e.autoTakes(c, env.Flow) && e.weight(c.Step) <= e.wip()
+	v.AutoTakeable = !e.d.Paused && e.autoTakes(c, env.Flow) && e.weight(c.Step) <= e.wip()
 	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {
 		v.RunsHere = c.Status == state.Running
 		v.Progress = contract.ReadProgress(filepath.Join(runsDir(e.d.Root), c.ID, r.ID))
 	}
 	return v
+}
+
+// HasActiveFlow reports whether the board has an active flow version, which Take needs.
+// New does not ask: add does, before it creates a card nobody could take.
+func (e *Engine) HasActiveFlow(ctx context.Context) (bool, error) {
+	h, err := e.log().LoadBoard(ctx)
+	if err != nil {
+		return false, err
+	}
+	return state.FoldBoard(h).Flow != nil, nil
 }
 
 // New creates a card in the board's first step.
@@ -237,10 +256,13 @@ func takenHere(views []View) []View {
 }
 
 // Overview is what `status` shows: the cards, and how many of this checkout's WIP
-// weight units are used.
+// weight units are used. Name is the project directory's, and Now is when it was read.
 type Overview struct {
 	Cards     []View
 	Used, WIP int
+	Name      string
+	Now       stamp.Wall
+	Paused    bool
 }
 
 // Overview is Status, or Status limited to the cards taken in this checkout when mine, with the capacity and the reservation. Used
@@ -251,10 +273,20 @@ func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
 	if err != nil {
 		return Overview{}, err
 	}
-	o := Overview{WIP: e.wip()}
+	root := e.d.Root
+	if abs, err := filepath.Abs(root); err == nil {
+		root = abs
+	}
+	o := Overview{WIP: e.wip(), Name: filepath.Base(root), Now: stamp.Of(e.d.Clock.Now()), Paused: e.d.Paused}
 	t := &ticker{e: e, runs: runsDir(e.d.Root), flow: env.Flow}
-	for _, v := range views {
+	ids := make([]string, len(views))
+	for i, v := range views {
 		o.Used += t.slotOnDisk(v.Card).units
+		ids[i] = v.Card.ID
+	}
+	// Over every card, before the mine filter: a hidden card makes a prefix ambiguous too.
+	for i, short := range shortIDs(ids) {
+		views[i].Short = short
 	}
 	e.markReserver(views)
 	if mine {
@@ -264,18 +296,53 @@ func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
 	return o, nil
 }
 
-// markReserver sets ReservedSince on the oldest card of views, which are in id order,
-// that waits for room here and has waited reserve_after.
+// shortID is the fewest runes of a card id that status shows.
+const shortID = 8
+
+// shortIDs is, for each of ids, which are sorted and distinct, its shortest prefix of at
+// least shortID runes that no other one starts with; an id is never cut past its end.
+func shortIDs(ids []string) []string {
+	// shared is how many leading runes a and b have in common.
+	shared := func(a, b []rune) int {
+		n := 0
+		for n < len(a) && n < len(b) && a[n] == b[n] {
+			n++
+		}
+		return n
+	}
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		r, n := []rune(id), shortID
+		// In sorted order the longest prefix an id shares is with a neighbour.
+		if i > 0 {
+			n = max(n, shared(r, []rune(ids[i-1]))+1)
+		}
+		if i+1 < len(ids) {
+			n = max(n, shared(r, []rune(ids[i+1]))+1)
+		}
+		out[i] = string(r[:min(n, len(r))])
+	}
+	return out
+}
+
+// markReserver sets ShortOfRoom on every card of views, which are in id order, that
+// waits for room here, and ReservedSince on the oldest of them that has waited
+// reserve_after.
 func (e *Engine) markReserver(views []View) {
 	after, now := e.d.Config.ReserveAfter, e.d.Clock.Now()
+	reserved := false
 	for i, v := range views {
 		if v.Card.Status != state.Idle || v.Hold != nil {
 			continue
 		}
-		if since, ok := waitingSince(runsDir(e.d.Root), v.Card.ID); ok && reserves(since, now, after) {
+		since, ok := waitingSince(runsDir(e.d.Root), v.Card.ID)
+		if !ok {
+			continue
+		}
+		views[i].ShortOfRoom = true
+		if !reserved && reserves(since, now, after) {
 			began := since.Add(*after)
-			views[i].ReservedSince = &began
-			return
+			views[i].ReservedSince, reserved = &began, true
 		}
 	}
 }

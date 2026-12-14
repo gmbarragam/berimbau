@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/user"
 	"path"
 	"path/filepath"
 	"slices"
@@ -55,6 +56,8 @@ type initOptions struct {
 	evidencePaths string // space-separated paths, relative to the root
 	base          string // the base branch, detected
 	autoMerge     bool   // add the merge step, its door script and its policy, off
+	platformWhy   string // the guide's reason for platform; "" ⇒ init's own
+	testFrom      string // where the guide got test; "" ⇒ --test
 }
 
 // initFile is one file init writes, relative to the project root.
@@ -136,7 +139,12 @@ exit = [{ check = "merged" }]`
 			case err != nil || d.IsDir():
 				return err
 			}
-			return add(p, strings.TrimPrefix(p, root+"/"))
+			to := strings.TrimPrefix(p, root+"/")
+			// Given a --test, the echo board runs it, with the claude runner's tests check.
+			if o.runner == "none" && o.test != "" && to == "checks/tests" {
+				p = "initfiles/shared/claude/checks/tests"
+			}
+			return add(p, to)
 		})
 		if err != nil {
 			return nil, err
@@ -235,14 +243,19 @@ func initArgs(args []string) (initOptions, error) {
 	case (strings.TrimSpace(o.evidence) == "") != (strings.TrimSpace(o.evidencePaths) == ""):
 		err = errors.New("--evidence and --evidence-paths go together")
 	}
+	// Blanks are no command: a subshell of them is a syntax error in sh.
+	if strings.TrimSpace(o.test) == "" {
+		o.test = ""
+	}
 	if strings.TrimSpace(o.evidence) == "" {
 		o.evidence, o.evidencePaths = "", ""
 	}
 	return o, err
 }
 
-// initCmd runs `berimbau init` in the working directory.
-func initCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
+// initCmd runs `berimbau init` in the working directory. With no argument at all, on a
+// terminal and outside an agent or a check, it asks (initguide.go).
+func initCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
 	o, err := initArgs(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau init: %v\nusage: %s\n", err, initUsage)
@@ -250,54 +263,83 @@ func initCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	}
 	wd, err := os.Getwd()
 	if err == nil {
-		err = initBoard(context.Background(), wd, o, stdout, newRepo)
+		if len(args) == 0 && isTerminal(stdin) && isTerminal(stdout) && os.Getenv("BERIMBAU_CONTRACT") == "" {
+			err = initGuide(context.Background(), wd, o, stdin, stdout, newRepo)
+		} else {
+			err = initBoard(context.Background(), wd, o, stdout, newRepo)
+		}
 	}
 	return exitCode(stderr, "init", err)
 }
 
+// initBoard is init with no questions: it writes the board and says what to do next.
 func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer, newRepo NewRepo) error {
-	if found, err := findProject(dir); err == nil {
-		return fmt.Errorf("%s already has a .berimbau/: init never overwrites a board", found)
-	}
-	repo := newRepo(dir)
-	local, err := repo.Local(ctx)
-	if err != nil {
-		return err
-	}
-	if local.Problem == flow.NotGit {
-		return fmt.Errorf("%s is not in a git repository: run git init first, a board is versioned with the code", dir)
-	}
-	origin, err := repo.Origin(ctx)
+	origin, err := initPreflight(ctx, dir, newRepo)
 	if err != nil {
 		return err
 	}
 	o.base = origin.Base
+	o, gitignore, err := writeBoard(dir, origin.URL, o, stdout)
+	if err != nil {
+		return err
+	}
+	fmt.Fprint(stdout, nextSteps(o, gitignore))
+	return nil
+}
 
+// initPreflight refuses a directory init cannot write a board in, and reads its origin.
+func initPreflight(ctx context.Context, dir string, newRepo NewRepo) (flow.Origin, error) {
+	if found, err := findProject(dir); err == nil {
+		return flow.Origin{}, fmt.Errorf("%s already has a .berimbau/: init never overwrites a board", found)
+	}
+	repo := newRepo(dir)
+	local, err := repo.Local(ctx)
+	if err != nil {
+		return flow.Origin{}, err
+	}
+	if local.Problem == flow.NotGit {
+		return flow.Origin{}, fmt.Errorf("%s is not in a git repository: run git init first, a board is versioned with the code", dir)
+	}
+	return repo.Origin(ctx)
+}
+
+// writeBoard writes the board o describes, registers it, writes config.toml and reports
+// all of it on stdout, without the next steps. It returns o with the platform and the
+// test command it settled on. o.base is set; originURL is the origin remote's.
+func writeBoard(dir, originURL string, o initOptions, stdout io.Writer) (initOptions, ignoreChange, error) {
+	none := ignoreChange{}
 	why, warnings := "forced by --platform", []string(nil)
+	if o.platformWhy != "" {
+		why = o.platformWhy
+	}
 	switch o.platform {
 	case "":
-		usable, reason := githubUsable(dir, origin.URL)
+		usable, reason := githubUsable(dir, originURL)
 		o.platform, why = platformLocal, reason
 		if usable {
 			o.platform = platformGithub
 		}
 	case platformGithub:
-		if usable, reason := githubUsable(dir, origin.URL); !usable {
+		if usable, reason := githubUsable(dir, originURL); !usable {
 			warnings = append(warnings, "the pr, review and validate steps need an origin on github.com and gh installed and\n"+
 				"         logged in (gh auth login): "+reason)
 		}
 	}
 
 	if o.autoMerge && o.platform == platformLocal {
-		return fmt.Errorf("%s (%s)", noLocalMerge, why)
+		return o, none, fmt.Errorf("%s (%s)", noLocalMerge, why)
 	}
 
 	var tests string
 	switch {
-	case o.runner == "none":
-		tests = "not run (runner none: the tests check only echoes)"
 	case o.test != "":
-		tests = o.test + " (from --test)"
+		from := o.testFrom
+		if from == "" {
+			from = "--test"
+		}
+		tests = o.test + " (from " + from + ")"
+	case o.runner == "none":
+		tests = "not run (runner none: the tests check only echoes; pass --test <cmd> to run one)"
 	default:
 		command, from := detectTest(dir)
 		o.test, tests = command, command+" (from "+from+")"
@@ -310,19 +352,19 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 
 	files, err := initPlan(o)
 	if err != nil {
-		return err
+		return o, none, err
 	}
 	if err := writeInitFiles(dir, files); err != nil {
 		os.RemoveAll(filepath.Join(dir, ".berimbau"))
-		return err
+		return o, none, err
 	}
 	gitignore, err := ignoreLocalData(filepath.Join(dir, ".gitignore"))
 	if err != nil {
-		return err
+		return o, none, err
 	}
 	registered, err := registerBoard(dir)
 	if err != nil {
-		return fmt.Errorf("registered nothing: %w; .berimbau/ was written", err)
+		return o, none, fmt.Errorf("registered nothing: %w; .berimbau/ was written", err)
 	}
 	fmt.Fprintf(stdout, "platform %s: %s\ntest command: %s\n", o.platform, why, tests)
 	for _, w := range warnings {
@@ -333,12 +375,12 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 		fmt.Fprintf(stdout, "  %s\n", f.path)
 	}
 	fmt.Fprint(stdout, registered)
-	said, err := initConfig()
+	said, err := initConfig(o.runner)
 	if err != nil {
-		return err
+		return o, none, err
 	}
-	fmt.Fprint(stdout, said, nextSteps(o, gitignore))
-	return nil
+	fmt.Fprint(stdout, said)
+	return o, gitignore, nil
 }
 
 // registerBoard adds the project to boards.toml and returns the line init prints. With no
@@ -363,12 +405,63 @@ func registerBoard(dir string) (string, error) {
 const newConfig = `# Each tick takes the free cards that fit this checkout. Every card taken runs an
 # agent and spends tokens. auto_take = false turns this off. (berimbau help config)
 auto_take = true
-# identity = "github:your-login"
-`
+` + newIdentity
 
-// initConfig writes config.toml when there is none, never edits one that exists, and
-// returns what to tell the person about auto_take either way.
-func initConfig() (string, error) {
+// newEchoConfig is newConfig for --runner none, whose agents cost nothing: nothing
+// says the person wants cards that do cost to start by themselves.
+const newEchoConfig = `# The agents of the board init wrote this for only echo: they spend no tokens.
+# With auto_take = true each tick takes the free cards that fit by itself, which
+# spends tokens on a board whose agents run a model. (berimbau help config)
+auto_take = false
+` + newIdentity
+
+// newIdentity is the line of a new config.toml that a local: identity replaces.
+const newIdentity = `# identity = "github:your-login"` + "\n"
+
+// initIdentity settles who is acting with the config at path, which may not exist yet:
+// the local: identity init is to write there, or "" when it writes none, and what to
+// tell the person. Both are "" for a config that has an identity, and gh is not asked.
+func initIdentity(path string) (id, say string) {
+	var have struct {
+		Identity string `toml:"identity"`
+		Store    struct {
+			Kind string `toml:"kind"`
+		} `toml:"store"`
+	}
+	md, err := toml.DecodeFile(path, &have)
+	loads := err == nil || errors.Is(err, fs.ErrNotExist)
+	if loads && have.Identity != "" {
+		return "", ""
+	}
+	// A key set to "" is not replaced (WriteIdentity), by init or on first use, and a
+	// second identity line would not parse: only an edit of that line works.
+	if loads && md.IsDefined("identity") {
+		return "", fmt.Sprintf("\nfirst, say who you are: identity is empty in %s; set that line to\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
+	}
+	// The call first use makes: an installed gh may not be logged in.
+	if login, err := ghLogin(); err == nil && login != "" {
+		return "", fmt.Sprintf("\nyour identity will be taken from gh (gh api user) on first use and written to %s.\n", path)
+	}
+	// An ai-memory author must be the GitHub login, so no local: one fits it.
+	if loads && have.Store.Kind != "ai-memory" {
+		if u, err := user.Current(); err == nil {
+			if id := config.LocalIdentity(u.Username); id != "" {
+				return id, fmt.Sprintf("\nidentity = %q written to %s; edit that line to change it (berimbau help config)\n", id, path)
+			}
+		}
+	}
+	return "", needsIdentity(path)
+}
+
+// needsIdentity tells the person to add the identity line init did not write.
+func needsIdentity(path string) string {
+	return fmt.Sprintf("\nfirst, say who you are: %s needs the line\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
+}
+
+// initConfig writes config.toml when there is none, adds to one that exists only the
+// identity it lacks (initIdentity), and returns what to tell the person about
+// auto_take and the identity. runner is the board's: what a card costs depends on it.
+func initConfig(runner string) (string, error) {
 	path, err := config.DefaultPath()
 	if err != nil {
 		return "", nil // no home directory: every other command says so
@@ -376,29 +469,58 @@ func initConfig() (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
+	id, say := initIdentity(path)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if errors.Is(err, fs.ErrExist) {
+		wrote := false
+		if id != "" {
+			// The board is written by now: a config that cannot be is advice, not a failure.
+			wrote, err = config.WriteIdentity(path, func() string { return id })
+			if !wrote {
+				say = needsIdentity(path)
+			}
+			if err != nil {
+				say = fmt.Sprintf("\n%s could not be written: %v", path, err) + say
+			}
+		}
 		var have struct {
 			AutoTake bool `toml:"auto_take"`
 		}
 		if _, err := toml.DecodeFile(path, &have); err != nil {
-			return fmt.Sprintf("\n%s exists and was not changed; it does not load: %v\n", path, err), nil
+			return fmt.Sprintf("\n%s exists and was not changed; it does not load: %v\n", path, err) + say, nil
 		}
-		state, how := "off", "add the line auto_take = true to turn it on"
+		// The key may be there already, as false: a second line would not parse.
+		state, how := "off", "set auto_take = true to turn it on"
 		if have.AutoTake {
 			state, how = "on: each tick takes free cards that fit, and each one spends tokens", "set auto_take = false to turn it off"
+			if runner == "none" {
+				state = "on: each tick takes free cards that fit. This board's agents only echo and spend no tokens,\n" +
+					"and the setting is shared with your other boards"
+			}
 		}
-		return fmt.Sprintf("\n%s exists and was not changed.\nauto-take is %s; %s.\n", path, state, how), nil
+		autoTake := fmt.Sprintf("auto-take is %s; %s.\n", state, how)
+		if wrote {
+			return say + autoTake, nil
+		}
+		return fmt.Sprintf("\n%s exists and was not changed.\n", path) + autoTake + say, nil
 	}
 	if err != nil {
 		return "", err
 	}
-	_, err = f.WriteString(newConfig)
+	text, wrote := newConfig, "  auto_take = true\neach tick takes free cards that fit, and each one runs an agent and spends tokens;\n"+
+		"set auto_take = false there to turn it off.\n"
+	if runner == "none" {
+		text, wrote = newEchoConfig, "  auto_take = false\nthese agents only echo and spend no tokens. auto_take = true there lets each tick\n"+
+			"take free cards that fit.\n"
+	}
+	if id != "" {
+		text = strings.Replace(text, newIdentity, fmt.Sprintf("identity = %q\n", id), 1)
+	}
+	_, err = f.WriteString(text)
 	if err := errors.Join(err, f.Close()); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("\nwrote %s with\n  auto_take = true\neach tick takes free cards that fit, and each one runs an agent and spends tokens;\n"+
-		"set auto_take = false there to turn it off.\n", path), nil
+	return fmt.Sprintf("\nwrote %s with\n", path) + wrote + say, nil
 }
 
 func writeInitFiles(dir string, files []initFile) error {
@@ -466,20 +588,6 @@ func ignoreLocalData(file string) (ignoreChange, error) {
 func nextSteps(o initOptions, gitignore ignoreChange) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n%s\n", gitignore)
-	if path, err := config.DefaultPath(); err == nil {
-		var have struct {
-			Identity string `toml:"identity"`
-		}
-		// A file that does not read or parse has no identity to show either.
-		if _, err := toml.DecodeFile(path, &have); err != nil || have.Identity == "" {
-			// The call first use makes: an installed gh may not be logged in.
-			if login, err := ghLogin(); err == nil && login != "" {
-				fmt.Fprintf(&b, "\nyour identity will be taken from gh (gh api user) on first use and written to %s.\n", path)
-			} else {
-				fmt.Fprintf(&b, "\nfirst, say who you are: %s needs the line\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
-			}
-		}
-	}
 	if o.runner == "claude" {
 		b.WriteString("\nThe agents run the claude CLI, which needs python3 and a login: that costs money. To\n" +
 			"see a card go through for free, run init --runner none in another repository.\n")
@@ -490,6 +598,16 @@ func nextSteps(o initOptions, gitignore ignoreChange) string {
 		commit += " && git push"
 		after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
 			"A card ends at done with a green pull request; you merge it.\n"
+	}
+	// The echo agents commit nothing: there is no branch or pull request to promise.
+	if o.runner == "none" {
+		after = "When a card is done there is nothing to merge: these agents only echo and make no branch.\n" +
+			"With the claude runner, each card ends on a branch card/<id8>.\n"
+		if o.platform == platformGithub {
+			after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
+				"A card ends at done with no pull request: these agents only echo.\n" +
+				"With the claude runner, each card ends on a branch card/<id8> with a green pull request.\n"
+		}
 	}
 	if o.autoMerge {
 		after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
@@ -502,8 +620,10 @@ func nextSteps(o initOptions, gitignore ignoreChange) string {
 next:
   %s
   berimbau update --yes           make the committed board the active flow
+  berimbau service install        once per machine (macOS: berimbau serve)
   berimbau add "<title>"          create a card and run it from this checkout
-  berimbau tick --watch           keep it moving until it is done or waits for you
+  berimbau status                 where it is; finished cards: status --done
+  berimbau tick --watch           instead of a service: this board, foreground
 
 %s`, commit, after)
 	b.WriteString("  the board is yours: edit .berimbau/board.toml and .berimbau/agents/, commit, then `berimbau update --yes` (berimbau help flow)\n")
