@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"berimbau/internal/config"
+	"berimbau/internal/page"
 )
 
 type lookup struct {
@@ -111,6 +112,25 @@ func TestEnsureIdentityRejectsBadLogin(t *testing.T) {
 		}
 		if read(t, p) != "machine = \"m\"\n" {
 			t.Errorf("login %q was written", login)
+		}
+	}
+}
+
+func TestLocalIdentity(t *testing.T) {
+	for _, c := range []struct{ user, want string }{
+		{"ana", "local:ana"},
+		{"Ana Silva", "local:ana-silva"},
+		{`CORP\Ana`, "local:ana"},
+		{strings.Repeat("a", 100), "local:" + strings.Repeat("a", 58)},
+		{"", ""},
+		{"...", ""},
+	} {
+		got := config.LocalIdentity(c.user)
+		if got != c.want {
+			t.Errorf("LocalIdentity(%q) = %q, want %q", c.user, got, c.want)
+		}
+		if got != "" && page.SafeName(got) != nil {
+			t.Errorf("LocalIdentity(%q) = %q: %v", c.user, got, page.SafeName(got))
 		}
 	}
 }

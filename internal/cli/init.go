@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/user"
 	"path"
 	"path/filepath"
 	"slices"
@@ -363,11 +364,44 @@ func registerBoard(dir string) (string, error) {
 const newConfig = `# Each tick takes the free cards that fit this checkout. Every card taken runs an
 # agent and spends tokens. auto_take = false turns this off. (berimbau help config)
 auto_take = true
-# identity = "github:your-login"
-`
+` + newIdentity
 
-// initConfig writes config.toml when there is none, never edits one that exists, and
-// returns what to tell the person about auto_take either way.
+// newIdentity is the line of newConfig that a local: identity replaces.
+const newIdentity = `# identity = "github:your-login"` + "\n"
+
+// initIdentity settles who is acting with the config at path, which may not exist yet:
+// the local: identity init is to write there, or "" when it writes none, and what to
+// tell the person. Both are "" for a config that has an identity, and gh is not asked.
+func initIdentity(path string) (id, say string) {
+	var have struct {
+		Identity string `toml:"identity"`
+		Store    struct {
+			Kind string `toml:"kind"`
+		} `toml:"store"`
+	}
+	md, err := toml.DecodeFile(path, &have)
+	loads := err == nil || errors.Is(err, fs.ErrNotExist)
+	if loads && have.Identity != "" {
+		return "", ""
+	}
+	// The call first use makes: an installed gh may not be logged in.
+	if login, err := ghLogin(); err == nil && login != "" {
+		return "", fmt.Sprintf("\nyour identity will be taken from gh (gh api user) on first use and written to %s.\n", path)
+	}
+	// An ai-memory author must be the GitHub login, so no local: one fits it.
+	if loads && !md.IsDefined("identity") && have.Store.Kind != "ai-memory" {
+		if u, err := user.Current(); err == nil {
+			if id := config.LocalIdentity(u.Username); id != "" {
+				return id, fmt.Sprintf("\nidentity = %q written to %s; edit that line to change it (berimbau help config)\n", id, path)
+			}
+		}
+	}
+	return "", fmt.Sprintf("\nfirst, say who you are: %s needs the line\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
+}
+
+// initConfig writes config.toml when there is none, adds to one that exists only the
+// identity it lacks (initIdentity), and returns what to tell the person about
+// auto_take and the identity.
 func initConfig() (string, error) {
 	path, err := config.DefaultPath()
 	if err != nil {
@@ -376,29 +410,44 @@ func initConfig() (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
+	id, say := initIdentity(path)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if errors.Is(err, fs.ErrExist) {
+		wrote := false
+		if id != "" {
+			if wrote, err = config.WriteIdentity(path, func() string { return id }); err != nil {
+				return "", err
+			}
+		}
 		var have struct {
 			AutoTake bool `toml:"auto_take"`
 		}
 		if _, err := toml.DecodeFile(path, &have); err != nil {
-			return fmt.Sprintf("\n%s exists and was not changed; it does not load: %v\n", path, err), nil
+			return fmt.Sprintf("\n%s exists and was not changed; it does not load: %v\n", path, err) + say, nil
 		}
 		state, how := "off", "add the line auto_take = true to turn it on"
 		if have.AutoTake {
 			state, how = "on: each tick takes free cards that fit, and each one spends tokens", "set auto_take = false to turn it off"
 		}
-		return fmt.Sprintf("\n%s exists and was not changed.\nauto-take is %s; %s.\n", path, state, how), nil
+		autoTake := fmt.Sprintf("auto-take is %s; %s.\n", state, how)
+		if wrote {
+			return say + autoTake, nil
+		}
+		return fmt.Sprintf("\n%s exists and was not changed.\n", path) + autoTake + say, nil
 	}
 	if err != nil {
 		return "", err
 	}
-	_, err = f.WriteString(newConfig)
+	text := newConfig
+	if id != "" {
+		text = strings.Replace(text, newIdentity, fmt.Sprintf("identity = %q\n", id), 1)
+	}
+	_, err = f.WriteString(text)
 	if err := errors.Join(err, f.Close()); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("\nwrote %s with\n  auto_take = true\neach tick takes free cards that fit, and each one runs an agent and spends tokens;\n"+
-		"set auto_take = false there to turn it off.\n", path), nil
+		"set auto_take = false there to turn it off.\n", path) + say, nil
 }
 
 func writeInitFiles(dir string, files []initFile) error {
@@ -466,20 +515,6 @@ func ignoreLocalData(file string) (ignoreChange, error) {
 func nextSteps(o initOptions, gitignore ignoreChange) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n%s\n", gitignore)
-	if path, err := config.DefaultPath(); err == nil {
-		var have struct {
-			Identity string `toml:"identity"`
-		}
-		// A file that does not read or parse has no identity to show either.
-		if _, err := toml.DecodeFile(path, &have); err != nil || have.Identity == "" {
-			// The call first use makes: an installed gh may not be logged in.
-			if login, err := ghLogin(); err == nil && login != "" {
-				fmt.Fprintf(&b, "\nyour identity will be taken from gh (gh api user) on first use and written to %s.\n", path)
-			} else {
-				fmt.Fprintf(&b, "\nfirst, say who you are: %s needs the line\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
-			}
-		}
-	}
 	if o.runner == "claude" {
 		b.WriteString("\nThe agents run the claude CLI, which needs python3 and a login: that costs money. To\n" +
 			"see a card go through for free, run init --runner none in another repository.\n")

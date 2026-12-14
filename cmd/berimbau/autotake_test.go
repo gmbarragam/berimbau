@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,9 @@ func TestInitConfigAutoTakesACard(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("$ cat config.toml\n%s", written)
-	write(t, cfg, string(written)+"identity = \"github:ana\"\nmachine = \"laptop\"\n")
+	// init wrote a local: identity or left the commented line, as this machine's gh has it.
+	mine := regexp.MustCompile(`(?m)^(# )?identity = .*\n`).ReplaceAllString(string(written), "")
+	write(t, cfg, mine+"identity = \"github:ana\"\nmachine = \"laptop\"\n")
 	git("git add .berimbau .gitignore && git commit -qm board")
 	show("update", "--yes")
 	id := strings.Fields(show("add", "--no-take", "hello"))[0]

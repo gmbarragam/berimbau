@@ -29,7 +29,11 @@ With no --scenario every scenario below runs, in the order listed; --scenario
 picks fewer (repeat it for more).
 
 scenarios:
-  agent-setup   help setup prints docs/agent-setup.md; the guide's trial with no
+  first-run     no config file and no gh on PATH: init --runner none writes a
+                local:<user> identity and names it and the file; the board is
+                committed, then update --yes, add and tick until the one card is
+                done. No config or board file is written by hand.
+  agent-setup  help setup prints docs/agent-setup.md; the guide's trial with no
                 tokens (init --runner none --platform local, update, add,
                 tick --watch to done) runs on a branch that tracks a remote, with
                 no config and no gh login: the guide's update line, run by sh,
@@ -1579,6 +1583,44 @@ def sandbox(w):
     expect("claude calls without ai-jail", before, len(logged("claude")))
 
 
+def first_run(w):
+    """From init to a card done with no file edited by hand, by a person gh does not know."""
+    first_commit(w)
+    os.remove(w.config)
+    links = os.path.join(w.dir, "links")  # only what the run needs: no gh, wherever one is installed
+    os.makedirs(links)
+    for tool in ("git", "sh", "cat", "head", "mkdir", "dirname", "basename", "env"):
+        real = shutil.which(tool)
+        if not real:
+            raise Failure("PATH", f"{tool} on PATH", "no such program")
+        os.symlink(real, os.path.join(links, tool))
+    w.extra = {"PATH": links}
+    expect("gh on PATH", None, shutil.which("gh", path=links))
+
+    out = w.berimbau("init", "--runner", "none").stdout
+    written = re.search(r'^identity = "(local:[^"]+)" written to ' + re.escape(w.config) + "; edit that line", out,
+                        re.MULTILINE)
+    if not written:
+        raise Failure("init", f"a line naming the local: identity and {w.config}", one_line(out))
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "first card", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the new card", "none")
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while True:
+        w.berimbau("tick")
+        cards = w.cards()
+        if [c.get("status") for c in cards] == ["done"]:
+            break
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"one card done within {DONE_TIMEOUT}s", one_line(cards))
+        time.sleep(0.2)
+    expect("status --json: the cards", [card], [c.get("id") for c in cards])
+    authors = {e["author"] for e in w.json("card", card, "--json")["events"]}
+    expect("card --json: the events' author", {written.group(1)}, authors)
+
+
 def agent_setup(w):
     """`help setup` is the guide, and its trial (step 4) runs and is removed without a trace."""
     with open(os.path.join(CHECKOUT, "docs", "agent-setup.md"), encoding="utf-8") as f:
@@ -1617,9 +1659,12 @@ def agent_setup(w):
     for line in ("platform local:", "test command: not run", registered, f"wrote {w.config} with"):
         if line not in out:
             raise Failure("init", f"a line {line!r}", one_line(out))
-    # The gh here is installed and logged in to nobody: init promises no identity from it.
-    if "first, say who you are:" not in out or "will be taken from gh" in out:
-        raise Failure("init", "'first, say who you are:' and no 'will be taken from gh'", one_line(out))
+    # The gh here is installed and logged in to nobody: init promises no identity from it
+    # and writes a local: one.
+    local_line = re.search(r'^identity = "local:[^"]+" written to ' + re.escape(w.config) + "; edit that line", out,
+                           re.MULTILINE)
+    if not local_line or "will be taken from gh" in out:
+        raise Failure("init", "a written 'local:' identity and no 'will be taken from gh'", one_line(out))
     # The repository has a .gitignore of its own, so init says which lines it added.
     added = re.search(r"^added (.+) to \.gitignore\.$", out, re.MULTILINE)
     expect("init: the .gitignore lines added", ".berimbau/runs/ and .berimbau/store/", added and added.group(1))
@@ -1633,13 +1678,15 @@ def agent_setup(w):
     def guide_update():
         return run(w.name, ["sh", "-c", update_line], w.repo, on_path).stdout.splitlines()
 
+    # Without that line the guide's update line still says what is missing.
+    with open(w.config, encoding="utf-8") as f:
+        config, dropped = re.subn(r'^identity = "local:[^"]+"\n', "", f.read(), flags=re.MULTILINE)
+    expect("config.toml: local identity lines", 1, dropped)
+    write(w.config, config)
     refused = guide_update()
     if not re.fullmatch(r"update exit [1-9]\d*", refused[-1]) or "identity is not set" not in "\n".join(refused):
         raise Failure("update without identity", "'identity is not set' and a non-zero 'update exit'", repr(refused))
-    with open(w.config, encoding="utf-8") as f:
-        config = f.read()
-    write(w.config, config.replace("auto_take = true\n", "auto_take = false\n")
-                          .replace('# identity = "github:your-login"', 'identity = "github:verify"'))
+    write(w.config, config.replace("auto_take = true\n", 'auto_take = false\nidentity = "github:verify"\n'))
     updated = guide_update()
     if updated[-1] != "update exit 0" or not updated[-2].startswith("flow ") or " is active (" not in updated[-2]:
         raise Failure("update --yes", "'flow <id> is active (...)' then 'update exit 0'", repr(updated))
@@ -2297,6 +2344,7 @@ def init_auto_merge(w):
 
 
 SCENARIOS = {
+    "first-run": first_run,
     "agent-setup": agent_setup,
     "local": local,
     "short-names": short_names,
