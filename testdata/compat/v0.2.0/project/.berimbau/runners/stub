@@ -1,0 +1,3 @@
+#!/bin/sh
+# runs no .md agent: the board has none
+exit 0

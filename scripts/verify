@@ -233,6 +233,10 @@ scenarios:
   pause         two boards with a card each: boards pause one; serve --once
                 runs only the other; boards, boards --json, status and inbox
                 say which is paused; boards resume, and serve --once runs it.
+  upgrade-from-v0.2.0
+                the frozen board of testdata/compat/v0.2.0, copied and never
+                updated: status loads it with no warning, take and ok move its
+                card at the plan gate on to done, and a new card goes to done.
 
   copy-store    needs ai-memory on PATH, else it says it skipped. A board on
                 the file store with a card done and one idle: boards pause, then
@@ -2916,6 +2920,59 @@ def init_guided(w):
     expect("commits of the second repository", "1\n", w.git("rev-list", "--count", "HEAD").stdout)
 
 
+def upgrade_from_v020(w):
+    """This build runs the board v0.2.0 wrote, as it is: it never runs update."""
+    fixture = os.path.join(CHECKOUT, "testdata", "compat", "v0.2.0")
+    shutil.copytree(os.path.join(fixture, "project"), w.repo, dirs_exist_ok=True)  # keeps file modes
+    shutil.copytree(os.path.join(fixture, "store"), os.path.join(w.repo, ".berimbau", "store"))
+    shutil.copy(os.path.join(fixture, "config.toml"), w.config)
+    os.rename(os.path.join(w.repo, "gitignore"), os.path.join(w.repo, ".gitignore"))
+
+    # The fixture's recipe (its README.md): the copy gives the commit update recorded.
+    env = w.env()
+    for who in ("AUTHOR", "COMMITTER"):
+        env[f"GIT_{who}_NAME"] = "berimbau compat"
+        env[f"GIT_{who}_EMAIL"] = "compat@example.invalid"
+        env[f"GIT_{who}_DATE"] = "2026-01-01T00:00:00 +0000"
+    for args in (("init", "-q", "-b", "main"), ("add", ".berimbau", ".gitignore", "README.md"),
+                 ("commit", "-q", "-m", "frozen v0.2.0 board")):
+        run(w.name, ["git", *args], w.repo, env)
+    expect("the copy's commit", "bda369239cf9769c7f66ad224181030066716e64\n", w.git("rev-parse", "HEAD").stdout)
+
+    done = w.berimbau("status", "--json")
+    expect("status --json: warnings on stderr", "", done.stderr)
+    cards = {c.get("title"): c for c in json.loads(done.stdout).get("cards", [])}
+    gated, loose = cards.get("a card at the plan gate"), cards.get("a card nobody took")
+    if gated is None or loose is None:
+        raise Failure("status --json", "the frozen cards", one_line(done.stdout))
+    expect("the gated card", ("plan", "awaiting_human"), (gated.get("step"), gated.get("status")))
+    expect("the untaken card", ("plan", "idle"), (loose.get("step"), loose.get("status")))
+    expect("the finished card", "done", w.json("card", "01m9t7839rktynacempk5px43z", "--json").get("status"))
+
+    def tick_to(card, status):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            now = w.json("card", card, "--json")
+            if now.get("status") == status:
+                return
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"card {card} {status} within {DONE_TIMEOUT}s", one_line(
+                    {k: now.get(k) for k in ("status", "step", "reason", "detail", "hold")}))
+            w.berimbau("tick")
+            time.sleep(0.2)
+
+    w.berimbau("take", gated["id"])
+    w.berimbau("ok", gated["id"])
+    tick_to(gated["id"], "done")
+
+    trial = w.json("add", "trial", "--json").get("id")
+    if not trial:
+        raise Failure("add --json", "the id of the card", "none")
+    tick_to(trial, "awaiting_human")
+    w.berimbau("ok", trial)
+    tick_to(trial, "done")
+
+
 @contextlib.contextmanager
 def ai_memory(w, *users):
     """A throwaway ai-memory server, as internal/store/aimemory's tests start it: its own data
@@ -3100,6 +3157,7 @@ SCENARIOS = {
     "merge-refused": merge_refused,
     "status-board": status_board,
     "pause": pause,
+    "upgrade-from-v0.2.0": upgrade_from_v020,
     "copy-store": copy_store,
 }
 

@@ -96,7 +96,7 @@ func TestVerifyScenarios(t *testing.T) {
 	}
 }
 
-var scenarioEntry = regexp.MustCompile(`^    "([a-z0-9-]+)": [a-z0-9_]+,$`)
+var scenarioEntry = regexp.MustCompile(`^    "([a-z0-9.-]+)": [a-z0-9_]+,$`)
 
 // One entry per line, each with its comma, lets git merge two added scenarios.
 func TestScenariosOnePerLine(t *testing.T) {
@@ -125,7 +125,7 @@ func TestScenariosOnePerLine(t *testing.T) {
 	}
 }
 
-var helpParagraph = regexp.MustCompile(`(?m)^  ([a-z0-9-]+)\s`)
+var helpParagraph = regexp.MustCompile(`(?m)^  ([a-z0-9.-]+)\s`)
 
 func TestHelpDescribesEveryScenarioInOrder(t *testing.T) {
 	help, err := exec.Command("python3", "-c", `import runpy; print(runpy.run_path("verify")["HELP"])`).Output()
