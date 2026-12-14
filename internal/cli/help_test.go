@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -169,6 +170,49 @@ func TestHelpStartFirstCardPath(t *testing.T) {
 	for _, want := range []string{"berimbau serve", "macOS"} {
 		if at := strings.Index(path, want); at < 0 || at > add {
 			t.Errorf("%q first at %d, want it before add at %d", want, at, add)
+		}
+	}
+}
+
+// TestPreviewIsMarked: README and help config define preview once, and each
+// place that names an unproven part says it is preview.
+func TestPreviewIsMarked(t *testing.T) {
+	const definition = "Preview: it works in tests; it has not been run by a team or with real agy work yet."
+	readme, err := os.ReadFile("../../README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, config, _ := run("help", "config")
+	for _, doc := range []struct {
+		name, text string
+		parts      [][2]string // where a part that names one starts and ends
+	}{
+		{"README", string(readme), [][2]string{
+			{"- A file store by default, an ai-memory store", "\n"},
+			{"| an ai-memory server", "\n"},
+			{"- Agents per step", "\n"},
+			{"| the `agy` CLI", "\n"},
+		}},
+		{"help config", config, [][2]string{
+			{"\n  ai-memory   ", "\n\n"},
+			{"\n  kind = \"ai-memory\"", "url "},
+			{"harness: agy", "\n"},
+		}},
+	} {
+		// help wraps at 80 columns, so the one line of the definition may wrap there.
+		if n := strings.Count(strings.Join(strings.Fields(doc.text), " "), definition); n != 1 {
+			t.Errorf("%s has the definition of preview %d times, want 1", doc.name, n)
+		}
+		for _, p := range doc.parts {
+			_, rest, ok := strings.Cut(doc.text, p[0])
+			part, _, closed := strings.Cut(rest, p[1])
+			if !ok || !closed {
+				t.Errorf("%s has no part starting %q", doc.name, p[0])
+				continue
+			}
+			if !strings.Contains(strings.ToLower(part), "preview") {
+				t.Errorf("%s does not mark preview: %q", doc.name, p[0]+part)
+			}
 		}
 	}
 }
