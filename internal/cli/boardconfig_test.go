@@ -170,6 +170,7 @@ func TestStatusInBoardReadsBoardsStore(t *testing.T) {
 	w.config(w.other, "laptop", boardStore)
 	w.register()
 	t.Setenv("BERIMBAU_CONFIG", w.other)
+	w.ok("update", "--yes") // the board's store has no flow of its own yet
 	var n struct{ ID string }
 	if err := json.Unmarshal([]byte(w.ok("add", "--no-take", "board card", "--json")), &n); err != nil {
 		t.Fatal(err)

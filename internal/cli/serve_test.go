@@ -179,6 +179,7 @@ func TestServeUsesTheBoardsConfig(t *testing.T) {
 	ident := "identity = \"github:ana\"\nmachine = \"laptop\"\n"
 	write(t, machine, ident+"[store]\nkind = \"file\"\nroot = \""+storeY+"\"\n", 0o644)
 	a.ok("init", "--runner", "none")
+	a.publish()
 	a.ok("add", "--no-take", "card in a")
 
 	b := another(t)
@@ -186,6 +187,7 @@ func TestServeUsesTheBoardsConfig(t *testing.T) {
 	write(t, other, ident+"[store]\nkind = \"file\"\nroot = \""+storeX+"\"\n", 0o644)
 	t.Setenv("BERIMBAU_CONFIG", other)
 	b.ok("init", "--runner", "none")
+	b.publish()
 	b.ok("add", "--no-take", "card in b")
 	// A bad value is an error that names the config it came from.
 	write(t, other, ident+"kill_grace = \"soon\"\n[store]\nkind = \"file\"\nroot = \""+storeX+"\"\n", 0o644)

@@ -143,8 +143,9 @@ Ask these together, each with its choices and a default.
    (macOS).
 4. `auto_take`: should each tick take free cards by itself and spend tokens?
    Default: off.
-5. Only when there is no logged-in `gh`: their GitHub login. berimbau needs an
-   identity, the line `identity = "github:<login>"` in its config file.
+5. Only when there is no logged-in `gh`: their GitHub login, if they want to be
+   known by it. berimbau needs an identity, a line in its config file. Without
+   `gh`, `init` writes `identity = "local:<user>"` from the OS user name.
 
 The config file is `$BERIMBAU_CONFIG` if set, else
 `$XDG_CONFIG_HOME/berimbau/config.toml`, else `~/.config/berimbau/config.toml`.
@@ -152,10 +153,15 @@ Inside a project whose `boards.toml` entry names a `config`, commands use that
 file instead, unless `$BERIMBAU_CONFIG` is set.
 With a logged-in `gh`, berimbau writes the identity there itself on first use.
 
-Otherwise you add the line, before the first command that needs it:
-`berimbau update`, which fails with `identity is not set` without it, as
-`berimbau add` and the rest do. `init` does not need it. In a file with tables,
-the line goes above the first `[table]` line. Before:
+Otherwise `berimbau init` writes `identity = "local:<user>"` there and says so.
+To use a GitHub login instead, replace that line before the first card:
+`identity = "github:<login>"`. A board on an ai-memory store gets no `local:`
+line, since its author must be the GitHub login.
+
+Where `init` does not run (step 0, an existing board) or wrote no line, you add
+it, before the first command that needs it: `berimbau update`, which fails with
+`identity is not set` without it, as `berimbau add` and the rest do. In a file
+with tables, the line goes above the first `[table]` line. Before:
 
 ```toml
 auto_take = false
@@ -188,9 +194,9 @@ identity = "github:<login>"
 ```
 
 In a file that `init` just wrote, replacing
-`# identity = "github:your-login"` with the person's line is enough. If there is
-no file and `init` will not run (step 0, an existing board), create it with that
-one line.
+`# identity = "github:your-login"` with the person's line is enough (that
+comment is there when `init` wrote no identity). If there is no file and `init`
+will not run (step 0, an existing board), create it with that one line.
 
 ## 4. Trial with no tokens
 
@@ -229,13 +235,15 @@ Now settle `auto_take`:
 
 - init wrote a new config with auto_take = true: there was no config file. Edit
   it to `auto_take = false` right away, unless the person chose it on.
-- `exists and was not changed`: do not change it without asking. If it says
+- `exists and was not changed`, or only the identity line written to a file
+  that was there: do not change anything else without asking. If it says
   auto-take is on, tell the person that ticks will take free cards by
   themselves and spend tokens.
 
-Settle the identity now too. If step 3 needed the line, add it to the config
-file as shown there, before the commands below: `update` already fails without
-it.
+Settle the identity now too, before the commands below. If `init` printed that
+it wrote `identity = "local:<user>"`, keep it, or replace that line with the
+person's GitHub login, as step 3 says. If it printed `say who you are`, add the
+line as shown there: `update` already fails without it.
 
 ```sh
 git add .berimbau .gitignore

@@ -161,6 +161,12 @@ var commands = map[string]command{
 		if title == "" {
 			return nil, errors.New("the title is empty: the first line of the words is the title")
 		}
+		switch active, err := e.HasActiveFlow(ctx); {
+		case err != nil:
+			return nil, err
+		case !active:
+			return nil, errors.New("no active flow: run `berimbau update --yes` first (berimbau help flow)")
+		}
 		c, err := e.New(ctx, title, body)
 		if err != nil {
 			return c, err

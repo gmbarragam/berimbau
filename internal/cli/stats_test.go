@@ -33,7 +33,7 @@ func statsBoard(t *testing.T) *repo {
 	t.Helper()
 	r := newRepo(t)
 	r.ok("init", "--runner", "none")
-	r.commit("the board")
+	r.publish()
 	ids := map[string]string{}
 	for _, title := range []string{"a", "b", "c"} {
 		r.ok("add", "--no-take", title)
@@ -163,7 +163,9 @@ func TestStatsText(t *testing.T) {
 func TestStatsRevertsUnknownKeepsTheCounts(t *testing.T) {
 	r := newRepo(t)
 	r.ok("init", "--runner", "none")
+	r.publish()
 	r.ok("add", "--no-take", "a")
+	r.git("update-ref", "-d", "refs/heads/main") // no commit left to read
 	out := r.ok("stats")
 	if !strings.Contains(out, "created: 1\n") || !strings.Contains(out, "reverts: unknown (no main branch)\n") {
 		t.Fatalf("output:\n%s", out)

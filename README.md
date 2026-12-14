@@ -99,8 +99,9 @@ berimbau tick --watch                  # plan, build, review, done
 berimbau report <card>                 # what happened, from the events
 ```
 
-Your identity comes from `gh api user` on first use, or add
-`identity = "github:you"` to `~/.config/berimbau/config.toml`.
+Your identity comes from `gh api user` on first use. When gh gives no login,
+`init` writes `identity = "local:<user>"` to `~/.config/berimbau/config.toml`;
+change it by editing the line.
 
 `init` picks a template by platform and says which and why. `local` (plan →
 build → review ⇄ fix) needs only git: you merge the branch `card/<id8>` when

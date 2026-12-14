@@ -17,6 +17,7 @@ func neighbour(t *testing.T) (a, b *repo, bcfg, log string) {
 	t.Helper()
 	a = newRepo(t)
 	a.ok("init", "--runner", "none")
+	a.publish()
 	a.ok("add", "--no-take", "card in a")
 	b = another(t)
 	b.ok("init", "--runner", "none")
