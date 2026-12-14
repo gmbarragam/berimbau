@@ -1,30 +1,12 @@
 #!/bin/sh
-# Every test passes: gofmt clean, go vet for linux and darwin, go test -race of the whole repo, the
-# runner's Python unit tests (kit/runner/test_runner.py), and
-# scripts/verify (the real binary: every scenario, about 40 s; on CI the tests job takes about 5 min).
-# Output goes to stdout so a failure reaches the next run as feedback.
+# Every test passes: the Makefile's `make all` (gofmt, go vet for linux and darwin, make test,
+# make rules, make verify), the same command CI runs. Output goes to stdout so a failure
+# reaches the next run as feedback.
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1   # the card's worktree when the board has one
 PATH=$HOME/.local/go/bin:$PATH
 export PATH
-unformatted=$(gofmt -l .)
-if [ -n "$unformatted" ]; then
-	echo "gofmt -l lists files that are not formatted (run gofmt -w on them):"
-	echo "$unformatted"
+if [ ! -f Makefile ]; then
+	echo "no Makefile: merge origin/main into the card branch"
 	exit 1
 fi
-GOOS=linux go vet ./... 2>&1 || exit 1
-GOOS=darwin go vet ./... 2>&1 || exit 1
-# The runner's Python unit tests run beside go test: nothing else runs them.
-py=$(mktemp) || exit 1
-trap 'rm -f "$py"' EXIT
-python3 -I -m unittest discover -s kit/runner -p test_runner.py >"$py" 2>&1 &
-pypid=$!
-go test -race -count=1 ./... 2>&1 || { kill "$pypid" 2>/dev/null; exit 1; }
-if ! wait "$pypid"; then
-	echo "kit/runner/test_runner.py failed:"
-	cat "$py"
-	exit 1
-fi
-if [ -x scripts/verify ]; then   # branches cut before scripts/verify landed do not have it
-	scripts/verify 2>&1 || exit 1
-fi
+exec make all 2>&1

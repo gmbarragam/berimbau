@@ -168,7 +168,13 @@ func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error
 	if body != "" {
 		text["body"] = body
 	}
-	ev := l.NewEvent("", "", event.CardCreated, first.ID, nil, event.CardCreatedData{Step: first.ID, StepOwner: first.Owner, Role: first.Role}, text)
+	// Past every id on the board, so a clock that stepped back since an earlier `add`
+	// cannot sort this card before an older one.
+	newest, err := l.Newest(ctx)
+	if err != nil {
+		return state.Card{}, err
+	}
+	ev := l.NewEvent("", newest, event.CardCreated, first.ID, nil, event.CardCreatedData{Step: first.ID, StepOwner: first.Owner, Role: first.Role}, text)
 	if err := l.Append(ctx, ev); err != nil {
 		return state.Card{}, err
 	}

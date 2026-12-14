@@ -144,9 +144,16 @@ func (e *Engine) updateFacts(ctx context.Context, l *eventlog.Log) (f flow.Facts
 // publish writes flow_version_set for the upstream tree on top of the active one, then
 // refolds the board: when another update's set won, this one is ignored. The id is
 // minted right before the write, so a set that lands first nearly always has the
-// lower id.
+// lower id. after is the last board event id; a board's first set, with none, goes
+// past every id on the board.
 func (e *Engine) publish(ctx context.Context, l *eventlog.Log, local flow.Local, after string, f flow.Facts, minEngine string) (string, error) {
 	e.at("before flow_version_set")
+	if after == "" {
+		var err error
+		if after, err = l.Newest(ctx); err != nil {
+			return "", err
+		}
+	}
 	w := e.writerOn(local)
 	d := event.FlowVersionSetData{Tree: f.Up.Tree, Commit: f.Up.Commit, Prev: f.Active.Tree, MinEngine: minEngine}
 	ev := w.NewEvent("", after, event.FlowVersionSet, "", nil, d, nil)

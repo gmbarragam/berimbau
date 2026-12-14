@@ -16,6 +16,7 @@ import (
 	"berimbau/internal/config"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
+	"berimbau/internal/eventlog"
 	"berimbau/internal/ids"
 	"berimbau/internal/ids/idstest"
 	"berimbau/internal/notify"
@@ -283,8 +284,13 @@ func TestNotifierDeliversAnEventFromASlowClock(t *testing.T) {
 	slow := idstest.NewFakeClock(time.Now().Add(-time.Hour))
 	bob := b.as("github:bob", b.deps)
 	bob.IDs, bob.Clock = ids.NewGen(slow, rand.Reader), slow
-	late, err := engine.Open(bob).New(ctx, "from a slow clock", "")
-	if err != nil {
+	// Written with the log: Engine.New would mint past every id it lists. A checkout
+	// that listed before the other writes landed still adds below them.
+	l := &eventlog.Log{Pages: bob.Pages, IDs: bob.IDs, Clock: bob.Clock, Actor: bob.Actor, Engine: engine.Version, Flow: "f0"}
+	first := bob.Board.Steps[0]
+	late := l.NewEvent("", "", event.CardCreated, first.ID, nil, event.CardCreatedData{Step: first.ID, StepOwner: first.Owner, Role: first.Role},
+		map[string]string{"title": "from a slow clock"})
+	if err := l.Append(ctx, late); err != nil {
 		t.Fatal(err)
 	}
 	cur, found, err := notify.Read(filepath.Join(b.root, ".berimbau", "runs", "notify"))

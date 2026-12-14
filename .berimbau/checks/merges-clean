@@ -1,0 +1,14 @@
+#!/bin/sh
+# The card's branch merges into origin/main without conflicts. Cheap: git merge-tree builds the merge
+# in memory, with no worktree and no test run; CI tests the merge itself (ci-green). GitHub runs no CI
+# on a PR that conflicts, so this check comes first or ci-green would wait forever.
+cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1   # the card's worktree when the board has one
+git fetch -q origin main || { echo "git fetch origin main failed"; exit 1; }
+if out=$(git merge-tree --write-tree --name-only origin/main HEAD 2>&1); then
+	echo "merges into origin/main cleanly"
+	exit 0
+fi
+echo "The branch conflicts with main: merge origin/main into the card branch (git fetch origin main;"
+echo "git merge --no-edit origin/main), resolve each conflict keeping both changes' intent, and push."
+echo "$out" | sed -n '2,/^$/p'
+exit 1
