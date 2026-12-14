@@ -20,6 +20,9 @@ SUCCESS) echo "ci passed at $head"; exit 0 ;;
 	job=${url##*/job/}
 	why=$(gh api "repos/{owner}/{repo}/check-runs/$job/annotations" --jq '.[].message' 2>/dev/null | grep -m 1 'was not started')
 	[ -z "$why" ] || { echo "ci never ran at $head: $why"; exit 76; }
-	echo "ci failed at $head ($result): read it with gh pr checks, fix the cause, push"; exit 1 ;;
+	echo "ci failed at $head ($result): fix the cause, push. The failing lines of the job's log:"
+	gh run view --job "$job" --log-failed 2>/dev/null | cut -f3- | sed 's/^[0-9TZ:.-]* //' |
+		grep -E -e '--- FAIL|^FAIL|panic:|_test\.go:[0-9]+|\.go:[0-9]+:[0-9]+:|Error|error:' | head -n 60
+	exit 1 ;;
 *) echo "ci not finished at $head (${result:-no run yet})"; exit 75 ;;
 esac
