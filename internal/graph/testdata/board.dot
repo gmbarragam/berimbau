@@ -4,9 +4,9 @@ digraph berimbau {
   "@new" [label="new", shape=oval];
   "plan" [label="plan\nplanner"];
   "build" [label="build\nbuilder\nexit: tests"];
-  "pr" [label="pr\nshipper\nenter: tests\nexit: pr-synced"];
+  "pr" [label="pr\nshipper\nexit: pr-synced"];
   "review" [label="review\nfixer\nexit: merged-tests · review · pr-synced"];
-  "validate" [label="validate\nchecks only\nexit: merged-tests · ci-green · pr-synced"];
+  "validate" [label="validate\nchecks only\nexit: ci-green · pr-synced"];
   "merge" [label="merge\nmerger\nenter: ci-green · pr-synced\nexit: merged"];
   "@done" [label="done", shape=oval];
   "@human" [label="waits for you\nback: plan · build · pr · review · merge", shape=hexagon];

@@ -26,8 +26,7 @@ next = "pr"
 id = "pr"
 role = "execution"
 agents = [{ name = "shipper" }]
-enter = [{ check = "tests" }]
-exit = [{ check = "pr-synced" }]
+exit = [{ check = "pr-synced" }]   # no tests here: build's exit just ran them on this same head
 next = "review"
 
 [[step]]                       # review ⇄ fix: the reviewer is the fix step's exit check
@@ -41,7 +40,7 @@ next = "validate"
 [[step]]                       # checks-only: a green PR with a green CI
 id = "validate"
 role = "validation"
-exit = [{ check = "merged-tests" }, { check = "ci-green" }, { check = "pr-synced" }]
+exit = [{ check = "ci-green" }, { check = "pr-synced" }]   # review just ran merged-tests; CI tests the merge with main
 next = "merge"
 
 [[step]]                       # a two-way door (scripts/two-way-door) merges itself while .berimbau/auto-merge
