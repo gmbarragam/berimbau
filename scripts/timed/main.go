@@ -1,4 +1,4 @@
-// Command timed runs a command and prints its exit code and wall time, for the shell of an
+// Command timed runs a command and prints its exit code, wall and CPU time, for the shell of an
 // agent that refuses `time`, `/usr/bin/time` and `nice VAR=x cmd`. With --ref it first runs
 // the same command in a throwaway worktree of a git ref, so "before and after" is one call.
 //
@@ -8,8 +8,9 @@
 //	--ref <ref>   run first in a detached worktree of <ref>, then in the current directory
 //
 // It prints "timed: ref <ref>" / "timed: tree" before each run and, after the command's
-// own output, "timed: exit <code>, <seconds> s". It exits with the code of the last run
-// (the current directory's). Exit 2: usage error or unknown ref.
+// own output, "timed: exit <code>, <wall> s, <cpu> s cpu", where cpu is the user and system
+// time of the command and of the children it waited for. It exits with the code of the last
+// run (the current directory's). Exit 2: usage error or unknown ref.
 package main
 
 import (
@@ -113,6 +114,10 @@ func runIn(dir string, command []string) int {
 			code = 127
 		}
 	}
-	fmt.Printf("timed: exit %d, %.1f s\n", code, secs)
+	var cpu time.Duration
+	if s := cmd.ProcessState; s != nil { // nil when the command did not start
+		cpu = s.UserTime() + s.SystemTime()
+	}
+	fmt.Printf("timed: exit %d, %.1f s, %.1f s cpu\n", code, secs, cpu.Seconds())
 	return code
 }

@@ -74,20 +74,43 @@ func timedLines(s string) []string {
 	return out
 }
 
+// lastTimed returns the wall and CPU seconds of the last line, which must report code.
+func lastTimed(t *testing.T, out string, code int) (wall, cpu float64) {
+	t.Helper()
+	ls := outLines(out)
+	last := ls[len(ls)-1]
+	m := regexp.MustCompile(`^timed: exit (\d+), (\d+\.\d) s, (\d+\.\d) s cpu$`).FindStringSubmatch(last)
+	if m == nil || m[1] != strconv.Itoa(code) {
+		t.Fatalf("last line %q, want the timed line of exit %d", last, code)
+	}
+	wall, _ = strconv.ParseFloat(m[2], 64)
+	cpu, _ = strconv.ParseFloat(m[3], 64)
+	return wall, cpu
+}
+
 func TestTimedReportsTimeAndExitCode(t *testing.T) {
-	out, _, code := timed(t, "", "", "--", "sleep", "0.2")
+	out, _, code := timed(t, "", "", "--", "sleep", "0.3")
 	if code != 0 {
 		t.Fatalf("exit %d, want 0:\n%s", code, out)
 	}
-	ls := outLines(out)
-	last := ls[len(ls)-1]
-	m := regexp.MustCompile(`^timed: exit 0, (\d+\.\d) s$`).FindStringSubmatch(last)
-	if m == nil {
-		t.Fatalf("last line %q", last)
+	wall, cpu := lastTimed(t, out, 0)
+	if wall < 0.3 || wall > 2 {
+		t.Errorf("wall %v s, want between 0.3 and 2", wall)
 	}
-	secs, _ := strconv.ParseFloat(m[1], 64)
-	if secs < 0.2 || secs > 2 {
-		t.Errorf("seconds %v, want between 0.2 and 2", secs)
+	if wall <= cpu {
+		t.Errorf("a sleeping command: wall %v s, want above cpu %v s", wall, cpu)
+	}
+}
+
+// The CPU is burnt by a child of the command, which the command waits for.
+func TestTimedReportsCPUOfChildren(t *testing.T) {
+	out, _, code := timed(t, "", "", "--", "sh", "-c",
+		`sh -c 'i=0; while [ $i -lt 400000 ]; do i=$((i+1)); done'; true`)
+	if code != 0 {
+		t.Fatalf("exit %d, want 0:\n%s", code, out)
+	}
+	if _, cpu := lastTimed(t, out, 0); cpu <= 0 {
+		t.Errorf("cpu %v s, want above 0:\n%s", cpu, out)
 	}
 }
 
@@ -96,8 +119,16 @@ func TestTimedKeepsFailingExitCode(t *testing.T) {
 	if code != 7 {
 		t.Errorf("exit %d, want 7", code)
 	}
-	if ls := outLines(out); !strings.HasPrefix(ls[len(ls)-1], "timed: exit 7, ") {
-		t.Errorf("output %q", out)
+	lastTimed(t, out, 7)
+}
+
+func TestTimedCommandNotFound(t *testing.T) {
+	out, _, code := timed(t, "", "", "--", "berimbau-no-such-command")
+	if code != 127 {
+		t.Errorf("exit %d, want 127", code)
+	}
+	if _, cpu := lastTimed(t, out, 127); cpu != 0 {
+		t.Errorf("cpu %v s, want 0", cpu)
 	}
 }
 
