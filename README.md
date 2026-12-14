@@ -12,13 +12,15 @@ under `.berimbau/`, as code.
 ## Features
 
 - Boards as code: `.berimbau/board.toml` holds the flow, steps, gates and checks.
-- Agents per step in headless sessions: the runner kit in `kit/runner` runs each agent on the first harness of its `harness` list that this machine has (claude, pi with a local model, or Antigravity's agy), or `berimbau init --runner none` for agents that only echo.
+- Agents per step in headless sessions: the runner kit in `kit/runner` runs each agent on the first harness of its `harness` list that this machine has (claude, pi with a local model, or Antigravity's agy, which is preview), or `berimbau init --runner none` for agents that only echo.
 - Checks that stop a card and hand the reason back as feedback: `.berimbau/checks/`.
 - Gates and decisions: `berimbau ok`, `back`, `move`, `stop`, `cancel` and `inbox`.
 - One service per machine for every registered board, with a shared `wip`: `berimbau serve` and `berimbau service install` (Linux only).
 - Events as the record: `berimbau report`, `card`, `status`, `stats`, `lessons`, `flow --json` and `graph`.
-- A file store by default, an ai-memory store for a shared board: `[store]` in `config.toml`.
+- A file store by default, an ai-memory store for a shared board (preview): `[store]` in `config.toml`.
 - Upgrades from a release: `upgrade` (see Install).
+
+Preview: it works in tests; it has not been run by a team or with real agy work yet.
 
 ## Install
 
@@ -86,10 +88,10 @@ The engine needs only `git`. The rest depends on what you use:
 | `git` | required: the board, cards and branches |
 | `python3` 3.9+ and the `claude` CLI | the Claude runner kit, the default agents of `berimbau init`; `berimbau init --runner none` needs neither |
 | the `pi` CLI and `.berimbau/pi/` (its agent dir, with `models.json` for a local model) | agents with `harness: pi`; their guard runs inside pi, on pi's own Node |
-| the `agy` CLI, signed in, and `python3` 3.9+ | agents with `harness: agy`; their guard is a hook that runs on `python3` |
+| the `agy` CLI, signed in, and `python3` 3.9+ | agents with `harness: agy` (preview); their guard is a hook that runs on `python3` |
 | `gh`, logged in | the github template only |
 | systemd user services | `berimbau service`; macOS has no service yet (launchd), run boards with `berimbau serve` in a terminal |
-| an ai-memory server | only a board that several people or machines share (`[store] kind = "ai-memory"`); the default store is local files |
+| an ai-memory server | only a board that several people or machines share, which is preview (`[store] kind = "ai-memory"`); the default store is local files |
 
 ## First card in five minutes
 
@@ -107,10 +109,16 @@ The same by hand. With any flag `init` asks nothing and only writes the board:
 berimbau init --runner none            # a board whose agents only echo
 git add .berimbau .gitignore && git commit -m "add the board"
 berimbau update --yes                  # make the committed board active
+berimbau service install               # once per machine; macOS: berimbau serve
 berimbau add "first card"              # create a card, run it here
-berimbau tick --watch                  # plan, build, review, done
+berimbau status                        # where it is; done ones: status --done
 berimbau report <card>                 # what happened, from the events
 ```
+
+The service is once per machine: it runs every registered board, and `init`
+registers the project. It needs systemd user services. On macOS, and without
+them (some WSL setups), run `berimbau serve` in a terminal instead; it blocks,
+so run `add` in another terminal.
 
 Your identity comes from `gh api user` on first use. When gh gives no login,
 `init` writes `identity = "local:<user>"` to `~/.config/berimbau/config.toml`;
@@ -126,10 +134,16 @@ merges the changes that are cheap to revert (`berimbau help flow`).
 
 For real agents, use the Claude runner (`berimbau init --runner claude`) and edit the agent files
 in `.berimbau/agents/`. The board `init` writes is a starting point you edit;
-see `berimbau help flow`. To keep boards running, use `berimbau service
-install` (Linux, a systemd user unit that survives reboot), `berimbau serve`
-(every registered board, in a terminal) or `berimbau tick --watch --forever`
-(one board). All of them pick up new work and your answers without a restart.
+see `berimbau help flow`.
+
+The service is the normal way to keep boards running: `berimbau service
+install` (Linux and WSL) writes a systemd user unit that survives reboot. On
+WSL it also needs `sudo loginctl enable-linger $USER` once: without it the unit
+stops with your last terminal and does not start after a reboot. On macOS, run `berimbau serve`, which runs every registered board in a terminal.
+To watch one board in the foreground, or to try things out without installing a
+service, use `berimbau tick --watch` (with `--forever` it stays when nothing is
+left to do). `serve`, the service and a `--forever` watch pick up new work and
+your answers without a restart.
 
 ## Costs and safety
 
@@ -167,9 +181,10 @@ Version 1 is in use on a real project: more than 30 cards driven end to end
 (plan, build, pull request, review, validate) with the Claude runner kit. What
 is known to be missing:
 
-- `tick --watch` runs in your terminal. `berimbau service install` keeps
-  boards running on Linux (`berimbau serve` under `systemctl --user`); launchd
-  is not supported, so on macOS use `serve` in a terminal.
+- `berimbau service install` keeps boards running on Linux and WSL (`berimbau
+  serve` under `systemctl --user`); launchd is not supported, so on macOS, or
+  without systemd user services, use `serve` in a terminal. `tick --watch` runs
+  one board, in your terminal.
 - The ai-memory store works but was not measured under load, and it reads the
   whole board on each pass.
 - The notifier pass still scans every card.

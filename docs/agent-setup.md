@@ -169,10 +169,11 @@ Ask these together, each with its choices and a default.
    with `--test` and any `--platform` filled in (for pi or agy, also name the
    `harness:` and `model:` edits of step 5). The trial (step 4) needs no
    harness.
-3. How the board keeps running. Default: by hand, with
-   `berimbau tick --watch`. Or `berimbau service install` (Linux, needs systemd
-   user services), or `berimbau serve` in a terminal the person keeps open
-   (macOS).
+3. How the board keeps running. Default: `berimbau service install` on Linux
+   and WSL (needs systemd user services; once per machine, it runs every
+   registered board), and `berimbau serve`, in a terminal the person keeps
+   open, on macOS. Without a service: `berimbau tick --watch`, which watches
+   this one board. Installing the service needs the person's yes (step 0).
 4. `auto_take`: should each tick take free cards by itself and spend tokens?
    Default: off.
 5. Only when there is no logged-in `gh`: their GitHub login, if they want to be
@@ -304,6 +305,8 @@ berimbau add "trial card"
 berimbau tick --watch
 berimbau status --done
 ```
+
+The trial uses `berimbau tick --watch` because the trial installs no service.
 
 - `update --yes` makes the committed board the active flow: it shows the diff of
   `.berimbau/` and records the version. It has no quiet or summary flag, and on
@@ -480,8 +483,10 @@ push. A repository rule may ask for a pull request instead; then run `update`
 after it is merged.
 
 Last, the choice of step 3 to keep the board running: `berimbau service install`
-(it ticks every registered board, and agents get the PATH of this shell), or
-tell the person to run `berimbau serve` in a terminal, or nothing.
+(once per machine: it ticks every registered board, and agents get the PATH of
+this shell). On macOS, or when the machine has no systemd user services (some
+WSL setups), tell the person to run `berimbau serve` in a terminal instead, and
+to `add` from another one. Without either, `berimbau tick --watch`, or nothing.
 
 ## 6. Consent
 
@@ -491,7 +496,8 @@ A card spends tokens only after the person agrees.
   next tick runs it and spends tokens (`tick`, `serve` or the service): add a
   card only when the person agrees.
 - For a card that is not taken here, only when the person says so:
-  `berimbau take <card>` and then `berimbau tick --watch`.
+  `berimbau take <card>`. The service or `serve` then runs it; without them,
+  `berimbau tick --watch`.
 - With `auto_take` on, `tick`, `serve` and the service also take free cards by
   themselves. `serve` and the service tick every registered board.
 
@@ -529,7 +535,7 @@ decide when the card moves on, and the board lives in `.berimbau/`.
 
 Give the five daily commands:
 
-- `berimbau add "<title>"`: a new card, which the next tick runs.
+- `berimbau add "<title>"`: a new card, which the service or `serve` runs.
 - `berimbau status`: where every card is.
 - `berimbau inbox`: what waits for them.
 - `berimbau ok <card>`: approve it.

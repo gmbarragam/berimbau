@@ -395,6 +395,23 @@ func TestInitAutoMergeNextSteps(t *testing.T) {
 	}
 }
 
+func TestInitNextNamesTheService(t *testing.T) {
+	out := newRepo(t).ok("init", "--runner", "none")
+	_, next, ok := strings.Cut(out, "\nnext:\n")
+	if !ok {
+		t.Fatalf("init prints no next: block:\n%s", out)
+	}
+	next, _, _ = strings.Cut(next, "\n\n")
+	last := -1
+	for _, step := range []string{"berimbau update --yes", "berimbau service install", "berimbau add"} {
+		at := strings.Index(next, step)
+		if at <= last {
+			t.Errorf("%q at %d, want it after %d:\n%s", step, at, last, next)
+		}
+		last = at
+	}
+}
+
 func TestInitRunnerNoneNextSteps(t *testing.T) {
 	t.Run("local", func(t *testing.T) {
 		r := newRepo(t)

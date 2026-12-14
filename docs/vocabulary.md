@@ -125,8 +125,9 @@ several roles has one row that lists them in `kind`.
 | `store-switch` | value of `--scenario` | a card of one store must be gone after `[store] root` changes (#34) |
 | `.github/workflows/ci.yml` | file | runs the tests check on every pull request and on main |
 | `ci` | GitHub Actions workflow | the workflow of `.github/workflows/ci.yml` |
-| `tests` | job of the `ci` workflow, check of this repository's board | runs `make all` |
+| `tests` | job of the `ci` workflow, check of this repository's board | the job runs `make all`, the check `make quick` |
 | `Makefile` | file | this repository's checks, run by the board and CI |
+| `quick` | target of `Makefile` | `make all` without `-race`, unchanged packages from Go's test cache; the board's `tests` check |
 | `test` | target of `Makefile` | the product's tests and the runner's Python unit tests |
 | `rules` | target of `Makefile` | the tests of the repository's own rules (`AGENTS.md`) |
 | `verify` | target of `Makefile` | runs `scripts/verify` |
