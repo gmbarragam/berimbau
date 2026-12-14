@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -24,7 +25,7 @@ import (
 	"time"
 )
 
-const helpText = `usage: test-value [--sample N] [--seed S] [--timeout D] [--max-mem SIZE] [--out FILE] <package>
+const helpText = `usage: test-value [--sample N] [--seed S] [--run RE] [--skip RE] [--ids LIST] [--timeout D] [--max-mem SIZE] [--out FILE] <package>
 
 Measures what each test of one package protects. It mutates the package's
 non-test Go files (operators: eq-flip, cmp-flip, logic-flip, bool-lit,
@@ -59,6 +60,11 @@ with status "interrupted", there is no summary, and the exit status is 1.
 Flags:
   --sample N     run N random mutants (default: all; 0 runs none)
   --seed S       seed of --sample (default 1)
+  --run RE       run only the tests go test -run RE selects, baseline included
+  --skip RE      leave out the tests go test -skip RE selects, baseline included
+  --ids LIST     run only these mutants, as comma-separated ids of the report;
+                 an id the package does not have is a usage error. Ids hold while
+                 the package's non-test files are unchanged
   --timeout D    limit per mutant (default 2m)
   --max-mem SIZE memory cap of each mutant's run: bytes or a K, M, G, KiB, MiB,
                  GiB suffix (default 1GiB)
@@ -79,6 +85,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	timeout := fs.Duration("timeout", 2*time.Minute, "")
 	out := fs.String("out", "", "")
 	maxMemFlag := fs.String("max-mem", "1GiB", "")
+	runRE := fs.String("run", "", "")
+	skipRE := fs.String("skip", "", "")
+	idList := fs.String("ids", "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, helpText)
@@ -87,8 +96,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "test-value: %v\n\n%s", err, helpText)
 		return 2
 	}
-	sampled := false
-	fs.Visit(func(f *flag.Flag) { sampled = sampled || f.Name == "sample" })
+	sampled, chosen := false, false
+	fs.Visit(func(f *flag.Flag) {
+		sampled = sampled || f.Name == "sample"
+		chosen = chosen || f.Name == "ids"
+	})
+	var ids []int
+	if chosen {
+		for _, s := range strings.Split(*idList, ",") {
+			id, err := strconv.Atoi(s)
+			if err != nil {
+				fmt.Fprintf(stderr, "test-value: --ids: %q is not a mutant id\n\n%s", s, helpText)
+				return 2
+			}
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		ids = slices.Compact(ids)
+	}
 	switch {
 	case fs.NArg() != 1:
 		fmt.Fprintf(stderr, "test-value: want one package path, got %d\n\n%s", fs.NArg(), helpText)
@@ -116,6 +141,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	defer r.close()
 
+	r.run, r.skip = *runRE, *skipRE
+
+	ms := r.mutants
+	if chosen {
+		ms = nil
+		for _, id := range ids {
+			if id < 1 || id > len(r.mutants) {
+				fmt.Fprintf(stderr, "test-value: --ids: no mutant %d, the package has %d\n\n%s", id, len(r.mutants), helpText)
+				return 2
+			}
+			ms = append(ms, r.mutants[id-1])
+		}
+	}
+
 	all, failed, err := r.baseline(ctx)
 	if err != nil {
 		fmt.Fprintf(stderr, "test-value: %v\n", err)
@@ -126,7 +165,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	ms := r.mutants
 	if sampled {
 		ms = sample(ms, *sampleN, *seed)
 	}
@@ -175,6 +213,8 @@ type runner struct {
 	goEnv   []string // go caches pinned for sandboxEnv
 	timeout time.Duration
 	maxMem  int64
+	run     string // go test -run and -skip, empty for none
+	skip    string
 	tmp     string
 	sources map[string][]byte // display name -> original bytes
 	abs     map[string]string // display name -> absolute path in the checkout
@@ -230,6 +270,12 @@ func (r *runner) goTest(ctx context.Context, overlay string, limit time.Duration
 	args := []string{"test", "-json", "-count=1", "-failfast=false"}
 	if overlay != "" {
 		args = append(args, "-overlay", overlay)
+	}
+	if r.run != "" {
+		args = append(args, "-run", r.run)
+	}
+	if r.skip != "" {
+		args = append(args, "-skip", r.skip)
 	}
 	home, err := os.MkdirTemp(r.tmp, "home-")
 	if err != nil {
