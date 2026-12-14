@@ -114,7 +114,13 @@ def main(argv):
             if hook_decision(command, ev["tool_name"], ev["tool_info"], scenario) == "deny":
                 sys.stderr.write("auto-denied %s\n" % ev["tool_name"])
         if fmt == "stream-json":
-            print(json.dumps(ev), flush=True)
+            # real agy 1.5.30 wraps each event: {"event": "result", "result": {...}}
+            kind = ev.pop("type")
+            if isinstance(ev.get("tool_info"), dict):  # and puts a tool's arguments in parameters
+                info = ev["tool_info"]
+                ev["tool_info"] = dict({k: info.pop(k) for k in ("output", "error") if k in info},
+                                       name=ev["tool_name"], parameters=info)
+            print(json.dumps({"event": kind, kind: ev}), flush=True)
         elif ev["type"] == "result":
             del ev["type"]
             print(json.dumps(ev))

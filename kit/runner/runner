@@ -1850,9 +1850,10 @@ def pi_digest(stream: str, home: str, project: str) -> str:
 # command once and wants a deny, and after an agent run the audit puts every tool step of
 # the stream through the same rules. The names below are agy's; one not listed is denied.
 # read_file and its Path argument: seen in a real agy 1.5.30 stream, whose init lists
-# view_file instead. The File argument: named by the card that asked for it, not seen.
+# view_file instead. write_file with Path: seen the same way, in a planner writing task.md;
+# that init lists write_to_file. The File argument: named by the card that asked for it, not seen.
 AGY_TOOLS = {"Bash": ["run_command"], "Read": ["view_file", "read_file"],
-             "Edit": ["replace_file_content", "multi_replace_file_content"], "Write": ["write_to_file"],
+             "Edit": ["replace_file_content", "multi_replace_file_content"], "Write": ["write_to_file", "write_file"],
              "Grep": ["grep_search"], "Glob": ["find_by_name"], "LS": ["list_dir"]}
 AGY_WRITES = AGY_TOOLS["Edit"] + AGY_TOOLS["Write"]
 AGY_PATH_KEYS = ("TargetFile", "AbsolutePath", "FilePath", "file_path", "path", "Path", "File")
@@ -2237,7 +2238,11 @@ class AgyFold:
 
     def add(self, ev: dict) -> None:
         self.lines += 1
-        kind = ev.get("type")
+        kind = ev.get("event")
+        if isinstance(kind, str) and isinstance(ev.get(kind), dict):
+            ev = ev[kind]  # agy 1.5.30's stream-json: {"event": "result", "result": {...}}
+        else:
+            kind = ev.get("type")
         if kind == "init":
             self.session = str(ev.get("session_id") or ev.get("conversation_id") or "")
             self.model = str(ev.get("model") or "")
@@ -2252,6 +2257,9 @@ class AgyFold:
                 if key not in self.steps:
                     self.order.append(("tool", key))
                 info = ev.get("tool_info") if isinstance(ev.get("tool_info"), dict) else {}
+                if isinstance(info.get("parameters"), dict):  # agy 1.5.30: {"name", "parameters", "error"}
+                    info = dict({k: v for k, v in info.items() if k not in ("name", "parameters")},
+                                **info["parameters"])
                 name = str(ev.get("tool_name") or "")
                 self.steps[key] = (name, dict(self.steps.get(key, ("", {}))[1], **info))
                 self.last_tool = name

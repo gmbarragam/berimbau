@@ -1428,7 +1428,7 @@ class AgyKit(unittest.TestCase):
         r = self.run_agent("read", agent=md)
         self.assertEqual(r.code, 0, r.summary)
         allow = self.allowed(r.agy[0])
-        self.assertEqual(allow, ["view_file", "read_file", "grep_search", "find_by_name", "write_to_file"])
+        self.assertEqual(allow, ["view_file", "read_file", "grep_search", "find_by_name", "write_to_file", "write_file"])
         self.assertEqual(allow, json.loads(read(os.path.join(r.run_dir, "guard.json")))["tools"])
 
     def test_denied_tool_is_not_allowed(self):
@@ -1459,7 +1459,7 @@ class AgyKit(unittest.TestCase):
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
         self.assertNotEqual(p.returncode, 0)
         self.assertIn(b'"read_file" permission', p.stderr)
-        self.assertNotIn("result", [json.loads(l)["type"] for l in p.stdout.splitlines()])
+        self.assertNotIn("result", [json.loads(l)["event"] for l in p.stdout.splitlines()])
 
     def test_done(self):
         r = self.run_agent(extra={"BERIMBAU_TIMEOUT": "600"})
@@ -1545,7 +1545,7 @@ class AgyKit(unittest.TestCase):
         os.symlink(self.board, os.path.join(self.project, "link"))
         os.symlink("/etc", os.path.join(self.project, "out"))
         task = os.path.join(d, "task.md")
-        config = {"tools": ["run_command", "write_to_file", "view_file", "read_file"], "any_bash": False,
+        config = {"tools": ["run_command", "write_to_file", "write_file", "view_file", "read_file"], "any_bash": False,
                   "allow": ["git status", "git log:*"], "deny": ["*--output*"],
                   "roots": [self.project, d], "task_md": task}
         with open(os.path.join(d, "guard.json"), "w") as f:
@@ -1571,7 +1571,7 @@ class AgyKit(unittest.TestCase):
         inside = os.path.join(self.project, "a.txt")
         for stdin in (command("git status"), command("git log"), command("git log -n 3 2>&1"), write(task),
                       write("src/a.txt"), call("write_to_file", File="src/a.txt"), read_file(inside), read_file(task),
-                      read_file("src/a.txt"), call("view_file", AbsolutePath=inside),
+                      read_file("src/a.txt"), call("view_file", AbsolutePath=inside), call("write_file", Path=task),
                       read_file("link/board.toml")):  # leads to .berimbau, inside: reads may
             self.assertEqual(ask(stdin), {"decision": "allow"}, stdin)
         denied = [command("rm -rf x"), command("git logx"), command("git status && rm x"), command("git log $(rm x)"),
@@ -1586,7 +1586,8 @@ class AgyKit(unittest.TestCase):
                   read_file("out/hostname"), call("view_file", AbsolutePath="/etc/hostname"),
                   call("read_file"), read_file(""), read_file([inside]),
                   call("read_file", AbsolutePath=inside, Path="/etc/hostname"),
-                  call("write_to_file", Path="/etc/passwd")]
+                  call("write_to_file", Path="/etc/passwd"), call("write_file", Path="/etc/passwd"),
+                  call("write_file", Path=".agents/hooks.json")]
         for stdin in denied:
             got = ask(stdin)
             self.assertEqual(got["decision"], "deny", stdin)
