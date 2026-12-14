@@ -570,11 +570,14 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 	}
 	// Row 11: resume the run, in the checkout that ran it, unless the board is paused.
 	r := c.LastRun
-	if env.Paused || r == nil || r.Checkout != env.Checkout {
+	if r == nil || r.Checkout != env.Checkout {
 		return Nothing{}
 	}
 	if agentGone(st, *r) {
 		return Park{Status: state.AwaitingHuman, Reason: ReasonBoardChanged, Detail: noAgent(c.Step, *r)}
+	}
+	if env.Paused {
+		return Nothing{}
 	}
 	id := r.ID
 	return Launch{Slot: c.NextSlot(), Entry: r.Entry, Agent: st.Agents[r.Entry], Attempt: c.Attempts + 1,
