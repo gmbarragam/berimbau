@@ -33,8 +33,11 @@ Import rules:
   the bytes of the runner file, through `berimbau/kit/runner`, which imports only `embed`, for `init` to write
   (`TestEngineDoesNotDependOnKit`).
 - Only `flow/gitrepo` runs git (`TestOnlyGitrepoRunsGit`); the engine sees `flow.Repo`.
-- Stored wall-clock times are `stamp.Wall` and order nothing. Order comes from event ids (`ids.Gen` mints past the
-  card's head) or from `proc.Instant`, the monotonic clock. Tests set time with `idstest.FakeClock`.
+- Stored wall-clock times are `stamp.Wall` and order nothing. Order comes from event ids (`ids.Gen` mints a card's
+  event past the card's head, and a new card, like a board's first flow event, past the newest id in the board's page
+  list, `eventlog.Log.Newest`; so cards created one after another sort in that order whatever the clock does, while
+  events of two different cards have no such order) or from `proc.Instant`, the monotonic clock. Tests set time with
+  `idstest.FakeClock`.
 
 ## 2. What the store forces
 
