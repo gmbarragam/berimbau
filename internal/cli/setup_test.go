@@ -353,6 +353,13 @@ func TestSetupGuideKeepsTheNoneTrial(t *testing.T) {
 	guideSays(t, guideSection(t, 4), "keep it and go to step 6")
 }
 
+func TestSetupGuideWiresTheKeptTrialsTests(t *testing.T) {
+	// "Otherwise say ... not wired" read as the report for a trial that had --test.
+	guideSays(t, guideSection(t, 4), "If `init` ran without `--test`, wire the tests check: edit `.berimbau/checks/tests`",
+		"runs the test command in `$BERIMBAU_WORKSPACE` and exits with its status",
+		"If you do not wire it, say in your final report that tests are not wired")
+}
+
 func TestSetupGuideShowsAGate(t *testing.T) {
 	guideSays(t, guideSection(t, 4), `gate = "human"`, "`berimbau help cards`")
 }

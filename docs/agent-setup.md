@@ -306,9 +306,10 @@ When the person chose `--runner none`, the trial board is their board: keep it
 and go to step 6, with no removal and no second `init`. First:
 
 - Remove a `gate` line you added for the trial, if the person does not want it.
-- If `init` ran without `--test`, wire the tests check: run the command in
-  `.berimbau/checks/tests`. Otherwise say in your final report that tests are
-  not wired.
+- If `init` ran without `--test`, wire the tests check: edit
+  `.berimbau/checks/tests` so that it runs the test command in
+  `$BERIMBAU_WORKSPACE` and exits with its status. If you do not wire it, say
+  in your final report that tests are not wired.
 - If you made `berimbau-trial`: `git switch <branch>` back,
   `git merge --ff-only berimbau-trial`, `git branch -d berimbau-trial`, and if
   `base=` in `.berimbau/workspace` names `berimbau-trial`, set it to
