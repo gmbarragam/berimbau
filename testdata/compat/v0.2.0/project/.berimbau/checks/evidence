@@ -1,0 +1,4 @@
+#!/bin/sh
+# An exit check that only echoes. It runs when board.toml references it.
+echo "evidence: nothing to show in this example, so it passes"
+exit 0

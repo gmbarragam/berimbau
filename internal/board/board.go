@@ -97,9 +97,12 @@ var engineDefaults = Resolved{
 var (
 	stepID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	// ownerRE is a step owner; it reaches the envelope of each event that opens a visit.
-	ownerRE   = regexp.MustCompile(`^github:[a-z0-9-]{1,39}$`)
-	versionRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
+	ownerRE = regexp.MustCompile(`^github:[a-z0-9-]{1,39}$`)
+	// versionRE is a version EngineBelow orders: a release, or a build after one.
+	versionRE = regexp.MustCompile(`^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-([1-9][0-9]{0,8})-g[0-9a-f]{4,40})?$`)
 )
+
+const minEngineWants = "min_engine %q must be MAJOR.MINOR.PATCH, or a build's MAJOR.MINOR.PATCH-N-gCOMMIT"
 
 // Load reads and validates <root>/.berimbau/board.toml. Unknown keys are errors, and
 // every problem found is reported, one per line.
@@ -138,7 +141,7 @@ func (b *Board) validate() []error {
 		add("no [[step]]: a board needs at least one")
 	}
 	if b.MinEngine != "" && !versionRE.MatchString(b.MinEngine) {
-		add("min_engine %q must be MAJOR.MINOR.PATCH", b.MinEngine)
+		add(minEngineWants, b.MinEngine)
 	}
 	wrap("[defaults]", b.Defaults.validate())
 	if b.Runner != "" {
@@ -441,14 +444,17 @@ func MinEngine(data []byte) (string, error) {
 		return "", fmt.Errorf("board: %w", err)
 	}
 	if b.MinEngine != "" && !versionRE.MatchString(b.MinEngine) {
-		return "", fmt.Errorf("board: min_engine %q must be MAJOR.MINOR.PATCH", b.MinEngine)
+		return "", fmt.Errorf("board: "+minEngineWants, b.MinEngine)
 	}
 	return b.MinEngine, nil
 }
 
-// EngineBelow reports whether engine version v is older than min. Either one not
-// being MAJOR.MINOR.PATCH counts as below: the engine cannot tell it may run. The
-// one exception is "dev", a developer's build, which meets any min.
+// EngineBelow reports whether engine version v is older than min. A version is a
+// release, MAJOR.MINOR.PATCH, or a build of a later commit of main,
+// MAJOR.MINOR.PATCH-N-gCOMMIT: N commits after that release, so above it and below
+// the next one. The commit does not order. Either one being neither counts as below:
+// the engine cannot tell it may run. The one exception is "dev", a developer's build,
+// which meets any min.
 func EngineBelow(v, min string) bool {
 	if v == "dev" {
 		return false
@@ -457,8 +463,8 @@ func EngineBelow(v, min string) bool {
 	if have == nil || need == nil {
 		return true
 	}
-	for i := 1; i <= 3; i++ {
-		h, _ := strconv.Atoi(have[i])
+	for i := 1; i < len(have); i++ {
+		h, _ := strconv.Atoi(have[i]) // a release has no N: "" reads as 0
 		n, _ := strconv.Atoi(need[i])
 		if h != n {
 			return h < n

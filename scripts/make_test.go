@@ -157,6 +157,13 @@ func TestMakeAllRunsTheWholeGate(t *testing.T) {
 	}
 }
 
+func TestMakeChangedRunsTheProgram(t *testing.T) {
+	got := recipeLines(dryRun(t, "changed"))
+	if want := [][]string{{"go", "run", "./scripts/changed"}}; !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("make -n changed runs %q, want %q", got, want)
+	}
+}
+
 // recipeLines returns the fields of each command in what "make -n" printed, without
 // make's own recursion and directory lines.
 func recipeLines(out string) [][]string {

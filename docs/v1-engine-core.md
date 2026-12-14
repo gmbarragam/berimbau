@@ -72,6 +72,8 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
 - A claim records the checkout that made it, and only that checkout observes, resumes, kills or finishes the run.
   The machine name plays no part. Its files live under `.berimbau/runs/`, which is git-ignored and never shared
   (layout: package `contract`). A transcript and stderr never reach the store.
+- One step needs no run's files: a card whose exit checks all passed only waits to move on. So the checkout that
+  `take` moved it to passes it on, for example after `ok` there; no other checkout would.
 - The project lock (`runs/.lock`, a flock) serialises one checkout's tick and commands. It says nothing about other
   checkouts; the log arbitrates between them. A tick drops both locks (project and machine) while it waits for a check
   (`inline_wait`) and takes them again with no wait, stopping as Busy if it cannot; it then recounts the other
@@ -106,6 +108,12 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
 - A tick lists its board once and decides from that snapshot. It reads a card again before it writes for it, after it
   writes, and after it has dropped its locks, so what a pass reads does not grow with cards × pages
   (`TestTickListsTheBoardOnceForAnyNumberOfCards`).
+
+- A launch after a timed-out run (the card's last run, outcome `timeout`) in the same checkout carries a note of it
+  at the end of `BERIMBAU_FEEDBACK` (`TestNextAttemptHearsOfTimeout`, `TestTimeoutNoteKeepsFeedback`,
+  `TestTimeoutNoteOtherCheckout`). It is derived at launch: no event or stored field. Nothing commits or resets the
+  tree on the run's behalf, and the engine runs no git for it. `back`, `move` and a new step drop the last run, and so
+  the note.
 
 ## 4. Write order and crashes
 
@@ -166,6 +174,9 @@ ignored. `update` refolds after writing to see whether it won. It fast-forwards 
 version is always a tree a clean checkout has reached, and `flow.PlanUpdate` refuses to roll the board back or to
 touch a diverged branch. Only a person's `update` moves the board; the engine never pulls.
 
+`serve` does fetch (refs only, outside the project lock, so a slow remote stops no command) so the lag is shown.
+`status` and `inbox` read local refs only, and `runs/upstream.json` for what `serve`'s fetches saw.
+
 A confirmed `update` also re-pins, under the same lock, the open cards this checkout already consented to: the
 consent is valid here, the card's owner is the person or nobody, it is not stopped, the new board has its step and
 the agent of a run in flight or to be resumed, and the checkout can run the new flow. It reads that board from the
@@ -181,10 +192,19 @@ someone else.
 
 - **ai-memory keys.** Each person writes with their own `aim_` key. `aimemory.ReadKey` refuses the root token, whose
   writes carry no author. The username is the GitHub login (`state.SameLogin`).
+- **`copy-store` is the only path that rewrites events into another store.** It keeps path and body. It refuses
+  tampered pages and another person's events (the destination stamps the copier as author), refuses while a run is
+  open, and never deletes or overwrites, in the source or the destination. No person's event is written before a page
+  of the same run has come back under `identity`: a non-event key check page when there is no other.
 - **Consent.** Nothing starts a run on a machine without that checkout's `taken`: a person's `take`, or tick under
   `auto_take`, which the person turns on in their own `config.toml`. Assigning and approving start nothing by
   themselves. An agent or check gets `auto_take` off. A person's confirmed `update` renews a consent valid in this
-  checkout onto the new flow (§7), with its scope, and never creates or moves one.
+  checkout onto the new flow (§7), with its scope, and never creates or moves one. `auto_take` consents only to a
+  card whose effective owner is that person, or an unowned card they created (`TestAutoTakeOnlyMine`,
+  `TestAutoTakeOwnerBeatsCreator`), so one person's card never spends another's tokens. The fold refuses an auto
+  take of a card owned by someone else, such as one assigned between a tick's read and its append
+  (`TestFoldAutoTakenRefusesAnothersCard`). The creator rule is the engine's, not the fold's, so older logs replay
+  unchanged (`TestFoldAutoTakenUnownedByNonCreator`).
 - **Approvals.** A gate is decided only by its effective owner, when it has one. An approval records the run and
   fingerprint it saw, and a check compares them with the current state.
 - **People commands refuse inside an agent or check** (`BERIMBAU_CONTRACT`). This stops accidents only: an agent
@@ -194,3 +214,11 @@ someone else.
 - **`isolated_home`** gives an agent an empty `HOME` in its run directory. It copies no credential file in, and it
   does not hide the person's files. A model token the person allows through `[env]` is visible to the agent's own
   tools.
+
+## 9. Compatibility
+
+A board written by v0.2.0 loads and runs on every later engine: its `board.toml`, its `config.toml` and its store.
+A command, subcommand or flag is renamed or removed only through the deprecation table
+(`internal/cli/deprecation.go`). The frozen board and command line in `testdata/compat/v0.2.0/` are never edited.
+`TestCompatBoardRuns`, `TestCompatSurfaceParses`, `TestCompatFixtureIsFrozen` and
+`scripts/verify --scenario upgrade-from-v0.2.0` hold this.

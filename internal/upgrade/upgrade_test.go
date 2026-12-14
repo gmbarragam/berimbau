@@ -87,18 +87,62 @@ func write(t *testing.T, path, content string) {
 	}
 }
 
-// module is a throwaway berimbau module committed on main, and its HEAD.
+// module is a throwaway berimbau module committed on main and tagged as the release
+// v<version>, and its HEAD.
 func module(t *testing.T, version string) (dir, head string) {
 	t.Helper()
 	dir = t.TempDir()
 	write(t, filepath.Join(dir, "go.mod"), "module berimbau\n")
-	write(t, filepath.Join(dir, "VERSION"), version+"\n")
 	write(t, filepath.Join(dir, "cmd/berimbau/main.go"), fakeMain)
 	write(t, filepath.Join(dir, "internal/engine/engine.go"), fakeEngine)
 	run(t, dir, "git", "init", "-q", "-b", "main")
 	run(t, dir, "git", "add", ".")
 	run(t, dir, "git", "commit", "-q", "-m", "first")
+	run(t, dir, "git", "tag", "v"+version)
 	return dir, run(t, dir, "git", "rev-parse", "HEAD")
+}
+
+func commit(t *testing.T, dir, subject string) (head string) {
+	t.Helper()
+	run(t, dir, "git", "commit", "-q", "--allow-empty", "-m", subject)
+	return run(t, dir, "git", "rev-parse", "HEAD")
+}
+
+// TestUpgradeVersionsEachCommit: a release tag's commit is the release; a later commit
+// counts the commits since and names itself. A tag with a suffix is no release.
+func TestUpgradeVersionsEachCommit(t *testing.T) {
+	isolate(t)
+	dir, _ := module(t, "0.3.0")
+	installed := install(t)
+	build := func(want string) {
+		t.Helper()
+		res, err := upgrade.Run(context.Background(), opts(installed, dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Version != want {
+			t.Errorf("version = %q, want %q", res.Version, want)
+		}
+	}
+	first := commit(t, dir, "one")
+	build("0.3.0-1-g" + first[:12])
+	second := commit(t, dir, "two")
+	run(t, dir, "git", "tag", "v9.0.0-rc1")
+	build("0.3.0-2-g" + second[:12])
+	run(t, dir, "git", "tag", "v0.4.0")
+	build("0.4.0")
+}
+
+func TestUpgradeRefusesCheckoutWithoutReleaseTag(t *testing.T) {
+	isolate(t)
+	dir, _ := module(t, "0.3.0")
+	run(t, dir, "git", "tag", "-d", "v0.3.0")
+	installed := install(t)
+	_, err := upgrade.Run(context.Background(), opts(installed, dir))
+	if err == nil || !strings.Contains(err.Error(), "release tag") {
+		t.Fatalf("err = %v, want it to ask for a release tag", err)
+	}
+	untouched(t, installed)
 }
 
 const oldScript = "#!/bin/sh\necho old\n"
@@ -155,7 +199,7 @@ func TestUpgradeInstallsFromFlagCheckout(t *testing.T) {
 func TestUpgradeRefusesDirtyCheckout(t *testing.T) {
 	isolate(t)
 	dir, _ := module(t, "0.3.0")
-	write(t, filepath.Join(dir, "VERSION"), "0.4.0\n")
+	write(t, filepath.Join(dir, "go.mod"), "module berimbau\n\n")
 	installed := install(t)
 	_, err := upgrade.Run(context.Background(), opts(installed, dir))
 	if err == nil || !strings.Contains(err.Error(), "local changes") {
@@ -306,9 +350,8 @@ func TestUpgradePullsWhenOriginExists(t *testing.T) {
 	origin, _ := module(t, "0.3.0")
 	clone := filepath.Join(t.TempDir(), "clone")
 	run(t, "", "git", "clone", "-q", origin, clone)
-	write(t, filepath.Join(origin, "VERSION"), "0.5.0\n")
-	run(t, origin, "git", "commit", "-q", "-am", "newer")
-	want := run(t, origin, "git", "rev-parse", "HEAD")
+	want := commit(t, origin, "newer")
+	run(t, origin, "git", "tag", "v0.5.0") // the pull brings the tag
 	installed := install(t)
 	res, err := upgrade.Run(context.Background(), opts(installed, clone))
 	if err != nil {

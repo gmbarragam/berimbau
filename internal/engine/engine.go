@@ -29,7 +29,9 @@ import (
 
 // Version and Commit are set at build time with
 // -ldflags "-X berimbau/internal/engine.Version=… -X berimbau/internal/engine.Commit=…".
-// A plain go build is "dev", which meets any min_engine.
+// A release is "X.Y.Z"; a build of a later commit of main is "X.Y.Z-N-gCOMMIT", N
+// commits after it (git describe without the v); board.EngineBelow orders both. A plain
+// go build is "dev", which meets any min_engine.
 var (
 	Version = "dev"
 	Commit  = "unknown"
@@ -136,11 +138,14 @@ type View struct {
 	ShortOfRoom bool
 	// AutoTakeable is a free card that a tick here takes under auto_take once it fits.
 	AutoTakeable bool
+	// NotYours is auto_take on here and leaving a free card because it has no effective
+	// owner and someone else created it.
+	NotYours bool
 }
 
 // view is c as Status and Card show it. It reads the run directory and writes nothing.
 func (e *Engine) view(c state.Card, env Env) View {
-	v := View{Card: c, Hold: HoldFor(c, env)}
+	v := View{Card: c, Hold: e.holdOf(c, env), NotYours: e.notYours(c, env.Flow)}
 	v.Mine, _ = c.ConsentFor(e.d.Actor.Checkout)
 	v.AutoTakeable = !e.d.Paused && e.autoTakes(c, env.Flow) && e.weight(c.Step) <= e.wip()
 	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {
@@ -230,25 +235,25 @@ func (e *Engine) Cancel(ctx context.Context, ref, reason string) (state.Card, er
 
 // Status folds every card, in id order, with its hold here. The views carry no records.
 func (e *Engine) Status(ctx context.Context) ([]View, error) {
-	views, _, err := e.status(ctx)
+	views, _, _, err := e.status(ctx)
 	return views, err
 }
 
-// status is Status with the Env the holds were read from.
-func (e *Engine) status(ctx context.Context) ([]View, Env, error) {
+// status is Status with the Env the holds were read from and the board's history.
+func (e *Engine) status(ctx context.Context) ([]View, Env, eventlog.History, error) {
 	snap, err := e.log().Snapshot(ctx)
 	if err != nil {
-		return nil, Env{}, err
+		return nil, Env{}, eventlog.History{}, err
 	}
 	env, err := e.holdEnv(ctx, snap.Board)
 	if err != nil {
-		return nil, Env{}, err
+		return nil, Env{}, eventlog.History{}, err
 	}
 	views := make([]View, len(snap.Cards))
 	for i, h := range snap.Cards {
 		views[i] = e.view(state.Fold(h), env)
 	}
-	return views, env, nil
+	return views, env, snap.Board, nil
 }
 
 func takenHere(views []View) []View {
@@ -266,13 +271,16 @@ type Overview struct {
 	Name       string
 	Now        stamp.Wall
 	Paused     bool
+	// FlowBehind and FetchFailed are nil when there is nothing to say (upstream.go).
+	FlowBehind  *FlowBehind
+	FetchFailed *FetchFailure
 }
 
 // Overview is Status, or Status limited to the cards taken in this checkout when mine, with the capacity and the reservation. Used
 // and Weightless count every card of the board either way, and so does the choice of the
 // reserver. It writes nothing.
 func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
-	views, env, err := e.status(ctx)
+	views, env, board, err := e.status(ctx)
 	if err != nil {
 		return Overview{}, err
 	}
@@ -300,6 +308,7 @@ func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
 		views = takenHere(views)
 	}
 	o.Cards = views
+	o.FlowBehind, o.FetchFailed = e.flowBehind(ctx, board), e.fetchFailure(ctx)
 	return o, nil
 }
 

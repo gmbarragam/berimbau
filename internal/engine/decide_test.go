@@ -462,6 +462,11 @@ func TestRow09ExitChecks(t *testing.T) {
 		{"launch lost: start over", at(exitCard(a)).job(exitJob(runA, 0), launchBy(now.Add(-10*time.Second))), start(0)},
 		{"another checkout's run", at(exitCard(run(runA, other))), engine.Nothing{}},
 		{"near miss: all passed falls to row 10", at(exitCard(a, 0, 1)), engine.Advance{To: "validate"}},
+		// take moved the card here after another checkout ran it: nothing is left to run there.
+		{"another checkout's run, all passed, taken here", at(exitCard(run(runA, other), 0, 1)), engine.Advance{To: "validate"}},
+		{"another checkout's run, all passed, not taken here", at(exitCard(run(runA, other), 0, 1)).with(func(x *in) {
+			x.env.Checkout = "a third checkout"
+		}), engine.Nothing{}},
 	})
 }
 

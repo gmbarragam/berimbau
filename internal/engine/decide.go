@@ -487,7 +487,10 @@ func running(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) 
 		return agentRun(*r, f.Runs[r.ID], f, env)
 	case state.Exit:
 		r := c.LastRun
-		if r != nil && r.Checkout != env.Checkout {
+		// A run's checks run in the checkout that ran it. Once every one passed there is
+		// nothing left to run on its tree, so a card that take moved here goes on from here:
+		// else an approval here leaves it in exit for good.
+		if r != nil && r.Checkout != env.Checkout && !passedAndTaken(c, st, env.Checkout) {
 			return Nothing{}
 		}
 		if h := held(c, env); h != nil {
@@ -714,6 +717,18 @@ func exitChecks(c state.Card, st board.Step, lim board.Resolved, f Facts, env En
 		return Advance{To: st.Next}
 	}
 	return Done{}
+}
+
+// passedAndTaken reports whether every exit check of c's step st passed and checkout
+// holds the card's consent.
+func passedAndTaken(c state.Card, st board.Step, checkout string) bool {
+	for i := range st.Exit {
+		if !slices.Contains(c.ExitPassed, i) {
+			return false
+		}
+	}
+	taken, _ := c.ConsentFor(checkout)
+	return taken && st.ID == c.Step
 }
 
 func stepGone(c state.Card) Action {

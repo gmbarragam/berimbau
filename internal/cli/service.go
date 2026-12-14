@@ -21,18 +21,26 @@ const serviceUsage = "usage: berimbau service install|uninstall|status [--json]"
 // goos is the platform; a test replaces it.
 var goos = runtime.GOOS
 
+// serviceActions are the subcommands of service.
+var serviceActions = map[string]func(ctx context.Context, stdout io.Writer, asJSON bool) error{
+	"install": func(ctx context.Context, w io.Writer, _ bool) error { return serviceInstall(ctx, w) },
+	"uninstall": func(ctx context.Context, w io.Writer, _ bool) error {
+		return serviceUninstall(ctx, w)
+	},
+	"status": serviceStatus,
+}
+
 // serviceCmd is `service install|uninstall|status`: serve under `systemctl --user`.
 func serviceCmd(args []string, stdout, stderr io.Writer, _ NewRepo) int {
-	a, err := parse("service", command{min: 1, max: 1}, args)
+	a, err := parse("service", ownSpecs["service"], args)
+	var action func(context.Context, io.Writer, bool) error
 	if err == nil {
-		switch a.pos[0] {
-		case "install", "uninstall":
-			if a.json {
-				err = errors.New("--json goes with status only")
-			}
-		case "status":
-		default:
+		action = serviceActions[a.pos[0]]
+		switch {
+		case action == nil:
 			err = fmt.Errorf("unknown subcommand %q", a.pos[0])
+		case a.json && a.pos[0] != "status":
+			err = errors.New("--json goes with status only")
 		}
 	}
 	if err != nil {
@@ -46,16 +54,7 @@ func serviceCmd(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		fmt.Fprintln(stderr, "berimbau service: not supported yet on macOS (launchd)")
 		return exitInvalid
 	}
-	ctx := context.Background()
-	switch a.pos[0] {
-	case "install":
-		err = serviceInstall(ctx, stdout)
-	case "uninstall":
-		err = serviceUninstall(ctx, stdout)
-	default:
-		err = serviceStatus(ctx, stdout, a.json)
-	}
-	return exitCode(stderr, "service", err)
+	return exitCode(stderr, "service", action(context.Background(), stdout, a.json))
 }
 
 func serviceInstall(ctx context.Context, stdout io.Writer) error {

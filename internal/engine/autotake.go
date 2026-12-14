@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,21 +23,46 @@ type AutoTake struct {
 // autoNoticed is the file under runs/ that remembers the cost notice was given.
 const autoNoticed = "auto-take-noticed"
 
-// freeToTake reports whether auto_take may take c in checkout for identity: an idle
-// card that only lacks a consent, on a checkout that could run it, which nobody else
-// owns. It is pure, and does not ask about room.
+// freeToTake reports whether auto_take may take c in checkout for identity: a free
+// card whose effective owner is identity, or which nobody owns and identity created.
+// It is pure, and does not ask about room.
 func freeToTake(c state.Card, ff FlowFacts, identity, checkout string) bool {
+	return isFree(c, ff, checkout) && state.SameLogin(cmp.Or(c.EffectiveOwner(), c.Creator), identity)
+}
+
+// isFree reports whether c is an idle card that only lacks a consent, on a checkout
+// that could run it. It does not ask whose it is.
+func isFree(c state.Card, ff FlowFacts, checkout string) bool {
 	if c.Status != state.Idle || c.Phase == state.Closed || c.Active != nil {
 		return false
 	}
 	// HoldFor reports needs_take before the holds about the checkout, so those are
 	// asked separately.
 	h := HoldFor(c, Env{Checkout: checkout, Flow: ff})
-	if h == nil || h.Reason != HoldNeedsTake || checkoutHold(ff) != nil {
-		return false
+	return h != nil && h.Reason == HoldNeedsTake && checkoutHold(ff) == nil
+}
+
+// notYours reports whether auto_take is on here and leaves c only because someone
+// else created it and nobody owns it.
+func (e *Engine) notYours(c state.Card, ff FlowFacts) bool {
+	return e.d.Config.AutoTake && c.EffectiveOwner() == "" && !state.SameLogin(c.Creator, e.d.Actor.ID) &&
+		isFree(c, ff, e.d.Actor.Checkout)
+}
+
+// holdOf is HoldFor as a person reads it here: a card that is not yours says so
+// instead of the take it would otherwise ask for.
+func (e *Engine) holdOf(c state.Card, env Env) *Hold {
+	h := HoldFor(c, env)
+	if h == nil || !e.notYours(c, env.Flow) {
+		return h
 	}
-	owner := c.EffectiveOwner()
-	return owner == "" || state.SameLogin(owner, identity)
+	// HoldFor's detail ends in the step when the consent is per visit.
+	_, step, ok := strings.Cut(h.Detail, " for step ")
+	detail := fmt.Sprintf("not yours: take it or assign it (`berimbau take %s`)", c.ID)
+	if ok {
+		detail += " for step " + step
+	}
+	return &Hold{h.Reason, detail}
 }
 
 // autoTakes is freeToTake for this engine, with auto_take on.

@@ -1,6 +1,7 @@
 package state_test
 
 import (
+	"strings"
 	"testing"
 
 	"berimbau/internal/event"
@@ -61,6 +62,55 @@ func TestFoldTwoAutoTakensOneConsent(t *testing.T) {
 	c := b.fold()
 	if c.Status != state.Idle || c.Consent.Checkout != "aa" || c.Consent.Epoch != epoch || c.FlowPin != tree {
 		t.Errorf("after a duplicate: %s, consent %+v, pin %q", c.Status, c.Consent, c.FlowPin)
+	}
+}
+
+func TestFoldAutoTakenRefusesAnothersCard(t *testing.T) {
+	b := newHist().created()
+	epoch := b.fold().Epoch
+	b.add(assign(ana, "ana", "github:bob", "card")(b, b.fold()))
+	before := b.fold()
+	b.add(autoTake(ana, epoch))
+	c := b.fold()
+	if c.Consent != nil || !ignored(before, c) ||
+		!strings.Contains(c.Warnings[len(c.Warnings)-1], "auto take: the card belongs to github:bob") {
+		t.Errorf("consent %+v, warnings %q; want ana's auto take ignored", c.Consent, c.Warnings)
+	}
+	b.add(autoTake(bob, epoch))
+	if c := b.fold(); c.Consent == nil || c.Consent.By != "github:bob" || !c.Consent.Auto {
+		t.Errorf("consent %+v, want the owner's auto take", c.Consent)
+	}
+
+	b = newHist().created()
+	b.add(assign(ana, "ana", "github:bob", "card")(b, b.fold()))
+	b.add(take(ana, "ana", "card")(b, b.fold()))
+	if c := b.fold(); c.Consent == nil || c.Consent.By != "github:ana" {
+		t.Errorf("consent %+v, warnings %q; want ana's take by hand", c.Consent, c.Warnings)
+	}
+}
+
+func createdBy(who event.Actor) *hist {
+	b := newHist()
+	b.add(ev{kind: event.CardCreated, actor: who, data: event.CardCreatedData{Step: "plan"}})
+	return b
+}
+
+// A v0.2.0 log may hold an auto take of another person's unowned card: it replays.
+func TestFoldAutoTakenUnownedByNonCreator(t *testing.T) {
+	b := createdBy(ana)
+	b.add(autoTake(bob, b.fold().Epoch))
+	if c := b.fold(); c.Creator != ana.ID || c.Consent == nil || c.Consent.By != "github:bob" || len(c.Warnings) != 0 {
+		t.Errorf("creator %q, consent %+v, warnings %q", c.Creator, c.Consent, c.Warnings)
+	}
+}
+
+func TestFoldCreator(t *testing.T) {
+	b := createdBy(ana)
+	first := b.fold().Creator
+	b.add(ev{kind: event.CardCreated, actor: bob, data: event.CardCreatedData{Step: "plan"}})
+	c := b.fold()
+	if first != ana.ID || c.Creator != first || len(c.Warnings) != 1 {
+		t.Errorf("creator %q then %q, warnings %q; want %q both times", first, c.Creator, c.Warnings, ana.ID)
 	}
 }
 

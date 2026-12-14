@@ -1,0 +1,35 @@
+usage: berimbau copy-store <config.toml> [--json]
+
+Copies the board's events, cards and history, from its store into the store that
+config.toml names, such as a shared ai-memory server (see: berimbau help
+config, MOVING A BOARD FROM ALONE TO A TEAM). It copies every card event, claim
+and board event page with the same path and body; other pages are ignored. It
+reads the config and never writes it, and writes as its identity. Then it prints
+the step that switches the board over, in boards.toml: it changes no config
+itself.
+
+It refuses, before it writes anything:
+  - a source page that was tampered with or cannot be read;
+  - an event by another person: the destination would record it as yours;
+  - a card that is running or has an open run: let it finish (berimbau tick) or
+    berimbau stop <card>;
+  - a destination page at one of these paths with another body, or a person's
+    page written by someone else.
+It also refuses a config file that does not exist and one that names the board's
+own store. When the first page it writes comes back under another user than
+identity, the key is not yours: it stops there. That page is never a person's
+event: when only those are left to write, it first writes a key check page,
+copy-store/key-check-<id>.md, which is not an event and stays in the
+destination.
+
+Running it again is safe: it writes only what is missing, so it finishes a copy
+that stopped half way. It never deletes, neither in the source nor in the
+destination.
+
+flags:
+  --json  print copied, already, ignored (pages), config and next as JSON
+
+A person's command: refused inside an agent or a check.
+
+example:
+  berimbau copy-store ~/.config/berimbau/team.toml

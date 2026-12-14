@@ -89,6 +89,31 @@ func TestStatusEmptyBoard(t *testing.T) {
 	golden(t, "empty", got)
 }
 
+func TestStatusFlowBehindLines(t *testing.T) {
+	behind := func(n int) *engine.FlowBehind { return &engine.FlowBehind{Upstream: "origin/main", Commits: n} }
+	worked := stamp.Of(statusNow.Add(-3 * time.Hour))
+	const head = "proj · no cards (wip 1/2)\n"
+	for _, tc := range []struct {
+		name   string
+		behind *engine.FlowBehind
+		failed *engine.FetchFailure
+		want   string
+	}{
+		{"neither", nil, nil, ""},
+		{"one commit", behind(1), nil, "flow behind origin/main: 1 commit changes .berimbau/; run berimbau update\n"},
+		{"three commits", behind(3), nil, "flow behind origin/main: 3 commits change .berimbau/; run berimbau update\n"},
+		{"failed after a success", nil, &engine.FetchFailure{Upstream: "origin/main", Worked: worked},
+			"fetch of origin/main fails; last one worked 3h ago\n"},
+		{"failed with none", nil, &engine.FetchFailure{Upstream: "origin/main"}, "fetch of origin/main fails; none has worked yet\n"},
+	} {
+		o := statusBoard()
+		o.FlowBehind, o.FetchFailed = tc.behind, tc.failed
+		if got := rendered(t, o, statusOpts{}); got != head+tc.want {
+			t.Errorf("%s:\n%s\nwant\n%s", tc.name, got, head+tc.want)
+		}
+	}
+}
+
 func TestStatusOneCardPerState(t *testing.T) {
 	golden(t, "one_per_state", rendered(t, onePerState(), statusOpts{}))
 }
@@ -114,6 +139,26 @@ func TestStatusHidesFinished(t *testing.T) {
 		t.Fatalf("finished cards are listed:\n%s", got)
 	}
 	golden(t, "hides_finished", got)
+}
+
+func TestStatusClosedListsEveryAge(t *testing.T) {
+	got := rendered(t, finishedAndOpen(), statusOpts{closed: true})
+	done, cancelled, found := strings.Cut(got, "\ncancelled\n")
+	open, done, hasDone := strings.Cut(done, "\ndone\n")
+	if !found || !hasDone || strings.Count(done, "old work") != 60 || strings.Count(cancelled, "old work") != 20 ||
+		!strings.Contains(open, "the open one") || !strings.Contains(open, "the next one") || strings.Contains(got, "hidden") {
+		t.Fatalf("--closed:\n%s", got)
+	}
+	if both := rendered(t, finishedAndOpen(), statusOpts{closed: true, done: true}); both != got {
+		t.Errorf("--closed --done:\n%s\nwant\n%s", both, got)
+	}
+}
+
+func TestStatusDoneHiddenLineNamesClosed(t *testing.T) {
+	got := rendered(t, statusBoard(statusView(1, state.Done, 25*time.Hour, "too old")), statusOpts{done: true})
+	if !strings.HasSuffix(got, "\n1 done hidden: berimbau status --closed\n") {
+		t.Fatalf("--done:\n%s", got)
+	}
 }
 
 func TestStatusAllListsFinishedLast(t *testing.T) {

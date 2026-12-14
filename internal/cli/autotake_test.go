@@ -49,6 +49,44 @@ func (p *project) newID(args ...string) string {
 	return c.ID
 }
 
+func TestStatusAndInboxSayNotYours(t *testing.T) {
+	p := autoProject(t, autoSteps)
+	anas := p.newID("ana's card")
+	as := func(login string) {
+		write(t, filepath.Join(p.root, "config.toml"),
+			"identity = \""+login+"\"\nmachine = \"laptop\"\nauto_take = true\n", 0o644)
+	}
+	as("github:bob")
+	bobs := p.newID("bob's card")
+	as("github:ana")
+
+	const said = "not yours: take it or assign it"
+	// Text shows a short id, which both ids here may share: the titles tell them apart.
+	// status prints a card's lines under its title's, inbox one line per item.
+	status := p.text("status")
+	a, b := strings.Index(status, "ana's card"), strings.Index(status, "bob's card")
+	// The newer card, bob's, is listed first.
+	if b < 0 || a < b || strings.Count(status, said) != 1 || !strings.Contains(status[b:a], said) {
+		t.Errorf("status: want it said under bob's card only:\n%s", status)
+	}
+	inbox := p.text("inbox")
+	for _, line := range strings.Split(inbox, "\n") {
+		if strings.Contains(line, "card") && strings.Contains(line, said) != strings.Contains(line, "bob's card") {
+			t.Errorf("inbox: want it said of bob's card only:\n%s", inbox)
+		}
+	}
+	if !strings.Contains(inbox, said) {
+		t.Errorf("inbox says nothing of bob's card:\n%s", inbox)
+	}
+	for _, cmd := range []string{"status", "inbox"} {
+		out := p.text(cmd, "--json")
+		if !strings.Contains(out, said+" (`berimbau take "+bobs+"`)") ||
+			strings.Contains(out, said+" (`berimbau take "+anas+"`)") {
+			t.Errorf("%s --json: want it said of %s and not of %s:\n%s", cmd, bobs, anas, out)
+		}
+	}
+}
+
 func TestTickPrintsAutoTake(t *testing.T) {
 	p := autoProject(t, autoSteps)
 	first := p.newID("first card\nsecond line")

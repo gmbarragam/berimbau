@@ -54,6 +54,9 @@ var (
 func actionsFor(row inboxRow, me string, boardOK bool) []action {
 	kind, c := row.item.Kind, row.view.Card
 	var out []action
+	if kind == string(event.FlowBehind) { // about the board: no card to act on
+		return out
+	}
 	// The engine refuses every write to a card from a newer berimbau.
 	if c.NewerEvent != "" {
 		if row.workspace != "" {
@@ -231,6 +234,10 @@ func (s *inbox) load() error {
 	rows := make([]inboxRow, len(items))
 	for i, it := range items {
 		row := inboxRow{item: it, question: it.Detail}
+		if it.Card == "" { // about the board: there is no card to read
+			rows[i] = row
+			continue
+		}
 		if row.view, err = e.Card(ctx, it.Card); err != nil {
 			return err
 		}
@@ -599,8 +606,10 @@ func (s *inbox) listLines(size winSize, below []string, keys bool) []string {
 func (s *inbox) detailLines(below []string, keys bool) []string {
 	row := s.rows[s.sel]
 	var b bytes.Buffer
-	cardText(&b, row.view) // a Buffer takes every write
-	b.WriteString("\n")
+	if row.item.Card != "" {
+		cardText(&b, row.view) // a Buffer takes every write
+		b.WriteString("\n")
+	}
 	if row.question != "" {
 		fmt.Fprintf(&b, "%s: %s\n", row.item.Kind, row.question)
 	}
