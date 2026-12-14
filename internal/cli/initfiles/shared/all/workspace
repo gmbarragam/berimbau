@@ -5,10 +5,8 @@
 #                   while it has nothing of its own), run .berimbau/deps there if it is executable,
 #                   and print its path
 #   release <card>  remove the worktree (the card's branch stays)
-# Worktrees go under $BERIMBAU_TREES, else $XDG_STATE_HOME/berimbau/trees/<repository>, else
-# $HOME/.local/state/berimbau/trees/<repository>: never beside the repository, in the owner's folders.
-# Of its caller's environment, berimbau gives this hook only PATH and HOME (beside BERIMBAU_ variables
-# of its own, not BERIMBAU_TREES), so when berimbau runs it, that is the $HOME one.
+# Worktrees go under $BERIMBAU_TREES, or the machine state dir
+# ($XDG_STATE_HOME/berimbau/trees/<repository>): never beside the repository, in the owner's folders.
 set -eu
 base=@BASE_SH@
 remote=@REMOTE@   # yes: start from origin's base branch when there is one
