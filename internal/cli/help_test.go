@@ -149,6 +149,19 @@ func TestStartHelpNamesServeAndService(t *testing.T) {
 	}
 }
 
+func TestHelpStartInstallSentence(t *testing.T) {
+	_, out, _ := run("help", "start")
+	text := strings.Join(strings.Fields(out), " ")
+	for _, want := range []string{"From a release, with no Go needed:", "From source, in a checkout of its repository:"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("help start does not say %q", want)
+		}
+	}
+	if strings.Contains(text, "From a checkout of its repository. From a release") {
+		t.Error("help start has a sentence with no verb before the release install")
+	}
+}
+
 func TestNoOrphanHelpFiles(t *testing.T) {
 	want := map[string]bool{"help/overview.txt": true}
 	for _, topic := range topics {
