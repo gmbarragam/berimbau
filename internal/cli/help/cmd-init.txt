@@ -98,5 +98,11 @@ example:
   berimbau init --runner none
   git add .berimbau .gitignore && git commit -m "add berimbau board"
   berimbau update --yes
+  berimbau service install    # once per machine; macOS: berimbau serve
   berimbau add "hello"
-  berimbau tick --watch
+  berimbau status             # finished cards: status --done
+  berimbau report <card>
+
+The service runs every registered board; without systemd user services, run
+berimbau serve in a terminal. To watch this board in the foreground, or to try
+berimbau without a service: berimbau tick --watch.

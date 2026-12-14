@@ -588,8 +588,10 @@ func nextSteps(o initOptions, gitignore ignoreChange) string {
 next:
   %s
   berimbau update --yes           make the committed board the active flow
+  berimbau service install        once per machine (macOS: berimbau serve)
   berimbau add "<title>"          create a card and run it from this checkout
-  berimbau tick --watch           keep it moving until it is done or waits for you
+  berimbau status                 where it is; finished cards: status --done
+  berimbau tick --watch           instead of a service: this board, foreground
 
 %s`, commit, after)
 	b.WriteString("  the board is yours: edit .berimbau/board.toml and .berimbau/agents/, commit, then `berimbau update --yes` (berimbau help flow)\n")

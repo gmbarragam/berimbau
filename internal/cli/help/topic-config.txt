@@ -77,7 +77,7 @@ TOP-LEVEL KEYS
   kind = "file"
     root       directory of the event pages. Default .berimbau/store; a
                relative path is relative to the project.
-  kind = "ai-memory"
+  kind = "ai-memory"   (preview, see THE STORE CHOICES)
     url        required. The server: http://host:port or https://host, with
                an optional base path.
     key_file   required. File that holds your personal aim_ key (a relative
@@ -140,14 +140,19 @@ A project listed twice through a symlink counts as one board; the first entry
 wins. An unknown key or a bad value is an error that names the file.
 
 THE STORE CHOICES
-  file        The default. Events are files under .berimbau/store, on this
+  Preview: it works in tests; it has not been run by a team or with real agy
+  work yet.
+  harness: agy, in an agent file, is preview too (berimbau help agents).
+
+  file       The default. Events are files under .berimbau/store, on this
               machine, so it fits one person on one machine and tests. It is
               local data: do not commit it. Nothing else is needed.
-  ai-memory   Events are pages on an ai-memory server (run with --enable-api),
-              written with your personal key, so the server records who wrote
-              each one. This is the choice for a board that several people or
-              machines share. If the server cannot be reached the board stops
-              advancing and commands exit 3; a run in progress finishes.
+  ai-memory   Preview. Events are pages on an ai-memory server (run with
+              --enable-api), written with your personal key, so the server
+              records who wrote each one. This is the choice for a board that
+              several people or machines share. If the server cannot be reached
+              the board stops advancing and commands exit 3; a run in progress
+              finishes.
 
   [store]
   kind = "ai-memory"
