@@ -91,6 +91,27 @@ func twoAgentBoards(t *testing.T) (a, b *repo, aCard, bCard string) {
 	return a, b, aCard, bCard
 }
 
+// A test's temporary directories are removed only after what its boards launched has ended:
+// a supervisor still writing into one fails the removal.
+func TestRepoWaitsForWhatItLaunched(t *testing.T) {
+	dir := t.TempDir()
+	for name, repoOf := range map[string]func(*testing.T) *repo{"newRepo": newRepo, "another": another} {
+		done := filepath.Join(dir, name)
+		t.Run(name, func(t *testing.T) {
+			if name == "another" {
+				newRepo(t) // the config another() shares
+			}
+			r := repoOf(t)
+			r.ok("init", "--runner", "none")
+			agentBoard(t, r, "sleep 1; : > '"+done+"'")
+			serve("--once")
+		})
+		if _, err := os.Stat(done); err != nil {
+			t.Errorf("%s: the test ended before its agent did: %v", name, err)
+		}
+	}
+}
+
 func TestPausedBoardLaunchesNothingOnServePass(t *testing.T) {
 	a, b, aCard, bCard := twoAgentBoards(t)
 	a.ok("boards", "pause", a.root)
