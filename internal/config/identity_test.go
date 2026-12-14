@@ -115,6 +115,19 @@ func TestEnsureIdentityRejectsBadLogin(t *testing.T) {
 	}
 }
 
+// A second identity line would be a duplicate key: the file would not parse any more.
+func TestEnsureIdentityKeepsAnEmptyOne(t *testing.T) {
+	old := "identity = \"\"\n"
+	p := cfgFile(t, old)
+	l := &lookup{login: "ana"}
+	if err := config.EnsureIdentity(p, l.fn); err != nil {
+		t.Fatal(err)
+	}
+	if l.calls != 0 || read(t, p) != old {
+		t.Fatalf("calls %d, file %q", l.calls, read(t, p))
+	}
+}
+
 // Kept: guards that a file that does not parse is left byte for byte as it was.
 func TestEnsureIdentityBrokenToml(t *testing.T) {
 	old := "machine = = \n"

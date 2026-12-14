@@ -30,10 +30,9 @@ func EnsureIdentity(path string, lookup func() (string, error)) error {
 			mode = fi.Mode().Perm()
 		}
 	}
-	var have struct {
-		Identity string `toml:"identity"`
-	}
-	if _, err := toml.Decode(string(old), &have); err != nil || have.Identity != "" {
+	// A key set to "" counts: a second identity line would make the file not parse.
+	var have map[string]any
+	if md, err := toml.Decode(string(old), &have); err != nil || md.IsDefined("identity") {
 		return nil
 	}
 	login, err := lookup()
