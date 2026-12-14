@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-// With no config.toml, init writes one with auto_take on; once the person adds their
-// identity, a card nobody took is taken and run by the next ticks.
+// With no config.toml, init --runner none writes one with auto_take off; once the person
+// turns it on and adds their identity, a card nobody took is taken and run by the next
+// ticks.
 func TestInitConfigAutoTakesACard(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -49,7 +50,11 @@ func TestInitConfigAutoTakesACard(t *testing.T) {
 	t.Logf("$ cat config.toml\n%s", written)
 	// init wrote a local: identity or left the commented line, as this machine's gh has it.
 	mine := regexp.MustCompile(`(?m)^(# )?identity = .*\n`).ReplaceAllString(string(written), "")
-	write(t, cfg, mine+"identity = \"github:ana\"\nmachine = \"laptop\"\n")
+	on := strings.Replace(mine, "\nauto_take = false\n", "\nauto_take = true\n", 1)
+	if on == mine {
+		t.Fatalf("no auto_take = false line to turn on:\n%s", written)
+	}
+	write(t, cfg, on+"identity = \"github:ana\"\nmachine = \"laptop\"\n")
 	git("git add .berimbau .gitignore && git commit -qm board")
 	show("update", "--yes")
 	id := strings.Fields(show("add", "--no-take", "hello"))[0]

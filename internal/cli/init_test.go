@@ -1068,7 +1068,7 @@ func TestInitIdentityAdvice(t *testing.T) {
 		if !strings.Contains(out, says(file)) || !strings.Contains(out, "wrote "+file) {
 			t.Errorf("output:\n%s", out)
 		}
-		if !strings.Contains(after, "\nauto_take = true\n"+line) || strings.Contains(after, "# identity") {
+		if !strings.Contains(after, "\nauto_take = false\n"+line) || strings.Contains(after, "# identity") {
 			t.Errorf("config:\n%s", after)
 		}
 	})

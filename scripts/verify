@@ -1677,6 +1677,15 @@ def first_run(w):
                         re.MULTILINE)
     if not written:
         raise Failure("init", f"a line naming the local: identity and {w.config}", one_line(out))
+    # These agents only echo: init says so and leaves auto-take off, with nothing to edit.
+    for part in (f"wrote {w.config} with\n  auto_take = false\n", "spend no tokens"):
+        if part not in out:
+            raise Failure("init --runner none", repr(part), one_line(out))
+    if "runs an agent and spends tokens" in out:
+        raise Failure("init --runner none", "no claim that a card spends tokens", one_line(out))
+    with open(w.config, encoding="utf-8") as f:
+        expect("config.toml: auto_take lines", ["auto_take = false"],
+               [l for l in f.read().splitlines() if l.startswith("auto_take")])
     commit_board(w)
     refused = w.berimbau("add", "first card", want=1)
     expect("add before update: stderr",
@@ -1817,7 +1826,7 @@ def agent_setup(w):
     refused = guide_update()
     if not re.fullmatch(r"update exit [1-9]\d*", refused[-1]) or "identity is not set" not in "\n".join(refused):
         raise Failure("update without identity", "'identity is not set' and a non-zero 'update exit'", repr(refused))
-    write(w.config, config.replace("auto_take = true\n", 'auto_take = false\nidentity = "github:verify"\n'))
+    write(w.config, config.replace("auto_take = false\n", 'auto_take = false\nidentity = "github:verify"\n'))
     updated = guide_update()
     if updated[-1] != "update exit 0" or not updated[-2].startswith("flow ") or " is active (" not in updated[-2]:
         raise Failure("update --yes", "'flow <id> is active (...)' then 'update exit 0'", repr(updated))

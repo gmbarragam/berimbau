@@ -343,7 +343,7 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 		fmt.Fprintf(stdout, "  %s\n", f.path)
 	}
 	fmt.Fprint(stdout, registered)
-	said, err := initConfig()
+	said, err := initConfig(o.runner)
 	if err != nil {
 		return err
 	}
@@ -375,7 +375,15 @@ const newConfig = `# Each tick takes the free cards that fit this checkout. Ever
 auto_take = true
 ` + newIdentity
 
-// newIdentity is the line of newConfig that a local: identity replaces.
+// newEchoConfig is newConfig for --runner none, whose agents cost nothing: nothing
+// says the person wants cards that do cost to start by themselves.
+const newEchoConfig = `# The agents of the board init wrote this for only echo: they spend no tokens.
+# With auto_take = true each tick takes the free cards that fit by itself, which
+# spends tokens on a board whose agents run a model. (berimbau help config)
+auto_take = false
+` + newIdentity
+
+// newIdentity is the line of a new config.toml that a local: identity replaces.
 const newIdentity = `# identity = "github:your-login"` + "\n"
 
 // initIdentity settles who is acting with the config at path, which may not exist yet:
@@ -420,8 +428,8 @@ func needsIdentity(path string) string {
 
 // initConfig writes config.toml when there is none, adds to one that exists only the
 // identity it lacks (initIdentity), and returns what to tell the person about
-// auto_take and the identity.
-func initConfig() (string, error) {
+// auto_take and the identity. runner is the board's: what a card costs depends on it.
+func initConfig(runner string) (string, error) {
 	path, err := config.DefaultPath()
 	if err != nil {
 		return "", nil // no home directory: every other command says so
@@ -449,9 +457,14 @@ func initConfig() (string, error) {
 		if _, err := toml.DecodeFile(path, &have); err != nil {
 			return fmt.Sprintf("\n%s exists and was not changed; it does not load: %v\n", path, err) + say, nil
 		}
-		state, how := "off", "add the line auto_take = true to turn it on"
+		// The key may be there already, as false: a second line would not parse.
+		state, how := "off", "set auto_take = true to turn it on"
 		if have.AutoTake {
 			state, how = "on: each tick takes free cards that fit, and each one spends tokens", "set auto_take = false to turn it off"
+			if runner == "none" {
+				state = "on: each tick takes free cards that fit. This board's agents only echo and spend no tokens,\n" +
+					"and the setting is shared with your other boards"
+			}
 		}
 		autoTake := fmt.Sprintf("auto-take is %s; %s.\n", state, how)
 		if wrote {
@@ -462,7 +475,12 @@ func initConfig() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text := newConfig
+	text, wrote := newConfig, "  auto_take = true\neach tick takes free cards that fit, and each one runs an agent and spends tokens;\n"+
+		"set auto_take = false there to turn it off.\n"
+	if runner == "none" {
+		text, wrote = newEchoConfig, "  auto_take = false\nthese agents only echo and spend no tokens. auto_take = true there lets each tick\n"+
+			"take free cards that fit.\n"
+	}
 	if id != "" {
 		text = strings.Replace(text, newIdentity, fmt.Sprintf("identity = %q\n", id), 1)
 	}
@@ -470,8 +488,7 @@ func initConfig() (string, error) {
 	if err := errors.Join(err, f.Close()); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("\nwrote %s with\n  auto_take = true\neach tick takes free cards that fit, and each one runs an agent and spends tokens;\n"+
-		"set auto_take = false there to turn it off.\n", path) + say, nil
+	return fmt.Sprintf("\nwrote %s with\n", path) + wrote + say, nil
 }
 
 func writeInitFiles(dir string, files []initFile) error {
