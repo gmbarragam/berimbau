@@ -1061,6 +1061,46 @@ func TestInitIdentityAdvice(t *testing.T) {
 	})
 }
 
+// A config init cannot write does not fail init, whose board is written by then: it
+// says what line is missing, and claims none was written.
+func TestInitConfigThatCannotBeWritten(t *testing.T) {
+	r := newRepo(t)
+	file := os.Getenv("BERIMBAU_CONFIG")
+	before := "machine = \"laptop\"\n"
+	// The directory of config.toml takes boards.toml, so the read-only one is where a
+	// symlinked config.toml lives, as in a read-only store of dotfiles.
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "config.toml"), before, 0o644)
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "config.toml"), file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	if f, err := os.CreateTemp(dir, "probe"); err == nil {
+		f.Close()
+		t.Skip("a read-only directory is writable to this user")
+	}
+	fakeGH(t, "")
+	localUser(t)
+	out := r.ok("init", "--runner", "none", "--platform", "local")
+	for _, want := range []string{"could not be written: ", "first, say who you are: ", "exists and was not changed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "; edit that line to change it") {
+		t.Errorf("init claims a line it did not write:\n%s", out)
+	}
+	if data, err := os.ReadFile(file); err != nil || string(data) != before {
+		t.Errorf("config %q, %v", data, err)
+	}
+}
+
 // localUser is the identity init writes for the OS user of this test.
 func localUser(t *testing.T) string {
 	t.Helper()

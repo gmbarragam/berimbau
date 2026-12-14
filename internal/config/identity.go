@@ -32,8 +32,12 @@ func EnsureIdentity(path string, lookup func() (string, error)) error {
 // top-level key, so before any table), keeping the file's mode and the rest of it; a
 // missing file is created. id is asked only when the file has no identity. A file that
 // has one, does not read or does not parse, and an id of "", are left alone. It reports
-// whether it wrote.
+// whether it wrote. A symlink stays one: its target is written.
 func WriteIdentity(path string, id func() string) (bool, error) {
+	// The write renames over the path, which would replace the link with a file.
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
 	old, err := os.ReadFile(path)
 	mode := os.FileMode(0o644)
 	switch {

@@ -135,6 +135,25 @@ func TestLocalIdentity(t *testing.T) {
 	}
 }
 
+// A config.toml kept with dotfiles is a symlink: renaming over it would cut the link.
+func TestWriteIdentityThroughASymlink(t *testing.T) {
+	old := "machine = \"m\"\n"
+	target := cfgFile(t, old)
+	link := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if wrote, err := config.WriteIdentity(link, func() string { return "local:ana" }); err != nil || !wrote {
+		t.Fatalf("wrote %v, %v", wrote, err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the config is no longer a symlink: %v", err)
+	}
+	if got, want := read(t, target), "identity = \"local:ana\"\n"+old; got != want {
+		t.Errorf("target %q, want %q", got, want)
+	}
+}
+
 // A second identity line would be a duplicate key: the file would not parse any more.
 func TestEnsureIdentityKeepsAnEmptyOne(t *testing.T) {
 	old := "identity = \"\"\n"

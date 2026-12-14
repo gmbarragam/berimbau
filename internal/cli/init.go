@@ -401,7 +401,12 @@ func initIdentity(path string) (id, say string) {
 			}
 		}
 	}
-	return "", fmt.Sprintf("\nfirst, say who you are: %s needs the line\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
+	return "", needsIdentity(path)
+}
+
+// needsIdentity tells the person to add the identity line init did not write.
+func needsIdentity(path string) string {
+	return fmt.Sprintf("\nfirst, say who you are: %s needs the line\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
 }
 
 // initConfig writes config.toml when there is none, adds to one that exists only the
@@ -420,8 +425,13 @@ func initConfig() (string, error) {
 	if errors.Is(err, fs.ErrExist) {
 		wrote := false
 		if id != "" {
-			if wrote, err = config.WriteIdentity(path, func() string { return id }); err != nil {
-				return "", err
+			// The board is written by now: a config that cannot be is advice, not a failure.
+			wrote, err = config.WriteIdentity(path, func() string { return id })
+			if !wrote {
+				say = needsIdentity(path)
+			}
+			if err != nil {
+				say = fmt.Sprintf("\n%s could not be written: %v", path, err) + say
 			}
 		}
 		var have struct {

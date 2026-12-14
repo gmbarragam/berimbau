@@ -35,7 +35,9 @@ scenarios:
                 then update --yes, add and tick until the one card is done. No
                 config or board file is written by hand.
   init-config   init on a config.toml the person has: an empty identity gets the
-                advice to edit that line, with and without a gh login.
+                advice to edit that line, with and without a gh login; a
+                symlinked one is written through the link; one linked into a
+                read-only directory is left, and init says the line it lacks.
   agent-setup   help setup prints docs/agent-setup.md; the guide's trial with no
                 tokens (init --runner none --platform local, update, add,
                 tick --watch to done) runs on a branch that tracks a remote, with
@@ -1652,6 +1654,35 @@ def init_config(w):
         if f"identity is empty in {w.config}; set that line to" not in out or "from gh" in out:
             raise Failure("init, an empty identity", "the advice to edit that line", one_line(out))
         expect("init, an empty identity: the config", empty, read())
+
+    write(gh, "#!/bin/sh\nexit 1\n", 0o755)
+    mine = 'machine = "laptop"\n'
+    dotfiles = os.path.join(w.dir, "dotfiles", "config.toml")
+    os.makedirs(os.path.dirname(dotfiles))
+    write(dotfiles, mine)
+    os.remove(w.config)
+    os.symlink(dotfiles, w.config)
+    out = init()
+    if "; edit that line to change it" not in out:
+        raise Failure("init, a symlinked config", "the line naming the written identity", one_line(out))
+    expect("init, a symlinked config: still a symlink", True, os.path.islink(w.config))
+    if not re.fullmatch(r'identity = "local:[^"]+"\n' + re.escape(mine), read()):
+        raise Failure("init, a symlinked config", "the identity line first in its target", one_line(read()))
+
+    write(dotfiles, mine)
+    folder = os.path.dirname(dotfiles)
+    os.chmod(folder, 0o555)
+    try:
+        if os.access(folder, os.W_OK):
+            say(f"[{w.name}] read-only directory: skipped, this user can write it")
+            return
+        out = init()
+    finally:
+        os.chmod(folder, 0o755)
+    for line in ("could not be written: ", "first, say who you are: "):
+        if line not in out:
+            raise Failure("init, a read-only config directory", f"a line {line!r}", one_line(out))
+    expect("init, a read-only config directory: the config", mine, read())
 
 
 def agent_setup(w):
