@@ -202,12 +202,6 @@ func render(w io.Writer, out any, asJSON bool) error {
 		}
 		_, err := io.WriteString(w, lines(v.Notes))
 		return err
-	case engine.Overview:
-		if len(v.Cards) == 0 {
-			_, err := fmt.Fprintf(w, "no cards (wip %d/%d)\n", v.Used, v.WIP)
-			return err
-		}
-		return statusTable(w, v)
 	case engine.View:
 		return cardText(w, v)
 	case engine.TickResult:
@@ -309,39 +303,6 @@ func tickText(w io.Writer, r engine.TickResult) error {
 // cardLine is the line a command prints about the card it wrote to.
 func cardLine(w io.Writer, c state.Card) error {
 	_, err := fmt.Fprintf(w, "%s  %s  %s  %s\n", c.ID, c.Step, status(c), firstLine(c.Title))
-	return err
-}
-
-// statusTable is one line per card with its hold here, under it the progress line of
-// its run here or the reservation it holds, then the hold about the checkout, once. The
-// header ends with the capacity of this checkout.
-func statusTable(w io.Writer, o engine.Overview) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "ID\tSTEP\tSTATUS\tHOLD\tTITLE (wip %d/%d)\n", o.Used, o.WIP)
-	var checkout *engine.Hold
-	for _, v := range o.Cards {
-		c, hold := v.Card, "-"
-		if h := v.Hold; h != nil {
-			hold = h.Reason
-			if h.AboutCheckout() {
-				checkout = h
-			}
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", c.ID, c.Step, status(c), hold, firstLine(c.Title))
-		if h := v.Hold; h != nil && h.Reason == engine.HoldNewerEngine {
-			fmt.Fprintf(tw, "\t\t\t\t%s\n", h.Detail)
-		}
-		if line := progressLine(v.Progress); line != "" {
-			fmt.Fprintf(tw, "\t\t\t\t%s\n", line)
-		}
-		if at := v.ReservedSince; at != nil {
-			fmt.Fprintf(tw, "\t\t\t\twaiting for room (reserved since %s)\n", at.Local().Format("15:04"))
-		}
-	}
-	if err := tw.Flush(); err != nil || checkout == nil {
-		return err
-	}
-	_, err := fmt.Fprintf(w, "\nhold: %s: %s\n", checkout.Reason, checkout.Detail)
 	return err
 }
 

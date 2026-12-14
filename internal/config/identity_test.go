@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"berimbau/internal/config"
+	"berimbau/internal/page"
 )
 
 type lookup struct {
@@ -112,6 +113,57 @@ func TestEnsureIdentityRejectsBadLogin(t *testing.T) {
 		if read(t, p) != "machine = \"m\"\n" {
 			t.Errorf("login %q was written", login)
 		}
+	}
+}
+
+func TestLocalIdentity(t *testing.T) {
+	for _, c := range []struct{ user, want string }{
+		{"ana", "local:ana"},
+		{"Ana Silva", "local:ana-silva"},
+		{`CORP\Ana`, "local:ana"},
+		{strings.Repeat("a", 100), "local:" + strings.Repeat("a", 58)},
+		{"", ""},
+		{"...", ""},
+	} {
+		got := config.LocalIdentity(c.user)
+		if got != c.want {
+			t.Errorf("LocalIdentity(%q) = %q, want %q", c.user, got, c.want)
+		}
+		if got != "" && page.SafeName(got) != nil {
+			t.Errorf("LocalIdentity(%q) = %q: %v", c.user, got, page.SafeName(got))
+		}
+	}
+}
+
+// A config.toml kept with dotfiles is a symlink: renaming over it would cut the link.
+func TestWriteIdentityThroughASymlink(t *testing.T) {
+	old := "machine = \"m\"\n"
+	target := cfgFile(t, old)
+	link := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if wrote, err := config.WriteIdentity(link, func() string { return "local:ana" }); err != nil || !wrote {
+		t.Fatalf("wrote %v, %v", wrote, err)
+	}
+	if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the config is no longer a symlink: %v", err)
+	}
+	if got, want := read(t, target), "identity = \"local:ana\"\n"+old; got != want {
+		t.Errorf("target %q, want %q", got, want)
+	}
+}
+
+// A second identity line would be a duplicate key: the file would not parse any more.
+func TestEnsureIdentityKeepsAnEmptyOne(t *testing.T) {
+	old := "identity = \"\"\n"
+	p := cfgFile(t, old)
+	l := &lookup{login: "ana"}
+	if err := config.EnsureIdentity(p, l.fn); err != nil {
+		t.Fatal(err)
+	}
+	if l.calls != 0 || read(t, p) != old {
+		t.Fatalf("calls %d, file %q", l.calls, read(t, p))
 	}
 }
 

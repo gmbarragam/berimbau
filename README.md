@@ -29,6 +29,7 @@ Install Berimbau in this project following https://github.com/gmbarragam/berimba
 ```
 
 The agent detects the machine, installs, asks a few questions, runs a trial card that spends no tokens, removes it, then does the real setup.
+Once installed, `berimbau help search <words>` answers questions offline.
 
 To install by hand:
 
@@ -98,8 +99,9 @@ berimbau tick --watch                  # plan, build, review, done
 berimbau report <card>                 # what happened, from the events
 ```
 
-Your identity comes from `gh api user` on first use, or add
-`identity = "github:you"` to `~/.config/berimbau/config.toml`.
+Your identity comes from `gh api user` on first use. When gh gives no login,
+`init` writes `identity = "local:<user>"` to `~/.config/berimbau/config.toml`;
+change it by editing the line.
 
 `init` picks a template by platform and says which and why. `local` (plan →
 build → review ⇄ fix) needs only git: you merge the branch `card/<id8>` when

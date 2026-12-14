@@ -113,14 +113,17 @@ THE CLAUDE KIT (kit/runner in the berimbau repository)
   work tree, adds .agents/ to the repository's info/exclude, and removes the
   hook when the call ends. A project's own hooks.json is never overwritten
   (the run is refused). Bash rules are read as on pi; a trailing :* is a
-  prefix. Tools map Read, Edit, Write, Bash, Grep, Glob, LS to view_file,
-  replace_file_content and multi_replace_file_content, write_to_file,
-  run_command, grep_search, find_by_name, list_dir; any other agy tool is
-  denied. BypassSandbox is denied. No write or command may touch .agents or
-  .berimbau (only task.md, with writes_card), so an allow rule that names a
-  script under .berimbau/ does not work. A hook that crashes lets the call
-  run, so there are three layers: the guard denies on any error of its own;
-  the run is refused unless the hook command denies a probe; and after an
+  prefix. Tools map Read, Edit, Write, Bash, Grep, Glob, LS to view_file
+  and read_file, replace_file_content and multi_replace_file_content,
+  write_to_file, run_command, grep_search, find_by_name, list_dir; any other
+  agy tool is denied, with a message that names it, and the berimbau tool that
+  would allow it when there is one. A read through view_file or read_file must
+  name a path inside the work tree or the run dir; Grep, Glob and LS calls are
+  judged by name only. BypassSandbox is denied. No write or command may touch
+  .agents or .berimbau (only task.md, with writes_card), so an allow rule that
+  names a script under .berimbau/ does not work. A hook that crashes lets the
+  call run, so there are three layers: the guard denies on any error of its
+  own; the run is refused unless the hook command denies a probe; and after an
   agent run every tool step of the stream is checked again, so that a call
   outside the list that ran fails the run (exit 1). Checks and the scribe have
   the guard but not that last check. max_budget_usd is a token cap, a fixed
@@ -128,9 +131,10 @@ THE CLAUDE KIT (kit/runner in the berimbau repository)
   --print-timeout (from the step's timeout, 30 minutes when there is none)
   bounds agy. Usage is recorded with cost 0. meta.json has agy_version (agy
   updates itself).
-  Not yet verified on a real agy: the names of its tools other than
-  run_command, of their arguments and of the stream's fields, and whether it
-  can write task.md outside the work tree. Where a name differs the call is
+  read_file and its Path argument were seen on agy 1.5.30. Not yet verified on
+  a real agy: the names of its tools other than run_command and read_file, of
+  their other arguments and of the stream's fields, and whether it can write
+  task.md outside the work tree. Where a name differs the call is
   denied or the run fails; where a file tool's step names no path, the check
   after the run judges it by the tool name alone.
 

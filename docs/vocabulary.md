@@ -39,6 +39,7 @@ several roles has one row that lists them in `kind`.
 | `berimbau.service` | unit name | the systemd user unit `service install` writes |
 | `VERSION` | file | the release number at the root of the repository |
 | `help` | command | explains the topics and the commands |
+| `search` | argument of `help` | `berimbau help search <words>`: searches every help page for words |
 | `init` | command | writes a new board |
 | `tick` | command, concept | one pass over the board that starts, collects and checks runs |
 | `report` | command | a card's merge-decision record, from its events |
@@ -80,7 +81,13 @@ several roles has one row that lists them in `kind`.
 | `--to` | flag | the step a card sent back goes to |
 | `--step` | flag | assign the owner of the step, not of the card |
 | `--mine` | flag | only the cards taken here |
-| `--all` | flag | every registered board |
+| `--all` | flag | every registered board; in `status`, also every card of each, the finished ones last |
+| `--done` | flag | `status` lists the cards done or cancelled in the last 24 hours too |
+| `waits for you` | `status` group and summary | the cards `awaiting_human` |
+| `queued` | `status` group and summary | the cards `idle` or `interrupted`: a tick goes on with them |
+| `stopped or failed` | `status` group | the cards `stopped` or `failed` |
+| `hidden` | `status` footer | the finished cards `status` counts and does not list |
+| `waiting for room` | `status` line under a card | an idle card with no hold that this checkout has no capacity for |
 | `setup` | help topic | `berimbau help setup`: the guide a coding agent follows to install and set up berimbau, `docs/agent-setup.md` |
 | `boards.toml` | file | next to `config.toml`: the registry of the boards on this machine |
 | `[[board]]` | TOML table | one registered board in `boards.toml` |
@@ -180,7 +187,7 @@ several roles has one row that lists them in `kind`.
 | `check_timeout` | `board.toml` key | time limit of one check |
 | `on_exhausted` | `board.toml` key | what happens when attempts run out |
 | `weight` | `board.toml` key | units of `wip` a card of the step occupies |
-| `identity` | `config.toml` key | who is acting, as `github:<login>` |
+| `identity` | `config.toml` key | who is acting, as `github:<login>`, or `local:<user>` when `init` found no gh login |
 | `machine` | `config.toml` key; JSON key of `status --all --json` | the name of this machine; in the JSON, `{"used", "wip"}`: the units the boards use of the machine's `wip`, and `error` when the machine config does not load; `service status --json` has `machine_error` for the same |
 | `consent` | `config.toml` key | whether a take covers a card or one step |
 | `kill_grace` | `config.toml` key | time between TERM and KILL |

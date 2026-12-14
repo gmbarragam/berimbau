@@ -58,12 +58,14 @@ func isHelpFlag(args []string) bool {
 	return false
 }
 
-// help runs `berimbau help [<topic>|<command>]`.
+// help runs `berimbau help [<topic>|<command>|search <words>]`.
 func help(args []string, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) == 0:
 		fmt.Fprint(stdout, overview())
 		return exitOK
+	case args[0] == "search":
+		return helpSearch(args[1:], stdout, stderr)
 	case len(args) > 1:
 		return unknownHelp(stderr, "berimbau help: one topic or command at a time")
 	case isHelpFlag(args):

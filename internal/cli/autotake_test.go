@@ -198,9 +198,10 @@ func TestInitWritesAutoTakeConfig(t *testing.T) {
 	r := newRepo(t)
 	path := filepath.Join(t.TempDir(), "sub", "config.toml")
 	t.Setenv("BERIMBAU_CONFIG", path)
-	fakeGH(t, "") // no gh: init then tells the person to add the identity line
+	fakeGH(t, "") // no gh: init then writes a local: identity
+	who := localUser(t)
 	out := r.ok("init", "--runner", "none")
-	for _, want := range []string{"wrote " + path, "auto_take = true", "auto_take = false", "say who you are"} {
+	for _, want := range []string{"wrote " + path, "auto_take = true", "auto_take = false", `identity = "` + who + `" written to`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("init output lacks %q:\n%s", want, out)
 		}
@@ -209,12 +210,12 @@ func TestInitWritesAutoTakeConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"# Each tick takes the free cards", "spends tokens", "\nauto_take = true\n", "# identity = "} {
+	for _, want := range []string{"# Each tick takes the free cards", "spends tokens", "\nauto_take = true\n"} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("config.toml lacks %q:\n%s", want, got)
 		}
 	}
-	write(t, path, string(got)+"identity = \"github:ana\"\n", 0o644)
+	write(t, path, strings.Replace(string(got), who, "github:ana", 1), 0o644)
 	if c, err := config.Load(path, r.root); err != nil || !c.AutoTake {
 		t.Errorf("the written config: %+v, %v", c, err)
 	}

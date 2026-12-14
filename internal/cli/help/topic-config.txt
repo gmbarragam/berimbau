@@ -8,11 +8,15 @@ unknown key or a bad value is an error, and every problem is reported at once.
 Durations are strings such as "10s".
 
 TOP-LEVEL KEYS
-  identity     "github:<login>": who you are. It is the actor of every command
-               you run and the name gates are matched against. Optional: when
-               it is missing, the first command that needs it runs
-               `gh api user --jq .login` and writes identity = "github:<login>"
-               as the first line of this file, once. Without gh, or when gh
+  identity     "github:<login>" or "local:<user>": who you are. It is the actor
+               of every command you run and the name gates are matched against.
+               Optional: when it is missing, the first command that needs it
+               runs `gh api user --jq .login` and writes
+               identity = "github:<login>" as the first line of this file,
+               once. `berimbau init` writes identity = "local:<user>", from
+               your OS user name, when gh gives no login (not for an ai-memory
+               store, whose author must be the GitHub login); change it by
+               editing the line. Without `init` and without gh, or when gh
                fails, nothing is written and the command fails with
                `identity is not set: add identity = "github:<login>"`.
   machine      the machine's name in events. Default: the hostname, lowercased,
@@ -56,7 +60,8 @@ TOP-LEVEL KEYS
                "off" never does. `status` shows "waiting for room (reserved
                since HH:MM)" under that card.
   auto_take    true | false; absent is false. berimbau init writes true into a
-               new config.toml and never edits yours. With true, each tick takes
+               new config.toml and never sets it in yours (it may add the
+               identity line there: see identity). With true, each tick takes
                the free cards that fit in wip, so you need not run `take` card
                by card. Every card taken runs an agent and spends tokens. A
                free card is idle, held only needs_take, and unowned or owned by

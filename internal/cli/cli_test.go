@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,11 +15,17 @@ import (
 	"testing"
 	"time"
 
+	"berimbau/internal/board"
 	"berimbau/internal/cli"
+	"berimbau/internal/config"
 	"berimbau/internal/contract"
+	"berimbau/internal/engine"
+	"berimbau/internal/event"
 	"berimbau/internal/flow"
 	"berimbau/internal/flow/flowtest"
+	"berimbau/internal/ids"
 	"berimbau/internal/proc"
+	"berimbau/internal/store/filestore"
 )
 
 // TestMain makes the test binary the `berimbau __run` supervisor that tick launches.
@@ -174,6 +181,44 @@ func TestTickRunsACardToDone(t *testing.T) {
 	}
 }
 
+// TestNeedsTakeDetail: take is refused while no flow is active, so the hold names
+// update. add creates no such card, so it is seeded through the engine.
+func TestNeedsTakeDetail(t *testing.T) {
+	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
+	cfg, err := config.Load(filepath.Join(p.root, "config.toml"), p.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := board.Load(p.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded, err := engine.Open(engine.Deps{
+		Pages: &filestore.Store{Root: cfg.Store.Root, Author: cfg.Identity},
+		IDs:   ids.New(), Clock: ids.System(), Repo: p.fake, Config: cfg, Root: p.root, Board: b,
+		Actor: event.Actor{Kind: event.ActorHuman, ID: cfg.Identity, Machine: cfg.Machine},
+	}).New(context.Background(), "seeded", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	detail := func() string {
+		t.Helper()
+		var status struct{ Cards []card }
+		p.ok(&status, "status")
+		if len(status.Cards) != 1 || status.Cards[0].Hold == nil || status.Cards[0].Hold.Reason != "needs_take" {
+			t.Fatalf("status --json: %+v", status)
+		}
+		return status.Cards[0].Hold.Detail
+	}
+	if got, want := detail(), "no active flow version: run `berimbau update --yes`"; got != want {
+		t.Errorf("with no active flow: %q, want %q", got, want)
+	}
+	p.ok(&struct{}{}, "update", "--yes")
+	if got, want := detail(), "run `berimbau take "+seeded.ID+"`"; got != want {
+		t.Errorf("after update: %q, want %q", got, want)
+	}
+}
+
 // TestHoldsShowInTickStatusAndCard: a card hold is shown per card; a hold about the
 // checkout once.
 func TestHoldsShowInTickStatusAndCard(t *testing.T) {
@@ -207,7 +252,8 @@ func TestHoldsShowInTickStatusAndCard(t *testing.T) {
 		t.Fatalf("tick with a dirty flow: exit %d\n%s", code, out)
 	}
 	out, _, _ = p.run("status")
-	if strings.Count(out, "flow_dirty") != 3 || !strings.Contains(out, "\nhold: flow_dirty: `.berimbau/` has uncommitted changes\n") {
+	if strings.Count(out, "      hold: flow_dirty\n") != 2 || strings.Count(out, "flow_dirty") != 3 ||
+		!strings.HasSuffix(out, "\nhold: flow_dirty: `.berimbau/` has uncommitted changes\n") {
 		t.Fatalf("status with a dirty flow:\n%s", out)
 	}
 }
@@ -647,7 +693,8 @@ exec sleep 30`})
 	line := string(want[:119]) + "…"
 	out, _, _ := p.run("status")
 	rows := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(rows) != 3 || !strings.HasPrefix(rows[1], c.ID) || strings.TrimSpace(rows[2]) != line || strings.ContainsRune(out, '\x1b') {
+	if len(rows) != 4 || rows[1] != "running" || !strings.HasPrefix(c.ID, strings.Fields(rows[2])[0]) ||
+		strings.TrimSpace(rows[3]) != line || strings.ContainsRune(out, '\x1b') {
 		t.Fatalf("status:\n%s", out)
 	}
 
@@ -661,7 +708,7 @@ exec sleep 30`})
 			write(t, filepath.Join(runs, e.Name(), "progress.json"), `{"line":7}`, 0o644)
 		}
 	}
-	if out, _, _ := p.run("status"); strings.Count(out, "\n") != 2 {
+	if out, _, _ := p.run("status"); strings.Count(out, "\n") != 3 {
 		t.Fatalf("status with a line that is not a string:\n%s", out)
 	}
 

@@ -29,7 +29,19 @@ With no --scenario every scenario below runs, in the order listed; --scenario
 picks fewer (repeat it for more).
 
 scenarios:
-  agent-setup   help setup prints docs/agent-setup.md; the guide's trial with no
+  first-run     no config file and no gh on PATH: init --runner none writes a
+                local:<user> identity and names it and the file; the board is
+                committed; add exits 1 and creates no card before update --yes;
+                then update --yes, add and tick until the one card is done. No
+                config or board file is written by hand.
+  init-config   init on a config.toml the person has: an empty identity gets the
+                advice to edit that line, with and without a gh login; a
+                symlinked one is written through the link; one linked into a
+                read-only directory is left, and init says the line it lacks.
+  agent-setup   help setup prints docs/agent-setup.md; help search puts the page
+                with both words first, as text and --json, lists the topics when
+                no page matches, and bolds the words only on a terminal. The
+                guide's trial with no
                 tokens (init --runner none --platform local, update, add,
                 tick --watch to done) runs on a branch that tracks a remote, with
                 no config and no gh login: the guide's update line, run by sh,
@@ -157,10 +169,11 @@ scenarios:
                 Each card's status and the harness in its runs' meta.json are printed.
 
   agy-harness   the kit runner and the fake agy and claude of kit/runner/testdata/bin, an
-                agent with `harness: agy, claude`, three cards through `add`, `tick`
+                agent with `harness: agy, claude`, four cards through `add`, `tick`
                 and `card`: done on agy; a command denied by the guard hook, then done on
-                agy; agy signed out, so never called with -p, and done on claude. No
-                .agents/hooks.json is left.
+                agy; agy signed out, so never called with -p, and done on claude; two
+                read_file calls, one in the work tree allowed and /etc/hostname denied,
+                then done on agy. No .agents/hooks.json is left.
 
   sandbox       the kit runner and the fake claude, ai-jail and bwrap, an agent with
                 `sandbox: ai-jail`: one card is done and the ai-jail argv of each call
@@ -192,6 +205,12 @@ scenarios:
                 pr merge and reports OPEN: the card waits (awaiting_human,
                 agent_needs_human) with gh's reason after one merge call. The fake
                 then reports MERGED, ok <card> and tick end it done.
+
+  status-board  one board with a card done, cancelled, at a gate, stopped,
+                running, waiting for room and not taken: status, status --done,
+                status --all and status --help are run and printed, every short
+                id of status --all resolves with card, and status runs in a
+                pseudo-terminal of 44 columns, with color and with NO_COLOR.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -834,6 +853,9 @@ def neighbour(w):
         run(w.name, ["git", "add", "README.md"], repo, env)
         run(w.name, ["git", "commit", "-q", "-m", "first commit"], repo, env)
         at(repo, "init", "--runner", "none")
+    run(w.name, ["git", "add", ".berimbau", ".gitignore"], repos[0], env)
+    run(w.name, ["git", "commit", "-q", "-m", "add berimbau board"], repos[0], env)
+    at(repos[0], "update", "--yes")
     at(repos[0], "add", "--no-take", "neighbour card")
     # The second board has a config of its own with no identity; a gh that logs its calls.
     other = os.path.join(w.dir, "other.toml")
@@ -1408,8 +1430,9 @@ AGY_AGENT = ("---\nharness: agy, claude\nmodel: {agy: gemini-3-pro, claude: sonn
 
 
 def agy_harness(w):
-    """An agent with `harness: agy, claude` runs on agy, goes on after a denied command, and
-    falls back to claude when agy is signed out (kit runner, fake agy and claude)."""
+    """An agent with `harness: agy, claude` runs on agy, goes on after a denied command,
+    falls back to claude when agy is signed out, and reads with read_file inside the work
+    tree only (kit runner, fake agy and claude)."""
     fakes = os.path.join(CHECKOUT, "kit", "runner", "testdata", "bin")
     path = w.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
     logs = {n: os.path.join(w.dir, f"{n}.log") for n in ("agy", "claude")}
@@ -1484,16 +1507,21 @@ def agy_harness(w):
         decisions = []
         for name in glob.glob(os.path.join(w.repo, ".berimbau", "runs", card, "**", "guard.log"), recursive=True):
             with open(name, encoding="utf-8") as f:
-                decisions += [f"{e['decision']} {e['subject']}" for e in map(json.loads, f)]
+                decisions += [f"{e['decision']} {e['tool'] + ' ' if scenario == 'read' else ''}{e['subject']}"
+                              for e in map(json.loads, f)]
         say(f"[{w.name}] {label}: guard.log {decisions}")
+        # the allowed path is in the card's work tree, whose name changes from run to run
         expect(f"{label}: guard.log", {"done": ["allow git status"], "denied": ["deny curl http://example.invalid/x"],
-                                       "signed_out": []}[scenario], decisions)
+                                       "signed_out": [],
+                                       "read": ["allow read_file README.md", "deny read_file /etc/hostname"]}[scenario],
+               [re.sub(r"^(allow read_file ).*/(README\.md)$", r"\1\2", d) for d in decisions])
         expect(f"{label}: hooks.json left", [],
                glob.glob(os.path.join(w.repo, "**", ".agents", "hooks.json"), recursive=True))
 
     case("agy done", "done", "agy", 1, 0, "Ran it.")
     case("agy denied then done", "denied", "agy", 1, 0, "Ran it.")
     case("agy signed out", "signed_out", "claude", 0, 1, "agy skipped: agy is not signed in: run agy login --no-browser")
+    case("agy reads", "read", "agy", 1, 0, "Ran it.")
 
 
 SANDBOX_AGENT = ("---\nharness: claude\nmodel: sonnet\ntools: Read\nmax_budget_usd: 0.5\nsandbox: ai-jail\n---\n"
@@ -1586,6 +1614,143 @@ def sandbox(w):
     expect("claude calls without ai-jail", before, len(logged("claude")))
 
 
+def help_search(w):
+    """`help search` ranks the page with both words first, in text and as JSON, and bolds only on a terminal."""
+    first = w.berimbau("help", "search", "Mermaid", "graphviz").stdout
+    if not first.startswith("graph  berimbau help graph\n    "):
+        raise Failure("help search", "the graph page first", one_line(first))
+    done = w.berimbau("help", "search", "mermaid", "graphviz", "--json")
+    try:
+        found = json.loads(done.stdout)
+        top = (found[0]["page"], found[0]["command"], found[0]["words"], bool(found[0]["lines"]))
+    except (ValueError, LookupError, TypeError) as e:
+        raise Failure("help search --json", "a list of page, command, words, lines", f"{e!r}: {one_line(done.stdout)}")
+    expect("help search --json: first match", ("graph", "berimbau help graph", ["mermaid", "graphviz"], True), top)
+    none = w.berimbau("help", "search", "zzqxv").stdout
+    for topic in ("setup", "start", "flow", "cards", "agents", "config"):
+        if f"\n  {topic}\n" not in none:
+            raise Failure("help search, no match", f"the topic {topic}", one_line(none))
+    expect("help search, piped: escape codes", False, "\x1b" in first + done.stdout + none)
+
+    main, side = pty.openpty()
+    proc = subprocess.Popen([w.binary, "help", "search", "graphviz"], cwd=w.repo, env=w.env(), stdin=side,
+                            stdout=side, stderr=side)
+    os.close(side)
+    screen = b""
+    try:
+        while True:
+            if not select.select([main], [], [], COMMAND_TIMEOUT)[0]:
+                raise Failure("help search on a terminal", "the output to end", repr(screen))
+            try:
+                chunk = os.read(main, 4096)
+            except OSError:  # EIO: the program closed the terminal
+                break
+            if not chunk:
+                break
+            screen += chunk
+        proc.wait(timeout=COMMAND_TIMEOUT)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        os.close(main)
+    say(f"[{w.name}] $ berimbau help search graphviz  (on a terminal)\n{screen.decode(errors='replace')!r}")
+    if b"\x1b[1mGraphviz\x1b[0m" not in screen:
+        raise Failure("help search on a terminal", "Graphviz in bold", repr(screen))
+
+
+def first_run(w):
+    """From init to a card done with no file edited by hand, by a person gh does not know."""
+    first_commit(w)
+    os.remove(w.config)
+    links = os.path.join(w.dir, "links")  # only what the run needs: no gh, wherever one is installed
+    os.makedirs(links)
+    for tool in ("git", "sh", "cat", "head", "mkdir", "dirname", "basename", "env"):
+        real = shutil.which(tool)
+        if not real:
+            raise Failure("PATH", f"{tool} on PATH", "no such program")
+        os.symlink(real, os.path.join(links, tool))
+    w.extra = {"PATH": links}
+    expect("gh on PATH", None, shutil.which("gh", path=links))
+
+    out = w.berimbau("init", "--runner", "none").stdout
+    written = re.search(r'^identity = "(local:[^"]+)" written to ' + re.escape(w.config) + "; edit that line", out,
+                        re.MULTILINE)
+    if not written:
+        raise Failure("init", f"a line naming the local: identity and {w.config}", one_line(out))
+    commit_board(w)
+    refused = w.berimbau("add", "first card", want=1)
+    expect("add before update: stderr",
+           "berimbau add: no active flow: run `berimbau update --yes` first (berimbau help flow)\n", refused.stderr)
+    expect("add before update: the cards", [], w.cards())
+    w.berimbau("update", "--yes")
+    card = w.json("add", "first card", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the new card", "none")
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while True:
+        w.berimbau("tick")
+        cards = w.cards()
+        if [c.get("status") for c in cards] == ["done"]:
+            break
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"one card done within {DONE_TIMEOUT}s", one_line(cards))
+        time.sleep(0.2)
+    expect("status --json: the cards", [card], [c.get("id") for c in cards])
+    authors = {e["author"] for e in w.json("card", card, "--json")["events"]}
+    expect("card --json: the events' author", {written.group(1)}, authors)
+
+
+def init_config(w):
+    """What init says and does with a config.toml the person already has."""
+    first_commit(w)
+    gh = os.path.join(w.bin, "gh")
+
+    def init():
+        shutil.rmtree(os.path.join(w.repo, ".berimbau"), ignore_errors=True)
+        return w.berimbau("init", "--runner", "none", "--platform", "local").stdout
+
+    def read():
+        with open(w.config, encoding="utf-8") as f:
+            return f.read()
+
+    empty = 'identity = ""\n'
+    for script in ("exit 1", "echo ana"):
+        write(gh, f"#!/bin/sh\n{script}\n", 0o755)
+        write(w.config, empty)
+        out = init()
+        if f"identity is empty in {w.config}; set that line to" not in out or "from gh" in out:
+            raise Failure("init, an empty identity", "the advice to edit that line", one_line(out))
+        expect("init, an empty identity: the config", empty, read())
+
+    write(gh, "#!/bin/sh\nexit 1\n", 0o755)
+    mine = 'machine = "laptop"\n'
+    dotfiles = os.path.join(w.dir, "dotfiles", "config.toml")
+    os.makedirs(os.path.dirname(dotfiles))
+    write(dotfiles, mine)
+    os.remove(w.config)
+    os.symlink(dotfiles, w.config)
+    out = init()
+    if "; edit that line to change it" not in out:
+        raise Failure("init, a symlinked config", "the line naming the written identity", one_line(out))
+    expect("init, a symlinked config: still a symlink", True, os.path.islink(w.config))
+    if not re.fullmatch(r'identity = "local:[^"]+"\n' + re.escape(mine), read()):
+        raise Failure("init, a symlinked config", "the identity line first in its target", one_line(read()))
+
+    write(dotfiles, mine)
+    folder = os.path.dirname(dotfiles)
+    os.chmod(folder, 0o555)
+    try:
+        if os.access(folder, os.W_OK):
+            say(f"[{w.name}] read-only directory: skipped, this user can write it")
+            return
+        out = init()
+    finally:
+        os.chmod(folder, 0o755)
+    for line in ("could not be written: ", "first, say who you are: "):
+        if line not in out:
+            raise Failure("init, a read-only config directory", f"a line {line!r}", one_line(out))
+    expect("init, a read-only config directory: the config", mine, read())
+
 def agent_setup(w):
     """`help setup` is the guide, and its trial (step 4) runs and is removed without a trace."""
     with open(os.path.join(CHECKOUT, "docs", "agent-setup.md"), encoding="utf-8") as f:
@@ -1597,6 +1762,7 @@ def agent_setup(w):
         raise Failure("help setup", "docs/agent-setup.md byte for byte",
                       f"exit {printed.returncode}, {len(printed.stdout)} bytes")
     say(f"[{w.name}] help setup equals docs/agent-setup.md ({len(printed.stdout)} bytes)")
+    help_search(w)
 
     # A project like most: a .gitignore of its own and a branch that tracks a remote.
     remote = os.path.join(w.dir, "remote.git")
@@ -1624,9 +1790,12 @@ def agent_setup(w):
     for line in ("platform local:", "test command: not run", registered, f"wrote {w.config} with"):
         if line not in out:
             raise Failure("init", f"a line {line!r}", one_line(out))
-    # The gh here is installed and logged in to nobody: init promises no identity from it.
-    if "first, say who you are:" not in out or "will be taken from gh" in out:
-        raise Failure("init", "'first, say who you are:' and no 'will be taken from gh'", one_line(out))
+    # The gh here is installed and logged in to nobody: init promises no identity from it
+    # and writes a local: one.
+    local_line = re.search(r'^identity = "local:[^"]+" written to ' + re.escape(w.config) + "; edit that line", out,
+                           re.MULTILINE)
+    if not local_line or "will be taken from gh" in out:
+        raise Failure("init", "a written 'local:' identity and no 'will be taken from gh'", one_line(out))
     # The repository has a .gitignore of its own, so init says which lines it added.
     added = re.search(r"^added (.+) to \.gitignore\.$", out, re.MULTILINE)
     expect("init: the .gitignore lines added", ".berimbau/runs/ and .berimbau/store/", added and added.group(1))
@@ -1640,13 +1809,15 @@ def agent_setup(w):
     def guide_update():
         return run(w.name, ["sh", "-c", update_line], w.repo, on_path).stdout.splitlines()
 
+    # Without that line the guide's update line still says what is missing.
+    with open(w.config, encoding="utf-8") as f:
+        config, dropped = re.subn(r'^identity = "local:[^"]+"\n', "", f.read(), flags=re.MULTILINE)
+    expect("config.toml: local identity lines", 1, dropped)
+    write(w.config, config)
     refused = guide_update()
     if not re.fullmatch(r"update exit [1-9]\d*", refused[-1]) or "identity is not set" not in "\n".join(refused):
         raise Failure("update without identity", "'identity is not set' and a non-zero 'update exit'", repr(refused))
-    with open(w.config, encoding="utf-8") as f:
-        config = f.read()
-    write(w.config, config.replace("auto_take = true\n", "auto_take = false\n")
-                          .replace('# identity = "github:your-login"', 'identity = "github:verify"'))
+    write(w.config, config.replace("auto_take = true\n", 'auto_take = false\nidentity = "github:verify"\n'))
     updated = guide_update()
     if updated[-1] != "update exit 0" or not updated[-2].startswith("flow ") or " is active (" not in updated[-2]:
         raise Failure("update --yes", "'flow <id> is active (...)' then 'update exit 0'", repr(updated))
@@ -2307,7 +2478,125 @@ def init_auto_merge(w):
     expect("gh merges", ["pr merge --merge --body auto-merged: two-way door"], merges())
 
 
+def status_on_terminal(w, cols, extra):
+    """What status prints in a pseudo-terminal of cols columns, with extra in its environment."""
+    main, side = pty.openpty()
+    fcntl.ioctl(side, termios.TIOCSWINSZ, struct.pack("HHHH", 40, cols, 0, 0))
+    env = w.env()
+    env.pop("NO_COLOR", None)
+    env.update(extra)
+    proc = subprocess.Popen([w.binary, "status"], cwd=w.repo, env=env, stdin=side, stdout=side, stderr=side)
+    os.close(side)
+    screen = b""
+    try:
+        while select.select([main], [], [], COMMAND_TIMEOUT)[0]:
+            try:
+                got = os.read(main, 4096)
+            except OSError:  # Linux: the other side is closed
+                break
+            if not got:
+                break
+            screen += got
+        expect("status on a terminal: exit", 0, proc.wait(timeout=COMMAND_TIMEOUT))
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        os.close(main)
+    text = screen.decode(errors="replace").replace("\r\n", "\n")
+    shown = "".join(f"{k}={v} " for k, v in extra.items())
+    say(f"[{w.name}] $ {shown}berimbau status  (a terminal of {cols} columns)\n" + text.replace("\x1b", "\\x1b").rstrip("\n"))
+    return text
+
+
+def status_board(w):
+    """status at a glance over a card in each state a person meets."""
+    first_commit(w)
+    init(w, "local")
+    block = os.path.join(w.dir, "block")
+    agents = os.path.join(w.repo, ".berimbau", "agents")
+    os.makedirs(agents, exist_ok=True)
+    write(os.path.join(agents, "work"),
+          "#!/bin/sh\necho '{\"line\":\"turn 3, reading the board\"}' > \"$BERIMBAU_RUN_DIR/progress.json\"\n"
+          f"while [ -f {shlex.quote(block)} ]; do sleep 0.1; done\n", 0o755)
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nagents = [{ name = "work" }]\nnext = "review"\n\n[[step]]\nid = "review"\ngate = "human"\n')
+    commit_board(w)
+    w.berimbau("update", "--yes")
+
+    def add(title, *flags):
+        card = w.json("add", title, *flags, "--json").get("id")
+        if not card:
+            raise Failure("add", "the id of the card", "none")
+        return card
+
+    def tick_until(card, wanted):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while next(c for c in w.cards() if c["id"] == card).get("status") != wanted:
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"card {card} {wanted} within {DONE_TIMEOUT}s", one_line(w.cards()))
+            w.berimbau("tick")
+            time.sleep(0.2)
+
+    done = add("ship the first release")
+    tick_until(done, "awaiting_human")
+    w.berimbau("ok", done)
+    tick_until(done, "done")
+    w.berimbau("cancel", add("drop the old importer"))
+    gate = add("review the export format")
+    tick_until(gate, "awaiting_human")
+    w.berimbau("stop", add("try another store"))
+    write(block, "")
+    try:
+        running = add("add the export button")
+        tick_until(running, "running")
+        add("rename the flag whose name is far too long for a narrow terminal")
+        add("write the upgrade guide", "--no-take")
+        w.berimbau("tick")
+
+        plain = w.berimbau("status").stdout
+        lines = plain.splitlines()
+        expect("status: the summary",
+               "repo \u00b7 1 running \u00b7 1 waits for you \u00b7 2 queued \u00b7 1 stopped \u00b7 1 done, 1 cancelled (wip 1/1)",
+               lines[0])
+        expect("status: the groups", ["waits for you", "running", "queued", "stopped or failed"],
+               [l for l in lines[1:-1] if not l.startswith(" ")])
+        expect("status: the footer", "1 done and 1 cancelled hidden: berimbau status --all", lines[-1])
+        for want in ("waits for your approval", "turn 3, reading the board", "waiting for room", "hold: needs_take"):
+            if "      " + want not in lines:
+                raise Failure("status", f"a line {want!r} under a card", one_line(plain))
+        if "ship the first release" in plain or "\x1b" in plain:
+            raise Failure("status", "no finished card and no escape code", one_line(plain))
+
+        recent = w.berimbau("status", "--done").stdout
+        everything = w.berimbau("status", "--all").stdout
+        for label, text in (("status --done", recent), ("status --all", everything)):
+            for want in ("\ndone\n", "\ncancelled\n", "ship the first release", "drop the old importer"):
+                if want not in text:
+                    raise Failure(label, repr(want), one_line(text))
+        w.berimbau("status", "--help")
+
+        shorts = re.findall(r"^  ([0-9a-z]{8,})  ", everything, re.M)
+        ids = [c["id"] for c in w.cards()]
+        found = [w.json("card", s, "--json").get("id") for s in shorts]
+        expect("card <short> of every row of status --all", sorted(ids), sorted(found))
+
+        narrow = status_on_terminal(w, 44, {})
+        bare = re.sub(r"\x1b\[[0-9]+m", "", narrow)
+        if "\x1b[33mwaits for you\x1b[0m" not in narrow or "\u2026" not in bare:
+            raise Failure("status on a terminal", "a yellow header and a cut title", one_line(narrow))
+        long_lines = [l for l in bare.splitlines()[1:-1] if len(l) > 44]
+        expect("status on a terminal: card lines over 44 columns", [], long_lines)
+        quiet = status_on_terminal(w, 44, {"NO_COLOR": "1"})
+        if "\x1b" in quiet:
+            raise Failure("NO_COLOR status", "no escape code", one_line(quiet))
+    finally:
+        os.remove(block)
+    tick_until(running, "awaiting_human")  # no agent outlives the scenario
+
+
 SCENARIOS = {
+    "first-run": first_run,
+    "init-config": init_config,
     "agent-setup": agent_setup,
     "local": local,
     "short-names": short_names,
@@ -2335,6 +2624,7 @@ SCENARIOS = {
     "auto-merge": auto_merge,
     "init-auto-merge": init_auto_merge,
     "merge-refused": merge_refused,
+    "status-board": status_board,
 }
 
 
