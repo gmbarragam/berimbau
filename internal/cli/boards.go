@@ -32,14 +32,21 @@ func inboxOf(ctx context.Context, e *engine.Engine) (any, error) {
 	return items, err
 }
 
+// boardsActions are the subcommands of boards, by whether each pauses the board.
+var boardsActions = map[string]bool{"pause": true, "resume": false}
+
 // boardsCmd is `boards`: list the machine's boards, or pause or resume one.
 func boardsCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
-	a, err := parse("boards", command{max: 2}, args)
+	a, err := parse("boards", ownSpecs["boards"], args)
+	var pause, known bool
+	if err == nil && len(a.pos) > 0 {
+		pause, known = boardsActions[a.pos[0]]
+	}
 	switch {
 	case err != nil:
 	case len(a.pos) == 0:
 		return listBoards(a.json, stdout, stderr, newRepo)
-	case a.pos[0] != "pause" && a.pos[0] != "resume":
+	case !known:
 		err = fmt.Errorf("unknown subcommand %q", a.pos[0])
 	case len(a.pos) < 2:
 		err = errors.New("missing <board>")
@@ -52,7 +59,7 @@ func boardsCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	if os.Getenv("BERIMBAU_CONTRACT") != "" {
 		return exitCode(stderr, "boards", errors.New("people commands cannot run inside an agent or a check"))
 	}
-	return exitCode(stderr, "boards", setPaused(stdout, a.pos[1], a.pos[0] == "pause", a.json))
+	return exitCode(stderr, "boards", setPaused(stdout, a.pos[1], pause, a.json))
 }
 
 // setPaused is boards pause and boards resume. Only boards.toml is written: no event.

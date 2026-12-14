@@ -189,3 +189,11 @@ someone else.
 - **`isolated_home`** gives an agent an empty `HOME` in its run directory. It copies no credential file in, and it
   does not hide the person's files. A model token the person allows through `[env]` is visible to the agent's own
   tools.
+
+## 9. Compatibility
+
+A board written by v0.2.0 loads and runs on every later engine: its `board.toml`, its `config.toml` and its store.
+A command, subcommand or flag is renamed or removed only through the deprecation table
+(`internal/cli/deprecation.go`). The frozen board and command line in `testdata/compat/v0.2.0/` are never edited.
+`TestCompatBoardRuns`, `TestCompatSurfaceParses`, `TestCompatFixtureIsFrozen` and
+`scripts/verify --scenario upgrade-from-v0.2.0` hold this.

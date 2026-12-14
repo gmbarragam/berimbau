@@ -56,7 +56,7 @@ type boardStats struct {
 // statsCmd reports each registered board's counts in a window. It writes no event, takes
 // no lock and never runs gh.
 func statsCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
-	a, err := parse("stats", command{max: 0, flags: "since"}, args)
+	a, err := parse("stats", ownSpecs["stats"], args)
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau stats: %v\n%s\n", err, statsUsage)
 		return exitInvalid
