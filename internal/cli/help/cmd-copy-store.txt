@@ -17,7 +17,10 @@ It refuses, before it writes anything:
     page written by someone else.
 It also refuses a config file that does not exist and one that names the board's
 own store. When the first page it writes comes back under another user than
-identity, the key is not yours: it stops there.
+identity, the key is not yours: it stops there. That page is never a person's
+event: when only those are left to write, it first writes a key check page,
+copy-store/key-check-<id>.md, which is not an event and stays in the
+destination.
 
 Running it again is safe: it writes only what is missing, so it finishes a copy
 that stopped half way. It never deletes, neither in the source nor in the

@@ -76,7 +76,7 @@ func (e *Engine) CopyStore(ctx context.Context, dest store.Pages, me string) (Co
 	}
 
 	// A person's pages go last: a key of another user is found out on a page that is not
-	// one of theirs.
+	// one of theirs. When this run has no such page to write first, it writes a key check.
 	slices.SortStableFunc(missing, func(a, b sourcePage) int {
 		rank := func(p sourcePage) int {
 			if p.human() {
@@ -86,7 +86,14 @@ func (e *Engine) CopyStore(ctx context.Context, dest store.Pages, me string) (Co
 		}
 		return cmp.Compare(rank(a), rank(b))
 	})
+	ownKey := false // a page this run wrote came back under me
 	for _, p := range missing {
+		if p.human() && !ownKey {
+			if err := e.checkKey(ctx, dest, me); err != nil {
+				return report, err
+			}
+			ownKey = true
+		}
 		n := store.NewPage{Path: p.v.Path, Body: p.v.Body, Kind: p.v.Kind, Tier: p.v.Tier, Pinned: p.v.Pinned}
 		// A stored version carries no tags or abstract: they come from the event again.
 		if enc, err := page.Encode(p.event); err == nil {
@@ -104,18 +111,37 @@ func (e *Engine) CopyStore(ctx context.Context, dest store.Pages, me string) (Co
 			return report, err
 		}
 		report.Copied++
-		if report.Copied == 1 {
-			v, err := dest.Latest(ctx, n.Path)
-			if err != nil {
+		if !ownKey {
+			if err := writtenBy(ctx, dest, n.Path, me); err != nil {
 				return report, err
 			}
-			if !state.SameLogin(v.Author, me) {
-				return report, fmt.Errorf("the destination's key belongs to another user than identity: %s was written by %q, and identity is %q; "+
-					"nothing else was copied", n.Path, v.Author, me)
-			}
+			ownKey = true
 		}
 	}
 	return report, nil
+}
+
+// checkKey writes a page that is not an event, under a new name, and refuses a key that
+// writes as another user than me. The page stays: nothing is ever deleted.
+func (e *Engine) checkKey(ctx context.Context, dest store.Pages, me string) error {
+	path := "copy-store/key-check-" + e.d.IDs.New("") + ".md"
+	if err := dest.Create(ctx, store.NewPage{Path: path, Body: "# copy-store key check\n"}); err != nil {
+		return err
+	}
+	return writtenBy(ctx, dest, path, me)
+}
+
+// writtenBy refuses when the page this run wrote at path is not authored by me.
+func writtenBy(ctx context.Context, dest store.Pages, path, me string) error {
+	v, err := dest.Latest(ctx, path)
+	if err != nil {
+		return err
+	}
+	if !state.SameLogin(v.Author, me) {
+		return fmt.Errorf("the destination's key belongs to another user than identity: %s was written by %q, and identity is %q; "+
+			"nothing else was copied", path, v.Author, me)
+	}
+	return nil
 }
 
 // sourcePages reads every event page of the board's store, in path order, through the

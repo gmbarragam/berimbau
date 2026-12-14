@@ -2883,10 +2883,10 @@ def init_guided(w):
 
 
 @contextlib.contextmanager
-def ai_memory(w, user):
+def ai_memory(w, *users):
     """A throwaway ai-memory server, as internal/store/aimemory's tests start it: its own data
     dir, HOME and XDG, no AI_MEMORY_*, a free loopback port, stopped by its pid. Yields its
-    URL and the aim_ key of a new human user."""
+    URL and the aim_ key of each new human user."""
     data, home = os.path.join(w.dir, "aimemory", "data"), os.path.join(w.dir, "aimemory", "home")
     os.makedirs(home)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("AI_MEMORY", "XDG_"))}
@@ -2930,9 +2930,11 @@ def ai_memory(w, user):
                 if time.monotonic() > deadline:
                     raise Failure("ai-memory serve", "an answer within 30s", e)
             time.sleep(0.1)
-        request("/admin/human-users", root, {"username": user})
-        key = json.loads(request("/admin/api-credentials", root, {"username": user, "label": "verify"}))["token"]
-        yield f"http://{addr}", key
+        keys = []
+        for user in users:
+            request("/admin/human-users", root, {"username": user})
+            keys.append(json.loads(request("/admin/api-credentials", root, {"username": user, "label": "verify"}))["token"])
+        yield f"http://{addr}", *keys
     finally:
         server.terminate()
         try:
@@ -2954,11 +2956,17 @@ def copy_store(w):
     w.berimbau("add", "idle card")  # taken here and never ticked
     history = [e["id"] for e in w.json("card", done, "--json")["events"]]
 
-    with ai_memory(w, "verify") as (url, key):
+    with ai_memory(w, "verify", "other") as (url, key, other_key):
         write(os.path.join(os.path.dirname(w.config), "ai-memory.key"), key + "\n", 0o600)
-        team = os.path.join(os.path.dirname(w.config), "team.toml")
-        write(team, 'identity = "github:verify"\nmachine = "verify"\n\n'
-                    f'[store]\nkind = "ai-memory"\nurl = "{url}"\nkey_file = "ai-memory.key"\nproject = "verify"\n')
+        write(os.path.join(os.path.dirname(w.config), "other.key"), other_key + "\n", 0o600)
+
+        def server_config(name, key_file, project):
+            path = os.path.join(os.path.dirname(w.config), name)
+            write(path, 'identity = "github:verify"\nmachine = "verify"\n\n'
+                        f'[store]\nkind = "ai-memory"\nurl = "{url}"\nkey_file = "{key_file}"\nproject = "{project}"\n')
+            return path
+
+        team = server_config("team.toml", "ai-memory.key", "verify")
         # BERIMBAU_CONFIG unset from here on: boards.toml picks the board's config.
         env = without(w.env(), "BERIMBAU_")
 
@@ -3004,6 +3012,24 @@ def copy_store(w):
             if time.monotonic() > deadline:
                 raise Failure("tick", f"the idle card done within {DONE_TIMEOUT}s", status)
             time.sleep(0.2)
+
+        # A board of only a person's events, copied with another user's key: no run writes
+        # one of those events under that user, so the right key still finishes the copy.
+        w.repo = os.path.join(w.dir, "repo2")
+        os.makedirs(w.repo)
+        first_commit(w)
+        init(w, "local")
+        commit_board(w)
+        w.berimbau("update", "--yes")
+        w.berimbau("add", "--no-take", "a person's card")
+        wrong = server_config("wrong.toml", "other.key", "wrong-key")
+        for _ in range(2):
+            refused = run(w.name, [w.binary, "copy-store", wrong], w.repo, env, want=1).stderr
+            if "another user" not in refused:
+                raise Failure("copy-store with another key", "the key said to be another user's", one_line(refused))
+        finished = at("copy-store", server_config("right.toml", "ai-memory.key", "wrong-key"))
+        if not re.match(r"copied [1-9]\d* pages, 0 already there, ", finished):
+            raise Failure("copy-store with the right key", "every page copied", one_line(finished))
 
 
 SCENARIOS = {

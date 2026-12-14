@@ -299,6 +299,9 @@ func TestCopyStoreExistsRace(t *testing.T) {
 			p.add(t, "a card", "")
 			dest := destination(t, "github:ana")
 			r := &recorder{Pages: dest, before: func(n store.NewPage) {
+				if _, _, _, ok := page.ParsePath(n.Path); !ok {
+					return // the key check
+				}
 				if !same {
 					n.Body = "# another\n"
 				}
@@ -420,6 +423,52 @@ func TestCopyStoreWrongAuthor(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyRefused(t, q, other, path, "github:bob")
+}
+
+// TestCopyStoreWrongKeyWritesNoPersonsPage: however many times it runs with another user's
+// key, no person's page is written under that user, so the right key finishes the copy. It
+// covers a source of only a person's events, and one whose other pages fill up run by run.
+func TestCopyStoreWrongKeyWritesNoPersonsPage(t *testing.T) {
+	for name, fill := range map[string]func(*testing.T, *project){
+		"only people": func(t *testing.T, p *project) { p.add(t, "one", ""); p.add(t, "two", "") },
+		"mixed":       func(t *testing.T, p *project) { p.fill(t) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := copyProject(t)
+			fill(t, p)
+			source := dump(t, p.pages)
+			dest := destination(t, "github:bob")
+			for run := range len(source) + 1 {
+				before := len(dump(t, dest))
+				if _, err := p.engine().CopyStore(ctx, dest, "github:ana"); err == nil || !strings.Contains(err.Error(), "another user") {
+					t.Fatalf("run %d: error = %v, want one saying the key is another user's", run, err)
+				}
+				written := dump(t, dest)
+				if len(written) != before+1 {
+					t.Fatalf("run %d wrote %d pages, want 1", run, len(written)-before)
+				}
+				for path, body := range written {
+					if _, _, _, ok := page.ParsePath(path); !ok {
+						continue
+					}
+					if ev, err := page.Decode(path, body); err != nil || ev.Actor.Kind == event.ActorHuman {
+						t.Fatalf("run %d wrote %s, %s by %s, %v: a person's page under another user", run, path, ev.Kind, ev.Actor.Kind, err)
+					}
+				}
+			}
+			dest.Author = "github:ana"
+			got := copyOK(t, p, dest)
+			if got.Copied+got.Already != len(source) {
+				t.Errorf("the right key: %+v of %d pages", got, len(source))
+			}
+			after := dump(t, dest)
+			for path, body := range source {
+				if after[path] != body {
+					t.Errorf("%s differs from the source", path)
+				}
+			}
+		})
+	}
 }
 
 func TestCopyStoreIgnoresOtherPages(t *testing.T) {
