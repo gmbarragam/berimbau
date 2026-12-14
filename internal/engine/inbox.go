@@ -13,8 +13,8 @@ import (
 
 // InboxItem is one thing that waits for me.
 type InboxItem struct {
-	Kind   string     `json:"kind"` // gate | assigned | held | failed | stopped | needs_take | blocked
-	Card   string     `json:"card"`
+	Kind   string     `json:"kind"` // gate | assigned | held | failed | stopped | needs_take | blocked | flow_behind
+	Card   string     `json:"card"` // "" for flow_behind, which is about the board
 	Title  string     `json:"title"`
 	Step   string     `json:"step"`
 	Reason string     `json:"reason"`
@@ -40,6 +40,9 @@ func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error) {
 	items := []InboxItem{}
 	for _, h := range snap.Cards {
 		items = append(items, inboxOf(state.Fold(h), h.Records, env, e.d.Config.Identity)...)
+	}
+	if it, ok := e.flowBehindItem(ctx, snap.Board); ok {
+		items = append(items, it)
 	}
 	slices.SortStableFunc(items, func(a, b InboxItem) int {
 		return cmp.Or(strings.Compare(b.Since, a.Since), strings.Compare(a.Card, b.Card), strings.Compare(a.Kind, b.Kind))

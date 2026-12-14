@@ -25,6 +25,9 @@ func ServeLoop(ctx context.Context, interval time.Duration, once bool,
 	return serveLoop(ctx, interval, once, load, tickBoard, sleep, stderr)
 }
 
+// FetchDue is serve's fetch schedule on the clock now.
+func FetchDue(now func() time.Time) func(board string) bool { return (&fetchClock{now: now}).due }
+
 // OpenChecked is openChecked.
 func OpenChecked(root, configPath string, newRepo NewRepo, fill bool) (*engine.Engine, error) {
 	return openChecked(root, configPath, newRepo, fill)

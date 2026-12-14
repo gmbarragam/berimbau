@@ -154,6 +154,12 @@ FLOW VERSIONS AND UPDATE
   The engine never pulls on its own. Each card keeps the flow it was taken on,
   until a take or your own confirmed update moves it (berimbau update --help).
   Change a flow with a commit (a reviewed PR), then run update.
+  So that a merged change is not missed, `serve` fetches every 5 minutes and
+  never pulls. When the upstream's .berimbau/ is ahead of the active flow,
+  `status` prints "flow behind <upstream>: ...", the inbox of the identity
+  serve runs as has one flow_behind item, and notifiers get flow_behind once
+  per new upstream (help config). `update` clears them. An upstream whose
+  history was rewritten shows nothing.
 
 THE FLOW AS DATA
   `berimbau flow --json` prints this board's steps and every way a card moves

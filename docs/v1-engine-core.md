@@ -159,6 +159,9 @@ ignored. `update` refolds after writing to see whether it won. It fast-forwards 
 version is always a tree a clean checkout has reached, and `flow.PlanUpdate` refuses to roll the board back or to
 touch a diverged branch. Only a person's `update` moves the board; the engine never pulls.
 
+`serve` does fetch (refs only, outside the project lock, so a slow remote stops no command) so the lag is shown.
+`status` and `inbox` read local refs only, and `runs/upstream.json` for what `serve`'s fetches saw.
+
 A confirmed `update` also re-pins, under the same lock, the open cards this checkout already consented to: the
 consent is valid here, the card's owner is the person or nobody, it is not stopped, the new board has its step and
 the agent of a run in flight or to be resumed, and the checkout can run the new flow. It reads that board from the

@@ -100,6 +100,16 @@ func renderStatus(w io.Writer, o engine.Overview, opts statusOpts) error {
 	if o.Paused {
 		b.WriteString(pausedLine + "\n")
 	}
+	if f := o.FlowBehind; f != nil {
+		b.WriteString(f.Line() + "\n")
+	}
+	if f := o.FetchFailed; f != nil {
+		worked := "none has worked yet"
+		if !f.Worked.IsZero() {
+			worked = "last one worked " + ageText(stateAge(o.Now, f.Worked)) + " ago"
+		}
+		fmt.Fprintf(&b, "fetch of %s fails; %s\n", f.Upstream, worked)
+	}
 
 	var wShort, wStep, wAge int
 	for _, v := range listed {

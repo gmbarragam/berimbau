@@ -114,6 +114,8 @@ func (e *Engine) updateFacts(ctx context.Context, l *eventlog.Log) (f flow.Facts
 	if err = repo.Fetch(ctx); err != nil {
 		return f, "", err
 	}
+	// upstream.json only feeds status and inbox: failing to write it fails no update.
+	_ = e.upstreamFetched()
 	if f.Up, err = repo.Upstream(ctx); err != nil {
 		return f, "", err
 	}

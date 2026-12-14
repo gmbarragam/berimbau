@@ -273,7 +273,7 @@ func Load(path, project string) (*Config, error) {
 			n.Argv = append([]string{exe}, n.Argv[1:]...)
 		}
 		for _, k := range raw.Kinds {
-			if !slices.Contains(event.Kinds(), event.Kind(k)) {
+			if !slices.Contains(event.Kinds(), event.Kind(k)) && event.Kind(k) != event.FlowBehind {
 				add("%s: %q is not an event kind", at, k)
 			}
 			n.Kinds = append(n.Kinds, event.Kind(k))

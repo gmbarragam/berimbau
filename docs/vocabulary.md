@@ -33,6 +33,10 @@ several roles has one row that lists them in `kind`.
 | `--once` | flag | `serve`: one pass over the boards, then exit |
 | `serve.json` | file | next to `boards.toml`: the pid, version and commit of the running `serve` |
 | `serve-tick` | file | in a board's `.berimbau/runs/`: how the last tick of `serve` went; its mtime is when |
+| `flow_behind` | inbox item kind, notifier kind, JSON key of `status` | the upstream's `.berimbau/` is ahead of the board's active flow |
+| `fetch_failed` | JSON key of `status` | `serve`'s last fetch of the upstream failed |
+| `upstream.json` | file | in a board's `.berimbau/runs/`: what the last fetch saw of the upstream |
+| `flow-behind` | file | in `.berimbau/runs/notify/`: the upstream tree the notifiers were told about |
 | `service` | command | puts `serve` under `systemctl --user` |
 | `boards` | command; JSON key of `boards`, `status --all` and `inbox --all` | lists the registered boards of this machine |
 | `pause` | `boards` subcommand | stops new runs on one board |

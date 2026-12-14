@@ -29,7 +29,14 @@ With no --scenario every scenario below runs, in the order listed; --scenario
 picks fewer (repeat it for more).
 
 scenarios:
-  first-run     the documented first-card path, with no config file and no gh on
+  flow-behind   a board on a branch that tracks a local bare remote, with a
+                notifier. A second clone pushes a commit outside .berimbau/:
+                after serve --once status says nothing. It pushes one inside:
+                status, inbox and the notifier say the flow is behind, once
+                across two passes; update --yes clears it. With the remote moved
+                away, serve --once succeeds and status says the fetch fails.
+
+  first-run    the documented first-card path, with no config file and no gh on
                 PATH: init --runner none writes a local:<user> identity, names it
                 and the file, and names service install before add; the board is
                 committed; add exits 1 and creates no card before update --yes;
@@ -2873,7 +2880,69 @@ def init_guided(w):
     expect("commits of the second repository", "1\n", w.git("rev-list", "--count", "HEAD").stdout)
 
 
+def flow_behind(w):
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    remote, other = os.path.join(w.dir, "remote.git"), os.path.join(w.dir, "other")
+    w.git("init", "-q", "--bare", "-b", "main", remote)
+    w.git("remote", "add", "origin", remote)
+    w.git("push", "-q", "-u", "origin", "main")
+    w.berimbau("update", "--yes")
+
+    told = os.path.join(w.dir, "told")
+    hook = os.path.join(w.bin, "tell")
+    write(hook, f"#!/bin/sh\ncat >> {shlex.quote(told)}\necho >> {shlex.quote(told)}\n", 0o755)
+    with open(w.config, "a", encoding="utf-8") as f:
+        f.write(f'\n[[notifier]]\nname = "tell"\nargv = [{json.dumps(hook)}]\nkinds = ["flow_behind"]\n')
+
+    def deliveries():
+        if not os.path.exists(told):
+            return []
+        with open(told, encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+
+    def push(path, line):
+        with open(os.path.join(other, path), "a", encoding="utf-8") as f:
+            f.write(line)
+        w.git("commit", "-q", "-am", f"change {path}", cwd=other)
+        w.git("push", "-q", cwd=other)
+
+    w.git("clone", "-q", remote, other)
+    push("README.md", "a line outside the flow\n")
+    w.berimbau("serve", "--once")
+    out = w.berimbau("status").stdout
+    if "flow behind" in out or "fetch of" in out:
+        raise Failure("status", "no line for a commit outside .berimbau/", one_line(out))
+
+    push(".berimbau/board.toml", "# a change of the flow\n")
+    line = "flow behind origin/main: 1 commit changes .berimbau/; run berimbau update"
+    w.berimbau("serve", "--once")
+    for command in ("status", "inbox"):
+        out = w.berimbau(command).stdout
+        if line not in out:
+            raise Failure(command, repr(line), one_line(out))
+    w.berimbau("serve", "--once")
+    got = deliveries()
+    say(f"[{w.name}] the notifier read: {json.dumps(got)}")
+    expect("notifier deliveries after two passes", 1, len(got))
+    expect("notifier: card", None, got[0].get("card"))
+    expect("notifier: kind", "flow_behind", got[0].get("event", {}).get("kind"))
+
+    w.berimbau("update", "--yes")
+    out = w.berimbau("status").stdout + w.berimbau("inbox").stdout
+    if "flow behind" in out or "nothing waits for you" not in out:
+        raise Failure("after update", "no line and an empty inbox", one_line(out))
+
+    os.rename(remote, remote + ".away")
+    w.berimbau("serve", "--once")
+    out = w.berimbau("status").stdout
+    if "fetch of origin/main fails; last one worked " not in out:
+        raise Failure("status with no remote", "the fetch line", one_line(out))
+
+
 SCENARIOS = {
+    "flow-behind": flow_behind,
     "first-run": first_run,
     "init-config": init_config,
     "agent-setup": agent_setup,

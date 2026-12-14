@@ -209,6 +209,21 @@ func TestLoadNotifiers(t *testing.T) {
 	}
 }
 
+// flow_behind is a notifier kind though no event of it is written.
+func TestNotifierKindFlowBehind(t *testing.T) {
+	c, err := load(t, notifier(`name = "d"`, `argv = ["true"]`, `kinds = ["flow_behind"]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := c.Notifiers[0]; !d.Wants(event.FlowBehind) || d.Wants(event.Parked) {
+		t.Errorf("kinds = %v", d.Kinds)
+	}
+	if _, err := load(t, notifier(`name = "d"`, `argv = ["true"]`, `kinds = ["flow_ahead"]`)); err == nil ||
+		!strings.Contains(err.Error(), `"flow_ahead" is not an event kind`) {
+		t.Errorf("an unknown kind: %v", err)
+	}
+}
+
 func TestReserveAfter(t *testing.T) {
 	const who = "identity = \"github:ana\"\nmachine = \"laptop\"\n"
 	for _, tc := range []struct{ line, want string }{

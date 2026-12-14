@@ -54,9 +54,18 @@ func serveCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	// The stamp is read before each pass (load starts it), so a command that wrote
 	// during the pass wakes the next sleep at once.
 	var seen int64
+	// A new process has fetched nothing, so --once always fetches.
+	fetches := &fetchClock{now: time.Now}
 	return serveLoop(ctx, a.interval, a.once,
 		func() (*boards.Registry, error) { seen = machine.WakeStamp(); return boards.LoadReal(file) },
-		func(b boards.Board) error { return serveBoard(b, newRepo, stderr) },
+		func(b boards.Board) error {
+			e, err := serveBoard(b, newRepo, stderr)
+			// A tick that failed does not skip the fetch: update may be its cure.
+			if e != nil {
+				serveUpstream(ctx, b.Path, e, fetches, stderr)
+			}
+			return err
+		},
 		func(ctx context.Context, d time.Duration) { machine.Sleep(ctx, d, seen) }, stderr)
 }
 
@@ -146,11 +155,12 @@ func intervalFlag(a *call) error {
 }
 
 // serveBoard ticks one board and leaves the result in its serve-tick file.
-func serveBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
+// The engine it returns is the one the tick ran on, nil when none opened.
+func serveBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) (*engine.Engine, error) {
 	if !hasBoard(b.Path) {
-		return errors.New("missing (no .berimbau/ there)")
+		return nil, errors.New("missing (no .berimbau/ there)")
 	}
-	err := tickBoard(b, newRepo, stderr)
+	e, err := tickBoard(b, newRepo, stderr)
 	line := "ok\n"
 	if err != nil {
 		line = "error: " + strings.ReplaceAll(err.Error(), "\n", "; ") + "\n"
@@ -159,21 +169,71 @@ func serveBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
 	if werr := writeAtomic(filepath.Join(b.Path, ".berimbau", "runs", serveTickFile), []byte(line)); werr != nil {
 		fmt.Fprintf(stderr, "berimbau serve: %s: cannot write %s: %v\n", b.Path, serveTickFile, werr)
 	}
-	return err
+	return e, err
+}
+
+// fetchInterval is how often serve fetches each board's upstream.
+const fetchInterval = 5 * time.Minute
+
+// fetchClock is when this process last fetched each board. now is time.Time with its
+// monotonic reading, so a wall clock that steps changes nothing.
+type fetchClock struct {
+	now  func() time.Time
+	last map[string]time.Time
+}
+
+// due reports whether the board at path is to be fetched now, and records that it is.
+func (c *fetchClock) due(path string) bool {
+	now := c.now()
+	if at, ok := c.last[path]; ok && now.Sub(at) < fetchInterval {
+		return false
+	}
+	if c.last == nil {
+		c.last = map[string]time.Time{}
+	}
+	c.last[path] = now
+	return true
+}
+
+// serveUpstream fetches the board's upstream when it is due, then tells the notifiers
+// if the flow is behind. Its failures are warnings: they fail no pass.
+func serveUpstream(ctx context.Context, path string, e *engine.Engine, fetches *fetchClock, stderr io.Writer) {
+	if ctx.Err() != nil {
+		return
+	}
+	warn := func(what string) {
+		fmt.Fprintf(stderr, "berimbau serve: %s: warning: %s\n", path, what)
+	}
+	if fetches.due(path) {
+		if err := e.FetchUpstream(ctx); err != nil {
+			warn(fmt.Sprintf("fetch: %s", strings.ReplaceAll(err.Error(), "\n", "; ")))
+		}
+	}
+	warnings, err := e.NotifyFlowBehind(ctx)
+	if err != nil {
+		warnings = append(warnings, fmt.Sprintf("notifier pass: %v", err))
+	}
+	for _, w := range warnings {
+		warn(w)
+	}
 }
 
 // tickBoard is one tick of the board at b.Path, with the config the registry gives it.
 // A board that does not load, and any card that failed, is an error. It acts on that
 // board's own checkout, so it keeps filling a missing identity (fill).
-func tickBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
-	e, err := openChecked(b.Path, b.Config, newRepo, true)
-	if err != nil {
-		return err
+func tickBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) (*engine.Engine, error) {
+	e, boardErr, err := openBoard(b.Path, b.Config, newRepo, true)
+	switch {
+	case err != nil:
+		return nil, err
+	case boardErr != nil:
+		// It does not tick, but its upstream is still fetched.
+		return e, boardErr
 	}
 	res, err := e.Tick(context.Background())
 	notifyPass(stderr, "serve", e)
 	if err != nil {
-		return err
+		return e, err
 	}
 	for _, w := range res.Warnings {
 		fmt.Fprintf(stderr, "berimbau serve: %s: warning: %s\n", b.Path, w)
@@ -187,5 +247,5 @@ func tickBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) error {
 	if len(res.Cards) > 0 {
 		fmt.Fprintf(stderr, "berimbau serve: %s: ticked %d card(s)\n", b.Path, len(res.Cards))
 	}
-	return errors.Join(errs...)
+	return e, errors.Join(errs...)
 }
