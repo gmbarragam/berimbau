@@ -128,6 +128,43 @@ func TestReadmeInstallOrder(t *testing.T) {
 	}
 }
 
+// firstCardBlock is the first code block under "## First card in five minutes".
+func firstCardBlock(t *testing.T, readme string) string {
+	t.Helper()
+	_, section, ok := strings.Cut(readme, "\n## First card in five minutes\n")
+	if !ok {
+		t.Fatal("README has no section First card in five minutes")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	_, block, ok := strings.Cut(section, "\n```sh\n")
+	block, _, closed := strings.Cut(block, "\n```")
+	if !ok || !closed {
+		t.Fatal("the first card section has no sh code block")
+	}
+	return block
+}
+
+func TestReadmeFirstCardPath(t *testing.T) {
+	readme := readFile(t, "../README.md")
+	block := firstCardBlock(t, readme)
+	steps := []string{"berimbau init", "git commit", "berimbau update --yes", "berimbau service install",
+		"berimbau add", "berimbau status", "berimbau report"}
+	last := -1
+	for _, step := range steps {
+		at := strings.Index(block, step)
+		if at <= last {
+			t.Errorf("%q at %d, want it after %d (the order is %q)", step, at, last, steps)
+		}
+		last = at
+	}
+	if strings.Contains(block, "tick --watch") {
+		t.Errorf("the first card path ticks by hand:\n%s", block)
+	}
+	if !strings.Contains(readme, "tick --watch") {
+		t.Error("README no longer names tick --watch")
+	}
+}
+
 func TestReadmeStatesLicense(t *testing.T) {
 	if !strings.Contains(readFile(t, "../README.md"), "MIT") {
 		t.Error("README does not state the MIT license")

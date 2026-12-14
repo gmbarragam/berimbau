@@ -29,11 +29,14 @@ With no --scenario every scenario below runs, in the order listed; --scenario
 picks fewer (repeat it for more).
 
 scenarios:
-  first-run     no config file and no gh on PATH: init --runner none writes a
-                local:<user> identity and names it and the file; the board is
+  first-run     the documented first-card path, with no config file and no gh on
+                PATH: init --runner none writes a local:<user> identity, names it
+                and the file, and names service install before add; the board is
                 committed; add exits 1 and creates no card before update --yes;
-                then update --yes, add and tick until the one card is done. No
-                config or board file is written by hand.
+                then update --yes, service install against a fake systemctl (not
+                on macOS), add, serve --once (standing in for the service) until
+                the one card is done, status --done and report. No config or
+                board file is written by hand.
   init-config   init on a config.toml the person has: an empty identity gets the
                 advice to edit that line, with and without a gh login; a
                 symlinked one is written through the link; one linked into a
@@ -1698,6 +1701,11 @@ def first_run(w):
         os.symlink(real, os.path.join(links, tool))
     w.extra = {"PATH": links}
     expect("gh on PATH", None, shutil.which("gh", path=links))
+    # The fake systemctl sits in links: PATH holds nothing else, not even w.bin.
+    calls = os.path.join(w.dir, "systemctl.log")
+    write(os.path.join(links, "systemctl"),
+          f'#!/bin/sh\necho "$*" >> {shlex.quote(calls)}\n'
+          'case "$2" in\nis-active) echo active;;\nshow) echo 0;;\nesac\n', 0o755)
 
     out = w.berimbau("init", "--runner", "none").stdout
     written = re.search(r'^identity = "(local:[^"]+)" written to ' + re.escape(w.config) + "; edit that line", out,
@@ -1718,20 +1726,31 @@ def first_run(w):
     expect("add before update: stderr",
            "berimbau add: no active flow: run `berimbau update --yes` first (berimbau help flow)\n", refused.stderr)
     expect("add before update: the cards", [], w.cards())
+    at = [out.find("berimbau service install"), out.find("berimbau add")]
+    if not 0 <= at[0] < at[1]:
+        raise Failure("init", "'berimbau service install' named before 'berimbau add'", one_line(out))
     w.berimbau("update", "--yes")
+    if sys.platform != "darwin":  # no launchd unit: macOS runs serve in a terminal
+        w.berimbau("service", "install")
+        with open(calls, encoding="utf-8") as f:
+            if "--user enable --now berimbau.service" not in f.read():
+                raise Failure("service install", "systemctl to enable the service", "no such call")
     card = w.json("add", "first card", "--json").get("id")
     if not card:
         raise Failure("add", "the id of the new card", "none")
     deadline = time.monotonic() + DONE_TIMEOUT
     while True:
-        w.berimbau("tick")
+        w.berimbau("serve", "--once")  # stands in for the service
         cards = w.cards()
         if [c.get("status") for c in cards] == ["done"]:
             break
         if time.monotonic() > deadline:
-            raise Failure("tick", f"one card done within {DONE_TIMEOUT}s", one_line(cards))
+            raise Failure("serve --once", f"one card done within {DONE_TIMEOUT}s", one_line(cards))
         time.sleep(0.2)
     expect("status --json: the cards", [card], [c.get("id") for c in cards])
+    for args in (("status", "--done"), ("report", card)):
+        if "first card" not in w.berimbau(*args).stdout:
+            raise Failure(shlex.join(args), "the card 'first card'", "no such text")
     authors = {e["author"] for e in w.json("card", card, "--json")["events"]}
     expect("card --json: the events' author", {written.group(1)}, authors)
 

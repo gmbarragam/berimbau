@@ -149,6 +149,30 @@ func TestStartHelpNamesServeAndService(t *testing.T) {
 	}
 }
 
+func TestHelpStartFirstCardPath(t *testing.T) {
+	_, out, _ := run("help", "start")
+	_, path, ok := strings.Cut(out, "5. A FIRST CARD")
+	if !ok {
+		t.Fatal("help start has no section 5. A FIRST CARD")
+	}
+	steps := []string{"berimbau update --yes", "berimbau service install", `berimbau add "`,
+		"berimbau status", "berimbau report"}
+	last := -1
+	for _, step := range steps {
+		at := strings.Index(path, step)
+		if at <= last {
+			t.Errorf("%q first at %d, want it after %d (the order is %q)", step, at, last, steps)
+		}
+		last = at
+	}
+	add := strings.Index(path, `berimbau add "`)
+	for _, want := range []string{"berimbau serve", "macOS"} {
+		if at := strings.Index(path, want); at < 0 || at > add {
+			t.Errorf("%q first at %d, want it before add at %d", want, at, add)
+		}
+	}
+}
+
 func TestHelpStartInstallSentence(t *testing.T) {
 	_, out, _ := run("help", "start")
 	text := strings.Join(strings.Fields(out), " ")
