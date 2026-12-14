@@ -3,7 +3,9 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -132,7 +134,7 @@ func TestHelpSearchNoMatch(t *testing.T) {
 }
 
 func TestHelpSearchNoWords(t *testing.T) {
-	for _, args := range [][]string{{}, {"--json"}, {""}, {"  "}, {"--"}} {
+	for _, args := range [][]string{{}, {"--json"}, {"--all"}, {""}, {"  "}, {"--"}} {
 		code, out, errs := run(append([]string{"help", "search"}, args...)...)
 		if code != exitInvalid || out != "" || errs != searchUsage+"\n" {
 			t.Errorf("help search %q: exit %d, stdout %q, stderr %q", args, code, out, errs)
@@ -178,7 +180,7 @@ func TestHelpSearchDashWords(t *testing.T) {
 
 func TestHelpSearchFlowHasTwoPages(t *testing.T) {
 	var opens []string
-	for _, m := range searchJSON(t, "flow") {
+	for _, m := range searchJSON(t, "--all", "flow") {
 		if m.Page == "flow" {
 			opens = append(opens, m.Command)
 		}
@@ -194,8 +196,8 @@ func TestHelpSearchHighlights(t *testing.T) {
 	matches := []helpMatch{{Page: "p", Command: "c", Words: []string{"reas", "eason"},
 		Lines: []string{"Reason and REASons", "none here", "easonreas"}}}
 	var bold, plain bytes.Buffer
-	writeMatches(&bold, matches, true)
-	writeMatches(&plain, matches, false)
+	writeMatches(&bold, matches, 0, true)
+	writeMatches(&plain, matches, 0, false)
 	want := "p  c\n    " + on + "Reason" + off + " and " + on + "REASon" + off + "s\n    none here\n    " +
 		on + "easonreas" + off + "\n"
 	if bold.String() != want {
@@ -247,8 +249,149 @@ func TestEveryListedPageIsSearchable(t *testing.T) {
 			continue
 		}
 		longest := slices.MaxFunc(strings.Split(w.text, "\n"), func(a, b string) int { return len(a) - len(b) })
-		if !slices.ContainsFunc(searchJSON(t, "--", longest), func(m helpMatch) bool { return m.Command == w.open }) {
+		if !slices.ContainsFunc(searchJSON(t, "--all", "--", longest), func(m helpMatch) bool { return m.Command == w.open }) {
 			t.Errorf("searching %q does not find %s", longest, w.open)
 		}
+	}
+}
+
+// rehearsalQuestions are the two that a first run asked and search did not answer.
+var rehearsalQuestions = []string{"what waits for me", "send a card back with a reason"}
+
+// searchText runs `berimbau help search <args>` and returns what it prints.
+func searchText(t *testing.T, args ...string) string {
+	t.Helper()
+	code, out, errs := run(append([]string{"help", "search"}, args...)...)
+	if code != exitOK || errs != "" {
+		t.Fatalf("help search %q: exit %d, stderr %q", args, code, errs)
+	}
+	return out
+}
+
+func TestHelpSearchAnswersRehearsalQuestions(t *testing.T) {
+	waits := pageNames(searchJSON(t, strings.Fields(rehearsalQuestions[0])...))
+	if !slices.Contains(waits[:min(len(waits), 3)], "inbox") {
+		t.Errorf("%q: pages %q, want inbox among the first 3", rehearsalQuestions[0], waits)
+	}
+	back := searchJSON(t, strings.Fields(rehearsalQuestions[1])...)
+	if len(back) == 0 || back[0].Page != "back" || back[0].Command != "berimbau help back" {
+		t.Errorf("%q: pages %q, want back first", rehearsalQuestions[1], pageNames(back))
+	}
+	for _, q := range rehearsalQuestions {
+		if apart, quoted := searchText(t, strings.Fields(q)...), searchText(t, q); apart != quoted {
+			t.Errorf("%q as one argument differs from separate arguments", q)
+		}
+	}
+}
+
+func TestHelpSearchHeadBeatsMentions(t *testing.T) {
+	words := []string{"apple", "pear"}
+	pages := []helpPage{
+		{"mention", "m", "usage\n\nsummary\n\napple pear\napple pear\napple pear"},
+		{"apple", "a", "usage\n\nsummary\n\napple"},
+	}
+	if got := pageNames(searchPages(pages, words)); !slices.Equal(got, []string{"apple", "mention"}) {
+		t.Errorf("order %q, want the page that is about apple first", got)
+	}
+	pages = []helpPage{
+		{"one", "o", "apple\n\nsummary\n\napple\napple\napple"},
+		{"two", "t", "apple\n\nsummary\n\npear"},
+	}
+	if got := pageNames(searchPages(pages, words)); !slices.Equal(got, []string{"two", "one"}) {
+		t.Errorf("order %q, want the page with both words first", got)
+	}
+}
+
+func TestHelpSearchHeadTakesWholeWords(t *testing.T) {
+	for _, c := range []struct {
+		name, text, word string
+		want             int
+	}{
+		{"p", "Sends a card", "send", 1},
+		{"p", "back <card>", "card", 1},
+		{"p", "all the cards", "card", 1},
+		{"p", "awaiting", "a", 0},
+		{"p", "awaiting_human", "a", 0},
+		{"p", "name", "me", 0},
+		{"p", "discard, then a card", "card", 1},
+		{"p", "cardss", "card", 0},
+		{"p", "[--test <cmd>]", "--test", 1},
+		{"p", "a [table]", "[", 1},
+		{"p", "usage\n\nsummary\n\napple", "apple", 0},
+		{"p", "usage\n\napple", "apple", 1},
+		{"apple", "usage", "apple", 1},
+		{"p", "", "apple", 0},
+		{"p", "one paragraph", "apple", 0},
+	} {
+		if got := headWords(helpPage{c.name, "", c.text}, []string{c.word}); got != c.want {
+			t.Errorf("%q in page %q with text %q: %d, want %d", c.word, c.name, c.text, got, c.want)
+		}
+	}
+}
+
+func TestHelpSearchShowsTopFive(t *testing.T) {
+	q := strings.Fields(rehearsalQuestions[0])
+	top, every := searchJSON(t, q...), searchJSON(t, append([]string{"--all"}, q...)...)
+	if len(every) <= 6 {
+		t.Fatalf("%d pages match %q, too few to test the cut", len(every), q)
+	}
+	if len(top) != 5 || !reflect.DeepEqual(top, every[:5]) {
+		t.Errorf("%d matches %q, want the first 5 of %q", len(top), pageNames(top), pageNames(every))
+	}
+	want := fmt.Sprintf("\n\n%d more pages matched; --all shows them\n", len(every)-5)
+	if out := searchText(t, q...); !strings.HasSuffix(out, want) {
+		t.Errorf("text %q, want it to end with %q", out, want)
+	}
+	if out := searchText(t, "graphviz"); strings.Contains(out, "matched") {
+		t.Errorf("closing line with nothing cut: %q", out)
+	}
+	for n, closing := range map[int]string{
+		5: "",
+		6: "\n1 more page matched; --all shows it\n",
+		7: "\n2 more pages matched; --all shows them\n",
+	} {
+		shown, more := topMatches(slices.Repeat([]helpMatch{{Page: "p", Command: "c"}}, n))
+		var out bytes.Buffer
+		writeMatches(&out, shown, more, false)
+		if want := strings.Repeat("p  c\n\n", 4) + "p  c\n" + closing; out.String() != want {
+			t.Errorf("%d matches: %q, want %q", n, out.String(), want)
+		}
+	}
+}
+
+func TestHelpSearchAllPrintsEveryMatch(t *testing.T) {
+	for _, q := range rehearsalQuestions {
+		var want []string
+		for _, p := range helpPages() {
+			if len(wordsIn(p.text, strings.Fields(q))) > 0 {
+				want = append(want, p.open)
+			}
+		}
+		slices.Sort(want)
+		var got []string
+		for _, m := range searchJSON(t, "--all", q) {
+			got = append(got, m.Command)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%q --all --json: %q, want %q", q, got, want)
+		}
+		out := searchText(t, "--all", q)
+		if headers := regexp.MustCompile(`(?m)^\S.*  berimbau .*$`).FindAllString(out, -1); len(headers) != len(want) {
+			t.Errorf("%q --all: %d headers, want %d: %q", q, len(headers), len(want), headers)
+		}
+		if strings.Contains(out, "--all shows") {
+			t.Errorf("%q --all has a closing line: %q", q, out)
+		}
+		if after := searchText(t, q, "--all"); after != out {
+			t.Errorf("%q: --all after the words differs from --all before them", q)
+		}
+	}
+}
+
+func TestHelpSearchAllAsWord(t *testing.T) {
+	got := searchJSON(t, "--", "--all")
+	if len(got) == 0 || !slices.Equal(got[0].Words, []string{"--all"}) {
+		t.Errorf("-- --all does not search for --all: %+v", got)
 	}
 }

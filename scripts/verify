@@ -40,7 +40,11 @@ scenarios:
                 read-only directory is left, and init says the line it lacks.
   agent-setup   help setup prints docs/agent-setup.md; help search puts the page
                 with both words first, as text and --json, lists the topics when
-                no page matches, and bolds the words only on a terminal. The
+                no page matches, and bolds the words only on a terminal. It puts
+                the page that answers a question first (inbox among the first 3
+                for what waits for me, back first for sending a card back), prints
+                the top 5 pages with a count of the rest, and every page with
+                --all. The
                 guide's trial with no
                 tokens (init --runner none --platform local, update, add,
                 tick --watch to done) runs on a branch that tracks a remote, with
@@ -1619,7 +1623,26 @@ def sandbox(w):
 
 
 def help_search(w):
-    """`help search` ranks the page with both words first, in text and as JSON, and bolds only on a terminal."""
+    """`help search` ranks the page that answers first, prints the top 5 unless --all, and bolds only on a terminal."""
+    def headers(text):
+        return [line for line in text.splitlines() if re.match(r"\S.*  berimbau ", line)]
+
+    waits = w.berimbau("help", "search", "what", "waits", "for", "me").stdout
+    pages = headers(waits)
+    if "inbox  berimbau help inbox" not in pages[:3]:
+        raise Failure("help search what waits for me", "inbox among the first 3 pages", repr(pages))
+    expect("help search what waits for me: pages", 5, len(pages))
+    closing = r"\d+ more pages matched; --all shows them"
+    if not re.fullmatch(closing, waits.splitlines()[-1]):
+        raise Failure("help search what waits for me", "the closing line last", repr(waits.splitlines()[-1]))
+    question = "send a card back with a reason".split()
+    back = w.berimbau("help", "search", *question).stdout
+    if not back.startswith("back  berimbau help back\n"):
+        raise Failure("help search send a card back", "the back page first", one_line(back))
+    every = w.berimbau("help", "search", *question, "--all").stdout
+    if len(headers(every)) <= 5 or "--all shows" in every:
+        raise Failure("help search --all", "more than 5 pages and no closing line", one_line(every))
+
     first = w.berimbau("help", "search", "Mermaid", "graphviz").stdout
     if not first.startswith("graph  berimbau help graph\n    "):
         raise Failure("help search", "the graph page first", one_line(first))
