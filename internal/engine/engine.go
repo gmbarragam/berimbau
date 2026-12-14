@@ -29,7 +29,9 @@ import (
 
 // Version and Commit are set at build time with
 // -ldflags "-X berimbau/internal/engine.Version=… -X berimbau/internal/engine.Commit=…".
-// A plain go build is "dev", which meets any min_engine.
+// A release is "X.Y.Z"; a build of a later commit of main is "X.Y.Z-N-gCOMMIT", N
+// commits after it (git describe without the v); board.EngineBelow orders both. A plain
+// go build is "dev", which meets any min_engine.
 var (
 	Version = "dev"
 	Commit  = "unknown"

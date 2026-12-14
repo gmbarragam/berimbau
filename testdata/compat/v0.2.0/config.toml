@@ -1,0 +1,24 @@
+identity = "github:verify"
+machine = "verify"
+consent = "card"
+kill_grace = "5s"
+inline_wait = "10s"
+wip = 2
+reserve_after = "10m"
+auto_take = false
+
+[store]
+kind = "file"
+root = ".berimbau/store"
+
+[env]
+"agent:builder" = ["TERM"]
+
+[[notifier]]
+name = "quiet"
+argv = ["true"]
+kinds = ["card_done"]
+about = "all"
+self = true
+timeout = "5s"
+env = ["TERM"]

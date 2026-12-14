@@ -2,13 +2,13 @@
 # The repo's checks. `make all`, or plain `make`, is the whole gate, the one CI runs.
 # `make quick` is the board's check: the same gate without -race, and with the product
 # packages that did not change taken from Go's test cache.
-.PHONY: all quick test rules verify
+.PHONY: all quick test rules verify build
 
 # The tests of the repo's own rules (AGENTS.md): `make rules` runs these packages,
 # `make test` every other one.
 RULE_PKGS = ./internal/archtest ./internal/stamp ./internal/testenv ./scripts
 # The rule tests of internal/cli, a product package too: `make test` runs all of it.
-CLI_RULES = ^(TestVocabularyListsEveryName|TestFlowHelpNamesEveryEdge)$$
+CLI_RULES = ^(TestVocabularyListsEveryName|TestFlowHelpNamesEveryEdge|TestCompatBoardRuns|TestCompatSurfaceParses|TestCompatFixtureIsFrozen)$$
 
 # What `quick` drops, and nothing else.
 TEST_RACE = -race
@@ -35,6 +35,14 @@ all:
 
 quick:
 	$(MAKE) all TEST_RACE= TEST_COUNT=
+
+# The binary with its version, as `berimbau upgrade --from` builds it: the release tag
+# on HEAD, or the last one, the commits since and the commit. `make build BIN=path`.
+BIN = berimbau
+build:
+	v=$$(git describe --tags --abbrev=12 --match 'v[0-9]*' --exclude '*-*' HEAD) && \
+	commit=$$(git rev-parse HEAD) && \
+	go build -ldflags "-X berimbau/internal/engine.Version=$${v#v} -X berimbau/internal/engine.Commit=$$commit" -o "$(BIN)" ./cmd/berimbau
 
 # The runner's Python unit tests run beside go test: nothing else runs them.
 # -trimpath keeps the checkout's directory out of the build ID, so one card's worktree

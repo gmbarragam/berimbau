@@ -114,6 +114,11 @@ func DefaultPath() (string, error) {
 	if p := os.Getenv("BERIMBAU_CONFIG"); p != "" {
 		return p, nil
 	}
+	return UserPath()
+}
+
+// UserPath is DefaultPath with BERIMBAU_CONFIG unset.
+func UserPath() (string, error) {
 	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
 		return filepath.Join(d, "berimbau", "config.toml"), nil
 	}

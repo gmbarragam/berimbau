@@ -34,7 +34,8 @@ BERIMBAU_ variables below and the names config.toml lists under [env] for
   BERIMBAU_TIMEOUT    the time limit in whole seconds, when there is one
   BERIMBAU_FEEDBACK   file with why the card came back, when it has: the
                       output of the failing check, or the reason of a
-                      `back`. Absent on a first run.
+                      `back`; after a run that timed out, that and then a
+                      note of it (help flow). Absent on a first run.
   BERIMBAU_RESUME     the previous run's resume token, when resuming
   BERIMBAU_APPROVALS  JSON file: the approvals the card holds
   BERIMBAU_PARAMS     TOML file: the params of this entry or check in board.toml

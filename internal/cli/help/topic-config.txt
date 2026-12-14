@@ -170,3 +170,17 @@ THE STORE CHOICES
   url = "http://127.0.0.1:49374"
   key_file = "ai-memory.key"
   project = "my-app"
+
+MOVING A BOARD FROM ALONE TO A TEAM
+A board started on the file store moves to an ai-memory server with its cards
+and history. The file store is left as it was.
+The ai-memory store is preview, as above.
+  1. Create your user and key on the server. The username is your GitHub login.
+  2. Let running cards finish, and `berimbau boards pause .` if a service or
+     auto-take is on.
+  3. Write a new config with the same identity and [store] kind = "ai-memory".
+  4. berimbau copy-store <that config>
+  5. Set config in boards.toml to it, then `berimbau boards resume .`.
+  6. Teammates use the same workspace and project.
+Events written under a local: or another identity make the copy refuse, so such
+a board cannot be moved this way.

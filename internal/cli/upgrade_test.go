@@ -186,7 +186,7 @@ func newUpgradeFixture(t *testing.T) upgradeFixture {
 		t.Setenv("GIT_"+who+"_NAME", "t")
 		t.Setenv("GIT_"+who+"_EMAIL", "t@example.invalid")
 	}
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"commit", "-q", "-m", "first"}} {
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"commit", "-q", "-m", "first"}, {"tag", "v0.3.0"}} {
 		if out, err := gitrepo.Run(context.Background(), checkout, args...); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}

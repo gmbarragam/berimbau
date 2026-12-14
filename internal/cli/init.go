@@ -226,7 +226,7 @@ func tomlString(s string) string {
 
 // initArgs reads init's command line.
 func initArgs(args []string) (initOptions, error) {
-	a, err := parse("init", command{max: 0, flags: "runner platform test evidence evidence-paths auto-merge"}, args)
+	a, err := parse("init", ownSpecs["init"], args)
 	o := initOptions{runner: a.runner, platform: a.platform, test: a.test, evidence: a.evidence, evidencePaths: a.evidencePaths, autoMerge: a.autoMerge}
 	switch {
 	case err != nil:
