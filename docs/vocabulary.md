@@ -145,6 +145,9 @@ several roles has one row that lists them in `kind`.
 | `test` | target of `Makefile` | the product's tests and the runner's Python unit tests |
 | `rules` | target of `Makefile` | the tests of the repository's own rules (`AGENTS.md`) |
 | `verify` | target of `Makefile` | runs `scripts/verify` |
+| `build` | target of `Makefile` | the binary with its commit's version; `BIN` names the file |
+| `BIN` | variable of `Makefile` | where `make build` writes the binary; `berimbau` by default |
+| `build-versions` | value of `--scenario` | builds commits of a throwaway clone and checks `min_engine` orders their versions |
 | `-make` | flag of `go test ./scripts` | also run the `Makefile`'s targets |
 | `.github/workflows/release-pr.yml` | file | keeps the release pull request up to date on every push to main |
 | `release-pr` | GitHub Actions workflow, value of `--scenario` | the workflow of `.github/workflows/release-pr.yml`; the scenario runs `scripts/release-pr` on the answer of `release-next` |

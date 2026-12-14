@@ -7,7 +7,8 @@ board.toml; an unknown key is an error, and every problem is reported at once.
 meant to be edited.
 
 TOP LEVEL
-  min_engine = "0.1.0"  oldest engine that may run this board
+  min_engine = "0.1.0"  oldest engine that may run this board: a release, or a
+                        build's version (help version)
                         (MAJOR.MINOR.PATCH)
   runner = "claude"     the runner for agents/<n>.md and checks/<n>.md: the
                         executable .berimbau/runners/<runner>

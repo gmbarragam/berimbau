@@ -42,6 +42,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the build's version comes from the release tags
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
