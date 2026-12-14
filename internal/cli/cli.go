@@ -56,6 +56,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau graph [--card <card>] [--format mermaid|dot|text]
   berimbau tick [--json]
   berimbau update [--yes] [--json]
+  berimbau copy-store <config.toml> [--json]
   berimbau version [--json]
   berimbau upgrade [--from <checkout>]
   berimbau serve [--interval <duration>] [--once]
@@ -234,6 +235,7 @@ var commands = map[string]command{
 	"update": {"", 0, 0, "yes", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Update(ctx, a.confirm)
 	}},
+	"copy-store": {"<config.toml>", 1, 1, "", false, true, false, copyStore},
 }
 
 // takeNew takes a card just created. The card exists either way, and the error says so.

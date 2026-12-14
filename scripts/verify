@@ -7,8 +7,8 @@ Usage: scripts/verify [--scenario NAME]... [--keep]
 import sys
 
 try:
-    import argparse, copy, fcntl, glob, json, os, pty, re, select, shlex, shutil, signal, struct, subprocess
-    import tempfile, termios, time
+    import argparse, contextlib, copy, fcntl, glob, json, os, pty, re, select, shlex, shutil, signal, socket, struct
+    import subprocess, tempfile, termios, time, urllib.request
 except ImportError as e:
     sys.exit(f"verify: FAIL setup: python modules: expected the standard library, got {e}")
 
@@ -23,7 +23,8 @@ HARNESSES = ("claude",)
 HELP = """\
 Builds berimbau once from this checkout (go build) and runs it in throwaway
 directories: its own HOME, config, file store and git repository per scenario.
-It needs go, git and python3; no network, no claude, no ai-memory.
+It needs go, git and python3; no network and no claude. Only copy-store uses
+ai-memory, a throwaway server of its own, and says it skipped without it.
 
 With no --scenario every scenario below runs, in the order listed; --scenario
 picks fewer (repeat it for more).
@@ -232,6 +233,14 @@ scenarios:
   pause         two boards with a card each: boards pause one; serve --once
                 runs only the other; boards, boards --json, status and inbox
                 say which is paused; boards resume, and serve --once runs it.
+
+  copy-store    needs ai-memory on PATH, else it says it skipped. A board on
+                the file store with a card done and one idle: boards pause, then
+                copy-store twice into a throwaway ai-memory server (the second
+                copies 0 pages), config set in boards.toml, boards resume. With
+                BERIMBAU_CONFIG unset and the file store moved away, status
+                --done lists both cards, card shows the done one's history and
+                tick runs the idle one to done.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -2907,6 +2916,156 @@ def init_guided(w):
     expect("commits of the second repository", "1\n", w.git("rev-list", "--count", "HEAD").stdout)
 
 
+@contextlib.contextmanager
+def ai_memory(w, *users):
+    """A throwaway ai-memory server, as internal/store/aimemory's tests start it: its own data
+    dir, HOME and XDG, no AI_MEMORY_*, a free loopback port, stopped by its pid. Yields its
+    URL and the aim_ key of each new human user."""
+    data, home = os.path.join(w.dir, "aimemory", "data"), os.path.join(w.dir, "aimemory", "home")
+    os.makedirs(home)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AI_MEMORY", "XDG_"))}
+    env.update(HOME=home, XDG_CONFIG_HOME=home + "/.config", XDG_DATA_HOME=home + "/.local/share",
+               XDG_STATE_HOME=home + "/.local/state", XDG_CACHE_HOME=home + "/.cache")
+    run(w.name, ["ai-memory", "--data-dir", data, "init"], w.dir, env)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        addr = f"127.0.0.1:{s.getsockname()[1]}"
+    config = os.path.join(data, "config.toml")
+    with open(config, encoding="utf-8") as f:
+        text, binds = re.subn(r"(?m)^bind = .*$", f'bind = "{addr}"', f.read())
+    if not binds:
+        raise Failure("ai-memory init", "a bind line in its config.toml", "none")
+    write(config, 'embedding_provider = "none"\n' + text, 0o600)  # no model download
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def request(path, key, body=None):
+        req = urllib.request.Request(f"http://{addr}{path}", None if body is None else json.dumps(body).encode(),
+                                     {"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+        with opener.open(req, timeout=10) as answer:
+            return answer.read()
+
+    log = os.path.join(w.dir, "aimemory", "serve.log")
+    with open(log, "w", encoding="utf-8") as out:
+        server = subprocess.Popen(["ai-memory", "serve", "--data-dir", data, "--transport", "http", "--bind", addr,
+                                   "--enable-api", "--no-watcher"], env=env, stdin=subprocess.DEVNULL,
+                                  stdout=out, stderr=out)
+    try:
+        with open(os.path.join(data, "auth-tokens", "default"), encoding="utf-8") as f:
+            root = f.read().strip()
+        deadline = time.monotonic() + 30
+        while True:  # up means our process is alive and takes our root token
+            if server.poll() is not None:
+                raise Failure("ai-memory serve", "a running server", f"exit {server.returncode}, see {log}")
+            try:
+                request("/api/v1/workspaces", root)
+                break
+            except OSError as e:
+                if time.monotonic() > deadline:
+                    raise Failure("ai-memory serve", "an answer within 30s", e)
+            time.sleep(0.1)
+        keys = []
+        for user in users:
+            request("/admin/human-users", root, {"username": user})
+            keys.append(json.loads(request("/admin/api-credentials", root, {"username": user, "label": "verify"}))["token"])
+        yield f"http://{addr}", *keys
+    finally:
+        server.terminate()
+        try:
+            server.wait(10)
+        except subprocess.TimeoutExpired:
+            server.kill()
+            server.wait()
+
+
+def copy_store(w):
+    """A board started alone on the file store moves to an ai-memory server with copy-store."""
+    if shutil.which("ai-memory", path=w.env().get("PATH")) is None:
+        say(f"[{w.name}] skipped: ai-memory is not on PATH")
+        return
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    done = card_to_done(w, "done card", "review")
+    w.berimbau("add", "idle card")  # taken here and never ticked
+    history = [e["id"] for e in w.json("card", done, "--json")["events"]]
+
+    with ai_memory(w, "verify", "other") as (url, key, other_key):
+        write(os.path.join(os.path.dirname(w.config), "ai-memory.key"), key + "\n", 0o600)
+        write(os.path.join(os.path.dirname(w.config), "other.key"), other_key + "\n", 0o600)
+
+        def server_config(name, key_file, project):
+            path = os.path.join(os.path.dirname(w.config), name)
+            write(path, 'identity = "github:verify"\nmachine = "verify"\n\n'
+                        f'[store]\nkind = "ai-memory"\nurl = "{url}"\nkey_file = "{key_file}"\nproject = "{project}"\n')
+            return path
+
+        team = server_config("team.toml", "ai-memory.key", "verify")
+        # BERIMBAU_CONFIG unset from here on: boards.toml picks the board's config.
+        env = without(w.env(), "BERIMBAU_")
+
+        def at(*args):
+            return run(w.name, [w.binary, *args], w.repo, env).stdout
+
+        at("boards", "pause", ".")
+        source = files_under(os.path.join(w.dir, "store"))
+        first = at("copy-store", team)
+        if not re.match(r"copied [1-9]\d* pages, 0 already there, 0 ignored\n", first) or "boards.toml" not in first:
+            raise Failure("copy-store", "pages copied and a next step naming boards.toml", one_line(first))
+        second = at("copy-store", team)
+        if not second.startswith("copied 0 pages, "):
+            raise Failure("copy-store again", "0 pages copied", one_line(second))
+        expect("files of the source store", source, files_under(os.path.join(w.dir, "store")))
+
+        boards_file = os.path.join(os.path.dirname(w.config), "boards.toml")
+        with open(boards_file, encoding="utf-8") as f:
+            entry = f"path = {json.dumps(os.path.realpath(w.repo))}\n"
+            text = f.read()
+        if entry not in text:
+            raise Failure("boards.toml", f"the entry {entry!r}", one_line(text))
+        write(boards_file, text.replace(entry, entry + f"config = {json.dumps(team)}\n"))
+        # Gone from where it was, so what is read next comes from the server.
+        os.rename(os.path.join(w.dir, "store"), os.path.join(w.dir, "store.old"))
+        at("boards", "resume", ".")
+
+        listed = at("status", "--done")
+        for title in ("done card", "idle card"):
+            if title not in listed:
+                raise Failure("status --done", f"the {title}", one_line(listed))
+        at("card", done)
+        view = json.loads(at("card", done, "--json"))
+        expect("events of the done card", history, [e["id"] for e in view["events"]])
+
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            at("tick")
+            cards = json.loads(at("status", "--done", "--json"))["cards"]
+            status = {c["title"]: c["status"] for c in cards}
+            if status.get("idle card") == "done":
+                break
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"the idle card done within {DONE_TIMEOUT}s", status)
+            time.sleep(0.2)
+
+        # A board of only a person's events, copied with another user's key: no run writes
+        # one of those events under that user, so the right key still finishes the copy.
+        w.repo = os.path.join(w.dir, "repo2")
+        os.makedirs(w.repo)
+        first_commit(w)
+        init(w, "local")
+        commit_board(w)
+        w.berimbau("update", "--yes")
+        w.berimbau("add", "--no-take", "a person's card")
+        wrong = server_config("wrong.toml", "other.key", "wrong-key")
+        for _ in range(2):
+            refused = run(w.name, [w.binary, "copy-store", wrong], w.repo, env, want=1).stderr
+            if "another user" not in refused:
+                raise Failure("copy-store with another key", "the key said to be another user's", one_line(refused))
+        finished = at("copy-store", server_config("right.toml", "ai-memory.key", "wrong-key"))
+        if not re.match(r"copied [1-9]\d* pages, 0 already there, ", finished):
+            raise Failure("copy-store with the right key", "every page copied", one_line(finished))
+
+
 SCENARIOS = {
     "first-run": first_run,
     "init-config": init_config,
@@ -2941,6 +3100,7 @@ SCENARIOS = {
     "merge-refused": merge_refused,
     "status-board": status_board,
     "pause": pause,
+    "copy-store": copy_store,
 }
 
 
