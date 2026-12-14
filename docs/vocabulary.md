@@ -99,6 +99,7 @@ several roles has one row that lists them in `kind`.
 | `--mine` | flag | only the cards taken here |
 | `--all` | flag | every registered board; in `status`, also every card of each, the finished ones last; in `help search`, every matching page |
 | `--done` | flag | `status` lists the cards done or cancelled in the last 24 hours too |
+| `--closed` | flag | `status` lists every done and cancelled card too |
 | `waits for you` | `status` group and summary | the cards `awaiting_human` |
 | `queued` | `status` group and summary | the cards `idle` or `interrupted`: a tick goes on with them |
 | `stopped or failed` | `status` group | the cards `stopped` or `failed` |

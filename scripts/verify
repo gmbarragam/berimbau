@@ -244,7 +244,8 @@ scenarios:
                 then reports MERGED, ok <card> and tick end it done.
 
   status-board  one board with a card done, cancelled, at a gate, stopped,
-                running, waiting for room and not taken: status, status --done,
+                running, waiting for room and not taken: status, the command its
+                hidden line names (it lists both finished cards), status --done,
                 status --all and status --help are run and printed, every short
                 id of status --all resolves with card, and status runs in a
                 pseudo-terminal of 44 columns, with color and with NO_COLOR.
@@ -2890,16 +2891,20 @@ def status_board(w):
                lines[0])
         expect("status: the groups", ["waits for you", "running", "queued", "stopped or failed"],
                [l for l in lines[1:-1] if not l.startswith(" ")])
-        expect("status: the footer", "1 done and 1 cancelled hidden: berimbau status --all", lines[-1])
+        expect("status: the footer", "1 done and 1 cancelled hidden: berimbau status --closed", lines[-1])
         for want in ("waits for your approval", "turn 3, reading the board", "waiting for room", "hold: needs_take"):
             if "      " + want not in lines:
                 raise Failure("status", f"a line {want!r} under a card", one_line(plain))
         if "ship the first release" in plain or "\x1b" in plain:
             raise Failure("status", "no finished card and no escape code", one_line(plain))
 
+        named = lines[-1].partition("hidden: berimbau ")[2].split()
+        closed = w.berimbau(*named).stdout
+        if "hidden:" in closed:
+            raise Failure(shlex.join(named), "no hidden line", one_line(closed))
         recent = w.berimbau("status", "--done").stdout
         everything = w.berimbau("status", "--all").stdout
-        for label, text in (("status --done", recent), ("status --all", everything)):
+        for label, text in ((shlex.join(named), closed), ("status --done", recent), ("status --all", everything)):
             for want in ("\ndone\n", "\ncancelled\n", "ship the first release", "drop the old importer"):
                 if want not in text:
                     raise Failure(label, repr(want), one_line(text))

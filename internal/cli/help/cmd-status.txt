@@ -1,4 +1,4 @@
-usage: berimbau status [--mine] [--done] [--all] [--json]
+usage: berimbau status [--mine] [--done] [--closed] [--all] [--json]
 
 Shows the board at a glance: one summary line, then the open cards grouped by
 what they need, the latest activity first. Finished cards are counted and
@@ -28,7 +28,7 @@ The groups, each shown only when it has cards:
   running            running
   queued             idle, interrupted
   stopped or failed  stopped, failed
-  done, cancelled    only with --done or --all
+  done, cancelled    only with --done, --closed or --all
 
 A card is one row: its short id (the start of the id, at least 8 characters,
 enough to be unique on the board; every command takes it), its step, its age
@@ -41,9 +41,11 @@ waited reserve_after (config) for room, and so holds newer cards back, shows
 "waiting for room (reserved since HH:MM)", the local time the reservation
 began.
 
-After the groups, "64 done and 21 cancelled hidden: berimbau status --all"
-counts what is not listed. A hold that is the same for every card here (for
-example flow_outdated) is also printed once at the very end, with its detail.
+After the groups, "64 done and 21 cancelled hidden: berimbau status --closed"
+counts what is not listed and names the command that lists it; with --mine the
+line reads "berimbau status --mine --closed". A hold that is the same for every
+card here (for example flow_outdated) is also printed once at the very end, with
+its detail.
 
 On a terminal, titles and the lines under a card are cut to its width, the
 cards that wait for you are yellow and the failed ones red; NO_COLOR, when
@@ -60,11 +62,13 @@ sample (the summary's parts are separated by a middle dot, shown here as "-"):
   queued
     01m9s2b7  plan    1m   rename the flag
         waiting for room
-  64 done hidden: berimbau status --all
+  64 done hidden: berimbau status --closed
 
 flags:
   --mine  only the cards taken in this checkout
   --done  the cards done or cancelled in the last 24 hours too
+  --closed
+          every done and cancelled card of this board too, however old
   --all   every board in boards.toml (next to config.toml; init adds the
           project it writes), not the one above this directory, and every card
           of each, done and cancelled last. It prints each board's path, then
@@ -97,4 +101,5 @@ Statuses, reasons and holds are explained by: berimbau help cards
 example:
   berimbau status
   berimbau status --done
+  berimbau status --closed
   berimbau status --mine --json
