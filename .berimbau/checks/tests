@@ -5,4 +5,8 @@
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1   # the card's worktree when the board has one
 PATH=$HOME/.local/go/bin:$PATH
 export PATH
+if [ ! -f Makefile ]; then
+	echo "no Makefile: merge origin/main into the card branch"
+	exit 1
+fi
 exec make all 2>&1
