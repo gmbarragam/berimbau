@@ -1842,9 +1842,11 @@ def pi_digest(stream: str, home: str, project: str) -> str:
 
 # ---------------------------------------------------------------- harness: agy
 
-# agy has no permission system that holds in -p mode, so a PreToolUse hook in the work tree
-# calls `runner guard <dir>` before every tool call. A hook that crashes lets the call run,
-# hence three layers: the guard denies on any error of its own, preflight runs the hook
+# In -p mode agy denies every tool its settings do not allow, and it asks that before any
+# hook. So agent and check calls pass --settings allowing the names of the agent's tools: that
+# only lets agy get as far as the hook, and the hook decides. A PreToolUse hook in the work
+# tree calls `runner guard <dir>` before every tool call. A hook that crashes lets the call
+# run, hence three layers: the guard denies on any error of its own, preflight runs the hook
 # command once and wants a deny, and after an agent run the audit puts every tool step of
 # the stream through the same rules. The names below are agy's; one not listed is denied.
 # read_file and its Path argument: seen in a real agy 1.5.30 stream, whose init lists
@@ -2162,23 +2164,30 @@ def agy_print_timeout(run: Run, reserve: float) -> int:
     return max(AGY_MIN_TIMEOUT_S, int(budget - spent - reserve))
 
 
-def agy_argv(agy: str, prompt: str, fmt: str, seconds: int, model: str) -> List[str]:
-    return [agy, "-p", prompt, "--output-format", fmt, "--print-timeout", "%ds" % seconds, "--model", model]
+def agy_argv(agy: str, prompt: str, fmt: str, seconds: int, model: str,
+             allow: Optional[List[str]] = None) -> List[str]:
+    argv = [agy, "-p", prompt, "--output-format", fmt, "--print-timeout", "%ds" % seconds, "--model", model]
+    if allow is not None:
+        argv += ["--settings", json.dumps({"permissions": {"allow": allow}})]
+    return argv
 
 
 def agy_agent_start(agy: str, spec: Spec, run: Run, sid: str, resuming: bool):
     prompt = agy_prompt(run)
     run.model = spec.model
     task_md = run.path("task.md") if spec.writes_card else ""
-    agy_hook_tree(run, agy_config(spec, [run.project, run.run_dir], task_md))
+    config = agy_config(spec, [run.project, run.run_dir], task_md)
+    agy_hook_tree(run, config)
     seconds = agy_print_timeout(run, SCRIBE_MAX_S + SCRIBE_MARGIN_S)
-    return agy_argv(agy, prompt, "stream-json", seconds, spec.model), dict(run.env)
+    return agy_argv(agy, prompt, "stream-json", seconds, spec.model, config["tools"]), dict(run.env)
 
 
 def agy_check_start(agy: str, spec: Spec, run: Run):
     prompt = agy_prompt(run)
-    agy_hook_tree(run, agy_config(spec, [run.project]))
-    return agy_argv(agy, prompt, "json", agy_print_timeout(run, SCRIBE_MARGIN_S), spec.model), dict(run.env)
+    config = agy_config(spec, [run.project])
+    agy_hook_tree(run, config)
+    seconds = agy_print_timeout(run, SCRIBE_MARGIN_S)
+    return agy_argv(agy, prompt, "json", seconds, spec.model, config["tools"]), dict(run.env)
 
 
 def agy_scribe_start(agy: str, spec: Spec, run: Run, prompt: str):

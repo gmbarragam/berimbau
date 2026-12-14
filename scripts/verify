@@ -177,7 +177,8 @@ scenarios:
                 and `card`: done on agy; a command denied by the guard hook, then done on
                 agy; agy signed out, so never called with -p, and done on claude; two
                 read_file calls, one in the work tree allowed and /etc/hostname denied,
-                then done on agy. No .agents/hooks.json is left.
+                then done on agy. Each agy agent call's --settings allows the agent's
+                tools and the scribe passes none. No .agents/hooks.json is left.
 
   sandbox       the kit runner and the fake claude, ai-jail and bwrap, an agent with
                 `sandbox: ai-jail`: one card is done and the ai-jail argv of each call
@@ -1440,7 +1441,8 @@ AGY_AGENT = ("---\nharness: agy, claude\nmodel: {agy: gemini-3-pro, claude: sonn
 def agy_harness(w):
     """An agent with `harness: agy, claude` runs on agy, goes on after a denied command,
     falls back to claude when agy is signed out, and reads with read_file inside the work
-    tree only (kit runner, fake agy and claude)."""
+    tree only; agy's --settings allows the agent call its tools and the scribe nothing
+    (kit runner, fake agy and claude)."""
     fakes = os.path.join(CHECKOUT, "kit", "runner", "testdata", "bin")
     path = w.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
     logs = {n: os.path.join(w.dir, f"{n}.log") for n in ("agy", "claude")}
@@ -1452,13 +1454,26 @@ def agy_harness(w):
         write(os.path.join(w.bin, name), f"#!/bin/sh\nexport {var}_SCENARIO={scenario} {var}_LOG={shlex.quote(logs[name])}\n"
               f"exec {shlex.quote(os.path.join(fakes, name))} \"$@\"\n", 0o755)
 
+    def fake_log(name):
+        if not os.path.exists(logs[name]):
+            return []
+        with open(logs[name], encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+
     def agent_calls(name):
         """Agent calls only: not the scribe's, not --version or login."""
-        if not os.path.exists(logs[name]):
-            return 0
-        with open(logs[name], encoding="utf-8") as f:
-            entries = [json.loads(line) for line in f if line.strip()]
-        return sum(1 for e in entries if "stream-json" in e.get("argv", []))
+        return sum(1 for e in fake_log(name) if "stream-json" in e.get("argv", []))
+
+    def agy_settings(label):
+        """An agent call allows exactly its tools' agy names; the scribe passes no --settings."""
+        for argv in (e["argv"] for e in fake_log("agy") if "-p" in e["argv"]):
+            call = "agent" if "stream-json" in argv else "scribe"
+            values = [argv[i + 1] for i, a in enumerate(argv) if a == "--settings"]
+            say(f"[{w.name}] {label}: agy {call} call --settings {' '.join(values) or '(none)'}")
+            allow = [json.loads(v)["permissions"]["allow"] for v in values]
+            want = [["view_file", "read_file", "run_command"]] if call == "agent" else []
+            expect(f"{label}: {call} call's permissions.allow", want, allow)
+            expect(f"{label}: {call} call skips no permission", False, "--dangerously-skip-permissions" in argv)
 
     first_commit(w)
     w.berimbau("init", "--runner", "claude", "--platform", "local")
@@ -1510,6 +1525,7 @@ def agy_harness(w):
         expect(f"{label}: harness", [harness], seen)
         expect(f"{label}: agy calls", agy_calls, agent_calls("agy"))
         expect(f"{label}: claude calls", claude_calls, agent_calls("claude"))
+        agy_settings(label)
         if summary not in line:
             raise Failure(label, f"{summary!r} in the summary", one_line(line))
         decisions = []
