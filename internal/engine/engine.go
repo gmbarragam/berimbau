@@ -136,11 +136,14 @@ type View struct {
 	ShortOfRoom bool
 	// AutoTakeable is a free card that a tick here takes under auto_take once it fits.
 	AutoTakeable bool
+	// NotYours is auto_take on here and leaving a free card because it has no effective
+	// owner and someone else created it.
+	NotYours bool
 }
 
 // view is c as Status and Card show it. It reads the run directory and writes nothing.
 func (e *Engine) view(c state.Card, env Env) View {
-	v := View{Card: c, Hold: HoldFor(c, env)}
+	v := View{Card: c, Hold: e.holdOf(c, env), NotYours: e.notYours(c, env.Flow)}
 	v.Mine, _ = c.ConsentFor(e.d.Actor.Checkout)
 	v.AutoTakeable = !e.d.Paused && e.autoTakes(c, env.Flow) && e.weight(c.Step) <= e.wip()
 	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {

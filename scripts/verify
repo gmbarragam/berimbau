@@ -229,6 +229,13 @@ scenarios:
                 runs only the other; boards, boards --json, status and inbox
                 say which is paused; boards resume, and serve --once runs it.
 
+  two-people    one board on a shared file store, two checkouts, each with its
+                own config (github:ana and github:bob) and auto_take on: each
+                adds a card with add --no-take, status and inbox say "not yours"
+                of the other's card, and each one's tick takes only their own.
+                Then ana adds a card and assigns it to bob: ana's tick leaves
+                it and bob's takes it.
+
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
 HOME, where the harness keeps its login, and moves only berimbau's own files to
@@ -2055,6 +2062,71 @@ def board_config(w):
     say(f"[{w.name}] board config: laptop {laptop_checkout}; BERIMBAU_CONFIG: pc {pc_checkout}")
 
 
+def two_people(w):
+    """On one shared store, each person's auto_take takes only their own cards."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\n')
+    write(os.path.join(w.repo, ".berimbau", "agents", "ok"), "#!/bin/sh\ntrue\n", 0o755)
+    commit_board(w)
+    w.git("clone", "-q", w.repo, os.path.join(w.dir, "bobs"), cwd=w.dir)
+
+    store = json.dumps(os.path.join(w.dir, "store"))
+    people = {}
+    for name, repo in (("ana", w.repo), ("bob", os.path.join(w.dir, "bobs"))):
+        config = os.path.join(w.dir, f"{name}.toml")
+        write(config, f'identity = "github:{name}"\nmachine = "{name}-pc"\nauto_take = true\n\n'
+                      f'[store]\nkind = "file"\nroot = {store}\n')
+        env = w.env()
+        env["BERIMBAU_CONFIG"] = config
+        env["XDG_STATE_HOME"] = os.path.join(w.dir, f"{name}-state")  # two machines
+        people[name] = (repo, env)
+
+    def does(name, *args):
+        repo, env = people[name]
+        return run(f"{w.name}/{name}", [w.binary, *args], repo, env).stdout
+
+    def add(name, title):
+        return json.loads(does(name, "add", "--no-take", title, "--json"))["id"]
+
+    def taker(name, card):
+        consent = json.loads(does(name, "card", card, "--json")).get("consent")
+        return consent["by"] if consent else None
+
+    def tick(name, takes, leaves):
+        out = does(name, "tick", "--watch", "--interval", "1s")
+        for card in takes:
+            expect(f"{name}'s tick takes {card}", True, f"auto-take: took card {card} " in out)
+        for card in leaves:
+            expect(f"{name}'s tick leaves {card}", False, f"auto-take: took card {card} " in out)
+
+    def not_yours(name, mine, theirs):
+        said = "not yours: take it or assign it"
+        expect(f"{name}: status says it", True, said in does(name, "status"))
+        expect(f"{name}: inbox says it", True, f"{said} (`berimbau take {theirs}`)" in does(name, "inbox"))
+        for command in ("status", "inbox"):
+            out = does(name, command, "--json")
+            expect(f"{name}: {command} --json says it of the other's card", True, f"berimbau take {theirs}" in out)
+            expect(f"{name}: {command} --json says it of their own", False, f"{said} (`berimbau take {mine}" in out)
+
+    for name in people:
+        does(name, "update", "--yes")
+    anas, bobs = add("ana", "ana's card"), add("bob", "bob's card")
+    not_yours("ana", anas, bobs)
+    not_yours("bob", bobs, anas)
+    tick("ana", [anas], [bobs])
+    not_yours("ana", anas, bobs)
+    tick("bob", [bobs], [anas])
+    expect("who took each card", ["github:ana", "github:bob"], [taker("ana", anas), taker("ana", bobs)])
+
+    given = add("ana", "for bob")
+    does("ana", "assign", given, "bob")
+    tick("ana", [], [given])
+    expect("the assigned card after ana's tick", None, taker("ana", given))
+    tick("bob", [given], [])
+    expect("who took the assigned card", "github:bob", taker("ana", given))
+
+
 class HarnessWorld(World):
     """A World whose children keep the caller's HOME (a harness's login lives there):
     only berimbau's own config, registry, state and temp are moved into the world."""
@@ -2906,6 +2978,7 @@ SCENARIOS = {
     "merge-refused": merge_refused,
     "status-board": status_board,
     "pause": pause,
+    "two-people": two_people,
 }
 
 

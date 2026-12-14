@@ -177,7 +177,12 @@ someone else.
 - **Consent.** Nothing starts a run on a machine without that checkout's `taken`: a person's `take`, or tick under
   `auto_take`, which the person turns on in their own `config.toml`. Assigning and approving start nothing by
   themselves. An agent or check gets `auto_take` off. A person's confirmed `update` renews a consent valid in this
-  checkout onto the new flow (§7), with its scope, and never creates or moves one.
+  checkout onto the new flow (§7), with its scope, and never creates or moves one. `auto_take` consents only to a
+  card whose effective owner is that person, or an unowned card they created (`TestAutoTakeOnlyMine`,
+  `TestAutoTakeOwnerBeatsCreator`), so one person's card never spends another's tokens. The fold refuses an auto
+  take of a card owned by someone else, such as one assigned between a tick's read and its append
+  (`TestFoldAutoTakenRefusesAnothersCard`). The creator rule is the engine's, not the fold's, so older logs replay
+  unchanged (`TestFoldAutoTakenUnownedByNonCreator`).
 - **Approvals.** A gate is decided only by its effective owner, when it has one. An approval records the run and
   fingerprint it saw, and a check compares them with the current state.
 - **People commands refuse inside an agent or check** (`BERIMBAU_CONTRACT`). This stops accidents only: an agent

@@ -12,8 +12,8 @@ If the take fails the card still exists, and the error says so.
 
 With --no-take the card is only created: it does nothing until a checkout takes
 it and tick runs it. With auto_take = true in config.toml the next tick takes it
-by itself, and add says so when the card is yours or nobody's and its step fits
-in wip.
+by itself if it is yours (berimbau help config), and add says so when it is and
+its step fits in wip.
 
 A person's command: refused inside an agent or a check. Only `add --no-take`
 runs there, since it takes nothing. A board that does not load makes it fail.

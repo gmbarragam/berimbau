@@ -114,13 +114,14 @@ read (berimbau help config). It prints the line "registered <path> in <file>".
 
 init does not need config.toml, but every other command does. If it is missing,
 init writes it. With the claude runner the new file has auto_take = true, so
-each tick takes free cards that fit, and each one spends tokens; auto_take =
-false turns that off. With --runner none it has auto_take = false: those agents
-only echo. identity comes from a logged-in gh on first use; when gh gives no
-login, init writes identity = "local:<user>" from your OS user name, and you
-change it by editing the line. init says which. In an existing config.toml that
-line, put first, is the only change init makes, and only when the file has no
-identity; init also says whether auto-take is on there (berimbau help config).
+each tick takes your free cards that fit (berimbau help config), and each one
+spends tokens; auto_take = false turns that off. With --runner none it has
+auto_take = false: those agents only echo. identity comes from a logged-in gh
+on first use; when gh gives no login, init writes identity = "local:<user>"
+from your OS user name, and you change it by editing the line. init says which.
+In an existing config.toml that line, put first, is the only change init makes,
+and only when the file has no identity; init also says whether auto-take is on
+there (berimbau help config).
 
 example:
   cd <project> && berimbau init      asks, and ends with a running board
