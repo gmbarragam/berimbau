@@ -68,7 +68,20 @@ three, offer `--runner none`: a board whose agents only echo.
 
 ## 2. Install
 
-If `berimbau version` already works, skip the download.
+If `berimbau version` already works, compare it with the latest release. This
+prints a URL that ends in the latest tag:
+
+```sh
+curl -fsSL -o /dev/null -w '%{url_effective}\n' https://github.com/gmbarragam/berimbau/releases/latest
+```
+
+When the installed version is older, run `berimbau upgrade`; when it is the
+same, skip the download. `upgrade` has no check-only flag: it downloads the
+latest release, and changes nothing when that one is already running. With a
+checkout remembered in `upgrade-from` it builds that checkout instead. See
+below for a package-manager install and for an active service.
+
+When `berimbau version` does not work, install it:
 
 ```sh
 curl -fsSL https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh | sh
@@ -109,7 +122,8 @@ Failures:
 A berimbau that a package manager installed (`/usr/bin/berimbau`) is upgraded
 with a newer package, not with `berimbau upgrade`, which refuses it.
 `berimbau upgrade` restarts an active service (the one `berimbau service
-install` wrote) so that it runs the new version.
+install` wrote) so that it runs the new version: when there is one, ask the
+person before you upgrade.
 
 `berimbau upgrade --from <checkout>` builds from source. If it fails because
 `go` is not found, put go on PATH, or use `install.sh` instead.
@@ -213,11 +227,18 @@ Before you start:
 berimbau init --runner none --platform local
 ```
 
+When the person already chose `--runner none`, find and check the test command
+as step 5 says, and add `--test "<command>"` to this `init`.
+
+To show the person a gate, add `gate = "human"` to a step in
+`.berimbau/board.toml` before the trial commit: the card then waits in
+`berimbau inbox` for their `berimbau ok <card>` (`berimbau help cards`).
+
 Then read all of init's output; it is short. Note these lines:
 
 - `platform`: the template it chose, and why.
 - `test command:`: what the tests check runs. With `--runner none` it only
-  echoes.
+  echoes unless `--test` is given.
 - `registered`: `registered <path> in <file>`. Keep it: `<file>` is
   `boards.toml`.
 - the config line: what it did with the config file.
@@ -273,7 +294,23 @@ Failures:
   again.
 - `identity is not set`: see step 3.
 
-Then ask the person: keep the trial board, or remove it? Remove it before a
+When the person chose `--runner none`, the trial board is their board: keep it
+and go to step 6, with no removal and no second `init`. First:
+
+- Remove a `gate` line you added for the trial, if the person does not want it.
+- If `init` ran without `--test`, wire the tests check: run the command in
+  `.berimbau/checks/tests`. Otherwise say in your final report that tests are
+  not wired.
+- If you made `berimbau-trial`: `git switch <branch>` back,
+  `git merge --ff-only berimbau-trial`, `git branch -d berimbau-trial`, and if
+  `base=` in `.berimbau/workspace` names `berimbau-trial`, set it to
+  `<branch>`.
+- Commit what changed, if anything, and run `update` again, as above. When the
+  branch has an upstream, ask before you push, and push before `update`.
+
+A person who wants the `github` platform does not keep it: the trial is `local`.
+
+Otherwise ask the person: keep the trial board, or remove it? Remove it before a
 real setup, because `berimbau init` refuses over it.
 
 To remove, delete only what the trial made:
@@ -348,7 +385,7 @@ berimbau init --test "<command>"
 
 Add `--platform local` or `--platform github` if the person chose one, or
 `--runner none` when there is no claude, pi or agy (then skip the pi and agy
-parts and the model; the tests check only echoes, whatever `--test` says). Run it on the
+parts and the model; `--test` wires the tests check there too). Run it on the
 branch cards should start from: unless `origin` names a default branch, init
 takes the current one as the base. Read all of the output, as in step 4:
 

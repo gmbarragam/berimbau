@@ -334,6 +334,23 @@ func TestSetupGuideNamesReleaseURL(t *testing.T) {
 	guideSays(t, guideSection(t, 2), "BERIMBAU_RELEASE_URL", "berimbau_<os>_<arch>.tar.gz", "checksums.txt", "install.sh")
 }
 
+func TestSetupGuideUpgradesAnOldBinary(t *testing.T) {
+	install := guideSection(t, 2)
+	// Not "releases/latest" alone: the installer's URL holds that too.
+	guideSays(t, install, "%{url_effective}\\n' https://github.com/gmbarragam/berimbau/releases/latest ```", "`berimbau upgrade`")
+	if strings.Contains(flat(install), "already works, skip the download") {
+		t.Error("section 2 skips the download whatever the version is")
+	}
+}
+
+func TestSetupGuideKeepsTheNoneTrial(t *testing.T) {
+	guideSays(t, guideSection(t, 4), "keep it and go to step 6")
+}
+
+func TestSetupGuideShowsAGate(t *testing.T) {
+	guideSays(t, guideSection(t, 4), `gate = "human"`, "`berimbau help cards`")
+}
+
 func TestSetupGuideIsPlain(t *testing.T) {
 	text := readSetupGuide(t)
 	for i, line := range strings.Split(text, "\n") {

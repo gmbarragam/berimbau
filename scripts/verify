@@ -38,7 +38,8 @@ scenarios:
                 removal steps: git status is clean, .berimbau/ is gone, status
                 --all lists only the second board, and the state directory and
                 trees/ hold what the guide says. init on a unittest project names
-                python3 -m unittest (and --test wins), and the check runs it.
+                python3 -m unittest (and --test wins), and the check runs it;
+                init --runner none --test runs it too and names no branch to merge.
                 Last, a board that needs more acts than one tick does: a plain
                 tick warns that it stopped, tick --watch ends with the card done
                 and no such warning.
@@ -47,8 +48,9 @@ scenarios:
                 card is taken and ticked to done, then read back with status
                 --json and card --json.
   short-names   a local board whose first step has a human gate: add "title\nbody"
-                creates and takes a card (card shows title and body); ok with no
-                card approves the one at the gate; with two cards waiting ok fails
+                creates and takes a card (card shows title and body); back <id>
+                with no reason fails asking for one and leaves the card at its
+                gate; ok with no card approves it; with two cards waiting ok fails
                 naming both; the removed approve <id> exits 1 naming berimbau ok
                 and leaves the card at its gate, ok <id> passes it; add --no-take
                 creates a card it does not take.
@@ -450,6 +452,11 @@ def short_names(w):
 
     # ok with no card approves the only card at the gate.
     at_gate(w, first)
+    # back with a card and no reason asks for one and leaves the card at its gate.
+    bare = w.berimbau("back", first, want=1)
+    if "a reason is required" not in bare.stderr:
+        raise Failure("back <id>", "'a reason is required'", one_line(bare.stderr))
+    expect("card --json: status after back <id>", "awaiting_human", w.json("card", first, "--json").get("status"))
     w.berimbau("ok")
     expect("card --json: status after ok", True, w.json("card", first, "--json").get("status") != "awaiting_human")
 
@@ -1705,17 +1712,21 @@ def remove_board_table(path, repo):
 
 
 def detects_unittest(w):
-    """init with the default runner on a unittest project; no tick, so no tokens."""
+    """init on a unittest project, with the default runner and with none; no tick, so no tokens."""
     test = ("import unittest\n\n\nclass T(unittest.TestCase):\n"
             "    def test_add(self):\n        self.assertEqual(2, 1 + 1)\n")
     for name, args, line in (
             ("detected", [], "test command: python3 -m unittest (from test_calc.py)"),
-            ("given", ["--test", "python3 -m unittest -v"], "test command: python3 -m unittest -v (from --test)")):
+            ("given", ["--test", "python3 -m unittest -v"], "test command: python3 -m unittest -v (from --test)"),
+            ("echo-agents", ["--runner", "none", "--test", "python3 -m unittest -v"],
+             "test command: python3 -m unittest -v (from --test)")):
         repo = another_repo(w, name)
         write(os.path.join(repo.repo, "test_calc.py"), test)
         out = repo.berimbau("init", *args).stdout
         if line not in out:
             raise Failure("init", f"a line {line!r}", one_line(out))
+        if "none" in args and "git merge card/" in out:
+            raise Failure("init", "no 'git merge card/': the echo agents make no branch", one_line(out))
         with open(os.path.join(repo.repo, ".berimbau", "checks", "tests"), encoding="utf-8") as f:
             check = f.read()
         command = line.split(": ", 1)[1].rsplit(" (from ", 1)[0]
