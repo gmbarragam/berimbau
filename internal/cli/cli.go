@@ -289,24 +289,33 @@ func removedName(name string) string {
 
 // ownCommands are the commands that do not run on an opened engine as commands do:
 // each reads its own arguments.
-var ownCommands = map[string]func(args []string, stdout, stderr io.Writer, newRepo NewRepo) int{
-	"help": func(args []string, stdout, stderr io.Writer, _ NewRepo) int { return help(args, stdout, stderr) },
+var ownCommands = map[string]ownCommand{
+	"help": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int { return help(args, stdout, stderr) }),
 	"init": initCmd,
-	"tick": tick,
-	"report": func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
+	"tick": noStdin(tick),
+	"report": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printReport(args, stdout, stderr)
-	},
-	"stats":   statsCmd,
-	"lessons": lessonsCmd,
-	"flow":    printFlow,
-	"version": printVersion,
-	"upgrade": upgradeCmd,
-	"serve":   serveCmd,
-	"service": serviceCmd,
-	"graph": func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
+	}),
+	"stats":   noStdin(statsCmd),
+	"lessons": noStdin(lessonsCmd),
+	"flow":    noStdin(printFlow),
+	"version": noStdin(printVersion),
+	"upgrade": noStdin(upgradeCmd),
+	"serve":   noStdin(serveCmd),
+	"service": noStdin(serviceCmd),
+	"graph": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printGraph(args, stdout, stderr)
-	},
-	"boards": boardsCmd,
+	}),
+	"boards": noStdin(boardsCmd),
+}
+
+type ownCommand func(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int
+
+// noStdin is run as an ownCommand that reads no input.
+func noStdin(run func(args []string, stdout, stderr io.Writer, newRepo NewRepo) int) ownCommand {
+	return func(args []string, _ io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
+		return run(args, stdout, stderr, newRepo)
+	}
 }
 
 // confirm shows the update about to happen and asks for it, unless --yes. With no
@@ -372,7 +381,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 		return supervise.Main(args[1])
 	}
 	if run, ok := ownCommands[name]; ok {
-		return run(args[1:], stdout, stderr, newRepo)
+		return run(args[1:], stdin, stdout, stderr, newRepo)
 	}
 	cmd, ok := commands[name]
 	if !ok {

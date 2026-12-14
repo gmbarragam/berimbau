@@ -162,6 +162,7 @@ several roles has one row that lists them in `kind`.
 | `auto-merge` | file, value of `--scenario`, directory of `initfiles/` | `.berimbau/auto-merge` of this repository's board and of a board `init --auto-merge` writes: the policy the `merge` step reads from the base branch on origin; the scenario runs that step on real cards |
 | `--auto-merge` | flag | `init` writes the merge step, its door script and its policy, off |
 | `init-auto-merge` | value of `--scenario` | a card goes through the board `init --auto-merge` wrote, off and then on |
+| `init-guided` | value of `--scenario` | a bare `init` on a terminal, Enter on every question, ends with a committed board, an active flow and a trial card done |
 | `two-way-door` | file, entry of `initfiles/auto-merge/` | the script that says whether a change is cheap to revert: `scripts/two-way-door` here, `.berimbau/two-way-door` in a board `init` wrote |
 | `merge` | step id | merges the pull request of a two-way door while auto-merge is on |
 | `merger` | agent | the script agent of the `merge` step |
