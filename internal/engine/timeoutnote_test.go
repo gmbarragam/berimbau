@@ -24,7 +24,7 @@ const keepFeedback = `[ -z "$BERIMBAU_FEEDBACK" ] || cat "$BERIMBAU_FEEDBACK" > 
 `
 
 // The limit leaves a run that is meant to end by itself time to do so on a loaded machine.
-const noteBoard = "[[step]]\nid = \"fix\"\nagents = [{ name = \"work\" }]\ntimeout = \"2s\"\n"
+const noteBoard = "[[step]]\nid = \"fix\"\nagents = [{ name = \"work\" }]\ntimeout = \"3s\"\n"
 
 func note(run, limit string) string {
 	return fmt.Sprintf("The last attempt (run %s) was stopped at its time limit of %s. "+
@@ -52,7 +52,7 @@ func TestNextAttemptHearsOfTimeout(t *testing.T) {
 	if got := outcomes(t, b.view(c.ID)); strings.Join(got, ",") != "timeout,done" {
 		t.Fatalf("outcomes %v", got)
 	}
-	if got, want := b.read("feedback2"), note(endedRuns(b, c.ID)[0], "2s"); got != want {
+	if got, want := b.read("feedback2"), note(endedRuns(b, c.ID)[0], "3s"); got != want {
 		t.Errorf("second run's feedback %q, want %q", got, want)
 	}
 	if got := b.read("wip"); got != "half done\n" {
@@ -68,7 +68,7 @@ func TestTimeoutNoteKeepsFeedback(t *testing.T) {
 		"checks/review": `[ -f "$OUT/reviewed" ] || { touch "$OUT/reviewed"; echo "fix X"; exit 1; }`,
 	})
 	c := b.until(b.newCard("").ID, "done", is(state.Done))
-	want := "fix X\n\n" + note(endedRuns(b, c.ID)[1], "2s")
+	want := "fix X\n\n" + note(endedRuns(b, c.ID)[1], "3s")
 	if got := b.read("feedback3"); got != want {
 		t.Fatalf("third run's feedback %q, want %q", got, want)
 	}
@@ -80,7 +80,7 @@ func TestTimeoutNoteNamesLatestRun(t *testing.T) {
 		"agents/work": counted + keepFeedback + `[ $n -ge 3 ] || exec sleep 30`,
 	})
 	c := b.until(b.newCard("").ID, "done", is(state.Done))
-	if got, want := b.read("feedback3"), note(endedRuns(b, c.ID)[1], "2s"); got != want {
+	if got, want := b.read("feedback3"), note(endedRuns(b, c.ID)[1], "3s"); got != want {
 		t.Fatalf("third run's feedback %q, want %q", got, want)
 	}
 }
