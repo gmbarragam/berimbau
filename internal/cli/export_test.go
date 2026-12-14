@@ -37,6 +37,14 @@ func SetGOOS(name string) (restore func()) {
 	return func() { goos = old }
 }
 
+// GuideService is the service step of the guided init on any reader and writer.
+func GuideService(in io.Reader, out io.Writer) error {
+	return guide{in: bufio.NewReader(in), out: out}.service(context.Background())
+}
+
+// TrialSkip is why the guided init runs no trial card with the config at path.
+func TrialSkip(path string) string { return trialSkip(path) }
+
 // InboxSession is `inbox -i` after its terminal checks, on any reader and writer.
 func InboxSession(in io.Reader, out, stderr io.Writer, cols, rows int, newRepo NewRepo) int {
 	return inboxSession(in, out, stderr, func() winSize { return winSize{cols, rows} },

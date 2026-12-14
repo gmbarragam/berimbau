@@ -56,6 +56,8 @@ type initOptions struct {
 	evidencePaths string // space-separated paths, relative to the root
 	base          string // the base branch, detected
 	autoMerge     bool   // add the merge step, its door script and its policy, off
+	platformWhy   string // the guide's reason for platform; "" ⇒ init's own
+	testFrom      string // where the guide got test; "" ⇒ --test
 }
 
 // initFile is one file init writes, relative to the project root.
@@ -251,8 +253,9 @@ func initArgs(args []string) (initOptions, error) {
 	return o, err
 }
 
-// initCmd runs `berimbau init` in the working directory.
-func initCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
+// initCmd runs `berimbau init` in the working directory. With no argument at all, on a
+// terminal and outside an agent or a check, it asks (initguide.go).
+func initCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
 	o, err := initArgs(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau init: %v\nusage: %s\n", err, initUsage)
@@ -260,52 +263,81 @@ func initCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	}
 	wd, err := os.Getwd()
 	if err == nil {
-		err = initBoard(context.Background(), wd, o, stdout, newRepo)
+		if len(args) == 0 && isTerminal(stdin) && isTerminal(stdout) && os.Getenv("BERIMBAU_CONTRACT") == "" {
+			err = initGuide(context.Background(), wd, o, stdin, stdout, newRepo)
+		} else {
+			err = initBoard(context.Background(), wd, o, stdout, newRepo)
+		}
 	}
 	return exitCode(stderr, "init", err)
 }
 
+// initBoard is init with no questions: it writes the board and says what to do next.
 func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer, newRepo NewRepo) error {
-	if found, err := findProject(dir); err == nil {
-		return fmt.Errorf("%s already has a .berimbau/: init never overwrites a board", found)
-	}
-	repo := newRepo(dir)
-	local, err := repo.Local(ctx)
-	if err != nil {
-		return err
-	}
-	if local.Problem == flow.NotGit {
-		return fmt.Errorf("%s is not in a git repository: run git init first, a board is versioned with the code", dir)
-	}
-	origin, err := repo.Origin(ctx)
+	origin, err := initPreflight(ctx, dir, newRepo)
 	if err != nil {
 		return err
 	}
 	o.base = origin.Base
+	o, gitignore, err := writeBoard(dir, origin.URL, o, stdout)
+	if err != nil {
+		return err
+	}
+	fmt.Fprint(stdout, nextSteps(o, gitignore))
+	return nil
+}
 
+// initPreflight refuses a directory init cannot write a board in, and reads its origin.
+func initPreflight(ctx context.Context, dir string, newRepo NewRepo) (flow.Origin, error) {
+	if found, err := findProject(dir); err == nil {
+		return flow.Origin{}, fmt.Errorf("%s already has a .berimbau/: init never overwrites a board", found)
+	}
+	repo := newRepo(dir)
+	local, err := repo.Local(ctx)
+	if err != nil {
+		return flow.Origin{}, err
+	}
+	if local.Problem == flow.NotGit {
+		return flow.Origin{}, fmt.Errorf("%s is not in a git repository: run git init first, a board is versioned with the code", dir)
+	}
+	return repo.Origin(ctx)
+}
+
+// writeBoard writes the board o describes, registers it, writes config.toml and reports
+// all of it on stdout, without the next steps. It returns o with the platform and the
+// test command it settled on. o.base is set; originURL is the origin remote's.
+func writeBoard(dir, originURL string, o initOptions, stdout io.Writer) (initOptions, ignoreChange, error) {
+	none := ignoreChange{}
 	why, warnings := "forced by --platform", []string(nil)
+	if o.platformWhy != "" {
+		why = o.platformWhy
+	}
 	switch o.platform {
 	case "":
-		usable, reason := githubUsable(dir, origin.URL)
+		usable, reason := githubUsable(dir, originURL)
 		o.platform, why = platformLocal, reason
 		if usable {
 			o.platform = platformGithub
 		}
 	case platformGithub:
-		if usable, reason := githubUsable(dir, origin.URL); !usable {
+		if usable, reason := githubUsable(dir, originURL); !usable {
 			warnings = append(warnings, "the pr, review and validate steps need an origin on github.com and gh installed and\n"+
 				"         logged in (gh auth login): "+reason)
 		}
 	}
 
 	if o.autoMerge && o.platform == platformLocal {
-		return fmt.Errorf("%s (%s)", noLocalMerge, why)
+		return o, none, fmt.Errorf("%s (%s)", noLocalMerge, why)
 	}
 
 	var tests string
 	switch {
 	case o.test != "":
-		tests = o.test + " (from --test)"
+		from := o.testFrom
+		if from == "" {
+			from = "--test"
+		}
+		tests = o.test + " (from " + from + ")"
 	case o.runner == "none":
 		tests = "not run (runner none: the tests check only echoes; pass --test <cmd> to run one)"
 	default:
@@ -320,19 +352,19 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 
 	files, err := initPlan(o)
 	if err != nil {
-		return err
+		return o, none, err
 	}
 	if err := writeInitFiles(dir, files); err != nil {
 		os.RemoveAll(filepath.Join(dir, ".berimbau"))
-		return err
+		return o, none, err
 	}
 	gitignore, err := ignoreLocalData(filepath.Join(dir, ".gitignore"))
 	if err != nil {
-		return err
+		return o, none, err
 	}
 	registered, err := registerBoard(dir)
 	if err != nil {
-		return fmt.Errorf("registered nothing: %w; .berimbau/ was written", err)
+		return o, none, fmt.Errorf("registered nothing: %w; .berimbau/ was written", err)
 	}
 	fmt.Fprintf(stdout, "platform %s: %s\ntest command: %s\n", o.platform, why, tests)
 	for _, w := range warnings {
@@ -345,10 +377,10 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 	fmt.Fprint(stdout, registered)
 	said, err := initConfig(o.runner)
 	if err != nil {
-		return err
+		return o, none, err
 	}
-	fmt.Fprint(stdout, said, nextSteps(o, gitignore))
-	return nil
+	fmt.Fprint(stdout, said)
+	return o, gitignore, nil
 }
 
 // registerBoard adds the project to boards.toml and returns the line init prints. With no

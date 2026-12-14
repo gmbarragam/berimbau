@@ -18,6 +18,15 @@ Put the binary on your PATH. The engine needs nothing else. Agents and checks
 are programs your project provides; the Claude runner kit needs python3 (3.9
 or newer) and the claude CLI (see: berimbau help agents).
 
+Then, in your project, a git repository with a commit:
+
+  cd <project> && berimbau init
+
+It asks a few questions, and Enter takes each default. It ends with a committed
+board, an active flow, a running service (Linux and WSL) and a free trial card
+(berimbau help init). That is all you need to start; then berimbau add
+"<title>". The rest of this page is what it did, and how to do it by hand.
+
 2. WHAT A PROJECT IS
 
 A project is a directory that holds .berimbau/board.toml, normally the root of
@@ -57,10 +66,11 @@ BERIMBAU_CONFIG. All keys: berimbau help config.
 
 4. A BOARD
 
-In a git repository, let berimbau write one:
+In a git repository, let berimbau write one, with no questions when you give a
+flag:
 
   berimbau init --runner none     no model, no cost: scripts that only echo
-  berimbau init                   the Claude kit (python3 and the claude CLI)
+  berimbau init --runner claude   the Claude kit (python3 and the claude CLI)
 
 Both write .berimbau/ with one of two templates, and the .gitignore lines for
 store/ and runs/. "local" (plan, build, review) needs only git; with the claude
