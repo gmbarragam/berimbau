@@ -180,6 +180,10 @@ func TestQuickDiffersFromAllOnlyInRaceAndCount(t *testing.T) {
 		isCached := slices.Contains(fields, "$pkgs")
 		if isCached {
 			cached++
+			// The loop below would hide their absence: CI must not use cached results.
+			if !slices.Contains(fields, "-race") || !slices.Contains(fields, "-count=1") {
+				t.Errorf("make -n all runs %q, want -race and -count=1", fields)
+			}
 		}
 		want[i] = slices.DeleteFunc(fields, func(f string) bool {
 			return f == "-race" || f == "-count=1" && isCached
