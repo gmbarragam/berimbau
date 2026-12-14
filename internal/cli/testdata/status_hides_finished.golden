@@ -1,0 +1,6 @@
+proj · 1 running · 1 queued · 60 done, 20 cancelled (wip 1/2)
+running
+  card0080  build  1m  the open one
+queued
+  card0081  build  1m  the next one
+60 done and 20 cancelled hidden: berimbau status --all

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,8 +178,15 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("move to an unknown step: exit %d, %q", code, errOut)
 	}
 	out, _, code := c.run("status")
-	if code != 0 || !strings.Contains(out, created.ID) || !strings.Contains(out, "cancelled") {
+	if code != 0 || strings.Contains(out, "fix the login") || !strings.HasSuffix(out, "1 cancelled hidden: berimbau status --all\n") {
 		t.Fatalf("status text: exit %d\n%s", code, out)
+	}
+	// --all reads the registered boards; this one is not until now.
+	project := filepath.Dir(c.configPath)
+	write(t, filepath.Join(project, "boards.toml"), fmt.Sprintf("[[board]]\npath = %q\n", project))
+	out, _, code = c.run("status", "--all")
+	if code != 0 || !strings.Contains(out, "\ncancelled\n  "+created.ID[:8]) || !strings.Contains(out, "fix the login") {
+		t.Fatalf("status --all text: exit %d\n%s", code, out)
 	}
 }
 

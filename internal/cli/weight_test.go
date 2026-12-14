@@ -31,8 +31,8 @@ func TestStatusShowsCapacity(t *testing.T) {
 	p.run("update", "--yes")
 	var c card
 	p.ok(&c, "add", "--no-take", "a card")
-	check("one card", "TITLE (wip 0/1)", 1)
+	check("one card", "1 queued (wip 0/1)", 1)
 	check("not taken", "no cards (wip 0/1)", 0, "--mine")
 	write(t, filepath.Join(p.root, ".berimbau", "board.toml"), "not toml [", 0o644)
-	check("broken board", "TITLE (wip 0/1)", 1)
+	check("broken board", "1 queued (wip 0/1)", 1)
 }

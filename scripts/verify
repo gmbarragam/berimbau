@@ -203,6 +203,12 @@ scenarios:
                 agent_needs_human) with gh's reason after one merge call. The fake
                 then reports MERGED, ok <card> and tick end it done.
 
+  status-board  one board with a card done, cancelled, at a gate, stopped,
+                running, waiting for room and not taken: status, status --done,
+                status --all and status --help are run and printed, every short
+                id of status --all resolves with card, and status runs in a
+                pseudo-terminal of 44 columns, with color and with NO_COLOR.
+
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
 HOME, where the harness keeps its login, and moves only berimbau's own files to
@@ -2454,6 +2460,122 @@ def init_auto_merge(w):
     expect("gh merges", ["pr merge --merge --body auto-merged: two-way door"], merges())
 
 
+def status_on_terminal(w, cols, extra):
+    """What status prints in a pseudo-terminal of cols columns, with extra in its environment."""
+    main, side = pty.openpty()
+    fcntl.ioctl(side, termios.TIOCSWINSZ, struct.pack("HHHH", 40, cols, 0, 0))
+    env = w.env()
+    env.pop("NO_COLOR", None)
+    env.update(extra)
+    proc = subprocess.Popen([w.binary, "status"], cwd=w.repo, env=env, stdin=side, stdout=side, stderr=side)
+    os.close(side)
+    screen = b""
+    try:
+        while select.select([main], [], [], COMMAND_TIMEOUT)[0]:
+            try:
+                got = os.read(main, 4096)
+            except OSError:  # Linux: the other side is closed
+                break
+            if not got:
+                break
+            screen += got
+        expect("status on a terminal: exit", 0, proc.wait(timeout=COMMAND_TIMEOUT))
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        os.close(main)
+    text = screen.decode(errors="replace").replace("\r\n", "\n")
+    shown = "".join(f"{k}={v} " for k, v in extra.items())
+    say(f"[{w.name}] $ {shown}berimbau status  (a terminal of {cols} columns)\n" + text.replace("\x1b", "\\x1b").rstrip("\n"))
+    return text
+
+
+def status_board(w):
+    """status at a glance over a card in each state a person meets."""
+    first_commit(w)
+    init(w, "local")
+    block = os.path.join(w.dir, "block")
+    agents = os.path.join(w.repo, ".berimbau", "agents")
+    os.makedirs(agents, exist_ok=True)
+    write(os.path.join(agents, "work"),
+          "#!/bin/sh\necho '{\"line\":\"turn 3, reading the board\"}' > \"$BERIMBAU_RUN_DIR/progress.json\"\n"
+          f"while [ -f {shlex.quote(block)} ]; do sleep 0.1; done\n", 0o755)
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nagents = [{ name = "work" }]\nnext = "review"\n\n[[step]]\nid = "review"\ngate = "human"\n')
+    commit_board(w)
+    w.berimbau("update", "--yes")
+
+    def add(title, *flags):
+        card = w.json("add", title, *flags, "--json").get("id")
+        if not card:
+            raise Failure("add", "the id of the card", "none")
+        return card
+
+    def tick_until(card, wanted):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while next(c for c in w.cards() if c["id"] == card).get("status") != wanted:
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"card {card} {wanted} within {DONE_TIMEOUT}s", one_line(w.cards()))
+            w.berimbau("tick")
+            time.sleep(0.2)
+
+    done = add("ship the first release")
+    tick_until(done, "awaiting_human")
+    w.berimbau("ok", done)
+    tick_until(done, "done")
+    w.berimbau("cancel", add("drop the old importer"))
+    gate = add("review the export format")
+    tick_until(gate, "awaiting_human")
+    w.berimbau("stop", add("try another store"))
+    write(block, "")
+    try:
+        running = add("add the export button")
+        tick_until(running, "running")
+        add("rename the flag whose name is far too long for a narrow terminal")
+        add("write the upgrade guide", "--no-take")
+        w.berimbau("tick")
+
+        plain = w.berimbau("status").stdout
+        lines = plain.splitlines()
+        expect("status: the summary",
+               "repo \u00b7 1 running \u00b7 1 waits for you \u00b7 2 queued \u00b7 1 stopped \u00b7 1 done, 1 cancelled (wip 1/1)",
+               lines[0])
+        expect("status: the groups", ["waits for you", "running", "queued", "stopped or failed"],
+               [l for l in lines[1:-1] if not l.startswith(" ")])
+        expect("status: the footer", "1 done and 1 cancelled hidden: berimbau status --all", lines[-1])
+        for want in ("waits for your approval", "turn 3, reading the board", "waiting for room", "hold: needs_take"):
+            if "      " + want not in lines:
+                raise Failure("status", f"a line {want!r} under a card", one_line(plain))
+        if "ship the first release" in plain or "\x1b" in plain:
+            raise Failure("status", "no finished card and no escape code", one_line(plain))
+
+        recent = w.berimbau("status", "--done").stdout
+        everything = w.berimbau("status", "--all").stdout
+        for label, text in (("status --done", recent), ("status --all", everything)):
+            for want in ("\ndone\n", "\ncancelled\n", "ship the first release", "drop the old importer"):
+                if want not in text:
+                    raise Failure(label, repr(want), one_line(text))
+        w.berimbau("status", "--help")
+
+        shorts = re.findall(r"^  ([0-9a-z]{8,})  ", everything, re.M)
+        ids = [c["id"] for c in w.cards()]
+        found = [w.json("card", s, "--json").get("id") for s in shorts]
+        expect("card <short> of every row of status --all", sorted(ids), sorted(found))
+
+        narrow = status_on_terminal(w, 44, {})
+        bare = re.sub(r"\x1b\[[0-9]+m", "", narrow)
+        if "\x1b[33mwaits for you\x1b[0m" not in narrow or "\u2026" not in bare:
+            raise Failure("status on a terminal", "a yellow header and a cut title", one_line(narrow))
+        long_lines = [l for l in bare.splitlines()[1:-1] if len(l) > 44]
+        expect("status on a terminal: card lines over 44 columns", [], long_lines)
+        quiet = status_on_terminal(w, 44, {"NO_COLOR": "1"})
+        if "\x1b" in quiet:
+            raise Failure("NO_COLOR status", "no escape code", one_line(quiet))
+    finally:
+        os.remove(block)
+    tick_until(running, "awaiting_human")  # no agent outlives the scenario
+
+
 SCENARIOS = {
     "first-run": first_run,
     "init-config": init_config,
@@ -2484,6 +2606,7 @@ SCENARIOS = {
     "auto-merge": auto_merge,
     "init-auto-merge": init_auto_merge,
     "merge-refused": merge_refused,
+    "status-board": status_board,
 }
 
 

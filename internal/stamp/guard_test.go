@@ -20,6 +20,7 @@ import (
 // file:function (Type.method for a method), with why that is right. Display needs no
 // entry: it goes through Format.
 var wallClockUses = map[string]string{
+	"internal/cli/status.go:stateAge":          "the age of a card's state, shown and kept to a day by --done, never ordered",
 	"internal/contract/contract.go:WallMs":     "duration fallback without duration_ms, clamped at 0",
 	"internal/engine/decide.go:lifeOf":         "launch_by fallback for a spec.json without launch_by_mono",
 	"internal/engine/decide.go:agentRun":       "the deadline backstop; no stored monotonic deadline exists",

@@ -1,0 +1,19 @@
+proj · 1 waits for you · 6 queued (wip 1/2)
+waits for you
+  card0007  build  1m  a reason no one knows
+      moon_phase
+queued
+  card0006  build  1m  dirty two
+      hold: flow_dirty
+  card0005  build  1m  dirty one
+      hold: flow_dirty
+  card0004  build  1m  from a newer one
+      hold: newer_engine
+      written by a newer berimbau: upgrade
+  card0003  build  1m  not taken
+      hold: needs_take
+  card0002  build  1m  short of room
+      waiting for room
+  card0001  build  1m  reserves
+      waiting for room (reserved since 11:30)
+hold: flow_dirty: `.berimbau/` has uncommitted changes, and this detail is longer than the terminal is wide

@@ -7,11 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oklog/ulid/v2"
+
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/flow"
 	"berimbau/internal/ids"
-	"berimbau/internal/ids/idstest"
 	"berimbau/internal/state"
 	"berimbau/internal/store/filestore"
 )
@@ -293,32 +294,6 @@ type ahead time.Duration
 
 func (a ahead) Now() time.Time { return time.Now().Add(time.Duration(a)) }
 
-// later mints past the id gen would mint, so its write sorts above the one a generator
-// on a slower clock makes after the same head. A clock that runs ahead is not enough:
-// when the wall clock steps back, a new card's head can be ahead of it too.
-type later struct{ gen ids.IDGen }
-
-func (l later) New(after string) string {
-	id := l.gen.New(after)
-	if after == "" {
-		return id
-	}
-	return l.gen.New(id)
-}
-
-func TestLaterSortsLastAfterAHeadAheadOfBothClocks(t *testing.T) {
-	t.Parallel()
-	now := time.Now()
-	head := ids.Last(now.Add(time.Hour))
-	early := ids.NewGen(idstest.NewFakeClock(now), rand.Reader)
-	last := later{ids.NewGen(ahead(time.Minute), rand.Reader)}
-	for range 200 {
-		if first, second := early.New(head), last.New(head); second <= first {
-			t.Fatalf("after %s: %s does not sort after %s", head, second, first)
-		}
-	}
-}
-
 // racer is one checkout's tick, held at the points in stops until told to go on.
 type racer struct {
 	e       *engine.Engine
@@ -363,9 +338,19 @@ func TestTwoCheckoutsAutoTakeOneCard(t *testing.T) {
 	t.Parallel()
 	b := autoBench(t, soloStep+"next = \"review\"\n[[step]]\nid = \"review\"\ngate = \"human\"\n")
 	other := b.checkout()
-	// Two takes after one head may share a millisecond and sort by chance. The other
-	// checkout mints later, so b's take always has the earlier id.
-	other.IDs = later{ids.NewGen(ahead(time.Minute), rand.Reader)}
+	// Two takes after one head may share a millisecond and sort by chance. In a race the
+	// other checkout's clock is a minute past the card's id, so b's take always has the
+	// earlier id. A lead over the wall clock is not enough: the board's ids run ahead of
+	// it, past what the other checkout wrote before. b mints from a generator of its own:
+	// the process's one also stays past the ids of other tests' later clocks.
+	b.deps.IDs = ids.NewGen(ahead(0), rand.Reader)
+	other.IDs = ids.NewGen(ahead(time.Minute), rand.Reader)
+	racing := func(card string) engine.Deps {
+		d := other
+		at := ulid.Time(ulid.MustParse(card).Time())
+		d.IDs = ids.NewGen(ahead(time.Until(at)+time.Minute), rand.Reader)
+		return d
+	}
 	var ran []string
 	const take, claim = "before auto take", "before claimed"
 	// a, in b's checkout, holds the earlier event id.
@@ -394,7 +379,7 @@ func TestTwoCheckoutsAutoTakeOneCard(t *testing.T) {
 	for round := range 4 {
 		for _, order := range orders {
 			card := b.untaken().ID
-			a, c := &racer{e: engine.Open(b.deps)}, &racer{e: engine.Open(other)}
+			a, c := &racer{e: engine.Open(b.deps)}, &racer{e: engine.Open(racing(card))}
 			a.start(t, take)
 			a.held(t)
 			c.start(t, take)
@@ -410,7 +395,7 @@ func TestTwoCheckoutsAutoTakeOneCard(t *testing.T) {
 
 	// Both read their own take as accepted; the later id wins the claim.
 	card := b.untaken().ID
-	a, c := &racer{e: engine.Open(b.deps)}, &racer{e: engine.Open(other)}
+	a, c := &racer{e: engine.Open(b.deps)}, &racer{e: engine.Open(racing(card))}
 	a.start(t, take, claim)
 	a.held(t)
 	c.start(t, take, claim)

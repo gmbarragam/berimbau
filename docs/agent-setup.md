@@ -258,7 +258,7 @@ and read all of it, and do not go on. Then:
 ```sh
 berimbau add "trial card"
 berimbau tick --watch
-berimbau status
+berimbau status --done
 ```
 
 - `update --yes` makes the committed board the active flow: it shows the diff of
@@ -269,8 +269,8 @@ berimbau status
   prints its id. `<id8>` below is the first 8 characters of that id.
 - `tick --watch` prints each act (`launch ...`) and stops by itself when the
   card is done. It usually takes seconds.
-- `status` shows the card as `done`. `berimbau report <card>` tells what
-  happened.
+- `status --done` lists the card under `done`. `berimbau report <card>` tells
+  what happened.
 
 Failures:
 
