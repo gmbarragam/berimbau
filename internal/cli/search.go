@@ -21,8 +21,9 @@ type helpMatch struct {
 }
 
 const (
+	maxMatches    = 5
 	maxMatchLines = 3
-	searchUsage   = "usage: berimbau help search <words> [--json]"
+	searchUsage   = "usage: berimbau help search <words> [--all] [--json]"
 	boldOn        = "\x1b[1m"
 	boldOff       = "\x1b[0m"
 )
@@ -76,9 +77,53 @@ func wordsIn(text string, words []string) []string {
 	return held
 }
 
-// searchPages returns the pages that hold one of the words or more: those with more of
-// the words first, then those with more matching lines, then in the order given. The
-// words are lower case, as queryWords returns them.
+// pageHead is where a page says what it is about: its name and the first two
+// paragraphs of its text, which are the usage block and the summary of a command page
+// and the title and the introduction of a topic.
+func pageHead(p helpPage) string {
+	paragraphs := strings.SplitN(p.text, "\n\n", 3)
+	return p.name + "\n" + strings.Join(paragraphs[:min(len(paragraphs), 2)], "\n\n")
+}
+
+func isLetterOrDigit(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9'
+}
+
+// holdsWhole says whether text, in any case, holds word as a whole word, alone or with
+// one more s: no letter or digit right before it, nor right after. A word that ends in
+// neither, such as "[", ends itself. word is lower case and not empty.
+func holdsWhole(text, word string) bool {
+	text = strings.ToLower(text)
+	ends := func(at int) bool { return at == len(text) || !isLetterOrDigit(text[at]) }
+	for from := 0; ; {
+		i := strings.Index(text[from:], word)
+		if i < 0 {
+			return false
+		}
+		at, after := from+i, from+i+len(word)
+		if (at == 0 || !isLetterOrDigit(text[at-1])) &&
+			(!isLetterOrDigit(word[len(word)-1]) || ends(after) || text[after] == 's' && ends(after+1)) {
+			return true
+		}
+		from = at + 1
+	}
+}
+
+// headWords counts the words that the head of p holds as whole words.
+func headWords(p helpPage, words []string) (n int) {
+	head := pageHead(p)
+	for _, w := range words {
+		if holdsWhole(head, w) {
+			n++
+		}
+	}
+	return n
+}
+
+// searchPages returns every page that holds one of the words or more, anywhere and also
+// inside a longer word. First come those whose head holds more of the words as whole
+// words, then those that hold more of the words, then those with more matching lines,
+// then in the order given. The words are lower case, as queryWords returns them.
 func searchPages(pages []helpPage, words []string) []helpMatch {
 	type line struct {
 		at, words int
@@ -86,6 +131,7 @@ func searchPages(pages []helpPage, words []string) []helpMatch {
 	}
 	type found struct {
 		match helpMatch
+		head  int // the words the head holds whole
 		lines int // every matching line, not only those shown
 	}
 	var all []found
@@ -108,10 +154,11 @@ func searchPages(pages []helpPage, words []string) []helpMatch {
 		for _, l := range matching {
 			m.Lines = append(m.Lines, l.text)
 		}
-		all = append(all, found{m, count})
+		all = append(all, found{m, headWords(p, words), count})
 	}
 	slices.SortStableFunc(all, func(a, b found) int {
-		return cmp.Or(cmp.Compare(len(b.match.Words), len(a.match.Words)), cmp.Compare(b.lines, a.lines))
+		return cmp.Or(cmp.Compare(b.head, a.head), cmp.Compare(len(b.match.Words), len(a.match.Words)),
+			cmp.Compare(b.lines, a.lines))
 	})
 	matches := []helpMatch{} // [] in JSON, not null
 	for _, f := range all {
@@ -148,8 +195,15 @@ func highlight(line string, words []string) string {
 	return b.String()
 }
 
-// writeMatches prints the matches as text, with the words in bold when bold is set.
-func writeMatches(w io.Writer, matches []helpMatch, bold bool) {
+// topMatches cuts matches to the first maxMatches and counts those left out.
+func topMatches(matches []helpMatch) ([]helpMatch, int) {
+	n := min(len(matches), maxMatches)
+	return matches[:n], len(matches) - n
+}
+
+// writeMatches prints the matches as text, with the words in bold when bold is set, and
+// then how many more pages matched, when more is not zero.
+func writeMatches(w io.Writer, matches []helpMatch, more int, bold bool) {
 	if len(matches) == 0 {
 		fmt.Fprintf(w, "no help page has these words\n\ntopics (berimbau help <topic>):\n  %s\n", strings.Join(topics, "\n  "))
 		return
@@ -166,12 +220,19 @@ func writeMatches(w io.Writer, matches []helpMatch, bold bool) {
 			fmt.Fprintf(w, "    %s\n", l)
 		}
 	}
+	switch {
+	case more == 1:
+		fmt.Fprint(w, "\n1 more page matched; --all shows it\n")
+	case more > 1:
+		fmt.Fprintf(w, "\n%d more pages matched; --all shows them\n", more)
+	}
 }
 
-// helpSearch runs `berimbau help search`; args are what follows search. --json is its
-// only flag: every other argument is a word, and after "--" every argument is.
+// helpSearch runs `berimbau help search`; args are what follows search. --all and --json
+// are its only flags: every other argument is a word, and after "--" every argument is.
+// Without --all it prints the first maxMatches pages, in text and as JSON.
 func helpSearch(args []string, stdout, stderr io.Writer) int {
-	asJSON := false
+	asJSON, all := false, false
 	var given []string
 	for i, a := range args {
 		if a == "--" {
@@ -182,6 +243,10 @@ func helpSearch(args []string, stdout, stderr io.Writer) int {
 			asJSON = true
 			continue
 		}
+		if a == "--all" {
+			all = true
+			continue
+		}
 		given = append(given, a)
 	}
 	words := queryWords(given)
@@ -189,13 +254,16 @@ func helpSearch(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, searchUsage)
 		return exitInvalid
 	}
-	matches := searchPages(helpPages(), words)
+	matches, more := searchPages(helpPages(), words), 0
+	if !all {
+		matches, more = topMatches(matches)
+	}
 	if asJSON {
 		if err := render(stdout, matches, true); err != nil {
 			return exitCode(stderr, "help", err)
 		}
 		return exitOK
 	}
-	writeMatches(stdout, matches, isTerminal(stdout))
+	writeMatches(stdout, matches, more, isTerminal(stdout))
 	return exitOK
 }
