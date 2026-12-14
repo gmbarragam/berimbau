@@ -42,6 +42,7 @@ func hold(reason, detail string) engine.Hold { return engine.Hold{Reason: reason
 
 var (
 	needsTake    = hold(engine.HoldNeedsTake, "run `berimbau take "+cardID+"`")
+	needsUpdate  = hold(engine.HoldNeedsTake, "no active flow version: run `berimbau update --yes`")
 	tooOld       = hold(engine.HoldEngineTooOld, "board needs engine ≥ 9.0.0: install a newer berimbau")
 	noActive     = hold(engine.HoldNoActiveFlow, "no active flow version: run `berimbau update`")
 	unversioned  = hold(engine.HoldFlowUnversioned, "`.berimbau/` is not committed")
@@ -60,6 +61,9 @@ func TestRowHHolds(t *testing.T) {
 		{"untaken, flow outdated: needs_take, not flow_outdated", idle.with(untaken).with(outdated), needsTake},
 		{"step consent of an earlier visit", idle.with(stepConsentOfAnEarlierVisit).with(dirty),
 			hold(engine.HoldNeedsTake, "run `berimbau take "+cardID+"` for step fix")},
+		{"untaken, no active flow: take would be refused", idle.with(untaken).with(noActiveFlow), needsUpdate},
+		{"step consent of an earlier visit, no active flow: no step suffix",
+			idle.with(stepConsentOfAnEarlierVisit).with(noActiveFlow), needsUpdate},
 		{"engine too old, no other problem", idle.with(engineTooOld).with(dirty), tooOld},
 		{"no active flow, checkout dirty", idle.with(noActiveFlow).with(dirty), noActive},
 		{"not a git checkout", idle.with(notGit), unversioned},
