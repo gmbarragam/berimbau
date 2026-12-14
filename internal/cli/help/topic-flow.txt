@@ -82,8 +82,11 @@ ATTEMPTS, RESUMES, TIMEOUTS
   on_exhausted says. An interrupted run (the supervisor or agent died) resumes
   with the token in BERIMBAU_RESUME, on the same attempt, up to max_resumes;
   then the card parks (resumes_exhausted). A run past `timeout` gets TERM, then
-  KILL after kill_grace (config.toml), and counts as a failed attempt.
-  `back` and `move` give the step a fresh set of attempts.
+  KILL after kill_grace (config.toml), and counts as a failed attempt. The next
+  run in the same checkout is told so: BERIMBAU_FEEDBACK ends with the timed-out
+  run's id and the time limit, and says to continue from what it left in the
+  work tree, which nothing commits or resets.
+  `back` and `move` give the step a fresh set of attempts, without that note.
 
 GATES AND OWNERS
   At a gate a person runs ok, or back [<card>] <reason> [--to <step>]

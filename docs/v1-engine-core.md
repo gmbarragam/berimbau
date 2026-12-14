@@ -100,6 +100,12 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
   writes, and after it has dropped its locks, so what a pass reads does not grow with cards × pages
   (`TestTickListsTheBoardOnceForAnyNumberOfCards`).
 
+- A launch after a timed-out run (the card's last run, outcome `timeout`) in the same checkout carries a note of it
+  at the end of `BERIMBAU_FEEDBACK` (`TestNextAttemptHearsOfTimeout`, `TestTimeoutNoteKeepsFeedback`,
+  `TestTimeoutNoteOtherCheckout`). It is derived at launch: no event or stored field. Nothing commits or resets the
+  tree on the run's behalf, and the engine runs no git for it. `back`, `move` and a new step drop the last run, and so
+  the note.
+
 ## 4. Write order and crashes
 
 `TestCrashAtEveryBoundaryConverges` crashes at the boundaries and expects the next tick to converge.
