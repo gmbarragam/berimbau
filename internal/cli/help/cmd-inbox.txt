@@ -16,7 +16,7 @@ this checkout's flow; without -i it writes nothing. The kinds:
 when the list is empty.
 
 On a board that boards.toml pauses (berimbau help boards), it first says so
-(with --interactive, once, before the list), and --json has "paused": true.
+(with --interactive, above the list), and --json has "paused": true.
 
 For a card held with agent_needs_human, the plain output cuts the agent's
 question to one line of 120 characters; --json and `berimbau card` give it

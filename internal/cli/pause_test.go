@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"berimbau/internal/boards"
+	"berimbau/internal/cli"
+	"berimbau/internal/flow/gitrepo"
 )
 
 const pausedSays = "paused: no new runs start here; inside the project: berimbau boards resume .\n"
@@ -267,6 +270,26 @@ func TestStatusAndInboxSayPaused(t *testing.T) {
 	}
 	if out := r.ok("inbox"); !strings.Contains(out, "needs_take") {
 		t.Errorf("the paused inbox lost its items:\n%s", out)
+	}
+}
+
+// The session clears the screen before it draws, so the line has to be on the screen.
+func TestInboxSessionSaysPaused(t *testing.T) {
+	r := activeBoard(t)
+	r.ok("add", "--no-take", "a card")
+	inbox := func(steps ...any) string {
+		var out, errb bytes.Buffer
+		if code := cli.InboxSession(keys(steps...), &out, &errb, 200, 40, gitrepo.New); code != 0 {
+			t.Fatalf("inbox -i: exit %d: %s", code, errb.String())
+		}
+		return out.String()
+	}
+	if out := inbox("q"); strings.Contains(out, pausedSays) {
+		t.Errorf("active:\n%s", out)
+	}
+	r.ok("boards", "pause", ".")
+	if out := inbox("j", "q"); !strings.HasPrefix(lastScreen(out), pausedSays) {
+		t.Errorf("paused:\n%s", out)
 	}
 }
 

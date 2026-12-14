@@ -178,6 +178,7 @@ type inbox struct {
 	rows     []inboxRow
 	me       string
 	boardErr error
+	paused   bool
 	sel, top int
 	detail   bool
 	msg      []string
@@ -253,7 +254,7 @@ func (s *inbox) load() error {
 	if at < 0 {
 		at = max(0, min(s.sel, len(rows)-1))
 	}
-	s.rows, s.sel, s.me, s.boardErr = rows, at, e.Me(), boardErr
+	s.rows, s.sel, s.me, s.boardErr, s.paused = rows, at, e.Me(), boardErr, e.Paused()
 	return nil
 }
 
@@ -545,6 +546,11 @@ func (s *inbox) listLines(size winSize, below []string, keys bool) []string {
 		warning = []string{fmt.Sprintf("warning: no card advances until the board loads: %v", s.boardErr)}
 	}
 	below = append(warning, below...)
+	// The pause is drawn with the screen: a line printed before the first clear is lost.
+	var above []string
+	if s.paused {
+		above = []string{pausedLine}
+	}
 	var footer []string
 	if keys {
 		help := "q quit"
@@ -554,7 +560,7 @@ func (s *inbox) listLines(size winSize, below []string, keys bool) []string {
 		footer = []string{"", cut(help, size.cols)}
 	}
 	if len(s.rows) == 0 {
-		return slices.Concat([]string{"nothing waits for you"}, below, footer)
+		return slices.Concat(above, []string{"nothing waits for you"}, below, footer)
 	}
 
 	var table bytes.Buffer
@@ -569,7 +575,7 @@ func (s *inbox) listLines(size winSize, below []string, keys bool) []string {
 
 	// The header and the footer's two lines are fixed; a long message line wraps.
 	height := size.rows - 1 - len(footer)
-	for _, text := range below {
+	for _, text := range slices.Concat(above, below) {
 		for _, l := range strings.Split(text, "\n") {
 			height -= 1 + max(0, utf8.RuneCountInString(l)-1)/max(1, size.cols)
 		}
@@ -585,7 +591,7 @@ func (s *inbox) listLines(size winSize, below []string, keys bool) []string {
 		}
 		lines = append(lines, cut(mark+all[i], size.cols))
 	}
-	return slices.Concat(lines, below, footer)
+	return slices.Concat(above, lines, below, footer)
 }
 
 // detailLines is what `berimbau card` prints and then, at the bottom so they stay on
@@ -678,10 +684,6 @@ func interactiveInbox(a call, stdin io.Reader, stdout, stderr io.Writer, newRepo
 		return exitCode(stderr, "inbox", err)
 	}
 	in, out := stdin.(*os.File), stdout.(*os.File) // isTerminal holds only for files
-	// Once, before the session; a project that does not open is the session's to report.
-	if e, _, err := open(newRepo); err == nil && e.Paused() {
-		fmt.Fprintln(out, pausedLine)
-	}
 	restore, err := rawMode(in)
 	if err != nil {
 		return exitCode(stderr, "inbox", err)

@@ -2737,6 +2737,9 @@ def pause(w):
         out = at(repos[0], *args).stdout
         if said not in out.splitlines():
             raise Failure(" ".join(args), repr(said), one_line(out))
+    screen = on_terminal(w, [w.binary, "inbox", "-i"], [("q quit", "q")], env).split("\x1b[2J")[-1]
+    if said not in screen.splitlines():
+        raise Failure("inbox -i", repr(said) + " on the drawn screen", one_line(repr(screen)))
 
     expect("boards resume", "resumed repo\n", at(repos[0], "boards", "resume", ".").stdout)
     pass_until_gate(repos[0], ids[0])
