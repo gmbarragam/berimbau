@@ -3,7 +3,7 @@
 //
 // This file is scanned too, so every pattern and fixture that would match is built
 // by concatenation.
-package guard_test
+package archtest_test
 
 import (
 	"errors"

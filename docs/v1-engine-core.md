@@ -26,6 +26,8 @@ store.Pages (a file store or ai-memory, with store.Cached in front)
 
 Import rules:
 
+- The packages and their layers are listed in `internal/archtest/layers.go`, and imports only go down: a package
+  imports its own layer or below (`TestImportsOnlyGoDown`).
 - `event`, `page` and `state` do no I/O. `TestPurePackagesDoNoIO` lists the direct imports each may have; `state`
   still reaches `store` transitively through `eventlog.History`.
 - `supervise` cannot reach the store, even transitively (`TestSuperviseNeverImportsTheStore`).
