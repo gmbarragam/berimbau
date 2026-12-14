@@ -125,6 +125,7 @@ registered project, to find that board's config. It is a list of tables:
   path = "/abs/clean/project/root"
   config = "/abs/clean/other/config.toml"   # optional
   max_wip = 1        # optional, at least 1; the most units this board runs
+  paused = true      # optional; written by berimbau boards pause
 
   path      required. Absolute and clean, listed once. A board whose
             .berimbau/ is gone shows as missing; edit the file to drop it.
@@ -136,6 +137,11 @@ registered project, to find that board's config. It is a list of tables:
             config.toml.
   max_wip   optional, at least 1. Caps this board's units within the machine's
             wip; with max_wip = 1 the board needs no workspace hook.
+  paused    optional. true: the board starts no new run (berimbau help
+            boards). berimbau boards resume removes the key. An older berimbau
+            rejects the unknown key, so after upgrading restart a running
+            service before pausing. pause and resume rewrite the file, as
+            init does, so comments written by hand are lost.
 A project listed twice through a symlink counts as one board; the first entry
 wins. An unknown key or a bad value is an error that names the file.
 

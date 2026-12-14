@@ -1,0 +1,44 @@
+usage: berimbau boards [pause|resume <board>] [--json]
+
+Lists the boards registered on this machine (boards.toml, next to
+config.toml), and pauses or resumes one. A paused board starts nothing: no
+agent, resume, new check or workspace, and no auto-take. What is already
+running finishes and is recorded. It works from any directory.
+
+forms:
+  berimbau boards                  one line per board, in file order: name,
+                                   path, state, cards running, cards waiting
+                                   for you and "wip <used>/<wip>"
+  berimbau boards pause <board>    stop new runs on one board
+  berimbau boards resume <board>   let the next tick start them again
+
+states:
+  active    the next tick may start runs
+  paused    no new run starts until resume
+  missing   no .berimbau/ at the path; it can still be paused and resumed
+
+A missing board shows no counts. A board that does not read shows
+"error: <text>" on its line and never hides the others; the exit code is then 1,
+or 3 when a store is unavailable (3 wins). With no boards it prints "no boards
+registered".
+
+<board> is "." for the project you are in; a path (it has a slash), compared
+after resolving symlinks; or a name, the base name of the project's directory
+(else a path). A name that two boards share is an error that lists their
+paths, and the list shows their full paths as names.
+
+The pause is "paused = true" in boards.toml, on this machine only: it writes no
+event, changes nothing in the project and never reaches a teammate. pause and
+resume are a person's commands: inside an agent or a check they refuse.
+
+flags:
+  --json  list: {"boards": [{"name": n, "path": p, "state": s, "paused": b,
+          "running": n, "waiting": n, "used": n, "wip": n, "error": text}]}
+          (the counts are left out when the board is missing or does not
+          read, "error" when it reads). pause and resume:
+          {"name": n, "path": p, "paused": b}
+
+example:
+  berimbau boards
+  berimbau boards pause shop
+  berimbau boards resume .

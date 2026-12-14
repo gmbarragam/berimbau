@@ -137,6 +137,13 @@ stops the run by the `stop` path (event, then signal), never by name.
 A change to a `Decide` row that moves a card differently changes `engine.Transitions` and `graph.Follow` in the
 same commit.
 
+**A paused board starts nothing**: no launch, resume, new check, workspace preparation or auto-take. What is already
+in flight is observed and recorded to its end, so a run going at the pause still gets its exit checks and advances
+(`TestPausedRunningFinishes`). The pause is machine-local, in `boards.toml`, and writes no event. A paused card's
+finished check gives its WIP up, or it would keep the other boards out until resume
+(`TestPausedFinishedCheckHoldsNoRoom`). A check whose supervisor died is not run again: its process group is killed
+and its job removed, since nothing else holds its deadline (`TestPausedKillsADeadCheck`).
+
 ## 6. Why WIP has a reservation
 
 Cards that do not fit in `wip` are skipped so lighter ones use the room (backfill). Alone, that lets a stream of

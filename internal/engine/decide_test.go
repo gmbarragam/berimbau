@@ -713,6 +713,9 @@ func TestBoardChanged(t *testing.T) {
 		{"the interrupted run's agent left its entry", at(interruptedCard(run(runA, me), 0)).inStep(renamed),
 			engine.Park{Status: state.AwaitingHuman, Reason: engine.ReasonBoardChanged,
 				Detail: "step fix has no agent fixer at entry 1 to resume run " + runA}},
+		{"a pause does not hold that park back", at(interruptedCard(run(runA, me), 0)).inStep(renamed).with(pause),
+			engine.Park{Status: state.AwaitingHuman, Reason: engine.ReasonBoardChanged,
+				Detail: "step fix has no agent fixer at entry 1 to resume run " + runA}},
 		{"a run still finishes without its step", at(agentCard(a)).inStep(gone).run(runA, exited(exitWith(0))),
 			engine.Finish{Run: a, Outcome: "done", Exit: exitWith(0)}},
 	})

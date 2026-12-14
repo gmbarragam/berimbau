@@ -225,6 +225,9 @@ scenarios:
                 status --all and status --help are run and printed, every short
                 id of status --all resolves with card, and status runs in a
                 pseudo-terminal of 44 columns, with color and with NO_COLOR.
+  pause         two boards with a card each: boards pause one; serve --once
+                runs only the other; boards, boards --json, status and inbox
+                say which is paused; boards resume, and serve --once runs it.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -2676,6 +2679,114 @@ def status_board(w):
     tick_until(running, "awaiting_human")  # no agent outlives the scenario
 
 
+def pause(w):
+    """boards pause stops new runs on one of two boards; serve --once runs the other; resume."""
+    repos = [w.repo, os.path.join(w.dir, "repo2")]
+    os.makedirs(repos[1])
+    env = w.env()
+    write(w.config, 'identity = "github:verify"\nmachine = "verify"\n')  # no [store]: each board has its own
+
+    def at(repo, *args):
+        return run(w.name, [w.binary, *args], repo, env)
+
+    def card(repo, card_id):
+        return json.loads(at(repo, "card", card_id, "--json").stdout)
+
+    def claims(repo, card_id):
+        return sum(e["kind"] == "claimed" for e in card(repo, card_id)["events"])
+
+    def pass_until_gate(repo, card_id):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            at(repos[1], "serve", "--once")
+            if card(repo, card_id)["status"] == "awaiting_human":
+                return
+            if time.monotonic() > deadline:
+                raise Failure("serve --once", f"the card at its gate within {DONE_TIMEOUT}s", one_line(card(repo, card_id)))
+            time.sleep(0.2)
+
+    ids = []
+    for n, repo in enumerate(repos, 1):
+        def git(*args):
+            return run(w.name, ["git", *args], repo, env)
+
+        git("init", "-q", "-b", "main")
+        write(os.path.join(repo, "README.md"), "a throwaway project of scripts/verify\n")
+        git("add", "README.md")
+        git("commit", "-q", "-m", "first commit")
+        at(repo, "init", "--runner", "none", "--platform", "local")
+        os.makedirs(os.path.join(repo, ".berimbau", "agents"), exist_ok=True)
+        write(os.path.join(repo, ".berimbau", "agents", "work"), "#!/bin/sh\ntrue\n", 0o755)
+        write(os.path.join(repo, ".berimbau", "board.toml"), '[[step]]\nid = "work"\nagents = [{ name = "work" }]\ngate = "human"\n')
+        git("add", ".berimbau", ".gitignore")
+        git("commit", "-q", "-m", "add berimbau board")
+        at(repo, "update", "--yes")
+        ids.append(json.loads(at(repo, "add", f"pause card {n}", "--json").stdout)["id"])
+
+    expect("boards pause", "paused repo\n", at(repos[1], "boards", "pause", "repo").stdout)
+    expect("boards pause again", "repo is already paused\n", at(repos[1], "boards", "pause", "repo").stdout)
+    pass_until_gate(repos[1], ids[1])
+    expect("claims on the paused board", 0, claims(repos[0], ids[0]))
+
+    listed = at(repos[1], "boards").stdout.splitlines()
+    expect("boards: the states", ["paused", "active"], [line.split()[2] for line in listed])
+    states = json.loads(at(repos[1], "boards", "--json").stdout)["boards"]
+    expect("boards --json: paused", [True, False], [b["paused"] for b in states])
+    said = "paused: no new runs start here; inside the project: berimbau boards resume ."
+    for args in (["status"], ["inbox"]):
+        out = at(repos[0], *args).stdout
+        if said not in out.splitlines():
+            raise Failure(" ".join(args), repr(said), one_line(out))
+    screen = on_terminal(w, [w.binary, "inbox", "-i"], [("q quit", "q")], env).split("\x1b[2J")[-1]
+    if said not in screen.splitlines():
+        raise Failure("inbox -i", repr(said) + " on the drawn screen", one_line(repr(screen)))
+
+    expect("boards resume", "resumed repo\n", at(repos[0], "boards", "resume", ".").stdout)
+    pass_until_gate(repos[0], ids[0])
+    expect("claims on the resumed board", 1, claims(repos[0], ids[0]))
+
+    # A supervisor that dies on a paused board.
+    repo = repos[1]
+
+    write(os.path.join(repo, ".berimbau", "checks", "slow"), "#!/bin/sh\nexec sleep 300\n", 0o755)
+    write(os.path.join(repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nenter = [{ check = "slow" }]\nagents = [{ name = "work" }]\ngate = "human"\n')
+    run(w.name, ["git", "add", ".berimbau"], repo, env)
+    run(w.name, ["git", "commit", "-q", "-m", "a slow enter check"], repo, env)
+    at(repo, "update", "--yes")
+    third = json.loads(at(repo, "add", "pause card 3", "--json").stdout)["id"]
+    at(repo, "serve", "--once")
+    jobs = os.path.join(repo, ".berimbau", "runs", third, "jobs", "*", "*", "proc.json")
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while not (found := glob.glob(jobs)):
+        if time.monotonic() > deadline:
+            raise Failure("serve --once", f"the check's proc.json within {DONE_TIMEOUT}s", jobs)
+        time.sleep(0.1)
+    with open(found[0]) as f:
+        proc = json.load(f)
+    supervisor, group = proc["supervisor"]["pid"], proc["agent"]["pid"]
+
+    def gone(kill, pid):
+        while True:
+            try:
+                kill(pid, 0)
+            except ProcessLookupError:
+                return
+            if time.monotonic() > deadline:
+                raise Failure("kill", f"pid or group {pid} gone", "it is still there")
+            time.sleep(0.05)
+
+    at(repo, "boards", "pause", ".")
+    os.kill(supervisor, signal.SIGKILL)
+    say(f"[{w.name}] killed the check's supervisor, pid {supervisor}")
+    gone(os.kill, supervisor)
+    at(repo, "serve", "--once")
+    gone(os.killpg, group)
+    say(f"[{w.name}] the check's process group {group} is gone")
+    expect("the dead check's job on a paused board", [], glob.glob(jobs))
+    expect("claims on the paused board", 0, claims(repo, third))
+
+
 def on_terminal(w, argv, answers, env):
     """Run argv on a pseudo-terminal, typing each answer when its prompt shows. Returns the screen."""
     main, side = pty.openpty()
@@ -2794,6 +2905,7 @@ SCENARIOS = {
     "init-auto-merge": init_auto_merge,
     "merge-refused": merge_refused,
     "status-board": status_board,
+    "pause": pause,
 }
 
 
