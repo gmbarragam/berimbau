@@ -55,7 +55,7 @@ func TestWakeTouchedByEveryWrite(t *testing.T) {
 		{"cancel", func() []string { return []string{"cancel", id} }},
 	} {
 		before := machine.WakeStamp()
-		time.Sleep(30 * time.Millisecond)
+		time.Sleep(30 * time.Millisecond) // the next write needs a later mtime; no event marks that
 		if args := c.args(); args != nil {
 			r.ok(args...)
 		}
@@ -66,7 +66,7 @@ func TestWakeTouchedByEveryWrite(t *testing.T) {
 		}
 	}
 	before := machine.WakeStamp()
-	time.Sleep(30 * time.Millisecond)
+	time.Sleep(30 * time.Millisecond) // so that a touch would show in the mtime
 	for _, args := range [][]string{{"status"}, {"status", "--all"}, {"card", id}, {"inbox"}} {
 		r.ok(args...)
 	}
@@ -82,7 +82,7 @@ func TestServeWakesOnWake(t *testing.T) {
 	defer cancel()
 	seen := machine.WakeStamp()
 	go func() {
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond) // the wake comes while serve waits, which shows nothing
 		machine.Wake()
 	}()
 	var errb strings.Builder

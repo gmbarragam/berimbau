@@ -341,6 +341,19 @@ func TestTickWatchSignalLeavesAgentsRunning(t *testing.T) {
 	var c card
 	p.ok(&c, "add", "long")
 
+	// The watch pauses only after a pass is over: that is when it is asleep.
+	asleep := make(chan struct{}, 1)
+	defer cli.SetPause(func(ctx context.Context, d time.Duration) {
+		select {
+		case asleep <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(d):
+		}
+	})()
+
 	var out, errb syncBuf
 	done := make(chan int)
 	go func() {
@@ -351,7 +364,11 @@ func TestTickWatchSignalLeavesAgentsRunning(t *testing.T) {
 			t.Fatalf("the watch never launched the agent:\n%s\n%s", out.String(), errb.String())
 		}
 	}
-	time.Sleep(300 * time.Millisecond) // the watch is asleep now
+	select {
+	case <-asleep:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("the watch never paused:\n%s\n%s", out.String(), errb.String())
+	}
 	if manual, _, code := p.run("tick"); code != 0 || strings.Contains(manual, "already running") {
 		t.Errorf("a tick while the watch sleeps: exit %d, %q", code, manual)
 	}

@@ -339,6 +339,7 @@ func TestRunEndedWhileTheStoreWasDownIsRecordedOnce(t *testing.T) {
 // other's run for its own.
 func TestTwoCheckoutsOnOneMachineLaunchOnce(t *testing.T) {
 	t.Parallel()
+	// The sleep holds the run open while the other checkout ticks: that is the race.
 	b := newBench(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"once\" }]\n",
 		map[string]string{"agents/once": `echo "$BERIMBAU_CARD_ID" >> "$OUT/invocations"; sleep 0.3`})
 	engines := []*engine.Engine{b.engine(), engine.Open(b.checkout())}

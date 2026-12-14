@@ -110,7 +110,7 @@ func TestPoolRunsEveryScenarioAndFails(t *testing.T) {
 	}
 }
 
-var scenarioEntry =regexp.MustCompile(`^    "([a-z0-9-]+)": [a-z0-9_]+,$`)
+var scenarioEntry = regexp.MustCompile(`^    "([a-z0-9-]+)": [a-z0-9_]+,$`)
 
 // One entry per line, each with its comma, lets git merge two added scenarios.
 func TestScenariosOnePerLine(t *testing.T) {

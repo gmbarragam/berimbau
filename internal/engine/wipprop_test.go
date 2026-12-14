@@ -348,7 +348,7 @@ func (w *wipWorld) drain() {
 			w.clk.Advance(wipTick)
 			w.tick(i, true)
 		}
-		time.Sleep(30 * time.Millisecond)
+		time.Sleep(30 * time.Millisecond) // released agents poll at 0.02 s; a round may end none
 	}
 	if !w.quiet() {
 		w.failf("cards still not done or parked after %d drain rounds", 4*len(w.cards))

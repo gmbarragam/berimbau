@@ -16,7 +16,8 @@ import (
 
 // slowTick is a bench whose one tick spends time in every phase it may hold its locks
 // for: counting the other boards (300 ms), the workspace hook (300 ms) and an enter
-// check of check seconds that the tick waits for.
+// check of check seconds that the tick waits for. These sleeps are the time the
+// tests measure in each phase, so no event replaces them.
 func slowTick(t *testing.T, check string) *bench {
 	t.Helper()
 	b := newBench(t, wsBoard, map[string]string{

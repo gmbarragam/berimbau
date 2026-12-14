@@ -297,7 +297,7 @@ func TestCommandsWaitForTheLock(t *testing.T) {
 	select {
 	case err := <-done:
 		t.Fatalf("Stop returned %v while the lock was held", err)
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(200 * time.Millisecond): // Stop waiting on a lock shows nothing to wait for
 	}
 	release()
 	if err := <-done; err != nil {

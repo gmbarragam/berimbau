@@ -201,6 +201,7 @@ func TestA75EndingWhileALaterTickWaitsFreesTheSlot(t *testing.T) {
 	b.tick()
 	b.deps.Config.InlineWait = 10 * time.Second
 	go func() {
+		// The check must end while the tick waits inline; that wait shows nothing outside.
 		time.Sleep(300 * time.Millisecond)
 		os.WriteFile(filepath.Join(b.out, "check"), nil, 0o644)
 	}()

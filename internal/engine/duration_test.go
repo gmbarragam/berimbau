@@ -26,6 +26,7 @@ func TestDurationsSurviveAWallClockStepBack(t *testing.T) {
 			t.Parallel()
 			// Each script waits for the test before its 0.3 s, so a slow tick cannot see
 			// it end, record it and drop its job directory before stepBack reads it.
+			// The 0.3 s is the run time the test measures.
 			held := func(name string) string {
 				return "while [ ! -e \"$OUT/" + name + "\" ]; do sleep 0.01; done\nsleep 0.3"
 			}
