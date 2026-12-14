@@ -14,9 +14,14 @@ import (
 // copySize is the size a blob has to pass for its copies to count.
 const copySize = 200
 
+// frozenDir holds the snapshots of released versions. Their files were written by a
+// released binary and are never edited, so they must not follow the live file they
+// once matched: they are not counted as copies.
+const frozenDir = "testdata/compat/"
+
 // copies returns one message for each content of more than copySize bytes that the
-// index of the repository at dir holds at two or more paths. The messages name every
-// path, in the order of each group's first path.
+// index of the repository at dir holds at two or more paths outside frozenDir. The
+// messages name every path, in the order of each group's first path.
 func copies(dir string) ([]string, error) {
 	git := func(args ...string) (string, error) {
 		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
@@ -40,6 +45,9 @@ func copies(dir string) ([]string, error) {
 			return nil, fmt.Errorf("git ls-files: unexpected entry %q", entry)
 		}
 		if fields[0] == "160000" { // a gitlink is a commit, not a file
+			continue
+		}
+		if strings.HasPrefix(path, frozenDir) {
 			continue
 		}
 		// A conflict lists a path once per stage.
@@ -101,6 +109,11 @@ func TestCopyCheckFindsCopies(t *testing.T) {
 		{name: "two pairs", tracked: map[string]string{"a": long, "b": other, "c": long, "d": other},
 			want: [][]string{{"a", "c"}, {"b", "d"}}},
 		{name: "one untracked", tracked: map[string]string{"x": long}, untracked: map[string]string{"y": long}},
+		{name: "a frozen copy", tracked: map[string]string{"x": long, "testdata/compat/v1/x": long}},
+		{name: "copies beside a frozen one", tracked: map[string]string{"x": long, "y": long, "testdata/compat/v1/x": long},
+			want: [][]string{{"x", "y"}}},
+		{name: "copies in other testdata", tracked: map[string]string{"x": long, "testdata/x": long},
+			want: [][]string{{"testdata/x", "x"}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
