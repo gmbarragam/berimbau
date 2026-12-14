@@ -386,6 +386,26 @@ func TestInitAutoMergeNextSteps(t *testing.T) {
 	}
 }
 
+func TestInitRunnerNoneNextSteps(t *testing.T) {
+	t.Run("local", func(t *testing.T) {
+		r := newRepo(t)
+		out := r.ok("init", "--runner", "none", "--platform", "local")
+		if strings.Contains(out, "git merge card/") || !strings.Contains(out, "With the claude runner") {
+			t.Errorf("the echo agents make no branch:\n%s", out)
+		}
+	})
+	t.Run("github", func(t *testing.T) {
+		r := newRepo(t)
+		r.git("remote", "add", "origin", "git@github.com:o/r.git")
+		fakeGH(t, "echo '{}'\n")
+		out := r.ok("init", "--runner", "none")
+		if strings.Contains(out, "green pull request; you merge it") || !strings.Contains(out, "origin/main") ||
+			!strings.Contains(out, "With the claude runner") {
+			t.Errorf("the echo agents open no pull request:\n%s", out)
+		}
+	})
+}
+
 func TestInitClaudeBoardLoads(t *testing.T) {
 	kit, err := os.ReadFile("../../kit/runner/runner")
 	if err != nil {

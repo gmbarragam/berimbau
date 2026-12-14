@@ -495,6 +495,16 @@ func nextSteps(o initOptions, gitignore ignoreChange) string {
 		after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
 			"A card ends at done with a green pull request; you merge it.\n"
 	}
+	// The echo agents commit nothing: there is no branch or pull request to promise.
+	if o.runner == "none" {
+		after ="When a card is done there is nothing to merge: these agents only echo and make no branch.\n" +
+			"With the claude runner, each card ends on a branch card/<id8>.\n"
+		if o.platform == platformGithub {
+			after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
+				"A card ends at done with no pull request: these agents only echo.\n" +
+				"With the claude runner, each card ends on a branch card/<id8> with a green pull request.\n"
+		}
+	}
 	if o.autoMerge {
 		after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
 			"auto-merge is off: a card waits for you at the merge step; merge its pull request, then\n" +

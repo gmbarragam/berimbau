@@ -61,11 +61,13 @@ In a git repository, let berimbau write one:
   berimbau init                   the Claude kit (python3 and the claude CLI)
 
 Both write .berimbau/ with one of two templates, and the .gitignore lines for
-store/ and runs/. "local" (plan, build, review) needs only git and ends with
-a branch card/<id8> for you to merge. "github" (plan, build, pr, review,
-validate), picked for a GitHub repository when gh works, ends with a green pull
-request. --platform forces either: see berimbau help init. It refuses if
-.berimbau/ exists. Then commit it (and push it, for github):
+store/ and runs/. "local" (plan, build, review) needs only git; with the claude
+runner it ends with a branch card/<id8> for you to merge. "github" (plan, build,
+pr, review, validate), picked for a GitHub repository when gh works, ends with a
+green pull request with the claude runner. The echo agents of --runner none make
+no branch and no pull request. --platform forces either template: see berimbau
+help init. It refuses if .berimbau/ exists. Then commit it (and push it, for
+github):
 
   git add .berimbau .gitignore && git commit -m "add berimbau board"
 

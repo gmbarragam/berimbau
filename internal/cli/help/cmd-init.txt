@@ -55,7 +55,8 @@ flags:
           kit, which needs python3 and the claude CLI, and spends tokens
           from your Claude account.
           none: agents and checks are shell scripts that only echo, so a card
-          reaches done with no model, network or gh.
+          reaches done with no model, network or gh, and with no branch or
+          pull request.
   --test <cmd>
           the test command. Without it: sh scripts/test if scripts/test
           exists, else go test ./... (go.mod), npm test (package.json with a
