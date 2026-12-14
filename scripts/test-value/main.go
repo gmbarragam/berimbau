@@ -39,7 +39,9 @@ mutant is a gap. The tool only measures: it deletes no test.
 
 Each mutant is run with "go test -overlay", which maps the checkout's file to a
 temporary copy. This is the one deviation from copying the package directory:
-the checkout is never written and module imports keep working. One go test runs
+the checkout is never written and module imports keep working. The overlay is
+also added to the run's GOFLAGS, so a binary a test builds holds the mutant too.
+One go test runs
 at a time, in its own process group, which is the bound on total children; a
 mutant that outlives --timeout is killed by that group's pid and counts as
 killed by no test. After the kill the tool waits up to 5 s for the group to be
@@ -240,6 +242,12 @@ func (r *runner) goTest(ctx context.Context, overlay string, limit time.Duration
 	}
 	cmd := exec.CommandContext(ctx, "go", append(args, r.pkg)...)
 	cmd.Env = sandboxEnv(os.Environ(), home, r.goEnv)
+	if overlay != "" {
+		// A test that runs "go build" gets the mutant only through GOFLAGS.
+		if cmd.Env, err = withOverlay(cmd.Env, overlay); err != nil {
+			return nil, false, false, err
+		}
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 5 * time.Second
@@ -300,6 +308,33 @@ func sandboxEnv(env []string, home string, goEnv []string) []string {
 		"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"),
 		"XDG_CACHE_HOME="+filepath.Join(home, ".cache"))
 	return append(out, goEnv...)
+}
+
+// withOverlay adds -overlay to the GOFLAGS of env, after any flags already there.
+// GOFLAGS splits on white space and takes a whole flag in quotes, with no
+// escapes, so a path with white space is quoted with the quote it does not hold.
+func withOverlay(env []string, overlay string) ([]string, error) {
+	flag := "-overlay=" + overlay
+	if strings.ContainsAny(flag, " \t\r\n") {
+		switch {
+		case !strings.Contains(flag, "'"):
+			flag = "'" + flag + "'"
+		case !strings.Contains(flag, `"`):
+			flag = `"` + flag + `"`
+		default:
+			return nil, fmt.Errorf("%q cannot be written in GOFLAGS; set TMPDIR to a plain path", overlay)
+		}
+	}
+	out := make([]string, 0, len(env)+1)
+	flags := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "GOFLAGS="); ok {
+			flags = v
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "GOFLAGS="+strings.TrimSpace(flags+" "+flag)), nil
 }
 
 // goCaches is GOCACHE, GOMODCACHE and GOPATH as go env resolves them now, as
