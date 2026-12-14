@@ -36,9 +36,9 @@ func keys(t *testing.T) []string {
 	return out
 }
 
-// CI runs the gate, the release check and the install check, the same commands a person
-// runs.
-func TestCIRunsTheTestsCheck(t *testing.T) {
+// CI runs the whole gate, the release check and the install check, the same commands a
+// person runs.
+func TestCIRunsTheWholeGate(t *testing.T) {
 	var runs []string
 	for _, line := range keys(t) {
 		if strings.HasPrefix(line, "run:") {
@@ -97,10 +97,17 @@ func TestCIUsesGoFromGoMod(t *testing.T) {
 	}
 }
 
-// The board's check is the same gate as CI's; TestMakeAllRunsTheWholeGate says what it runs.
-func TestTestsCheckRunsMakeAll(t *testing.T) {
-	if want := "exec make all 2>&1"; !slices.Contains(lines(t, "../.berimbau/checks/tests"), want) {
+// The board's check is make quick; TestQuickDiffersFromAllOnlyInRaceAndCount says how it
+// differs from CI's make all.
+func TestTestsCheckRunsMakeQuick(t *testing.T) {
+	script := lines(t, "../.berimbau/checks/tests")
+	if want := "exec make quick 2>&1"; !slices.Contains(script, want) {
 		t.Errorf(".berimbau/checks/tests has no line %q", want)
+	}
+	for _, line := range script {
+		if strings.HasPrefix(strings.TrimSpace(line), "exec make all") {
+			t.Errorf(".berimbau/checks/tests has the line %q", line)
+		}
 	}
 }
 

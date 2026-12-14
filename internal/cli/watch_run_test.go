@@ -298,17 +298,19 @@ func idleWatch(t *testing.T) (p *project, out, errb *syncBuf, done chan int) {
 }
 
 // TestTickWatchForeverWakesOnTheWakeFile: a card taken while the watch sleeps its 10s
-// interval is launched within a second, because new touches the wake file.
+// interval is launched well before it ends, because add touches the wake file. The watch
+// prints a pass only when the whole pass ends, agent run included, so the bound is half the
+// interval: a loaded machine takes more than a second for that.
 func TestTickWatchForeverWakesOnTheWakeFile(t *testing.T) {
 	p, out, errb, done := idleWatch(t)
 	if _, e, code := p.run("add", "x"); code != 0 {
 		t.Fatalf("new: exit %d\n%s", code, e)
 	}
-	for end := time.Now().Add(time.Second); !strings.Contains(out.String(), "launch ok"); time.Sleep(10 * time.Millisecond) {
+	for end := time.Now().Add(5 * time.Second); !strings.Contains(out.String(), "launch ok"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
 			syscall.Kill(os.Getpid(), syscall.SIGTERM)
 			<-done
-			t.Fatalf("no launch within 1s of the wake:\n%s\n%s", out.String(), errb.String())
+			t.Fatalf("no launch within 5s of the wake:\n%s\n%s", out.String(), errb.String())
 		}
 	}
 	syscall.Kill(os.Getpid(), syscall.SIGTERM)
