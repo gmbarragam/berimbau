@@ -66,7 +66,13 @@ scenarios:
                 local and say the board is yours to edit, as help flow does; a
                 card is taken and ticked to done, then read back with status
                 --json and card --json.
-  short-names   a local board whose first step has a human gate: add "title\nbody"
+  init-guided  init with no argument on a pseudo-terminal, no claude on PATH, a fake
+                systemctl and a loginctl that says linger is off: Enter on every
+                question commits the board, activates the flow, installs the
+                service, says how to enable lingering and runs the trial card in a
+                temporary repository that is gone and unregistered afterwards. Then
+                init --runner none with no terminal asks and commits nothing.
+  short-names  a local board whose first step has a human gate: add "title\nbody"
                 creates and takes a card (card shows title and body); back <id>
                 with no reason fails asking for one and leaves the card at its
                 gate; ok with no card approves it; with two cards waiting ok fails
@@ -1153,6 +1159,8 @@ def install(w):
                 return f.read()
         done = run(w.name, ["sh", os.path.join(CHECKOUT, "install.sh")], w.repo, env)
         installed = os.path.join(target, "berimbau")
+        with_bin = dict(env, PATH=target + os.pathsep + env["PATH"])
+        on_path = run(w.name, ["sh", os.path.join(CHECKOUT, "install.sh")], w.repo, with_bin)
         version = run(w.name, [w.binary, "version"], w.repo, env).stdout.strip()
         expect("the installed binary's version", version, run(w.name, [installed, "version"], w.repo, env).stdout.strip())
         # The guide's offline install: with curl, a directory serves as the release.
@@ -1205,8 +1213,11 @@ def install(w):
         log.close()
     if version not in done.stdout:
         raise Failure("install.sh output", f"the line {version!r}", one_line(done.stdout))
-    if not done.stdout.rstrip().endswith("berimbau help start"):
-        raise Failure("install.sh output", "an end with 'berimbau help start'", one_line(done.stdout))
+    hint = f"Next: cd <your project> && {installed} init"  # the bin dir is not on PATH
+    if not done.stdout.rstrip().endswith(hint):
+        raise Failure("install.sh output", f"an end with {hint!r}", one_line(done.stdout))
+    if not on_path.stdout.rstrip().endswith("Next: cd <your project> && berimbau init"):
+        raise Failure("install.sh output, on PATH", "an end with the bare command", one_line(on_path.stdout))
 
 
 def stats(w):
@@ -2665,11 +2676,98 @@ def status_board(w):
     tick_until(running, "awaiting_human")  # no agent outlives the scenario
 
 
+def on_terminal(w, argv, answers, env):
+    """Run argv on a pseudo-terminal, typing each answer when its prompt shows. Returns the screen."""
+    main, side = pty.openpty()
+    proc = subprocess.Popen(argv, cwd=w.repo, env=env, stdin=side, stdout=side, stderr=side)
+    os.close(side)
+    screen, seen, left = b"", 0, list(answers)
+    deadline = time.monotonic() + COMMAND_TIMEOUT
+    try:
+        while True:
+            if left:
+                at = screen.find(left[0][0].encode(), seen)
+                if at >= 0:
+                    seen = at + len(left[0][0])
+                    os.write(main, left.pop(0)[1].encode())
+                    continue
+            wait = deadline - time.monotonic()
+            if wait <= 0 or not select.select([main], [], [], wait)[0]:
+                raise Failure(shlex.join(argv), f"an end within {COMMAND_TIMEOUT}s", one_line(repr(screen), 2000))
+            try:
+                chunk = os.read(main, 4096)
+            except OSError:  # EIO: the program and all it started are gone
+                break
+            if not chunk:
+                break
+            screen += chunk
+        proc.wait(timeout=COMMAND_TIMEOUT)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(main)
+    text = screen.decode(errors="replace").replace("\r", "")
+    shown = shlex.join([os.path.basename(argv[0])] + argv[1:])
+    say(f"[{w.name}] $ {shown}  (on a terminal)\n{text.rstrip()}")
+    say(f"[{w.name}] exit {proc.returncode}")
+    expect("exit status on a terminal", 0, proc.returncode)
+    expect("prompts not shown", [], [prompt for prompt, _ in left])
+    return text
+
+
+def init_guided(w):
+    """A bare init on a terminal, Enter on every question, ends with a committed board and an active flow."""
+    first_commit(w)
+    write(os.path.join(w.repo, "go.mod"), "module example.test/app\n")
+    w.git("add", "go.mod")
+    w.git("commit", "-q", "-m", "a go module")
+    # A PATH of links: no claude, whatever this machine has, so the default runner is none.
+    for name in ("sh", "git", "cat", "dirname", "basename", "mkdir", "rm", "grep", "sed", "tr", "cut", "head",
+                 "tail", "env", "sleep", "date", "mktemp", "chmod", "mv", "cp", "ln", "wc", "sort", "uname"):
+        program = shutil.which(name)
+        if program:
+            os.symlink(program, os.path.join(w.bin, name))
+    state, log = os.path.join(w.dir, "systemctl.state"), os.path.join(w.dir, "systemctl.log")
+    write(state, "inactive\n")
+    write(os.path.join(w.bin, "systemctl"),
+          f'#!/bin/sh\necho "$*" >> {shlex.quote(log)}\ncase "$2" in\n'
+          f'enable) echo active > {shlex.quote(state)};;\nis-active) cat {shlex.quote(state)};;\nshow) echo 0;;\nesac\n', 0o755)
+    write(os.path.join(w.bin, "loginctl"), "#!/bin/sh\necho no\n", 0o755)
+    w.extra = {"PATH": w.bin}
+    out = on_terminal(w, [w.binary, "init"], [
+        (question, "\n") for question in ("Platform local|github", "Runner claude|none", "Test command",
+                                          "Commit these?", "Install the service", "Run a trial card")], w.env())
+    for want in ("committed: add berimbau board", " is active (", "sudo loginctl enable-linger ",
+                 "$ berimbau status --done", "daily use:"):
+        if want not in out:
+            raise Failure("init", f"the output to hold {want!r}", one_line(out, 1000))
+    expect("the trial's directories left", [], glob.glob(os.path.join(w.tmp, "berimbau-trial*")))
+    expect("the last commit", "add berimbau board\n", w.git("log", "-1", "--format=%s").stdout)
+    expect("what is left to commit", "", w.git("status", "--porcelain").stdout)
+    with open(os.path.join(w.xdg, "berimbau", "boards.toml"), encoding="utf-8") as f:
+        registry = f.read()
+    expect("registered boards", 1, registry.count("path ="))
+    with open(log, encoding="utf-8") as f:
+        if "--user enable --now berimbau.service" not in f.read():
+            raise Failure("init", "the service to be enabled", "no such systemctl call")
+
+    # With no terminal, a flag or not, nothing is asked or committed.
+    w.repo = os.path.join(w.dir, "repo2")
+    os.makedirs(w.repo)
+    first_commit(w)
+    plain = w.berimbau("init", "--runner", "none").stdout
+    if "\nnext:\n" not in plain or "Commit these?" in plain:
+        raise Failure("init with no terminal", "the next: steps and no question", one_line(plain))
+    expect("commits of the second repository", "1\n", w.git("rev-list", "--count", "HEAD").stdout)
+
+
 SCENARIOS = {
     "first-run": first_run,
     "init-config": init_config,
     "agent-setup": agent_setup,
     "local": local,
+    "init-guided": init_guided,
     "short-names": short_names,
     "github": github,
     "store-switch": store_switch,

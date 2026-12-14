@@ -24,7 +24,18 @@ Preview: it works in tests; it has not been run by a team or with real agy work 
 
 ## Install
 
-The easiest way to set up Berimbau is to ask a coding agent. Paste this:
+Install, then run `init` in your project:
+
+```sh
+curl -fsSL https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh | sh
+cd <your project> && berimbau init
+```
+
+`init` asks a few questions, where Enter takes the default, and ends with a
+committed board, an active flow, a running service (Linux and WSL) and a free
+trial card.
+
+Or ask a coding agent to set it up. Paste this:
 
 ```text
 Install Berimbau in this project following https://github.com/gmbarragam/berimbau/blob/main/docs/agent-setup.md
@@ -33,13 +44,7 @@ Install Berimbau in this project following https://github.com/gmbarragam/berimba
 The agent detects the machine, installs, asks a few questions, runs a trial card that spends no tokens, removes it, then does the real setup.
 Once installed, `berimbau help search <words>` answers questions offline.
 
-To install by hand:
-
-```sh
-curl -fsSL https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh | sh
-```
-
-This downloads the release binary for your system (linux or darwin, amd64 or
+`install.sh` downloads the release binary for your system (linux or darwin, amd64 or
 arm64), checks its sha256 against the release's `checksums.txt`, refuses to
 install on a mismatch and puts `berimbau` in `~/.local/bin`. Set
 `BERIMBAU_BIN_DIR` to install somewhere else.
@@ -90,7 +95,15 @@ The engine needs only `git`. The rest depends on what you use:
 
 ## First card in five minutes
 
-In any git repository:
+In any git repository with a commit:
+
+```sh
+berimbau init                          # asks; Enter on every question
+berimbau add "first card"              # create a card, run it here
+berimbau status                        # where it is
+```
+
+The same by hand. With any flag `init` asks nothing and only writes the board:
 
 ```sh
 berimbau init --runner none            # a board whose agents only echo
@@ -119,7 +132,7 @@ GitHub repository, ends with a green pull request that you merge.
 merges the changes that are cheap to revert (`berimbau help flow`).
 `--platform local|github` forces either.
 
-For real agents, run `berimbau init` (Claude runner) and edit the agent files
+For real agents, use the Claude runner (`berimbau init --runner claude`) and edit the agent files
 in `.berimbau/agents/`. The board `init` writes is a starting point you edit;
 see `berimbau help flow`.
 

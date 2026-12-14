@@ -140,6 +140,62 @@ func (r repo) File(ctx context.Context, tree, name string) ([]byte, error) {
 	return r.run(ctx, "cat-file", "blob", tree+":"+name)
 }
 
+func (r repo) Changes(ctx context.Context, paths ...string) ([]string, error) {
+	out, err := r.run(ctx, append([]string{"status", "--porcelain", "--untracked-files=all", "--"}, paths...)...)
+	if err != nil || len(out) == 0 {
+		return nil, err
+	}
+	return strings.Split(strings.TrimRight(string(out), "\n"), "\n"), nil
+}
+
+// Commit adds paths first: a commit of paths alone takes no untracked file.
+func (r repo) Commit(ctx context.Context, message string, paths ...string) error {
+	if _, err := r.git(ctx, append([]string{"add", "--"}, paths...)...); err != nil {
+		return err
+	}
+	_, err := r.git(ctx, append([]string{"commit", "--quiet", "-m", message, "--"}, paths...)...)
+	return err
+}
+
+func (r repo) UpstreamName(ctx context.Context) (string, error) {
+	name, err := r.git(ctx, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+	if err != nil {
+		return "", ctx.Err() // no upstream
+	}
+	return name, nil
+}
+
+func (r repo) Push(ctx context.Context) error {
+	_, err := r.git(ctx, "push", "--quiet")
+	return err
+}
+
+// Create runs no hook: a global core.hooksPath must not reach a throwaway repository.
+// The branch is main.
+func (r repo) Create(ctx context.Context, message string) error {
+	// Either one would make these commands write to a repository that is not r.root.
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE"} {
+		if os.Getenv(name) != "" {
+			return fmt.Errorf("flow: %s is set: unset it to create a repository", name)
+		}
+	}
+	for _, args := range [][]string{
+		{"init", "--quiet"},
+		{"symbolic-ref", "HEAD", "refs/heads/main"},
+		{"config", "user.name", "berimbau trial"},
+		{"config", "user.email", "trial@berimbau.invalid"},
+		{"config", "commit.gpgsign", "false"},
+		{"config", "core.hooksPath", os.DevNull},
+		{"add", "--all"},
+		{"commit", "--quiet", "-m", message},
+	} {
+		if _, err := r.git(ctx, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Run runs git in dir, as git -C dir, and returns its output, trimmed. It is for
 // callers outside the flow, such as upgrade, that must not run git themselves.
 func Run(ctx context.Context, dir string, args ...string) (string, error) {

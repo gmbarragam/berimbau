@@ -9,6 +9,18 @@ berimbau moves "cards" (pieces of work) across the steps of a board (plan,
 build, review). Agents run each step in headless sessions, checks decide when
 the work may move on, and the board lives in the project under `.berimbau/`.
 
+A person setting it up without an agent needs none of this page: install
+(step 2), then run this in the project, in a terminal.
+
+```sh
+cd <project> && berimbau init
+```
+
+It asks a few questions, where Enter takes the default, and ends with a
+committed board, an active flow, a running service (Linux and WSL) and a free
+trial card. You have no terminal, so you follow the steps below, which give
+`init` flags: with any flag it asks nothing.
+
 ## 0. Rules
 
 - Never read, print or copy a harness's credential files (Claude, pi, agy, gh).
@@ -94,7 +106,8 @@ curl -fsSL https://github.com/gmbarragam/berimbau/releases/latest/download/insta
 
 It downloads the release for this system, checks its sha256 and puts
 `berimbau` in `~/.local/bin`, or in `BERIMBAU_BIN_DIR` when that is set. It
-ends with the version and a `Next:` line. Then check:
+ends with the version and the line `Next: cd <your project> && berimbau init`,
+which is for a person at a terminal: you go on with the steps here. Then check:
 
 ```sh
 berimbau version

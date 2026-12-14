@@ -46,6 +46,23 @@ type Repo interface {
 	Origin(ctx context.Context) (Origin, error)
 }
 
+// Publisher is what the guided `init` needs beyond Repo: it commits the board it wrote,
+// pushes it when asked, and makes the throwaway repository of its trial card. A Repo
+// may implement it.
+type Publisher interface {
+	// Changes is what `git status` lists under paths, one line each; ignored files are
+	// not listed.
+	Changes(ctx context.Context, paths ...string) ([]string, error)
+	// Commit commits paths and nothing else: what else is staged stays staged.
+	Commit(ctx context.Context, message string, paths ...string) error
+	// UpstreamName is the branch's upstream as "remote/branch"; "" when it has none.
+	UpstreamName(ctx context.Context) (string, error)
+	Push(ctx context.Context) error
+	// Create makes the directory a repository whose first commit holds everything in
+	// it, with an author of its own and no signature.
+	Create(ctx context.Context, message string) error
+}
+
 // Facts are what `update` read before it plans.
 type Facts struct {
 	Local        Local

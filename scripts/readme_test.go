@@ -128,37 +128,59 @@ func TestReadmeInstallOrder(t *testing.T) {
 	}
 }
 
-// firstCardBlock is the first code block under "## First card in five minutes".
-func firstCardBlock(t *testing.T, readme string) string {
+// firstCardBlock is the first sh block under "## First card in five minutes", and the rest
+// of that section after it.
+func firstCardBlock(t *testing.T, readme string) (string, string) {
 	t.Helper()
 	_, section, ok := strings.Cut(readme, "\n## First card in five minutes\n")
 	if !ok {
 		t.Fatal("README has no section First card in five minutes")
 	}
 	section, _, _ = strings.Cut(section, "\n## ")
-	_, block, ok := strings.Cut(section, "\n```sh\n")
-	block, _, closed := strings.Cut(block, "\n```")
-	if !ok || !closed {
-		t.Fatal("the first card section has no sh code block")
-	}
-	return block
+	return nextShBlock(t, section)
 }
 
+// nextShBlock is the next sh block of text, and what follows it.
+func nextShBlock(t *testing.T, text string) (string, string) {
+	t.Helper()
+	_, block, ok := strings.Cut(text, "\n```sh\n")
+	block, rest, closed := strings.Cut(block, "\n```")
+	if !ok || !closed {
+		t.Fatal("the first card section lacks an sh code block")
+	}
+	return block, rest
+}
+
+// The section leads with the guided path, where init itself commits, activates and installs
+// the service; the second block spells the same path out by hand.
 func TestReadmeFirstCardPath(t *testing.T) {
 	readme := readFile(t, "../README.md")
-	block := firstCardBlock(t, readme)
-	steps := []string{"berimbau init", "git commit", "berimbau update --yes", "berimbau service install",
-		"berimbau add", "berimbau status", "berimbau report"}
-	last := -1
-	for _, step := range steps {
-		at := strings.Index(block, step)
-		if at <= last {
-			t.Errorf("%q at %d, want it after %d (the order is %q)", step, at, last, steps)
+	guided, rest := firstCardBlock(t, readme)
+	byHand, _ := nextShBlock(t, rest)
+	for _, path := range []struct {
+		block string
+		steps []string
+	}{
+		{guided, []string{"berimbau init ", "berimbau add", "berimbau status"}},
+		{byHand, []string{"berimbau init --runner none", "git commit", "berimbau update --yes",
+			"berimbau service install", "berimbau add", "berimbau status", "berimbau report"}},
+	} {
+		last := -1
+		for _, step := range path.steps {
+			at := strings.Index(path.block, step)
+			if at <= last {
+				t.Errorf("%q at %d, want it after %d (the order is %q)", step, at, last, path.steps)
+			}
+			last = at
 		}
-		last = at
+		if strings.Contains(path.block, "tick --watch") {
+			t.Errorf("the first card path ticks by hand:\n%s", path.block)
+		}
 	}
-	if strings.Contains(block, "tick --watch") {
-		t.Errorf("the first card path ticks by hand:\n%s", block)
+	for _, manual := range []string{"--runner", "git commit", "berimbau update"} {
+		if strings.Contains(guided, manual) {
+			t.Errorf("the guided path asks for %q by hand:\n%s", manual, guided)
+		}
 	}
 	if !strings.Contains(readme, "tick --watch") {
 		t.Error("README no longer names tick --watch")
