@@ -38,7 +38,23 @@ type Result struct {
 	Current                              bool // a release upgrade found the running version and changed nothing
 }
 
-var versionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+// versionRE is what a build may be called: see engine.Version.
+var versionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+-g[0-9a-f]+)?$`)
+
+// describe names the version of dir's HEAD, as `make build` does: the release tag on
+// it, or the last release tag, the commits since and the commit. A release tag is
+// vX.Y.Z; a tag with a suffix is none.
+func describe(ctx context.Context, dir string) (string, error) {
+	out, err := git(ctx, dir, "describe", "--tags", "--abbrev=12", "--match", "v[0-9]*", "--exclude", "*-*", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("cannot tell the version of %s: it needs a release tag vX.Y.Z in its history (git -C %s fetch --tags): %w", dir, dir, err)
+	}
+	version := strings.TrimPrefix(strings.TrimSpace(out), "v")
+	if !versionRE.MatchString(version) {
+		return "", fmt.Errorf("version %q of %s is not MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-N-gCOMMIT: is its release tag vX.Y.Z?", version, dir)
+	}
+	return version, nil
+}
 
 // Run builds the checkout and replaces Installed with the result. On any failure the
 // installed binary is untouched and no temporary file is left.
@@ -61,9 +77,6 @@ func Run(ctx context.Context, opts Options) (res Result, err error) {
 	mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
 	if err != nil || !regexp.MustCompile(`(?m)^module berimbau\s*$`).Match(mod) {
 		return res, fmt.Errorf("%s is not a berimbau checkout: no go.mod with `module berimbau`", dir)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "VERSION")); err != nil {
-		return res, fmt.Errorf("%s is not a berimbau checkout: no VERSION file", dir)
 	}
 
 	status, err := git(ctx, dir, "status", "--porcelain")
@@ -97,14 +110,10 @@ func Run(ctx context.Context, opts Options) (res Result, err error) {
 		return res, err
 	}
 	commit := strings.TrimSpace(sha)
-	// VERSION is read after the pull: it is the pulled main's.
-	raw, err := os.ReadFile(filepath.Join(dir, "VERSION"))
+	// Described after the pull: it is the pulled main's.
+	version, err := describe(ctx, dir)
 	if err != nil {
-		return res, fmt.Errorf("%s has no VERSION file on main", dir)
-	}
-	version := strings.TrimSpace(string(raw))
-	if !versionRE.MatchString(version) {
-		return res, fmt.Errorf("VERSION %q must be MAJOR.MINOR.PATCH", version)
+		return res, err
 	}
 
 	tmp := filepath.Join(filepath.Dir(opts.Installed), fmt.Sprintf(".berimbau-upgrade-%d", os.Getpid()))

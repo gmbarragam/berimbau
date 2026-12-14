@@ -37,7 +37,7 @@ type boardLessons struct {
 // lessonsCmd reports, for each registered board, the reasons people gave in a window,
 // grouped, and which of them a check already catches. It writes no event and takes no lock.
 func lessonsCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
-	a, err := parse("lessons", command{max: 0, flags: "since"}, args)
+	a, err := parse("lessons", ownSpecs["lessons"], args)
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau lessons: %v\n%s\n", err, lessonsUsage)
 		return exitInvalid

@@ -1,0 +1,5 @@
+#!/bin/sh
+# An agent is any program. This one only echoes, so a card can go through the board
+# with no model and no cost. The card's text is in the file $BERIMBAU_CARD.
+echo "planner: planning: $(head -n 1 "$BERIMBAU_CARD")"
+exit 0

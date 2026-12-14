@@ -207,7 +207,17 @@ scenarios:
                 the answer and not tagged yet, closes it or does nothing; body lists
                 the feat and fix commits.
 
-  auto-merge   a board whose one step runs a copy of this checkout's
+  build-versions
+                about 10 s, needs go and make. A throwaway clone of this
+                checkout: upgrade --from builds a release tag, two commits after
+                it, the next release and one commit after that, and make build
+                the last one too: X.Y.Z, then X.Y.Z-N-gCOMMIT. A board with
+                min_engine at the first commit's build is run to done by the
+                second and held engine_too_old by the older release; one with
+                min_engine at the new release is met by the build after it and
+                holds a build before it.
+
+  auto-merge  a board whose one step runs a copy of this checkout's
                 .berimbau/agents/merger, a bare origin and a fake gh that logs its
                 arguments. Cards through add, tick and card: a two-way door
                 merges; with enabled = false, then a past review_by, then an
@@ -233,7 +243,10 @@ scenarios:
   pause         two boards with a card each: boards pause one; serve --once
                 runs only the other; boards, boards --json, status and inbox
                 say which is paused; boards resume, and serve --once runs it.
-
+  upgrade-from-v0.2.0
+                the frozen board of testdata/compat/v0.2.0, copied and never
+                updated: status loads it with no warning, take and ok move its
+                card at the plan gate on to done, and a new card goes to done.
   two-people    one board on a shared file store, two checkouts, each with its
                 own config (github:ana and github:bob) and auto_take on: each
                 adds a card with add --no-take, status and inbox say "not yours"
@@ -2528,6 +2541,109 @@ def release_pr(w):
     plan("0.2.0", "", "nothing")
 
 
+def build_versions(w):
+    """upgrade --from builds commits of a throwaway clone; min_engine orders their versions."""
+    clone = os.path.join(w.dir, "clone")
+    w.git("clone", "-q", "--no-tags", CHECKOUT, clone, cwd=w.dir)
+    w.git("remote", "remove", "origin", cwd=clone)
+    w.git("checkout", "-q", "-B", "main", cwd=clone)
+
+    # The clone holds the checkout as it is, uncommitted changes too.
+    listed = subprocess.run(["git", "ls-files", "-z", "-c", "-o", "--exclude-standard"], cwd=CHECKOUT,
+                            env=w.env(), capture_output=True, check=True, timeout=COMMAND_TIMEOUT)
+    for name in filter(None, listed.stdout.decode().split("\0")):
+        source, copied = os.path.join(CHECKOUT, name), os.path.join(clone, name)
+        if os.path.isfile(source):
+            os.makedirs(os.path.dirname(copied), exist_ok=True)
+            shutil.copy2(source, copied)
+        elif os.path.lexists(copied) and not os.path.lexists(source):
+            os.remove(copied)
+    w.git("add", "-A", cwd=clone)
+
+    # upgrade runs go, which must keep the caller's caches and not the world's HOME.
+    caller = dict(os.environ)
+    caller["PATH"] = caller.get("PATH", os.defpath) + os.pathsep + os.path.join(caller.get("HOME", ""), ".local", "go", "bin")
+    goenv = subprocess.run([shutil.which("go", path=caller["PATH"]) or "go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH"],
+                           cwd=CHECKOUT, env=caller, capture_output=True, text=True, check=True, timeout=COMMAND_TIMEOUT)
+    w.extra = dict(json.loads(goenv.stdout), PATH=w.bin + os.pathsep + caller["PATH"])
+
+    installed = os.path.join(w.dir, "installed", "berimbau")
+    os.makedirs(os.path.dirname(installed))
+    shutil.copy2(w.binary, installed)
+    built = {}
+
+    def build(name, subject, tag=None):
+        """Commit to the clone, upgrade from it and keep the binary; returns its version."""
+        w.git("commit", "-q", "--allow-empty", "-m", subject, cwd=clone)
+        if tag:
+            w.git("tag", tag, cwd=clone)
+        run(w.name, [installed, "upgrade", "--from", clone], w.repo, w.env(), timeout=BUILD_TIMEOUT)
+        built[name] = os.path.join(w.dir, name)
+        shutil.copy2(installed, built[name])
+        out = run(w.name, [built[name], "version", "--json"], w.repo, w.env()).stdout
+        version = json.loads(out)["version"]
+        sha = w.git("rev-parse", "--short=12", "HEAD", cwd=clone).stdout.strip()
+        return version, sha
+
+    old, _ = build("old", "the release", "v0.1.0")
+    first, sha = build("first", "one commit after it")
+    expect("the first build's version", f"0.1.0-1-g{sha}", first)
+    second, sha = build("second", "another")
+    expect("the second build's version", f"0.1.0-2-g{sha}", second)
+    released, _ = build("released", "the next release", "v0.2.0")
+    after, sha = build("after", "after it")
+    expect("the versions of the releases", ("0.1.0", "0.2.0"), (old, released))
+    expect("the version after the release", f"0.2.0-1-g{sha}", after)
+    made = os.path.join(w.dir, "made")
+    run(w.name, ["make", "-C", clone, "build", f"BIN={made}"], w.repo, w.env(), timeout=BUILD_TIMEOUT)
+    out = run(w.name, [made, "version", "--json"], w.repo, w.env()).stdout
+    expect("make build's version", after, json.loads(out)["version"])
+
+    first_commit(w)
+    init(w, "local")
+    board = os.path.join(w.repo, ".berimbau", "board.toml")
+    with open(board, encoding="utf-8") as f:
+        text = f.read()
+
+    def require(version):
+        write(board, f'min_engine = "{version}"\n' + text)
+        commit_board(w)
+
+    # A board that needs the first build: the second takes a card to done.
+    require(first)
+    w.binary = built["second"]
+    card_to_done(w, "needs the first build", "review")
+    stamped = 0
+    for path in glob.glob(os.path.join(w.dir, "store", "**"), recursive=True):
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                stamped += second in f.read()
+    if stamped == 0:
+        raise Failure("the events", f"the engine version {second}", "no page holds it")
+    say(f"[{w.name}] {stamped} pages of the store hold the engine version {second}")
+
+    def too_old(name, version):
+        card = w.json("add", f"held from {version}", "--json").get("id")
+        w.binary = built[name]
+        w.berimbau("tick")
+        held = next(c for c in w.cards() if c.get("id") == card)
+        if "engine_too_old" not in json.dumps(held):
+            raise Failure("status --json", f"engine_too_old for {version}", one_line(held))
+        w.berimbau("status")
+
+    too_old("old", old)
+    say(f"[{w.name}] min_engine {first}: {second} runs the board, {old} is refused")
+
+    # A board that needs the release: a later build of main meets it, one before does not.
+    w.binary = built["after"]
+    require("0.2.0")
+    updated = w.berimbau("update", "--yes").stdout
+    if "meets it" not in updated:
+        raise Failure("update", f"{after} to meet min_engine 0.2.0", one_line(updated))
+    too_old("second", second)
+    say(f"[{w.name}] min_engine 0.2.0: {after} meets it, {second} is refused")
+
+
 def auto_merge(w):
     """Real cards run this checkout's merger; main's .berimbau/auto-merge decides what it does."""
     remote, other = (os.path.join(w.dir, n) for n in ("remote.git", "other"))
@@ -2988,6 +3104,59 @@ def init_guided(w):
     expect("commits of the second repository", "1\n", w.git("rev-list", "--count", "HEAD").stdout)
 
 
+def upgrade_from_v020(w):
+    """This build runs the board v0.2.0 wrote, as it is: it never runs update."""
+    fixture = os.path.join(CHECKOUT, "testdata", "compat", "v0.2.0")
+    shutil.copytree(os.path.join(fixture, "project"), w.repo, dirs_exist_ok=True)  # keeps file modes
+    shutil.copytree(os.path.join(fixture, "store"), os.path.join(w.repo, ".berimbau", "store"))
+    shutil.copy(os.path.join(fixture, "config.toml"), w.config)
+    os.rename(os.path.join(w.repo, "gitignore"), os.path.join(w.repo, ".gitignore"))
+
+    # The fixture's recipe (its README.md): the copy gives the commit update recorded.
+    env = w.env()
+    for who in ("AUTHOR", "COMMITTER"):
+        env[f"GIT_{who}_NAME"] = "berimbau compat"
+        env[f"GIT_{who}_EMAIL"] = "compat@example.invalid"
+        env[f"GIT_{who}_DATE"] = "2026-01-01T00:00:00 +0000"
+    for args in (("init", "-q", "-b", "main"), ("add", ".berimbau", ".gitignore", "README.md"),
+                 ("commit", "-q", "-m", "frozen v0.2.0 board")):
+        run(w.name, ["git", *args], w.repo, env)
+    expect("the copy's commit", "bda369239cf9769c7f66ad224181030066716e64\n", w.git("rev-parse", "HEAD").stdout)
+
+    done = w.berimbau("status", "--json")
+    expect("status --json: warnings on stderr", "", done.stderr)
+    cards = {c.get("title"): c for c in json.loads(done.stdout).get("cards", [])}
+    gated, loose = cards.get("a card at the plan gate"), cards.get("a card nobody took")
+    if gated is None or loose is None:
+        raise Failure("status --json", "the frozen cards", one_line(done.stdout))
+    expect("the gated card", ("plan", "awaiting_human"), (gated.get("step"), gated.get("status")))
+    expect("the untaken card", ("plan", "idle"), (loose.get("step"), loose.get("status")))
+    expect("the finished card", "done", w.json("card", "01m9t7839rktynacempk5px43z", "--json").get("status"))
+
+    def tick_to(card, status):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            now = w.json("card", card, "--json")
+            if now.get("status") == status:
+                return
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"card {card} {status} within {DONE_TIMEOUT}s", one_line(
+                    {k: now.get(k) for k in ("status", "step", "reason", "detail", "hold")}))
+            w.berimbau("tick")
+            time.sleep(0.2)
+
+    w.berimbau("take", gated["id"])
+    w.berimbau("ok", gated["id"])
+    tick_to(gated["id"], "done")
+
+    trial = w.json("add", "trial", "--json").get("id")
+    if not trial:
+        raise Failure("add --json", "the id of the card", "none")
+    tick_to(trial, "awaiting_human")
+    w.berimbau("ok", trial)
+    tick_to(trial, "done")
+
+
 @contextlib.contextmanager
 def ai_memory(w, *users):
     """A throwaway ai-memory server, as internal/store/aimemory's tests start it: its own data
@@ -3167,11 +3336,13 @@ SCENARIOS = {
     "agy-harness": agy_harness,
     "sandbox": sandbox,
     "release-pr": release_pr,
+    "build-versions": build_versions,
     "auto-merge": auto_merge,
     "init-auto-merge": init_auto_merge,
     "merge-refused": merge_refused,
     "status-board": status_board,
     "pause": pause,
+    "upgrade-from-v0.2.0": upgrade_from_v020,
     "two-people": two_people,
     "copy-store": copy_store,
 }

@@ -72,6 +72,8 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
 - A claim records the checkout that made it, and only that checkout observes, resumes, kills or finishes the run.
   The machine name plays no part. Its files live under `.berimbau/runs/`, which is git-ignored and never shared
   (layout: package `contract`). A transcript and stderr never reach the store.
+- One step needs no run's files: a card whose exit checks all passed only waits to move on. So the checkout that
+  `take` moved it to passes it on, for example after `ok` there; no other checkout would.
 - The project lock (`runs/.lock`, a flock) serialises one checkout's tick and commands. It says nothing about other
   checkouts; the log arbitrates between them. A tick drops both locks (project and machine) while it waits for a check
   (`inline_wait`) and takes them again with no wait, stopping as Busy if it cannot; it then recounts the other
@@ -202,3 +204,11 @@ someone else.
 - **`isolated_home`** gives an agent an empty `HOME` in its run directory. It copies no credential file in, and it
   does not hide the person's files. A model token the person allows through `[env]` is visible to the agent's own
   tools.
+
+## 9. Compatibility
+
+A board written by v0.2.0 loads and runs on every later engine: its `board.toml`, its `config.toml` and its store.
+A command, subcommand or flag is renamed or removed only through the deprecation table
+(`internal/cli/deprecation.go`). The frozen board and command line in `testdata/compat/v0.2.0/` are never edited.
+`TestCompatBoardRuns`, `TestCompatSurfaceParses`, `TestCompatFixtureIsFrozen` and
+`scripts/verify --scenario upgrade-from-v0.2.0` hold this.

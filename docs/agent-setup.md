@@ -83,7 +83,8 @@ three, offer `--runner none`: a board whose agents only echo.
 A version that starts with `dev`, such as `dev (commit unknown)`, is a dev
 build: a build from source or a prerelease. Do not compare it with the latest
 release, and do not run `berimbau upgrade` or `install.sh` over it unless the
-person asks.
+person asks. The same holds for a version such as `0.1.0-142-gd64431a12345`: a
+build of main after that release, maybe newer than the latest one.
 
 If `berimbau version` already works with any other version, compare it with the
 latest release. This prints a URL that ends in the latest tag:
