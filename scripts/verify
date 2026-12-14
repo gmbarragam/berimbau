@@ -34,7 +34,7 @@ scenarios:
                 committed; add exits 1 and creates no card before update --yes;
                 then update --yes, add and tick until the one card is done. No
                 config or board file is written by hand.
-  agent-setup  help setup prints docs/agent-setup.md; the guide's trial with no
+  agent-setup   help setup prints docs/agent-setup.md; the guide's trial with no
                 tokens (init --runner none --platform local, update, add,
                 tick --watch to done) runs on a branch that tracks a remote, with
                 no config and no gh login: the guide's update line, run by sh,

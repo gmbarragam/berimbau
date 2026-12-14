@@ -219,7 +219,7 @@ func TestNeedsTakeDetail(t *testing.T) {
 	}
 }
 
-// TestHoldsShowInTickStatusAndCard:a card hold is shown per card; a hold about the
+// TestHoldsShowInTickStatusAndCard: a card hold is shown per card; a hold about the
 // checkout once.
 func TestHoldsShowInTickStatusAndCard(t *testing.T) {
 	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
