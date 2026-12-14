@@ -30,6 +30,7 @@ func another(t *testing.T) *repo {
 	r := &repo{t: t, root: t.TempDir()}
 	r.git("init", "-q", "-b", "main")
 	t.Chdir(r.root)
+	r.waitAtCleanup()
 	return r
 }
 

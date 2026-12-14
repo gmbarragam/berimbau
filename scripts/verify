@@ -23,8 +23,9 @@ HARNESSES = ("claude",)
 HELP = """\
 Builds berimbau once from this checkout (go build) and runs it in throwaway
 directories: its own HOME, config, file store and git repository per scenario.
-It needs go, git and python3; no network and no claude. Only copy-store uses
-ai-memory, a throwaway server of its own, and says it skipped without it.
+It needs go, git and python3 (changed also make); no network and no claude. Only
+copy-store uses ai-memory, a throwaway server of its own, and says it skipped
+without it.
 
 With no --scenario every scenario below runs, in the order listed; --scenario
 picks fewer (repeat it for more).
@@ -255,6 +256,12 @@ scenarios:
                 BERIMBAU_CONFIG unset and the file store moved away, status
                 --done lists both cards, card shows the done one's history and
                 tick runs the idle one to done.
+
+  changed       needs go (also with --binary) and make. A small module of four
+                packages in a repository with an origin/main, with this checkout's
+                Makefile and scripts/changed: make changed runs with nothing
+                changed (no go test), with a change in leaf (leaf alone) and with
+                one in internal/state (it and its importers, direct or not).
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -3236,6 +3243,58 @@ def copy_store(w):
             raise Failure("copy-store with the right key", "every page copied", one_line(finished))
 
 
+def changed(w):
+    """make changed in a small module: nothing, then a leaf, then internal/state."""
+    env = dict(os.environ)
+    gobin = os.path.join(env.get("HOME", ""), ".local", "go", "bin")  # as go_build
+    env["PATH"] = env.get("PATH", os.defpath) + os.pathsep + gobin
+    # The world's HOME is empty: the caller's cache, or every package builds cold.
+    cache = run(w.name, ["go", "env", "GOCACHE"], CHECKOUT, env).stdout.strip()
+    w.extra = {"GOCACHE": cache, "GOTOOLCHAIN": "local", "GOWORK": "off", "GOFLAGS": "", "PATH": env["PATH"]}
+    env = w.env()
+    for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL"):  # this may run inside make verify
+        env.pop(name, None)
+
+    with open(os.path.join(CHECKOUT, "go.mod"), encoding="utf-8") as f:
+        version = re.search(r"(?m)^go (\S+)$", f.read()).group(1)
+    first_commit(w)
+    write(os.path.join(w.repo, "go.mod"), f"module example\n\ngo {version}\n")
+    for directory, imported in (("leaf", None), ("internal/state", None),
+                                ("internal/report", "internal/state"), ("cmd/app", "internal/report")):
+        os.makedirs(os.path.join(w.repo, directory))
+        name = os.path.basename(directory)
+        code = f"package {name}\n\n"
+        if imported:
+            code += f'import _ "example/{imported}"\n'
+        write(os.path.join(w.repo, directory, name + ".go"), code)
+        write(os.path.join(w.repo, directory, name + "_test.go"),
+              f'package {name}\n\nimport "testing"\n\nfunc Test(t *testing.T) {{}}\n')
+    for name in ("Makefile", "scripts/changed/main.go"):
+        os.makedirs(os.path.dirname(os.path.join(w.repo, name)), exist_ok=True)
+        shutil.copyfile(os.path.join(CHECKOUT, name), os.path.join(w.repo, name))
+    w.git("add", "-A")
+    w.git("commit", "-q", "-m", "a small module")
+    w.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    for edited, selected in ((None, []), ("leaf", ["leaf"]),
+                             ("internal/state", ["cmd/app", "internal/report", "internal/state"])):
+        if edited:
+            with open(os.path.join(w.repo, edited, os.path.basename(edited) + ".go"), "a", encoding="utf-8") as f:
+                f.write("\n// edited\n")
+        out = run(w.name, ["make", "changed"], w.repo, env, timeout=BUILD_TIMEOUT).stdout
+        lines = out.splitlines()
+        listed = [line for line in lines if line.startswith("example/")]
+        tested = [line.split()[1] for line in lines if line.startswith("ok ")]
+        want = [f"example/{d}" for d in selected]
+        expect(f"make changed after {edited}: listed", want, listed)
+        expect(f"make changed after {edited}: tested", want, tested)
+        header = (f"changed: {len(want)} packages differ from origin/main or import one that does:"
+                  if want else "changed: no package differs from origin/main")
+        if header not in lines:
+            raise Failure(f"make changed after {edited}", f"the line {header!r}", one_line(out))
+        w.git("checkout", "-q", "--", ".")
+
+
 SCENARIOS = {
     "first-run": first_run,
     "init-config": init_config,
@@ -3273,6 +3332,7 @@ SCENARIOS = {
     "pause": pause,
     "upgrade-from-v0.2.0": upgrade_from_v020,
     "copy-store": copy_store,
+    "changed": changed,
 }
 
 

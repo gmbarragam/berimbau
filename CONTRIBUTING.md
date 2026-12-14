@@ -16,6 +16,12 @@ packages. Both need make, Go and python3.
 - `make test`: the product's tests with `-race`, and the runner's Python unit tests.
 - `make rules`: the tests of the repo's own rules (`AGENTS.md`).
 - `make verify`: every scenario of `scripts/verify`.
+- `make changed`: for use while working, not the gate. It takes the files that
+  differ from where the branch left `origin/main` (committed or not), prints the
+  packages they belong to and the packages that import those, and runs `go test`
+  on them with Go's test cache: no `-race`, vet, rule tests or verify, and a test
+  that reads files outside its package is left to the gate. It fetches nothing.
+  Without `make`: `go run ./scripts/changed`.
 
 Two product packages never come from the cache (`UNCACHED_PKGS`): `kit/runner`,
 whose tests build `cmd/berimbau` in a subprocess and run the Python runner and

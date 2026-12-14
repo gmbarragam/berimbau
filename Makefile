@@ -2,7 +2,8 @@
 # The repo's checks. `make all`, or plain `make`, is the whole gate, the one CI runs.
 # `make quick` is the board's check: the same gate without -race, and with the product
 # packages that did not change taken from Go's test cache.
-.PHONY: all quick test rules verify build
+# `make changed`, for use while working, tests what differs from origin/main and its importers.
+.PHONY: all quick test rules verify build changed
 
 # The tests of the repo's own rules (AGENTS.md): `make rules` runs these packages,
 # `make test` every other one.
@@ -67,3 +68,7 @@ rules:
 # The real binary: every scenario.
 verify:
 	scripts/verify
+
+# Not the gate: no -race, vet, rules or verify.
+changed:
+	go run ./scripts/changed
