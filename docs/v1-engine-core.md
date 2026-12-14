@@ -102,6 +102,12 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
   writes, and after it has dropped its locks, so what a pass reads does not grow with cards × pages
   (`TestTickListsTheBoardOnceForAnyNumberOfCards`).
 
+- A launch after a timed-out run (the card's last run, outcome `timeout`) in the same checkout carries a note of it
+  at the end of `BERIMBAU_FEEDBACK` (`TestNextAttemptHearsOfTimeout`, `TestTimeoutNoteKeepsFeedback`,
+  `TestTimeoutNoteOtherCheckout`). It is derived at launch: no event or stored field. Nothing commits or resets the
+  tree on the run's behalf, and the engine runs no git for it. `back`, `move` and a new step drop the last run, and so
+  the note.
+
 ## 4. Write order and crashes
 
 `TestCrashAtEveryBoundaryConverges` crashes at the boundaries and expects the next tick to converge.
@@ -176,6 +182,10 @@ someone else.
 
 - **ai-memory keys.** Each person writes with their own `aim_` key. `aimemory.ReadKey` refuses the root token, whose
   writes carry no author. The username is the GitHub login (`state.SameLogin`).
+- **`copy-store` is the only path that rewrites events into another store.** It keeps path and body. It refuses
+  tampered pages and another person's events (the destination stamps the copier as author), refuses while a run is
+  open, and never deletes or overwrites, in the source or the destination. No person's event is written before a page
+  of the same run has come back under `identity`: a non-event key check page when there is no other.
 - **Consent.** Nothing starts a run on a machine without that checkout's `taken`: a person's `take`, or tick under
   `auto_take`, which the person turns on in their own `config.toml`. Assigning and approving start nothing by
   themselves. An agent or check gets `auto_take` off. A person's confirmed `update` renews a consent valid in this

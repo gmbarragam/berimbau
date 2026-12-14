@@ -224,7 +224,7 @@ func TestEveryListedPageIsSearchable(t *testing.T) {
 	}
 	listedTopics := len(want)
 	seen := map[string]bool{}
-	for _, m := range regexp.MustCompile(`(?m)^  berimbau (\w+)`).FindAllStringSubmatch(overview, -1) {
+	for _, m := range regexp.MustCompile(`(?m)^  berimbau ([\w-]+)`).FindAllStringSubmatch(overview, -1) {
 		name := m[1]
 		if seen[name] {
 			continue
