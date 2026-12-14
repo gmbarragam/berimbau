@@ -70,6 +70,10 @@ REASONS (the reason of awaiting_human, or of failed)
       Do: if you handled it yourself, ok <card>: the step goes on into
       its exit checks. To answer the agent, back <card> <answer>: the step
       reruns and the agent reads it as feedback. Or move, stop or cancel.
+      A run that a plan's usage limit refused also parks here, with the
+      reset time in its summary and no attempt used: it costs no tokens.
+      After the reset, back <card> "the usage limit reset"; ok would skip
+      the step.
 
   enter_check_fail
       An enter check failed, so the agent was not started. The check's output

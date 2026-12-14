@@ -2,7 +2,7 @@
 
 You are a coding agent and a person asked you to install berimbau and set it up
 in their project. This page is all you need. Follow the steps in order. Ask the
-person only for the decisions that are theirs (step 3 and step 6). Once
+person only for the decisions that are theirs; each step says when. Once
 berimbau is installed, `berimbau help setup` prints this page.
 
 berimbau moves "cards" (pieces of work) across the steps of a board (plan,

@@ -155,10 +155,10 @@ THE STORE CHOICES
               local data: do not commit it. Nothing else is needed.
   ai-memory   Preview. Events are pages on an ai-memory server (run with
               --enable-api), written with your personal key, so the server
-              records who wrote each one. This is the choice for a board that
-              several people or machines share. If the server cannot be reached
-              the board stops advancing and commands exit 3; a run in progress
-              finishes.
+              records who wrote each one. This is the choice for a team: a
+              board that several people or machines share. If the server
+              cannot be reached the board stops advancing and commands exit 3;
+              a run in progress finishes.
 
   [store]
   kind = "ai-memory"
