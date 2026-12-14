@@ -8,9 +8,10 @@ The summary line names the project's directory and counts the cards: running,
 waits for you, queued (idle and interrupted), stopped, failed, done and
 cancelled, each left out when zero. It ends with this checkout's capacity,
 (wip used/wip): the weight units its running and checking cards take, out of
-config wip. used counts every card, also with --mine; the other counts are of
-the cards --mine lists. With no cards it says "no cards" instead of the
-counts.
+config wip. While cards of a step of weight 0 run or check here, which take
+none of it, it says (wip used/wip, N at weight 0). used and N count every
+card, also with --mine; the other counts are of the cards --mine lists. With
+no cards it says "no cards" instead of the counts.
 
 A board that boards.toml pauses says "paused" after its name, and under the
 summary how to resume it (berimbau help boards).
@@ -73,7 +74,9 @@ flags:
           directory and has no interactive form.
   --json  print {"cards": [...], "used": n, "wip": n}, every card whatever
           --done says; the reserving card also has "reserved_since" (RFC3339),
-          which the others omit. A paused board has "paused": true. With --all:
+          which the others omit. A paused board has "paused": true. A board
+          with cards running or checking at weight 0 has "weightless": n, left
+          out when there are none. With --all:
           {"boards": [{"path": p, "cards": [...], "used": n, "wip": n}, ...],
           "machine": {"used": n, "wip": n, "error": s}} ("error" only when the
           machine config does not load, then wip is 0) with one object per

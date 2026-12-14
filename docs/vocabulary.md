@@ -196,7 +196,8 @@ several roles has one row that lists them in `kind`.
 | `timeout` | `board.toml` key, `config.toml` key | time limit of an agent run or of a notifier |
 | `check_timeout` | `board.toml` key | time limit of one check |
 | `on_exhausted` | `board.toml` key | what happens when attempts run out |
-| `weight` | `board.toml` key | units of `wip` a card of the step occupies |
+| `weight` | `board.toml` key | units of `wip` a card of the step occupies; 0 takes none |
+| `weightless` | JSON key of `status` | the cards running or checking here in a step of weight 0; left out when none |
 | `identity` | `config.toml` key | who is acting, as `github:<login>`, or `local:<user>` when `init` found no gh login |
 | `machine` | `config.toml` key; JSON key of `status --all --json` | the name of this machine; in the JSON, `{"used", "wip"}`: the units the boards use of the machine's `wip`, and `error` when the machine config does not load; `service status --json` has `machine_error` for the same |
 | `consent` | `config.toml` key | whether a take covers a card or one step |

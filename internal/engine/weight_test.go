@@ -1,6 +1,8 @@
 package engine_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"berimbau/internal/board"
 	"berimbau/internal/contract"
@@ -48,21 +51,212 @@ func TestDecideWeighsRow14(t *testing.T) {
 
 // TestAllOnesMatchesCountingCards: with every weight 1, row 14 is "running >= wip".
 func TestAllOnesMatchesCountingCards(t *testing.T) {
-	for _, w := range []int{0, 1} {
-		for running := range 4 {
-			for wip := 1; wip <= 3; wip++ {
-				x := at(idleCard())
-				x.lim.Weight, x.env.SlotsTaken, x.env.WIP = w, running, wip
-				got := engine.Decide(x.card, x.step, x.lim, x.facts, x.env)
-				if p, ok := got.(engine.Park); ok {
-					t.Errorf("weight %d, running %d, wip %d: parked %s", w, running, wip, p.Reason)
-				}
-				if (got == engine.Action(engine.NoRoom{Short: true})) != (running >= wip) {
-					t.Errorf("weight %d, running %d, wip %d: %s", w, running, wip, show(got))
-				}
+	for running := range 4 {
+		for wip := 1; wip <= 3; wip++ {
+			x := at(idleCard())
+			x.env.SlotsTaken, x.env.WIP = running, wip
+			got := engine.Decide(x.card, x.step, x.lim, x.facts, x.env)
+			if p, ok := got.(engine.Park); ok {
+				t.Errorf("running %d, wip %d: parked %s", running, wip, p.Reason)
+			}
+			if (got == engine.Action(engine.NoRoom{Short: true})) != (running >= wip) {
+				t.Errorf("running %d, wip %d: %s", running, wip, show(got))
 			}
 		}
 	}
+}
+
+// TestWeightZeroIgnoresRoom: a card of weight 0 starts its enter check, or its agent,
+// whatever the room; a pause still holds it. At weight 1 the same inputs hold it. An
+// interrupted run resumes at either weight.
+func TestWeightZeroIgnoresRoom(t *testing.T) {
+	direct := routed
+	direct.Enter, direct.Agents = nil, []board.AgentEntry{{Name: "fixer"}}
+	for _, tc := range []struct {
+		name string
+		set  func(*in)
+		held engine.NoRoom // what weight 1 gets
+	}{
+		{"the checkout full", func(x *in) { x.env.SlotsTaken, x.env.WIP = 1, 1 }, engine.NoRoom{Short: true}},
+		{"over its cap", func(x *in) { x.env.SlotsTaken, x.env.WIP = 3, 1 }, engine.NoRoom{Short: true}},
+		{"the machine full", func(x *in) { x.env.Elsewhere, x.env.MachineWIP, x.env.WIP = 2, 2, 2 }, engine.NoRoom{Short: true}},
+		{"reserved", func(x *in) { x.env.Reserved, x.env.WIP = true, 2 }, engine.NoRoom{}},
+		{"paused", func(x *in) { x.env.Paused, x.env.WIP = true, 2 }, engine.NoRoom{}},
+	} {
+		for _, st := range []board.Step{routed, direct} {
+			x := at(idleCard()).inStep(st).with(tc.set).with(func(x *in) { x.lim.Weight = 0 })
+			got := engine.Decide(x.card, x.step, x.lim, x.facts, x.env)
+			var started bool
+			switch got.(type) {
+			case engine.RunCheck:
+				started = len(st.Enter) > 0
+			case engine.Launch:
+				started = len(st.Enter) == 0
+			}
+			if x.env.Paused {
+				if got != engine.Action(engine.NoRoom{}) {
+					t.Errorf("%s, weight 0: %s, want NoRoom{}", tc.name, show(got))
+				}
+			} else if !started {
+				t.Errorf("%s, weight 0, %d enter checks: %s, want it to start", tc.name, len(st.Enter), show(got))
+			}
+			x.lim.Weight = 1
+			if got := engine.Decide(x.card, x.step, x.lim, x.facts, x.env); got != engine.Action(tc.held) {
+				t.Errorf("%s, weight 1: %s, want %s", tc.name, show(got), show(tc.held))
+			}
+		}
+	}
+	x := at(interruptedCard(run(runA, me), 0)).with(func(x *in) {
+		x.lim.Weight, x.env.SlotsTaken, x.env.WIP, x.env.Reserved = 0, 2, 1, true
+	})
+	if got, ok := engine.Decide(x.card, x.step, x.lim, x.facts, x.env).(engine.Launch); !ok || got.ResumeOf == nil {
+		t.Errorf("interrupted at weight 0: %#v, want a resume", got)
+	}
+}
+
+func (b *bench) capacity() (used, weightless int) {
+	b.t.Helper()
+	o, err := b.engine().Overview(ctx, false)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return o.Used, o.Weightless
+}
+
+func TestWeightZeroStartsBesideAFullCheckout(t *testing.T) {
+	t.Parallel()
+	b := weighted(t, 1, 1, 0)
+	cards := []string{b.cardIn("w0"), b.cardIn("w1"), b.cardIn("w0"), b.cardIn("w1")}
+	b.tick()
+	b.want("running running running idle", cards...)
+	if used, weightless := b.capacity(); used != 1 || weightless != 2 {
+		t.Fatalf("used %d, weightless %d; want 1 and 2", used, weightless)
+	}
+	for _, id := range []string{cards[0], cards[2]} {
+		if got := b.waitingSince(id); got != "" {
+			t.Errorf("a card of weight 0 has waiting-since %q", got)
+		}
+	}
+	b.allDone(cards...)
+}
+
+func TestWeightZeroChecksTakeNoRoom(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, "workspace = \".berimbau/ws\"\n"+
+		"[[step]]\nid = \"w1\"\nagents = [{ name = \"wait\" }]\n"+
+		"[[step]]\nid = \"w0\"\nweight = 0\nenter = [{ check = \"slow\" }]\nagents = [{ name = \"wait\" }]\n",
+		map[string]string{"agents/wait": waiting, "checks/slow": waiting, "ws": "FAIL=\n" + wsHook})
+	release(t, b)
+	b.deps.Config.WIP, b.deps.Config.InlineWait = 1, 0
+	checking, light := b.cardIn("w0"), b.cardIn("w1")
+	b.tick()
+	b.tick()
+	b.want("idle running", checking, light)
+	if used, weightless := b.capacity(); used != 1 || weightless != 1 {
+		t.Fatalf("used %d, weightless %d; want 1 and 1", used, weightless)
+	}
+	b.allDone(checking, light)
+}
+
+func TestWeightZeroIgnoresReservationAndNeverReserves(t *testing.T) {
+	t.Parallel()
+	bench0 := func(t *testing.T) *bench {
+		t.Helper()
+		b := newBench(t, "workspace = \".berimbau/ws\"\n"+
+			"[[step]]\nid = \"w1\"\nagents = [{ name = \"wait\" }]\n"+
+			"[[step]]\nid = \"w3\"\nweight = 3\nagents = [{ name = \"wait\" }]\n"+
+			"[[step]]\nid = \"w0\"\nweight = 0\nagents = [{ name = \"wait\" }]\n"+
+			"[[step]]\nid = \"g0\"\nweight = 0\nenter = [{ check = \"gate\" }]\nagents = [{ name = \"wait\" }]\n",
+			map[string]string{"agents/wait": waiting, "checks/gate": `exit 75`, "ws": "FAIL=\n" + wsHook})
+		release(t, b)
+		b.deps.Config.WIP, b.deps.Config.ReserveAfter = 3, wait(0)
+		return b
+	}
+	t.Run("ignores", func(t *testing.T) {
+		t.Parallel()
+		b := bench0(t)
+		running, heavy, free := b.cardIn("w1"), b.cardIn("w3"), b.cardIn("w0")
+		b.tick()
+		b.want("running idle running", running, heavy, free)
+		if r := b.reservation(); len(r) != 1 || r[heavy].IsZero() {
+			t.Fatalf("reservation = %v, want %s", r, heavy)
+		}
+		b.allDone(running, heavy, free)
+	})
+	t.Run("never reserves", func(t *testing.T) {
+		t.Parallel()
+		b := bench0(t)
+		gated := b.cardIn("g0")
+		b.tick() // its check says 75
+		// What a weighted step before this one can leave behind.
+		old := stampText(time.Now().Add(-time.Hour)) + "\n"
+		write(t, b.waitingFile(gated), old)
+		light := b.cardIn("w1")
+		b.tick()
+		b.want("idle running", gated, light)
+		write(t, b.waitingFile(gated), old)
+		o, err := b.engine().Overview(ctx, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v := o.Cards[0]; v.Card.ID != gated || v.ShortOfRoom || v.ReservedSince != nil {
+			t.Errorf("card %s: short of room %v, reserved since %v; want neither", v.Card.ID, v.ShortOfRoom, v.ReservedSince)
+		}
+	})
+}
+
+func TestWeightZeroIsAutoTaken(t *testing.T) {
+	t.Parallel()
+	b := weighted(t, 1, 1, 0)
+	running := b.cardIn("w1")
+	b.tick()
+	b.deps.Config.AutoTake = true
+	heavy, free := b.untaken().ID, b.untaken().ID
+	if _, err := b.engine().Move(ctx, free, "w0", ""); err != nil {
+		t.Fatal(err)
+	}
+	res := b.tick()
+	if got, _ := autoTook(res); !slices.Equal(got, []string{free}) {
+		t.Fatalf("took %v, want only %s", got, free)
+	}
+	b.want("running idle running", running, heavy, free)
+	b.allDone(running, heavy, free)
+}
+
+func TestWeightZeroStartsWithUnreadableNeighbour(t *testing.T) {
+	t.Parallel()
+	b := weighted(t, 1, 1, 0)
+	b.deps.Machine = &engine.Machine{WIP: 1, LockPath: filepath.Join(b.out, "launch.lock"),
+		Elsewhere: func(context.Context) (int, error) { return 0, errors.New("boom") }}
+	heavy, free := b.cardIn("w1"), b.cardIn("w0")
+	res := b.tick()
+	if len(res.Warnings) != 1 {
+		t.Fatalf("warnings = %v, want one", res.Warnings)
+	}
+	b.want("idle running", heavy, free)
+	write(t, filepath.Join(b.out, "go"), "")
+	b.until(free, "done", is(state.Done))
+}
+
+func TestWeightZeroTakesNoRoomFromOtherBoards(t *testing.T) {
+	t.Parallel()
+	a, b := weighted(t, 1, 0), weighted(t, 1, 1)
+	lock := filepath.Join(t.TempDir(), "launch.lock")
+	a.deps.Machine = &engine.Machine{WIP: 1, LockPath: lock,
+		Elsewhere: func(context.Context) (int, error) { return 0, nil }}
+	b.deps.Machine = &engine.Machine{WIP: 1, LockPath: lock,
+		Elsewhere: func(ctx context.Context) (int, error) {
+			o, err := a.engine().Overview(ctx, false)
+			return o.Used, err
+		}}
+	free := a.cardIn("w0")
+	a.tick()
+	a.want("running", free)
+	other := b.cardIn("w1")
+	b.tick()
+	b.want("running", other)
+	a.allDone(free)
+	b.allDone(other)
 }
 
 // weighted is a bench with a workspace hook and one step of waiting agents per weight,

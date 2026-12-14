@@ -235,6 +235,9 @@ func jsonOf(out any) any {
 		if v.Paused {
 			m["paused"] = true
 		}
+		if v.Weightless > 0 {
+			m["weightless"] = v.Weightless
+		}
 		return m
 	case []engine.InboxItem:
 		return map[string]any{"items": v}

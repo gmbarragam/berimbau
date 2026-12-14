@@ -98,7 +98,11 @@ scenarios:
                 sleeps starts at once (serve wakes on the wake file), far before its
                 interval.
 
-  neighbour     under a second of sleeps. Two boards, the second
+  weight-zero   a few seconds. wip = 1 and a build card running: a second card in
+                a step of weight 1 waits for room; after update gives that step
+                weight = 0 it starts, and status shows (wip 1/1, 1 at weight 0).
+
+  neighbour    under a second of sleeps. Two boards, the second
                 registered with a config that has no identity, and a fake gh that logs
                 its calls. tick and status --all in the first: the second shows as an
                 error naming identity, its config is byte for byte as it was, and gh
@@ -784,7 +788,65 @@ def capacity(w):
         log.close()
 
 
-IDLE_CARDS, IDLE_MOVES = 30, 6  # the running card aside: 1 card_created and IDLE_MOVES moved events each
+def weight_zero(w):
+    """A step of weight 0 takes no wip and starts beside a card that fills it."""
+    first_commit(w)
+    init(w, "local")
+    w.write_config("store", wip=1)
+    go = shlex.quote(os.path.join(w.dir, "go"))
+    trees = shlex.quote(os.path.join(w.dir, "ws-"))
+    agents = os.path.join(w.repo, ".berimbau", "agents")
+    os.makedirs(agents, exist_ok=True)
+    write(os.path.join(agents, "wait"), f"#!/bin/sh\nwhile [ ! -f {go} ]; do sleep 0.05; done\n", 0o755)
+    write(os.path.join(w.repo, ".berimbau", "tree"),
+          f'#!/bin/sh\nif [ "$1" = prepare ]; then mkdir -p {trees}"$2" && echo {trees}"$2"; fi\n', 0o755)
+
+    def publish(weight):
+        write(os.path.join(w.repo, ".berimbau", "board.toml"),
+              'workspace = ".berimbau/tree"\n\n[[step]]\nid = "build"\nagents = [{ name = "wait" }]\n\n'
+              f'[[step]]\nid = "pr"\nweight = {weight}\nagents = [{{ name = "wait" }}]\n')
+        commit_board(w)
+        w.berimbau("update", "--yes")
+
+    def summary():
+        return w.berimbau("status").stdout.split("\n")[0]
+
+    def card(card_id):
+        return next(c for c in w.cards() if c.get("id") == card_id)
+
+    publish(1)
+    build = w.json("add", "a build", "--json")["id"]
+    w.berimbau("tick")
+    expect("the build card", "running", card(build).get("status"))
+    pr = w.json("add", "open the pr", "--no-take", "--json")["id"]
+    w.berimbau("move", pr, "pr")
+    w.berimbau("take", pr)
+
+    w.berimbau("tick")
+    expect("weight 1 beside a full wip", "idle", card(pr).get("status"))
+    shown = w.berimbau("status").stdout
+    if "waiting for room" not in shown or not shown.split("\n")[0].endswith("(wip 1/1)"):
+        raise Failure("status with weight 1", "'waiting for room' and '(wip 1/1)'", one_line(shown, 300))
+
+    publish(0)
+    w.berimbau("tick")
+    expect("weight 0 beside a full wip", "running", card(pr).get("status"))
+    line = summary()
+    if not line.endswith("(wip 1/1, 1 at weight 0)"):
+        raise Failure("status with weight 0", "'(wip 1/1, 1 at weight 0)'", line)
+    got = w.json("status", "--json")
+    expect("status --json: used and weightless", (1, 1), (got.get("used"), got.get("weightless")))
+
+    write(os.path.join(w.dir, "go"), "")
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while not all(c.get("status") == "done" for c in w.cards()):
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"both cards done within {DONE_TIMEOUT}s", one_line(w.cards(), 300))
+        w.berimbau("tick")
+        time.sleep(0.2)
+
+
+IDLE_CARDS, IDLE_MOVES = 30, 6 # the running card aside: 1 card_created and IDLE_MOVES moved events each
 IDLE_FACTOR = 6  # one pass reads each page about twice; a pass that lists per card reads about IDLE_CARDS times the board
 
 
@@ -2884,6 +2946,7 @@ SCENARIOS = {
     "store-switch": store_switch,
     "serve": serve,
     "capacity": capacity,
+    "weight-zero": weight_zero,
     "neighbour": neighbour,
     "idle-cost": idle_cost,
     "boards-symlink": boards_symlink,

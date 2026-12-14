@@ -192,7 +192,11 @@ func summaryLine(o engine.Overview, count map[state.Status]int) string {
 	if len(o.Cards) == 0 {
 		parts = append(parts, "no cards")
 	}
-	return fmt.Sprintf("%s (wip %d/%d)", strings.Join(parts, " · "), o.Used, o.WIP)
+	wip := fmt.Sprintf("wip %d/%d", o.Used, o.WIP)
+	if o.Weightless > 0 {
+		wip += fmt.Sprintf(", %d at weight 0", o.Weightless)
+	}
+	return fmt.Sprintf("%s (%s)", strings.Join(parts, " · "), wip)
 }
 
 // finishedCounts is "N done<between>M cancelled", either alone when the other is zero.

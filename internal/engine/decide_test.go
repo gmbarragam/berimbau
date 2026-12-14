@@ -36,7 +36,7 @@ const (
 var (
 	now    = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	limits = board.Resolved{MaxAttempts: 3, MaxResumes: 2, Timeout: 30 * time.Minute, CheckTimeout: 15 * time.Minute,
-		OnExhausted: "awaiting_human"}
+		OnExhausted: "awaiting_human", Weight: 1}
 	treeA, treeB = strings.Repeat("a", 40), strings.Repeat("b", 40)
 	active       = &state.FlowVersion{Event: epoch, Tree: treeA, Commit: strings.Repeat("c", 40), By: "github:ana"}
 	// machine is a checkout whose flow is the board's active one.
