@@ -49,7 +49,8 @@ func (e *Engine) Waiting(ctx context.Context) (string, error) {
 	}
 	var ids []string
 	for _, it := range items {
-		if !slices.Contains(ids, it.Card) {
+		// An item with no card is about the board: there is no card to name.
+		if it.Card != "" && !slices.Contains(ids, it.Card) {
 			ids = append(ids, it.Card)
 		}
 	}

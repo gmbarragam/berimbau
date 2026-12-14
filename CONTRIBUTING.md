@@ -16,6 +16,12 @@ packages. Both need make, Go and python3.
 - `make test`: the product's tests with `-race`, and the runner's Python unit tests.
 - `make rules`: the tests of the repo's own rules (`AGENTS.md`).
 - `make verify`: every scenario of `scripts/verify`.
+- `make changed`: for use while working, not the gate. It takes the files that
+  differ from where the branch left `origin/main` (committed or not), prints the
+  packages they belong to and the packages that import those, and runs `go test`
+  on them with Go's test cache: no `-race`, vet, rule tests or verify, and a test
+  that reads files outside its package is left to the gate. It fetches nothing.
+  Without `make`: `go run ./scripts/changed`.
 
 Two product packages never come from the cache (`UNCACHED_PKGS`): `kit/runner`,
 whose tests build `cmd/berimbau` in a subprocess and run the Python runner and
@@ -136,13 +142,18 @@ nice -n 19 env GOMAXPROCS=2 go run ./scripts/test-value --sample 30 ./internal/b
 
 ## Release builds
 
-A plain `go build` reports `dev (commit unknown)` as its version. A release
-build sets the version (the `VERSION` file) and the commit:
+A plain `go build` reports `dev (commit unknown)` as its version. `make build`
+sets the version and the commit, as `berimbau upgrade --from` does:
 
 ```sh
-go build -ldflags "-X berimbau/internal/engine.Version=$(cat VERSION) -X berimbau/internal/engine.Commit=$(git rev-parse HEAD)" -o berimbau ./cmd/berimbau
-berimbau version
+make build            # or make build BIN=path
+./berimbau version
 ```
+
+The version comes from git, not from `VERSION`: on a release tag it is `X.Y.Z`,
+after it `X.Y.Z-N-gCOMMIT` (`git describe`), which `berimbau help version` orders.
+CI's snapshot builds are named the same, so a job that builds fetches the whole
+history, for the tags.
 
 ## Releases
 

@@ -33,6 +33,10 @@ several roles has one row that lists them in `kind`.
 | `--once` | flag | `serve`: one pass over the boards, then exit |
 | `serve.json` | file | next to `boards.toml`: the pid, version and commit of the running `serve` |
 | `serve-tick` | file | in a board's `.berimbau/runs/`: how the last tick of `serve` went; its mtime is when |
+| `flow_behind` | inbox item kind, notifier kind, JSON key of `status` | the upstream's `.berimbau/` is ahead of the board's active flow |
+| `fetch_failed` | JSON key of `status` | `serve`'s last fetch of the upstream failed |
+| `upstream.json` | file | in a board's `.berimbau/runs/`: what the last fetch saw of the upstream |
+| `flow-behind` | file | in `.berimbau/runs/notify/`: the upstream tree the notifiers were told about |
 | `service` | command | puts `serve` under `systemctl --user` |
 | `boards` | command; JSON key of `boards`, `status --all` and `inbox --all` | lists the registered boards of this machine |
 | `pause` | `boards` subcommand | stops new runs on one board |
@@ -56,6 +60,10 @@ several roles has one row that lists them in `kind`.
 | `stats` | command | what happened on every registered board in a time window; reads, writes nothing |
 | `lessons` | command | the reasons people gave in a window on every registered board, grouped, and whether a check already quotes each; reads, writes nothing |
 | `groups` | JSON key of `lessons` | the groups of reasons of a board |
+| `copy-store` | command | copies every event page of the board's store into the store another `config.toml` names; never changes the source |
+| `copied` | JSON key of `copy-store` | pages this run wrote |
+| `already` | JSON key of `copy-store` | pages already in the destination with the same body |
+| `ignored` | JSON key of `copy-store` | source pages that are not events |
 | `count` | JSON key of `lessons` | how many reasons are in a group |
 | `first` | JSON key of `lessons` | the card of a group's first reason |
 | `last` | JSON key of `lessons` | the card of a group's last reason |
@@ -91,6 +99,7 @@ several roles has one row that lists them in `kind`.
 | `--mine` | flag | only the cards taken here |
 | `--all` | flag | every registered board; in `status`, also every card of each, the finished ones last; in `help search`, every matching page |
 | `--done` | flag | `status` lists the cards done or cancelled in the last 24 hours too |
+| `--closed` | flag | `status` lists every done and cancelled card too |
 | `waits for you` | `status` group and summary | the cards `awaiting_human` |
 | `queued` | `status` group and summary | the cards `idle` or `interrupted`: a tick goes on with them |
 | `stopped or failed` | `status` group | the cards `stopped` or `failed` |
@@ -100,7 +109,7 @@ several roles has one row that lists them in `kind`.
 | `boards.toml` | file | next to `config.toml`: the registry of the boards on this machine |
 | `[[board]]` | TOML table | one registered board in `boards.toml` |
 | `path` | TOML key of `boards.toml`; JSON key of `stats`, `lessons` and `boards` | the absolute project root of a registered board |
-| `config` | TOML key of `boards.toml` | optional absolute path of the `config.toml` this board runs with, for `serve` and `--all`; default the machine's |
+| `config` | TOML key of `boards.toml`; JSON key of `copy-store` | optional absolute path of the `config.toml` this board runs with, for `serve` and `--all`; default the machine's. In `copy-store`, the destination config |
 | `max_wip` | TOML key of `boards.toml` | optional cap of the board's units of the machine's `wip` |
 | `launch.lock` | file | in the state directory (`$XDG_STATE_HOME/berimbau`): the machine lock a tick holds while it counts the other boards and launches |
 | `wake` | file | in the state directory: its mtime says a command wrote an event, so `serve` ticks without waiting out its interval; a hint, never state |
@@ -136,9 +145,14 @@ several roles has one row that lists them in `kind`.
 | `tests` | job of the `ci` workflow, check of this repository's board | the job runs `make all`, the check `make quick` |
 | `Makefile` | file | this repository's checks, run by the board and CI |
 | `quick` | target of `Makefile` | `make all` without `-race`, unchanged packages from Go's test cache; the board's `tests` check |
+| `changed` | target of `Makefile`, value of `--scenario` | `go test` with its cache on the packages that differ from `origin/main` and their importers, for use while working, not the gate; the scenario runs the target in a small module |
+| `scripts/changed` | file | the program of `make changed` |
 | `test` | target of `Makefile` | the product's tests and the runner's Python unit tests |
 | `rules` | target of `Makefile` | the tests of the repository's own rules (`AGENTS.md`) |
 | `verify` | target of `Makefile` | runs `scripts/verify` |
+| `build` | target of `Makefile` | the binary with its commit's version; `BIN` names the file |
+| `BIN` | variable of `Makefile` | where `make build` writes the binary; `berimbau` by default |
+| `build-versions` | value of `--scenario` | builds commits of a throwaway clone and checks `min_engine` orders their versions |
 | `-make` | flag of `go test ./scripts` | also run the `Makefile`'s targets |
 | `.github/workflows/release-pr.yml` | file | keeps the release pull request up to date on every push to main |
 | `release-pr` | GitHub Actions workflow, value of `--scenario` | the workflow of `.github/workflows/release-pr.yml`; the scenario runs `scripts/release-pr` on the answer of `release-next` |
@@ -189,7 +203,7 @@ several roles has one row that lists them in `kind`.
 | `gate` | `board.toml` key, concept | where a card waits for a person's decision |
 | `owner` | `board.toml` key, concept | the person who decides a gate or a card |
 | `role` | `board.toml` key | labels a step in reports |
-| `next` | `board.toml` key | the step after this one |
+| `next` | `board.toml` key; JSON key of `copy-store` | the step after this one; in `copy-store`, what to do to switch the board to the destination |
 | `requires` | `board.toml` key | what a machine needs to run the step |
 | `max_attempts` | `board.toml` key | agent runs per visit to a step |
 | `max_resumes` | `board.toml` key | times a lost run is picked up again |

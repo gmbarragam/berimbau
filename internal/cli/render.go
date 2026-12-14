@@ -216,6 +216,9 @@ func render(w io.Writer, out any, asJSON bool) error {
 			return err
 		}
 		return inboxTable(w, v)
+	case copyResult:
+		_, err := fmt.Fprintf(w, "copied %d pages, %d already there, %d ignored\n%s\n", v.Copied, v.Already, v.Ignored, v.Next)
+		return err
 	}
 	return fmt.Errorf("cli: nothing renders %T", out)
 }
@@ -234,6 +237,16 @@ func jsonOf(out any) any {
 		m := map[string]any{"cards": cards, "used": v.Used, "wip": v.WIP}
 		if v.Paused {
 			m["paused"] = true
+		}
+		if v.FlowBehind != nil {
+			m["flow_behind"] = v.FlowBehind
+		}
+		if f := v.FetchFailed; f != nil {
+			failed := map[string]any{"upstream": f.Upstream}
+			if !f.Worked.IsZero() {
+				failed["worked"] = f.Worked
+			}
+			m["fetch_failed"] = failed
 		}
 		return m
 	case []engine.InboxItem:

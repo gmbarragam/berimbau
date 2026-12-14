@@ -46,7 +46,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau move <card> <step> [<reason>] [--json]
   berimbau stop <card> [<reason>] [--json]
   berimbau cancel <card> [<reason>] [--json]
-  berimbau status [--mine] [--done] [--all] [--json]
+  berimbau status [--mine] [--done] [--closed] [--all] [--json]
   berimbau inbox [-i] [--all] [--json]
   berimbau card <card> [--json]
   berimbau report <card>
@@ -56,6 +56,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau graph [--card <card>] [--format mermaid|dot|text]
   berimbau tick [--json]
   berimbau update [--yes] [--json]
+  berimbau copy-store <config.toml> [--json]
   berimbau version [--json]
   berimbau upgrade [--from <checkout>]
   berimbau serve [--interval <duration>] [--once]
@@ -123,7 +124,7 @@ type command struct {
 	args   string // positional arguments, for the usage error
 	min    int    // fewest positional arguments
 	max    int    // most, or -1 for no limit
-	flags  string // what it takes besides --json: no-take, yes, to, step, mine, done, all, interactive
+	flags  string // what it takes besides --json: no-take, yes, to, step, mine, done, closed, all, interactive
 	board  bool   // needs board.toml; the others run, with a warning, when it does not load
 	people bool   // a person's command: refused inside an agent or a check
 	writes bool   // writes events, so a notifier pass follows it
@@ -141,6 +142,7 @@ type call struct {
 	noTake, yes, step, mine bool
 	all                     bool // every registered board (status, inbox)
 	done                    bool // status: the cards finished in the last day too
+	closed                  bool // status: every done and cancelled card too
 	watch, forever          bool
 	once                    bool          // serve's: one pass, then exit
 	from                    string        // upgrade's
@@ -222,7 +224,7 @@ var commands = map[string]command{
 	"cancel": {"<card> [<reason>]", 1, -1, "", false, false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Cancel(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
 	}},
-	"status": {"[--mine] [--done] [--all]", 0, 0, "mine done all", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"status": {"[--mine] [--done] [--closed] [--all]", 0, 0, "mine done closed all", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Overview(ctx, a.mine)
 	}},
 	"inbox": {"[-i] [--all]", 0, 0, "interactive all", false, false, false, func(ctx context.Context, e *engine.Engine, _ call) (any, error) {
@@ -234,6 +236,7 @@ var commands = map[string]command{
 	"update": {"", 0, 0, "yes", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Update(ctx, a.confirm)
 	}},
+	"copy-store": {"<config.toml>", 1, 1, "", false, true, false, copyStore},
 }
 
 // takeNew takes a card just created. The card exists either way, and the error says so.
@@ -309,6 +312,22 @@ var ownCommands = map[string]ownCommand{
 	"boards": noStdin(boardsCmd),
 }
 
+// ownSpecs is what each of ownCommands takes, for parse; help reads its own arguments.
+var ownSpecs = map[string]command{
+	"init":    {max: 0, flags: "runner platform test evidence evidence-paths auto-merge"},
+	"tick":    {max: 0, flags: "watch interval forever"},
+	"report":  {min: 1, max: 1},
+	"stats":   {max: 0, flags: "since"},
+	"lessons": {max: 0, flags: "since"},
+	"flow":    {},
+	"version": {max: 0},
+	"upgrade": {max: 0, flags: "from"},
+	"serve":   {max: 0, flags: "interval once"},
+	"service": {min: 1, max: 1},
+	"graph":   {flags: "card format"},
+	"boards":  {max: 2},
+}
+
 type ownCommand func(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int
 
 // noStdin is run as an ownCommand that reads no input.
@@ -364,6 +383,14 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return exitInvalid
+	}
+	args, notice, err := redirect(deprecations, args)
+	if err != nil {
+		fmt.Fprintf(stderr, "berimbau: %v\n", err)
+		return exitInvalid
+	}
+	if notice != "" {
+		fmt.Fprintf(stderr, "berimbau: %s\n", strings.ReplaceAll(notice, "\n", "\nberimbau: "))
 	}
 	name := args[0]
 	if isHelpFlag(args[1:]) && helpText("cmd-"+name) != "" {
@@ -453,7 +480,7 @@ func notifyPass(stderr io.Writer, name string, e *engine.Engine) {
 
 // tick runs one tick, or with --watch keeps running ticks (see watch.go).
 func tick(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
-	a, err := parse("tick", command{max: 0, flags: "watch interval forever"}, args)
+	a, err := parse("tick", ownSpecs["tick"], args)
 	if err == nil {
 		err = a.watchFlags()
 	}
@@ -559,7 +586,7 @@ func tickOnce(asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo 
 // printReport writes a card's report. It takes no lock, writes nothing, and reads
 // neither the board nor the runs directory, so it also skips the page cache there.
 func printReport(args []string, stdout, stderr io.Writer) int {
-	a, err := parse("report", command{min: 1, max: 1}, args)
+	a, err := parse("report", ownSpecs["report"], args)
 	if err == nil && a.json {
 		err = errors.New("report has no --json")
 	}
@@ -599,7 +626,7 @@ func printReport(args []string, stdout, stderr io.Writer) int {
 // printFlow writes the loaded board's flow map. It reads board.toml and the
 // checkout's git state and nothing else: no config.toml, no store, no lock.
 func printFlow(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
-	a, err := parse("flow", command{}, args)
+	a, err := parse("flow", ownSpecs["flow"], args)
 	if err == nil && !a.json {
 		err = errors.New("--json is required: flow has no text output")
 	}
@@ -634,7 +661,7 @@ var graphFormats = map[string]func(*board.Board, *graph.Trail) []byte{
 // lock and writes nothing; without --card it reads board.toml alone, and with it the
 // store as report does, skipping the page cache.
 func printGraph(args []string, stdout, stderr io.Writer) int {
-	a, err := parse("graph", command{flags: "card format"}, args)
+	a, err := parse("graph", ownSpecs["graph"], args)
 	switch {
 	case err != nil:
 	case a.json:
@@ -709,6 +736,7 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 	"mine":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.mine, "mine", false, "") },
 	"done":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.done, "done", false, "") },
 	"all":     func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.all, "all", false, "") },
+	"closed":  func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.closed, "closed", false, "") },
 	"watch":   func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.watch, "watch", false, "") },
 	"interactive": func(fs *flag.FlagSet, a *call) {
 		fs.BoolVar(&a.interactive, "i", false, "")

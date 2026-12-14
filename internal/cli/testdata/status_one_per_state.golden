@@ -13,4 +13,4 @@ stopped or failed
   card0006  build   2d   fix the race
       used all its attempts
   card0005  build   1d   try another store
-1 done and 1 cancelled hidden: berimbau status --all
+1 done and 1 cancelled hidden: berimbau status --closed

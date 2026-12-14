@@ -203,7 +203,7 @@ func TestCLI(t *testing.T) {
 		t.Fatalf("move to an unknown step: exit %d, %q", code, errOut)
 	}
 	out, _, code := c.run("status")
-	if code != 0 || strings.Contains(out, "fix the login") || !strings.HasSuffix(out, "1 cancelled hidden: berimbau status --all\n") {
+	if code != 0 || strings.Contains(out, "fix the login") || !strings.HasSuffix(out, "1 cancelled hidden: berimbau status --closed\n") {
 		t.Fatalf("status text: exit %d\n%s", code, out)
 	}
 	// --all reads the registered boards; this one is not until now.

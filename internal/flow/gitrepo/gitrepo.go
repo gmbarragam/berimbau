@@ -9,10 +9,15 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
+	"time"
 
 	"berimbau/internal/flow"
 )
+
+// waitDelay is how long a git that ended or was cancelled may keep its pipes open.
+const waitDelay = 3 * time.Second
 
 type repo struct{ root string }
 
@@ -165,6 +170,14 @@ func (r repo) UpstreamName(ctx context.Context) (string, error) {
 	return name, nil
 }
 
+func (r repo) Commits(ctx context.Context, from, to string) (int, error) {
+	out, err := r.git(ctx, "rev-list", "--count", from+".."+to, "--", flowDir)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(out)
+}
+
 func (r repo) Push(ctx context.Context) error {
 	_, err := r.git(ctx, "push", "--quiet")
 	return err
@@ -230,7 +243,11 @@ func (r repo) run(ctx context.Context, args ...string) ([]byte, error) {
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
-	if err := cmd.Run(); err != nil {
+	// A child of git (ssh) can outlive it and hold the pipes: a cancelled fetch must
+	// not wait for it.
+	cmd.WaitDelay = waitDelay
+	// ErrWaitDelay alone means git itself succeeded.
+	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return nil, fmt.Errorf("git %s: %w: %s", args[0], err, msg)
 		}
