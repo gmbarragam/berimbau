@@ -111,7 +111,7 @@ scenarios:
                 a step of weight 1 waits for room; after update gives that step
                 weight = 0 it starts, and status shows (wip 1/1, 1 at weight 0).
 
-  neighbour    under a second of sleeps. Two boards, the second
+  neighbour     under a second of sleeps. Two boards, the second
                 registered with a config that has no identity, and a fake gh that logs
                 its calls. tick and status --all in the first: the second shows as an
                 error naming identity, its config is byte for byte as it was, and gh
@@ -894,7 +894,7 @@ def weight_zero(w):
         time.sleep(0.2)
 
 
-IDLE_CARDS, IDLE_MOVES = 30, 6 # the running card aside: 1 card_created and IDLE_MOVES moved events each
+IDLE_CARDS, IDLE_MOVES = 30, 6  # the running card aside: 1 card_created and IDLE_MOVES moved events each
 IDLE_FACTOR = 6  # one pass reads each page about twice; a pass that lists per card reads about IDLE_CARDS times the board
 
 
