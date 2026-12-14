@@ -384,12 +384,17 @@ func initIdentity(path string) (id, say string) {
 	if loads && have.Identity != "" {
 		return "", ""
 	}
+	// A key set to "" is not replaced (WriteIdentity), by init or on first use, and a
+	// second identity line would not parse: only an edit of that line works.
+	if loads && md.IsDefined("identity") {
+		return "", fmt.Sprintf("\nfirst, say who you are: identity is empty in %s; set that line to\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
+	}
 	// The call first use makes: an installed gh may not be logged in.
 	if login, err := ghLogin(); err == nil && login != "" {
 		return "", fmt.Sprintf("\nyour identity will be taken from gh (gh api user) on first use and written to %s.\n", path)
 	}
 	// An ai-memory author must be the GitHub login, so no local: one fits it.
-	if loads && !md.IsDefined("identity") && have.Store.Kind != "ai-memory" {
+	if loads && have.Store.Kind != "ai-memory" {
 		if u, err := user.Current(); err == nil {
 			if id := config.LocalIdentity(u.Username); id != "" {
 				return id, fmt.Sprintf("\nidentity = %q written to %s; edit that line to change it (berimbau help config)\n", id, path)

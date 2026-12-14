@@ -34,6 +34,8 @@ scenarios:
                 committed; add exits 1 and creates no card before update --yes;
                 then update --yes, add and tick until the one card is done. No
                 config or board file is written by hand.
+  init-config   init on a config.toml the person has: an empty identity gets the
+                advice to edit that line, with and without a gh login.
   agent-setup   help setup prints docs/agent-setup.md; the guide's trial with no
                 tokens (init --runner none --platform local, update, add,
                 tick --watch to done) runs on a branch that tracks a remote, with
@@ -1629,6 +1631,29 @@ def first_run(w):
     expect("card --json: the events' author", {written.group(1)}, authors)
 
 
+def init_config(w):
+    """What init says and does with a config.toml the person already has."""
+    first_commit(w)
+    gh = os.path.join(w.bin, "gh")
+
+    def init():
+        shutil.rmtree(os.path.join(w.repo, ".berimbau"), ignore_errors=True)
+        return w.berimbau("init", "--runner", "none", "--platform", "local").stdout
+
+    def read():
+        with open(w.config, encoding="utf-8") as f:
+            return f.read()
+
+    empty = 'identity = ""\n'
+    for script in ("exit 1", "echo ana"):
+        write(gh, f"#!/bin/sh\n{script}\n", 0o755)
+        write(w.config, empty)
+        out = init()
+        if f"identity is empty in {w.config}; set that line to" not in out or "from gh" in out:
+            raise Failure("init, an empty identity", "the advice to edit that line", one_line(out))
+        expect("init, an empty identity: the config", empty, read())
+
+
 def agent_setup(w):
     """`help setup` is the guide, and its trial (step 4) runs and is removed without a trace."""
     with open(os.path.join(CHECKOUT, "docs", "agent-setup.md"), encoding="utf-8") as f:
@@ -2353,6 +2378,7 @@ def init_auto_merge(w):
 
 SCENARIOS = {
     "first-run": first_run,
+    "init-config": init_config,
     "agent-setup": agent_setup,
     "local": local,
     "short-names": short_names,

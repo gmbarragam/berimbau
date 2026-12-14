@@ -1010,7 +1010,6 @@ func TestInitIdentityAdvice(t *testing.T) {
 		{"gh logged in", none, "echo ana\n"},
 		{"an ai-memory store", "[store]\nkind = \"ai-memory\"\n", ""},
 		{"a config that does not parse", "machine = = \n", ""},
-		{"an empty identity", "identity = \"\"\n", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, out, _, after, _ := run(t, &c.config, c.gh)
@@ -1022,6 +1021,20 @@ func TestInitIdentityAdvice(t *testing.T) {
 				t.Errorf("want %q:\n%s", want, out)
 			}
 			if after != c.config {
+				t.Errorf("init changed the config: %q", after)
+			}
+		})
+	}
+	// Neither gh nor a second line can fill a key that is there: the advice is to edit it.
+	for name, gh := range map[string]string{"an empty identity": "", "an empty identity, gh logged in": "echo ana\n"} {
+		t.Run(name, func(t *testing.T) {
+			before := "identity = \"\"\n"
+			_, out, file, after, _ := run(t, &before, gh)
+			if !strings.Contains(out, "identity is empty in "+file+"; set that line to") ||
+				strings.Contains(out, promise) || strings.Contains(out, written) || strings.Contains(out, "needs the line") {
+				t.Errorf("want the advice to edit the line:\n%s", out)
+			}
+			if after != before {
 				t.Errorf("init changed the config: %q", after)
 			}
 		})
