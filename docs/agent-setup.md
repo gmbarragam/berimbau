@@ -175,8 +175,8 @@ Ask these together, each with its choices and a default.
    registered board), and `berimbau serve`, in a terminal the person keeps
    open, on macOS. Without a service: `berimbau tick --watch`, which watches
    this one board. Installing the service needs the person's yes (step 0).
-4. `auto_take`: should each tick take free cards by itself and spend tokens?
-   Default: off.
+4. `auto_take`: should each tick take their free cards (`berimbau help config`)
+   by itself and spend tokens? Default: off.
 5. Only when there is no logged-in `gh`: their GitHub login, if they want to be
    known by it. berimbau needs an identity, a line in its config file. Without
    `gh`, `init` writes `identity = "local:<user>"` from the OS user name.
@@ -282,7 +282,7 @@ Now settle `auto_take`:
   set it to `true`.
 - `exists and was not changed`, or only the identity line written to a file
   that was there: do not change anything else without asking. If it says
-  auto-take is on, tell the person that ticks will take free cards by
+  auto-take is on, tell the person that ticks will take their free cards by
   themselves and spend tokens. With `--runner none` init says these agents spend
   no tokens, but the setting also covers the person's other boards.
 
@@ -499,8 +499,9 @@ A card spends tokens only after the person agrees.
 - For a card that is not taken here, only when the person says so:
   `berimbau take <card>`. The service or `serve` then runs it; without them,
   `berimbau tick --watch`.
-- With `auto_take` on, `tick`, `serve` and the service also take free cards by
-  themselves. `serve` and the service tick every registered board.
+- With `auto_take` on, `tick`, `serve` and the service also take the person's
+  free cards by themselves (`berimbau help config` says which). `serve` and the
+  service tick every registered board.
 
 ## 7. Next
 

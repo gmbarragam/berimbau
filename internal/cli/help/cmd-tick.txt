@@ -29,8 +29,9 @@ reserves: one that has waited reserve_after (config) for room holds newer
 cards back until it fits. Cards running in other checkouts do not count. Only
 one tick runs at a time: a second prints "tick already running".
 
-With auto_take = true in config.toml, tick also takes free cards, in the same
-order by age, when their step fits in the room free now (berimbau help config).
+With auto_take = true in config.toml, tick also takes your free cards, in the
+same order by age, when their step fits in the room free now (berimbau help
+config says which are yours).
 Each take is a line before the card's acts, and the first one in a checkout
 adds that every card taken spends tokens:
 
@@ -68,8 +69,8 @@ on a person, so the watch ends and says so. After berimbau ok the card is
 running again, so run tick --watch again. Cards created or taken after the
 watch ended need a new watch too. With --forever neither does.
 
-With auto_take on, a free card a tick would take also keeps the watch going,
-and wakes an idle one.
+With auto_take on, a free card a tick here would take (berimbau help config)
+also keeps the watch going, and wakes an idle one.
 
 IDLE
 With --forever the watch does not stop there. It says once, on stderr:

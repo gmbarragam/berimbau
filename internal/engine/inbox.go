@@ -39,7 +39,7 @@ func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error) {
 	}
 	items := []InboxItem{}
 	for _, h := range snap.Cards {
-		items = append(items, inboxOf(state.Fold(h), h.Records, env, e.d.Config.Identity)...)
+		items = append(items, e.inboxOf(state.Fold(h), h.Records, env)...)
 	}
 	slices.SortStableFunc(items, func(a, b InboxItem) int {
 		return cmp.Or(strings.Compare(b.Since, a.Since), strings.Compare(a.Card, b.Card), strings.Compare(a.Kind, b.Kind))
@@ -50,7 +50,8 @@ func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error) {
 // inboxOf is the items one card gives me: at most one of gate, held, failed and
 // stopped, then assigned, needs_take and blocked. A card with a NewerEvent gives only
 // blocked, since the commands of the others are refused.
-func inboxOf(c state.Card, records []eventlog.Record, env Env, me string) []InboxItem {
+func (e *Engine) inboxOf(c state.Card, records []eventlog.Record, env Env) []InboxItem {
+	me := e.d.Config.Identity
 	if c.Phase == state.Closed && c.NewerEvent == "" {
 		return nil
 	}
@@ -86,7 +87,7 @@ func inboxOf(c state.Card, records []eventlog.Record, env Env, me string) []Inbo
 	}
 	// HoldFor checks consent first: needs_take means no checkout holds a valid consent,
 	// and a checkout hold means the card is taken here.
-	switch hold := HoldFor(c, env); {
+	switch hold := e.holdOf(c, env); {
 	case hold != nil && hold.Reason == HoldNeedsTake && forMe:
 		items = append(items, item("needs_take", hold.Reason, hold.Detail, c.Since))
 	case hold != nil && (hold.AboutCheckout() || hold.Reason == HoldFlowChanged):

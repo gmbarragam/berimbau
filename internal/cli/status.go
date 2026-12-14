@@ -226,6 +226,9 @@ func underLines(v engine.View) []string {
 		if h.Reason == engine.HoldNewerEngine {
 			out = append(out, h.Detail)
 		}
+		if v.NotYours {
+			out = append(out, "not yours: take it or assign it")
+		}
 	}
 	if line := progressLine(v.Progress); line != "" {
 		out = append(out, line)
