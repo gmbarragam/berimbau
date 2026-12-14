@@ -215,7 +215,7 @@ func TestSandboxWrapsPiAndAgy(t *testing.T) {
 		t.Run(harness, func(t *testing.T) {
 			j := newJailed(t, harness, "ai-jail", "bwrap")
 			code, out := j.run("agent", "harness: "+harness+"\nsandbox: ai-jail\n",
-				"FAKE_PI_SCENARIO=done", "FAKE_AGY_SCENARIO=done")
+				"FAKE_PI_SCENARIO=done", "FAKE_AGY_SCENARIO=read")
 			if code != 0 {
 				t.Fatalf("exit %d: %s", code, out)
 			}
