@@ -60,7 +60,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau upgrade [--from <checkout>]
   berimbau serve [--interval <duration>] [--once]
   berimbau service install|uninstall|status [--json]
-  berimbau help [<topic>|<command>]
+  berimbau help [<topic>|<command>|search <words> [--json]]
 `
 
 const usage = `berimbau sets the rhythm of a board of cards.

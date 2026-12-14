@@ -29,6 +29,7 @@ Install Berimbau in this project following https://github.com/gmbarragam/berimba
 ```
 
 The agent detects the machine, installs, asks a few questions, runs a trial card that spends no tokens, removes it, then does the real setup.
+Once installed, `berimbau help search <words>` answers questions offline.
 
 To install by hand:
 

@@ -83,6 +83,9 @@ func TestOverview(t *testing.T) {
 	if !strings.Contains(out, commandList) {
 		t.Error("the overview does not hold the command list")
 	}
+	if !strings.Contains(out, "\nberimbau help search <words> finds a page by words.\n") {
+		t.Error("the overview does not say how to search")
+	}
 	for _, flag := range []string{"--help", "-h"} {
 		if c, o, _ := run(flag); c != exitOK || o != out {
 			t.Errorf("%s differs from help", flag)
