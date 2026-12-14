@@ -32,10 +32,10 @@ nfpms:
 checksum:
   name_template: checksums.txt
   algorithm: sha256
-# The engine stamps its version on every event, which must be lowercase: a snapshot
-# named 0.0.0-SNAPSHOT-<commit> could not write one.
+# A snapshot (CI's builds) is named as `make build` names one: git describe without the
+# v, so min_engine orders it. It needs the release tags: CI fetches the whole history.
 snapshot:
-  version_template: "0.0.0-snapshot.{{ .ShortCommit }}"
+  version_template: '{{ trimprefix .Summary "v" }}'
 release:
   extra_files:
     - glob: install.sh

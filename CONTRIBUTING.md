@@ -136,13 +136,18 @@ nice -n 19 env GOMAXPROCS=2 go run ./scripts/test-value --sample 30 ./internal/b
 
 ## Release builds
 
-A plain `go build` reports `dev (commit unknown)` as its version. A release
-build sets the version (the `VERSION` file) and the commit:
+A plain `go build` reports `dev (commit unknown)` as its version. `make build`
+sets the version and the commit, as `berimbau upgrade --from` does:
 
 ```sh
-go build -ldflags "-X berimbau/internal/engine.Version=$(cat VERSION) -X berimbau/internal/engine.Commit=$(git rev-parse HEAD)" -o berimbau ./cmd/berimbau
-berimbau version
+make build            # or make build BIN=path
+./berimbau version
 ```
+
+The version comes from git, not from `VERSION`: on a release tag it is `X.Y.Z`,
+after it `X.Y.Z-N-gCOMMIT` (`git describe`), which `berimbau help version` orders.
+CI's snapshot builds are named the same, so a job that builds fetches the whole
+history, for the tags.
 
 ## Releases
 
