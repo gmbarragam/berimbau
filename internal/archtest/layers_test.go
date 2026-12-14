@@ -16,7 +16,9 @@ import (
 	"berimbau/internal/archtest"
 )
 
-const modulePrefix = "berimbau/"
+// module is the module's path, and the import path of the package at its root, "." in
+// the map.
+const module = "berimbau"
 
 // upwardAllowed is every import that may go up, from and to as in the map, with why.
 var upwardAllowed = map[[2]string]string{}
@@ -56,7 +58,9 @@ func findPackages(root string) (map[string][]string, error) {
 				if err != nil {
 					return err
 				}
-				if to, ok := strings.CutPrefix(path, modulePrefix); ok {
+				if path == module {
+					imports = append(imports, ".")
+				} else if to, ok := strings.CutPrefix(path, module+"/"); ok {
 					imports = append(imports, to)
 				}
 			}
@@ -157,7 +161,7 @@ func repoPackages(t *testing.T) map[string][]string {
 		imports += len(to)
 	}
 	if len(found) == 0 || imports == 0 {
-		t.Fatalf("found %d packages and %d imports of %s: the walk is broken", len(found), imports, modulePrefix)
+		t.Fatalf("found %d packages and %d imports of %s: the walk is broken", len(found), imports, module)
 	}
 	return found
 }
@@ -261,6 +265,8 @@ func TestPackageWalk(t *testing.T) {
 	}
 	write("a/a.go", "package a\nimport (\n\t\"os\"\n\t\"berimbau/b\"\n)\n")
 	write("a/a_darwin.go", "package a\nimport \"berimbau/darwin\"\n")
+	write("root.go", "package berimbau\n")
+	write("uses/u.go", "package uses\nimport \"berimbau\"\n")
 	write("only/x_test.go", "package only_test\nimport \"berimbau/a\"\n")
 	for _, skipped := range []string{"a/testdata/t", ".claude/worktrees/w", "_x"} {
 		write(skipped+"/s.go", "package s\n")
@@ -271,7 +277,7 @@ func TestPackageWalk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string][]string{"a": {"b", "darwin"}, "only": nil}
+	want := map[string][]string{".": nil, "a": {"b", "darwin"}, "only": nil, "uses": {"."}}
 	if !maps.EqualFunc(found, want, slices.Equal[[]string]) {
 		t.Errorf("found %q, want %q", found, want)
 	}

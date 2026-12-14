@@ -4,7 +4,7 @@
 package archtest
 
 // Package is one directory of the module that holds Go files.
-type Package struct{ Path, Says string } // Path is relative to the module root, slashes
+type Package struct{ Path, Says string } // Path is relative to the module root, slashes; "." is the root
 
 // Layer is a group of packages that may import each other and the layers before it.
 type Layer struct {
@@ -15,6 +15,7 @@ type Layer struct {
 // Layers is the map, bottom to top; a package imports its own layer or below.
 var Layers = []Layer{
 	{"base", "Small pieces the rest is built from.", []Package{
+		{".", "The files of this repository's own board that `berimbau init --auto-merge` writes into a project."},
 		{"docs", "The documents the binary prints."},
 		{"internal/stamp", "The type of the wall-clock times berimbau stores, which cannot be ordered or subtracted."},
 		{"internal/ids", "Mints the lowercase ULIDs every event, path and CLI line uses."},
