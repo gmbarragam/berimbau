@@ -19,7 +19,6 @@ under `.berimbau/`, as code.
 - `berimbau boards` lists the boards of this machine; `boards pause` / `resume` stops and restarts new runs on one.
 - Events as the record: `berimbau report`, `card`, `status`, `stats`, `lessons`, `flow --json` and `graph`.
 - A file store by default, an ai-memory store for a shared board (preview): `[store]` in `config.toml`.
-- Moving a board you started alone to a shared one (preview): `berimbau copy-store` (`berimbau help config`).
 - Upgrades from a release: `upgrade` (see Install).
 
 Preview: it works in tests; it has not been run by a team or with real agy work yet.
@@ -93,7 +92,7 @@ The engine needs only `git`. The rest depends on what you use:
 | the `agy` CLI, signed in, and `python3` 3.9+ | agents with `harness: agy` (preview); their guard is a hook that runs on `python3` |
 | `gh`, logged in | the github template only |
 | systemd user services | `berimbau service`; macOS has no service yet (launchd), run boards with `berimbau serve` in a terminal |
-| an ai-memory server | only a board that several people or machines share, which is preview (`[store] kind = "ai-memory"`); the default store is local files |
+| an ai-memory server | only a board that several people or machines share, which is preview (`[store] kind = "ai-memory"`); the default store is local files; move a board you started alone with `berimbau copy-store` (`berimbau help config`) |
 
 ## First card in five minutes
 
