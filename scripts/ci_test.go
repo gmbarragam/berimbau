@@ -36,8 +36,8 @@ func keys(t *testing.T) []string {
 	return out
 }
 
-// CI runs the board's tests check, the release check and the install check, the same
-// commands a person runs.
+// CI runs the gate, the release check and the install check, the same commands a person
+// runs.
 func TestCIRunsTheTestsCheck(t *testing.T) {
 	var runs []string
 	for _, line := range keys(t) {
@@ -45,11 +45,8 @@ func TestCIRunsTheTestsCheck(t *testing.T) {
 			runs = append(runs, line)
 		}
 	}
-	if want := []string{"run: sh .berimbau/checks/tests", "run: sh scripts/release-check", "run: sh scripts/install-check"}; !slices.Equal(runs, want) {
+	if want := []string{"run: make all", "run: sh scripts/release-check", "run: sh scripts/install-check"}; !slices.Equal(runs, want) {
 		t.Errorf("run lines %q, want %q", runs, want)
-	}
-	if want := "BERIMBAU_PROJECT: ${{ github.workspace }}"; !slices.Contains(keys(t), want) {
-		t.Errorf("the workflow has no %q", want)
 	}
 }
 
@@ -100,20 +97,10 @@ func TestCIUsesGoFromGoMod(t *testing.T) {
 	}
 }
 
-// CI runs only this script, so a check it loses is lost in CI too.
-func TestTestsCheckCoversBothPlatforms(t *testing.T) {
-	check := lines(t, "../.berimbau/checks/tests")
-	for _, want := range []string{
-		"GOOS=linux go vet ./...",
-		"GOOS=darwin go vet ./...",
-		"go test -race",
-		"scripts/verify",
-	} {
-		if !slices.ContainsFunc(check, func(line string) bool {
-			return strings.HasPrefix(strings.TrimSpace(line), want+" ")
-		}) {
-			t.Errorf(".berimbau/checks/tests has no line that runs %q", want)
-		}
+// The board's check is the same gate as CI's; TestMakeAllRunsTheWholeGate says what it runs.
+func TestTestsCheckRunsMakeAll(t *testing.T) {
+	if want := "exec make all 2>&1"; !slices.Contains(lines(t, "../.berimbau/checks/tests"), want) {
+		t.Errorf(".berimbau/checks/tests has no line %q", want)
 	}
 }
 

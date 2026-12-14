@@ -43,11 +43,11 @@ func ruleRows(text string) []ruleRow {
 	return rows
 }
 
-// testFuncs is the set of top-level Test functions declared under root, leaving out
-// the directories and files whose tests "go test ./..." never runs.
-func testFuncs(t *testing.T, root string) map[string]bool {
+// testFuncs maps each top-level Test function declared under root to its directory,
+// from root, leaving out the directories and files whose tests "go test ./..." never runs.
+func testFuncs(t *testing.T, root string) map[string]string {
 	t.Helper()
-	funcs := map[string]bool{}
+	funcs := map[string]string{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -66,9 +66,13 @@ func testFuncs(t *testing.T, root string) map[string]bool {
 		if err != nil {
 			return err
 		}
+		dir, err := filepath.Rel(root, filepath.Dir(path))
+		if err != nil {
+			return err
+		}
 		for _, decl := range file.Decls {
 			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && testName.MatchString(fn.Name.Name) {
-				funcs[fn.Name.Name] = true
+				funcs[fn.Name.Name] = filepath.ToSlash(dir)
 			}
 		}
 		return nil
@@ -80,7 +84,7 @@ func testFuncs(t *testing.T, root string) map[string]bool {
 }
 
 // ruleErrors says which rows are not held by a test that exists.
-func ruleErrors(rows []ruleRow, funcs map[string]bool) []string {
+func ruleErrors(rows []ruleRow, funcs map[string]string) []string {
 	if len(rows) == 0 {
 		return []string{"no rows under | rule | enforced by |"}
 	}
@@ -90,7 +94,7 @@ func ruleErrors(rows []ruleRow, funcs map[string]bool) []string {
 			errs = append(errs, fmt.Sprintf("rule %q names no test", row.rule))
 		}
 		for _, name := range row.tests {
-			if !funcs[name] {
+			if funcs[name] == "" {
 				errs = append(errs, fmt.Sprintf("rule %q names %s, which no *_test.go declares", row.rule, name))
 			}
 		}
@@ -148,7 +152,7 @@ func TestTestFuncsLeavesOutWhatGoTestIgnores(t *testing.T) {
 
 func TestRuleErrors(t *testing.T) {
 	const head = "| rule | enforced by |\n|---|---|\n"
-	funcs := map[string]bool{"TestA": true, "TestB": true}
+	funcs := map[string]string{"TestA": "pkg", "TestB": "pkg"}
 	cases := []struct {
 		name string
 		text string
