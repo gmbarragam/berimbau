@@ -193,6 +193,33 @@ func (l *Log) Resolve(ctx context.Context, ref string) (string, error) {
 	return "", fmt.Errorf("card %q is ambiguous: %s", ref, strings.Join(found, ", "))
 }
 
+// Newest is the greatest id in the paths of one List: every card's id, every card
+// event's and every board event's, or "" on an empty board. A claim page gives its card
+// id only, since its name is a slot. It reads no bodies, and leaves out what is not an
+// id: a foreign page must not stop the board.
+func (l *Log) Newest(ctx context.Context) (string, error) {
+	rows, err := l.Pages.List(ctx)
+	if err != nil {
+		return "", err
+	}
+	newest := ""
+	for _, r := range rows {
+		card, claim, name, ok := page.ParsePath(r.Path)
+		if !ok {
+			continue
+		}
+		if claim {
+			name = ""
+		}
+		for _, id := range [...]string{card, name} {
+			if ids.Valid(id) && id > newest {
+				newest = id
+			}
+		}
+	}
+	return newest, nil
+}
+
 // LoadBoard reads the board's own events, board/events/, as a History with Card "".
 func (l *Log) LoadBoard(ctx context.Context) (History, error) {
 	rows, err := l.Pages.List(ctx)
