@@ -393,6 +393,42 @@ func TestBackWithACardAndReason(t *testing.T) {
 	}
 }
 
+func TestBackWithACardAndNoReason(t *testing.T) {
+	p := newProject(t, backBoard, map[string]string{"agents/ok": "true"})
+	p.run("update", "--yes")
+	refused := func(cards ...card) {
+		t.Helper()
+		id := cards[0].ID
+		// All but the last character: ids share their first ones, the time they were made.
+		prefix := id[:len(id)-1]
+		before := p.pages()
+		for _, args := range [][]string{{"back", id}, {"back", prefix}, {"back", id, "--to", "plan"}} {
+			_, errOut, code := p.run(args...)
+			if code == 0 || !strings.Contains(errOut, `a reason is required: berimbau back <card> "<reason>"`) {
+				t.Errorf("berimbau %v: exit %d, %q", args, code, errOut)
+			}
+		}
+		if n := p.pages() - before; n != 0 {
+			t.Errorf("a refused back wrote %d pages", n)
+		}
+		for _, c := range cards {
+			var now card
+			p.ok(&now, "card", c.ID)
+			if now.Status != c.Status || now.Step != c.Step {
+				t.Errorf("card %s went from %s/%s to %s/%s", c.ID, c.Status, c.Step, now.Status, now.Step)
+			}
+		}
+	}
+	var one, two card
+	p.ok(&one, "add", "--no-take", "one")
+	refused(one)
+	p.ok(&two, "add", "--no-take", "two")
+	refused(one, two)
+	p.ok(&one, "stop", one.ID)
+	p.ok(&two, "stop", two.ID)
+	refused(one, two) // none waiting
+}
+
 func TestBackReasonThatLooksLikeNoCard(t *testing.T) {
 	p := newProject(t, backBoard, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")

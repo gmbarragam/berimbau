@@ -395,6 +395,26 @@ func TestInitAutoMergeNextSteps(t *testing.T) {
 	}
 }
 
+func TestInitRunnerNoneNextSteps(t *testing.T) {
+	t.Run("local", func(t *testing.T) {
+		r := newRepo(t)
+		out := r.ok("init", "--runner", "none", "--platform", "local")
+		if strings.Contains(out, "git merge card/") || !strings.Contains(out, "With the claude runner") {
+			t.Errorf("the echo agents make no branch:\n%s", out)
+		}
+	})
+	t.Run("github", func(t *testing.T) {
+		r := newRepo(t)
+		r.git("remote", "add", "origin", "git@github.com:o/r.git")
+		fakeGH(t, "echo '{}'\n")
+		out := r.ok("init", "--runner", "none")
+		if strings.Contains(out, "green pull request; you merge it") || !strings.Contains(out, "origin/main") ||
+			!strings.Contains(out, "With the claude runner") {
+			t.Errorf("the echo agents open no pull request:\n%s", out)
+		}
+	})
+}
+
 func TestInitClaudeBoardLoads(t *testing.T) {
 	kit, err := os.ReadFile("../../kit/runner/runner")
 	if err != nil {
@@ -559,6 +579,62 @@ func TestInitDetectsTests(t *testing.T) {
 			}
 			if !strings.Contains(out, "test command: "+c.command+" (from "+c.from+")") || !strings.Contains(check, "\n(\n"+c.command+"\n) 2>&1\n") {
 				t.Errorf("want %q:\n%s\n%s", c.command, out, check)
+			}
+		})
+	}
+}
+
+func TestInitRunnerNoneRunsTheTestCommand(t *testing.T) {
+	r := newRepo(t)
+	const command = "echo ran-it; exit 3"
+	out := r.ok("init", "--runner", "none", "--test", command)
+	if !strings.Contains(out, "test command: "+command+" (from --test)") {
+		t.Errorf("init does not say the command:\n%s", out)
+	}
+	if said, code := r.sh(nil, ".berimbau/checks/tests"); code != 3 || !strings.Contains(said, "ran-it") {
+		t.Errorf("the check said %q, exit %d; want ran-it and 3", said, code)
+	}
+
+	r = newRepo(t)
+	r.ok("init", "--runner", "none", "--test", "pwd")
+	ws, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said, code := r.sh([]string{"BERIMBAU_WORKSPACE=" + ws}, ".berimbau/checks/tests"); code != 0 || said != ws+"\n" {
+		t.Errorf("the check said %q, exit %d; want the workspace %s", said, code, ws)
+	}
+}
+
+func TestInitRunnerNoneWithoutTestOnlyEchoes(t *testing.T) {
+	r := newRepo(t)
+	r.put("go.mod", "module x\n")
+	out := r.ok("init", "--runner", "none")
+	if !strings.Contains(out, "not run (runner none") || !strings.Contains(out, "pass --test") {
+		t.Errorf("init does not say the check only echoes:\n%s", out)
+	}
+	if check := r.read(".berimbau/checks/tests"); strings.Contains(check, "go test") {
+		t.Errorf("runner none detects no test command:\n%s", check)
+	}
+	if said, code := r.sh(nil, ".berimbau/checks/tests"); code != 0 {
+		t.Errorf("the check: exit %d, %q", code, said)
+	}
+}
+
+func TestInitBlankTest(t *testing.T) {
+	for runner, want := range map[string]string{
+		"none":   "tests: nothing to test in this example",
+		"claude": "\n(\ngo test ./...\n) 2>&1\n",
+	} {
+		t.Run(runner, func(t *testing.T) {
+			r := newRepo(t)
+			r.put("go.mod", "module x\n")
+			out := r.ok("init", "--runner", runner, "--test", "  ")
+			if check := r.read(".berimbau/checks/tests"); !strings.Contains(check, want) || strings.Contains(out, "from --test") {
+				t.Errorf("a blank --test counted as given:\n%s\n%s", out, check)
+			}
+			if said, code := r.sh(nil, "-n", ".berimbau/checks/tests"); code != 0 {
+				t.Errorf("sh -n: exit %d, %q", code, said)
 			}
 		})
 	}

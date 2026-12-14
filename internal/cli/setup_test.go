@@ -340,6 +340,36 @@ func TestSetupGuideNamesReleaseURL(t *testing.T) {
 	guideSays(t, guideSection(t, 2), "BERIMBAU_RELEASE_URL", "berimbau_<os>_<arch>.tar.gz", "checksums.txt", "install.sh")
 }
 
+func TestSetupGuideUpgradesAnOldBinary(t *testing.T) {
+	install := guideSection(t, 2)
+	// Not "releases/latest" alone: the installer's URL holds that too.
+	guideSays(t, install, "%{url_effective}\\n' https://github.com/gmbarragam/berimbau/releases/latest ```", "`berimbau upgrade`")
+	if strings.Contains(flat(install), "already works, skip the download") {
+		t.Error("section 2 skips the download whatever the version is")
+	}
+}
+
+func TestSetupGuideKeepsTheNoneTrial(t *testing.T) {
+	guideSays(t, guideSection(t, 4), "keep it and go to step 6")
+}
+
+func TestSetupGuideWiresTheKeptTrialsTests(t *testing.T) {
+	// "Otherwise say ... not wired" read as the report for a trial that had --test.
+	guideSays(t, guideSection(t, 4), "If `init` ran without `--test`, wire the tests check: edit `.berimbau/checks/tests`",
+		"runs the test command in `$BERIMBAU_WORKSPACE` and exits with its status",
+		"If you do not wire it, say in your final report that tests are not wired")
+}
+
+func TestSetupGuideKeptTrialKeepsRunning(t *testing.T) {
+	// The kept trial skips step 5, where the service or serve choice is applied.
+	guideSays(t, guideSection(t, 4), "Apply the step 3 choice to keep the board running, as the last paragraph of step 5 says")
+	guideSays(t, guideSection(t, 5), "Last, the choice of step 3 to keep the board running: `berimbau service install`")
+}
+
+func TestSetupGuideShowsAGate(t *testing.T) {
+	guideSays(t, guideSection(t, 4), `gate = "human"`, "`berimbau help cards`")
+}
+
 func TestSetupGuideEndsByTellingThePerson(t *testing.T) {
 	_, last, ok := strings.Cut(readSetupGuide(t), "\n## 8. Tell the person\n")
 	if !ok {

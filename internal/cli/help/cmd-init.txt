@@ -55,15 +55,16 @@ flags:
           kit, which needs python3 and the claude CLI, and spends tokens
           from your Claude account.
           none: agents and checks are shell scripts that only echo, so a card
-          reaches done with no model, network or gh.
+          reaches done with no model, network or gh, and with no branch or
+          pull request. checks/tests runs --test when it is given.
   --test <cmd>
-          the test command. Without it: sh scripts/test if scripts/test
-          exists, else go test ./... (go.mod), npm test (package.json with a
-          test script), pytest (pytest.ini, conftest.py or [tool.pytest in
-          pyproject.toml), python3 -m unittest (a test_*.py at the top level
-          with a TestCase class; one only under tests/ does not count). If none
-          applies, checks/tests says so in a comment and passes without
-          checking until you edit it.
+          the test command. Without it, the claude runner detects one:
+          sh scripts/test if scripts/test exists, else go test ./... (go.mod),
+          npm test (package.json with a test script), pytest (pytest.ini,
+          conftest.py or [tool.pytest in pyproject.toml), python3 -m unittest
+          (a test_*.py at the top level with a TestCase class; one only under
+          tests/ does not count). If none applies, checks/tests says so in a
+          comment and passes without checking until you edit it.
   --evidence <cmd>, --evidence-paths <paths>
           wire the evidence check into build and review: <paths> is a space
           separated list, and a change under one needs a passing run of

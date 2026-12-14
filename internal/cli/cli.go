@@ -199,6 +199,10 @@ var commands = map[string]command{
 		if len(a.pos) >= 2 && e.IsCard(ctx, a.pos[0]) {
 			return e.Back(ctx, a.pos[0], strings.Join(a.pos[1:], " "), a.to)
 		}
+		// A card alone is not a reason for the one that waits.
+		if len(a.pos) == 1 && e.IsCard(ctx, a.pos[0]) {
+			return nil, errors.New(`a reason is required: berimbau back <card> "<reason>"`)
+		}
 		id, err := e.Waiting(ctx)
 		if err != nil {
 			return nil, err

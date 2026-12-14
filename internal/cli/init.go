@@ -137,7 +137,12 @@ exit = [{ check = "merged" }]`
 			case err != nil || d.IsDir():
 				return err
 			}
-			return add(p, strings.TrimPrefix(p, root+"/"))
+			to := strings.TrimPrefix(p, root+"/")
+			// Given a --test, the echo board runs it, with the claude runner's tests check.
+			if o.runner == "none" && o.test != "" && to == "checks/tests" {
+				p = "initfiles/shared/claude/checks/tests"
+			}
+			return add(p, to)
 		})
 		if err != nil {
 			return nil, err
@@ -236,6 +241,10 @@ func initArgs(args []string) (initOptions, error) {
 	case (strings.TrimSpace(o.evidence) == "") != (strings.TrimSpace(o.evidencePaths) == ""):
 		err = errors.New("--evidence and --evidence-paths go together")
 	}
+	// Blanks are no command: a subshell of them is a syntax error in sh.
+	if strings.TrimSpace(o.test) == "" {
+		o.test = ""
+	}
 	if strings.TrimSpace(o.evidence) == "" {
 		o.evidence, o.evidencePaths = "", ""
 	}
@@ -295,10 +304,10 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 
 	var tests string
 	switch {
-	case o.runner == "none":
-		tests = "not run (runner none: the tests check only echoes)"
 	case o.test != "":
 		tests = o.test + " (from --test)"
+	case o.runner == "none":
+		tests = "not run (runner none: the tests check only echoes; pass --test <cmd> to run one)"
 	default:
 		command, from := detectTest(dir)
 		o.test, tests = command, command+" (from "+from+")"
@@ -540,6 +549,16 @@ func nextSteps(o initOptions, gitignore ignoreChange) string {
 		commit += " && git push"
 		after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
 			"A card ends at done with a green pull request; you merge it.\n"
+	}
+	// The echo agents commit nothing: there is no branch or pull request to promise.
+	if o.runner == "none" {
+		after = "When a card is done there is nothing to merge: these agents only echo and make no branch.\n" +
+			"With the claude runner, each card ends on a branch card/<id8>.\n"
+		if o.platform == platformGithub {
+			after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
+				"A card ends at done with no pull request: these agents only echo.\n" +
+				"With the claude runner, each card ends on a branch card/<id8> with a green pull request.\n"
+		}
 	}
 	if o.autoMerge {
 		after = "Commit and push the board: each card starts from origin/" + o.base + ".\n" +
