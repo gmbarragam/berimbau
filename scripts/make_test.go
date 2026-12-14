@@ -66,8 +66,12 @@ func uncovered(rows []ruleRow, dirs map[string]string, commands string) []string
 			listed, matches := false, true
 			for i, arg := range args {
 				switch {
-				case arg == "-run" && i+1 < len(args):
-					re, err := regexp.Compile(strings.Trim(args[i+1], `'"`))
+				case arg == "-run" && i+1 < len(args), strings.HasPrefix(arg, "-run="):
+					value, joined := strings.CutPrefix(arg, "-run=")
+					if !joined {
+						value = args[i+1]
+					}
+					re, err := regexp.Compile(strings.Trim(value, `'"`))
 					matches = err == nil && re.MatchString(name)
 				case strings.HasPrefix(arg, "./"):
 					listed = listed || path.Clean(arg) == dirs[name]
@@ -111,6 +115,8 @@ func TestRuleCoverageCheck(t *testing.T) {
 		{"-run that matches", rows("TestA"), "go test -run '^(TestA|TestB)$' ./pkg\n", nil},
 		{"-run that does not match", rows("TestA"), "go test -run '^(TestB)$' ./pkg\n", []string{"TestA"}},
 		{"-run matches another package", rows("TestA"), "go test -run TestA ./other\n", []string{"TestA"}},
+		{"-run= that matches", rows("TestA"), "go test -run='^(TestA)$' ./pkg\n", nil},
+		{"-run= that does not match", rows("TestA"), "go test -run='^(TestB)$' ./pkg\n", []string{"TestA"}},
 		{"prefix of an anchored name", rows("TestA"), "go test -run '^(TestAB)$' ./pkg\n", []string{"TestA"}},
 		{"-skip", rows("TestA"), "go test -skip TestB ./pkg\n", []string{"skips"}},
 		{"same name in two rows, covered", rows("TestA", "TestA"), "go test ./pkg\n", nil},
@@ -139,6 +145,11 @@ func TestMakeAllRunsTheWholeGate(t *testing.T) {
 		if !strings.Contains(all, want) {
 			t.Errorf("make -n all does not run %q:\n%s", want, all)
 		}
+	}
+	// The strings above also come from "test" and "verify": only the rule tests show
+	// that "all" runs "rules".
+	for _, e := range uncovered(ruleRows(readRepoFile(t, "AGENTS.md")), testFuncs(t, ".."), all) {
+		t.Errorf("make all: %s", e)
 	}
 	if plain := dryRun(t); plain != all {
 		t.Errorf("make -n:\n%s\nwant what make -n all prints:\n%s", plain, all)
