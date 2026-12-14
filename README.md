@@ -78,7 +78,8 @@ builds a checkout the same way):
 go build -o berimbau ./cmd/berimbau
 ```
 
-Put the binary on your `PATH`.
+That build calls itself `dev`; `make build` gives it the version of its commit
+(`berimbau help version`). Put the binary on your `PATH`.
 
 ### Dependencies
 
