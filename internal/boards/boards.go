@@ -21,6 +21,7 @@ type Board struct {
 	Path   string // absolute, clean project root; Real after LoadReal
 	MaxWIP int    // 0 = none; caps this board's units within the machine's wip
 	Config string // absolute, clean path of a config.toml; "" = the machine config
+	Paused bool   // no new run starts in this board
 }
 
 // Registry is the content of one boards.toml, in file order.
@@ -34,6 +35,7 @@ type file struct {
 		Path   string `toml:"path"`
 		MaxWIP *int   `toml:"max_wip"`
 		Config string `toml:"config"`
+		Paused bool   `toml:"paused"`
 	} `toml:"board"`
 }
 
@@ -76,7 +78,7 @@ func Load(path string) (*Registry, error) {
 		if b.Config != "" && (!filepath.IsAbs(b.Config) || filepath.Clean(b.Config) != b.Config) {
 			add("board %q: config %q must be absolute and clean", b.Path, b.Config)
 		}
-		e := Board{Path: b.Path, Config: b.Config}
+		e := Board{Path: b.Path, Config: b.Config, Paused: b.Paused}
 		if b.MaxWIP != nil {
 			if *b.MaxWIP < 1 {
 				add("board %q: max_wip %d must be at least 1", b.Path, *b.MaxWIP)
@@ -135,8 +137,62 @@ func (r *Registry) Find(root string) (b Board, ok bool) {
 	return
 }
 
-// Add registers root, keeping an existing entry (and its config and max_wip). It reports whether
-// the entry is new.
+// Name is what a person calls b: its directory's base name, or its full path when another
+// project of the registry has the same base name.
+func (r *Registry) Name(b Board) string {
+	base, real := filepath.Base(b.Path), Real(b.Path)
+	for _, o := range r.Boards {
+		if filepath.Base(o.Path) == base && Real(o.Path) != real {
+			return b.Path
+		}
+	}
+	return base
+}
+
+// Lookup is the board arg names. ".", ".." and an arg with a path separator are paths;
+// anything else is a base name first, then a path.
+func (r *Registry) Lookup(arg string) (Board, error) {
+	isPath := arg == "." || arg == ".." || strings.ContainsRune(arg, filepath.Separator)
+	if arg != "" && !isPath {
+		var named []Board
+		for _, b := range r.Boards {
+			if filepath.Base(b.Path) == arg && !slices.ContainsFunc(named, func(o Board) bool { return Real(o.Path) == Real(b.Path) }) {
+				named = append(named, b)
+			}
+		}
+		switch {
+		case len(named) == 1:
+			return named[0], nil
+		case len(named) > 1:
+			var paths []string
+			for _, b := range named {
+				paths = append(paths, b.Path)
+			}
+			return Board{}, fmt.Errorf("%d boards are named %q, give one by its path:\n  %s", len(named), arg, strings.Join(paths, "\n  "))
+		}
+	}
+	if arg != "" { // Real("") is the working directory
+		if b, ok := r.Find(arg); ok {
+			return b, nil
+		}
+	}
+	return Board{}, fmt.Errorf("no board %q: run `berimbau boards` for the list", arg)
+}
+
+// SetPaused sets every entry of the project at root, so that symlink duplicates agree,
+// and reports whether one of them changed.
+func (r *Registry) SetPaused(root string, paused bool) (changed bool) {
+	real := Real(root)
+	for i, b := range r.Boards {
+		if Real(b.Path) == real && b.Paused != paused {
+			r.Boards[i].Paused, changed = paused, true
+		}
+	}
+	return changed
+}
+
+// Add registers root, keeping an existing entry (and its config, max_wip and paused). It
+// reports whether the entry is new.
 func (r *Registry) Add(root string) (added bool, err error) {
 	if _, ok := r.Find(root); ok {
 		return false, nil
@@ -159,6 +215,9 @@ func (r *Registry) Save() error {
 		}
 		if e.MaxWIP > 0 {
 			fmt.Fprintf(&b, "max_wip = %d\n", e.MaxWIP)
+		}
+		if e.Paused {
+			b.WriteString("paused = true\n")
 		}
 	}
 	dir := filepath.Dir(r.Path)

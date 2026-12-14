@@ -34,6 +34,14 @@ several roles has one row that lists them in `kind`.
 | `serve.json` | file | next to `boards.toml`: the pid, version and commit of the running `serve` |
 | `serve-tick` | file | in a board's `.berimbau/runs/`: how the last tick of `serve` went; its mtime is when |
 | `service` | command | puts `serve` under `systemctl --user` |
+| `boards` | command; JSON key of `boards`, `status --all` and `inbox --all` | lists the registered boards of this machine |
+| `pause` | `boards` subcommand | stops new runs on one board |
+| `resume` | `boards` subcommand | lets a paused board start runs again |
+| `paused` | TOML key of `boards.toml`; JSON key of `boards`, `status` and `inbox`; board state | the board starts no new run |
+| `active` | board state of `boards`; JSON key of a card | the board may start runs; on a card, its running run |
+| `state` | JSON key of `boards` | `active`, `paused` or `missing` |
+| `running` | JSON key of `boards` | how many cards are running |
+| `waiting` | JSON key of `boards` | how many cards wait for a person |
 | `install` | `service` subcommand | writes and starts the unit, with the PATH of the installing shell |
 | `uninstall` | `service` subcommand | stops and removes the unit |
 | `berimbau.service` | unit name | the systemd user unit `service install` writes |
@@ -58,8 +66,8 @@ several roles has one row that lists them in `kind`.
 | `since` | JSON key of `stats` and `lessons` | the window's length |
 | `from` | JSON key of `stats` and `lessons` | the window's start |
 | `to` | JSON key of `stats` and `lessons` | the window's end |
-| `missing` | JSON key of `stats` and `lessons` | the registered path has no `.berimbau/` |
-| `error` | JSON key of `stats` and `lessons` | why a registered board does not read |
+| `missing` | JSON key of `stats` and `lessons`; board state of `boards` | the registered path has no `.berimbau/` |
+| `error` | JSON key of `stats`, `lessons` and `boards` | why a registered board does not read |
 | `created` | JSON key of `stats` | cards created in the window |
 | `done` | JSON key of `stats` | cards that went done in the window |
 | `cancelled` | JSON key of `stats` | cards cancelled in the window |
@@ -91,7 +99,7 @@ several roles has one row that lists them in `kind`.
 | `setup` | help topic | `berimbau help setup`: the guide a coding agent follows to install and set up berimbau, `docs/agent-setup.md` |
 | `boards.toml` | file | next to `config.toml`: the registry of the boards on this machine |
 | `[[board]]` | TOML table | one registered board in `boards.toml` |
-| `path` | TOML key of `boards.toml`; JSON key of `stats` and `lessons` | the absolute project root of a registered board |
+| `path` | TOML key of `boards.toml`; JSON key of `stats`, `lessons` and `boards` | the absolute project root of a registered board |
 | `config` | TOML key of `boards.toml` | optional absolute path of the `config.toml` this board runs with, for `serve` and `--all`; default the machine's |
 | `max_wip` | TOML key of `boards.toml` | optional cap of the board's units of the machine's `wip` |
 | `launch.lock` | file | in the state directory (`$XDG_STATE_HOME/berimbau`): the machine lock a tick holds while it counts the other boards and launches |
@@ -170,7 +178,7 @@ several roles has one row that lists them in `kind`.
 | `step` | `board.toml` key, concept | one column of the board |
 | `id` | `board.toml` key | the name of a step |
 | `agents` | `board.toml` key | the agents of a step; the first whose `when` passes runs |
-| `name` | `board.toml` key, `config.toml` key | the name of an agent or of a notifier |
+| `name` | `board.toml` key, `config.toml` key, JSON key of `boards` | the name of an agent or of a notifier; of a board, its directory's base name (its path when shared) |
 | `when` | `board.toml` key | the checks that choose an agent |
 | `params` | `board.toml` key | values passed to an agent or a check |
 | `isolated_home` | `board.toml` key | give the agent its own `HOME` |

@@ -211,7 +211,7 @@ func (t *ticker) slotOf(c state.Card, jobs map[JobID]RunFacts) slot {
 		}
 	case runsHere(c, t.e.d.Actor.Checkout):
 		return slot{runningSlot, t.e.weight(c.Step)}
-	case isChecking(c, jobs, Env{Checkout: t.e.d.Actor.Checkout, Flow: t.flow}):
+	case isChecking(c, jobs, Env{Checkout: t.e.d.Actor.Checkout, Flow: t.flow, Paused: t.e.d.Paused}):
 		return slot{checkingSlot, t.e.weight(c.Step)}
 	}
 	return slot{}
@@ -308,7 +308,8 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 		t.slots[id] = t.slotOf(c, f.Jobs)
 		st, _ := t.e.d.Board.Step(c.Step)
 		a := Decide(c, st, t.e.d.Board.Limits(c.Step), f, t.env(id))
-		if h, ok := a.(Hold); ok && h.Reason == HoldNeedsTake && !asked && t.e.autoTakes(c, t.flow) {
+		// A take writes a shared event, and a paused board must not claim cards.
+		if h, ok := a.(Hold); ok && h.Reason == HoldNeedsTake && !asked && !t.e.d.Paused && t.e.autoTakes(c, t.flow) {
 			switch env := t.env(id); {
 			case p == settle:
 				return turnEnd{waits: true}
@@ -517,7 +518,7 @@ func (t *ticker) env(card string) Env {
 	cfg := t.e.d.Config
 	reserved := t.reserver != "" && card > t.reserver && t.slots[card].kind != checkingSlot
 	return Env{Checkout: t.e.d.Actor.Checkout, SlotsTaken: taken, WIP: t.e.wip(), Elsewhere: t.elsewhere, MachineWIP: t.e.machineWIP(), Reserved: reserved, Launched: t.launched[card],
-		Workspaces: t.e.d.Board.Workspace != "", InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow}
+		Workspaces: t.e.d.Board.Workspace != "", InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow, Paused: t.e.d.Paused}
 }
 
 func (t *ticker) cardDir(card string) string      { return filepath.Join(t.runs, card) }

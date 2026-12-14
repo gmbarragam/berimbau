@@ -67,6 +67,7 @@ type Env struct {
 	InlineLeft time.Duration  // what this tick may still spend waiting for checks
 	KillGrace  time.Duration
 	Flow       FlowFacts
+	Paused     bool // the board is paused: no new run starts (rows 11 and 14)
 }
 
 type CheckPhase string
@@ -405,7 +406,8 @@ func runsHere(c state.Card, checkout string) bool {
 // isChecking reports whether c takes its step's weight of this checkout's WIP before its
 // agent runs: it is idle, nothing holds it, it has a check job for its next slot, and
 // none of those jobs said 75. A 75 is "not now", so it gives the room up: the check may
-// be waiting on another card.
+// be waiting on another card. A paused board starts nothing, so there only a job still in
+// flight counts: a finished one would hold the room from the other boards until resume.
 func isChecking(c state.Card, jobs map[JobID]RunFacts, env Env) bool {
 	if c.Status != state.Idle || HoldFor(c, env) != nil {
 		return false
@@ -417,6 +419,9 @@ func isChecking(c state.Card, jobs map[JobID]RunFacts, env Env) bool {
 		}
 		if j.Exit != nil && j.Exit.Class() == contract.ClassNotYet {
 			return false
+		}
+		if env.Paused && (j.Exit != nil || j.Proc != nil && !j.SupervisorAlive) {
+			continue
 		}
 		found = true
 	}
@@ -563,9 +568,9 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 	if c.Resumes >= lim.MaxResumes {
 		return Park{Status: state.AwaitingHuman, Reason: ReasonResumesExhausted}
 	}
-	// Row 11: resume the run, in the checkout that ran it.
+	// Row 11: resume the run, in the checkout that ran it, unless the board is paused.
 	r := c.LastRun
-	if r == nil || r.Checkout != env.Checkout {
+	if env.Paused || r == nil || r.Checkout != env.Checkout {
 		return Nothing{}
 	}
 	if agentGone(st, *r) {
@@ -576,9 +581,9 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 		ResumeOf: &id, Resume: r.ResumeToken, Timeout: lim.Timeout}
 }
 
-// idle is rows 13 to 18, with 13b between 13 and 14. Row 14, the WIP gate, holds back
-// only what would start a process: what the card's finished jobs say is recorded
-// whatever the WIP and whoever reserves.
+// idle is rows 13 to 18, with 13b between 13 and 14. Row 14, the gate of a pause and of
+// the WIP, holds back only what would start a process: what the card's finished jobs say
+// is recorded whatever the pause, the WIP and whoever reserves.
 func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
 	if h := held(c, env); h != nil {
 		return h
@@ -602,9 +607,12 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 			Detail: fmt.Sprintf("step %s weighs %d, this machine holds %d (wip in config.toml)", c.Step, w, held)}
 	}
 	a := enterAndRoute(c, st, lim, f, env)
-	// Row 14: the WIP gate.
+	// Row 14: the pause and WIP gate.
 	switch a.(type) {
 	case RunCheck, Launch:
+		if env.Paused {
+			return NoRoom{} // not Short: the card keeps its waiting age and writes nothing
+		}
 		if !env.fits(lim.Units()) {
 			return NoRoom{Short: true}
 		}

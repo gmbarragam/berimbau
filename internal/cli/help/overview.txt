@@ -6,6 +6,8 @@ project provides, and everything that happens is an event in a store.
 
 commands:
 {commands}
+berimbau boards lists the boards of this machine; boards pause <board> stops
+new runs on one, and boards resume <board> restarts them.
 
 topics (berimbau help <topic>):
   setup   for a coding agent: install berimbau and set it up in a project

@@ -218,6 +218,9 @@ scenarios:
                 status --all and status --help are run and printed, every short
                 id of status --all resolves with card, and status runs in a
                 pseudo-terminal of 44 columns, with color and with NO_COLOR.
+  pause         two boards with a card each: boards pause one; serve --once
+                runs only the other; boards, boards --json, status and inbox
+                say which is paused; boards resume, and serve --once runs it.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -2649,6 +2652,70 @@ def status_board(w):
     tick_until(running, "awaiting_human")  # no agent outlives the scenario
 
 
+def pause(w):
+    """boards pause stops new runs on one of two boards; serve --once runs the other; resume."""
+    repos = [w.repo, os.path.join(w.dir, "repo2")]
+    os.makedirs(repos[1])
+    env = w.env()
+    write(w.config, 'identity = "github:verify"\nmachine = "verify"\n')  # no [store]: each board has its own
+
+    def at(repo, *args):
+        return run(w.name, [w.binary, *args], repo, env)
+
+    def card(repo, card_id):
+        return json.loads(at(repo, "card", card_id, "--json").stdout)
+
+    def claims(repo, card_id):
+        return sum(e["kind"] == "claimed" for e in card(repo, card_id)["events"])
+
+    def pass_until_gate(repo, card_id):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            at(repos[1], "serve", "--once")
+            if card(repo, card_id)["status"] == "awaiting_human":
+                return
+            if time.monotonic() > deadline:
+                raise Failure("serve --once", f"the card at its gate within {DONE_TIMEOUT}s", one_line(card(repo, card_id)))
+            time.sleep(0.2)
+
+    ids = []
+    for n, repo in enumerate(repos, 1):
+        def git(*args):
+            return run(w.name, ["git", *args], repo, env)
+
+        git("init", "-q", "-b", "main")
+        write(os.path.join(repo, "README.md"), "a throwaway project of scripts/verify\n")
+        git("add", "README.md")
+        git("commit", "-q", "-m", "first commit")
+        at(repo, "init", "--runner", "none", "--platform", "local")
+        os.makedirs(os.path.join(repo, ".berimbau", "agents"), exist_ok=True)
+        write(os.path.join(repo, ".berimbau", "agents", "work"), "#!/bin/sh\ntrue\n", 0o755)
+        write(os.path.join(repo, ".berimbau", "board.toml"), '[[step]]\nid = "work"\nagents = [{ name = "work" }]\ngate = "human"\n')
+        git("add", ".berimbau", ".gitignore")
+        git("commit", "-q", "-m", "add berimbau board")
+        at(repo, "update", "--yes")
+        ids.append(json.loads(at(repo, "add", f"pause card {n}", "--json").stdout)["id"])
+
+    expect("boards pause", "paused repo\n", at(repos[1], "boards", "pause", "repo").stdout)
+    expect("boards pause again", "repo is already paused\n", at(repos[1], "boards", "pause", "repo").stdout)
+    pass_until_gate(repos[1], ids[1])
+    expect("claims on the paused board", 0, claims(repos[0], ids[0]))
+
+    listed = at(repos[1], "boards").stdout.splitlines()
+    expect("boards: the states", ["paused", "active"], [line.split()[2] for line in listed])
+    states = json.loads(at(repos[1], "boards", "--json").stdout)["boards"]
+    expect("boards --json: paused", [True, False], [b["paused"] for b in states])
+    said = "paused: no new runs start here; inside the project: berimbau boards resume ."
+    for args in (["status"], ["inbox"]):
+        out = at(repos[0], *args).stdout
+        if said not in out.splitlines():
+            raise Failure(" ".join(args), repr(said), one_line(out))
+
+    expect("boards resume", "resumed repo\n", at(repos[0], "boards", "resume", ".").stdout)
+    pass_until_gate(repos[0], ids[0])
+    expect("claims on the resumed board", 1, claims(repos[0], ids[0]))
+
+
 SCENARIOS = {
     "first-run": first_run,
     "init-config": init_config,
@@ -2680,6 +2747,7 @@ SCENARIOS = {
     "init-auto-merge": init_auto_merge,
     "merge-refused": merge_refused,
     "status-board": status_board,
+    "pause": pause,
 }
 
 

@@ -18,7 +18,7 @@ type boardRead struct {
 	path    string
 	missing bool
 	err     error
-	out     any // engine.Overview or []engine.InboxItem
+	out     any // engine.Overview, []engine.InboxItem or pausedInbox
 }
 
 // allBoards is status --all and inbox --all: it reads every registered board, in file
@@ -34,13 +34,7 @@ func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) i
 	}
 	code := exitOK
 	for _, r := range reads {
-		switch {
-		case r.err == nil:
-		case errors.Is(r.err, store.ErrUnavailable):
-			code = exitUnavailable
-		case code == exitOK:
-			code = exitInvalid
-		}
+		code = codeOfBoard(code, r.err)
 	}
 	var mi *machineInfo
 	if name == "status" {
@@ -62,6 +56,19 @@ func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) i
 	return code
 }
 
+// codeOfBoard is the exit code of a command that read every board, after one more whose
+// read ended in err: a store that is unavailable wins over any other failure.
+func codeOfBoard(code int, err error) int {
+	switch {
+	case err == nil:
+	case errors.Is(err, store.ErrUnavailable):
+		return exitUnavailable
+	case code == exitOK:
+		return exitInvalid
+	}
+	return code
+}
+
 func readBoard(name string, a call, b boards.Board, newRepo NewRepo) boardRead {
 	r := boardRead{path: b.Path}
 	if !hasBoard(b.Path) {
@@ -76,7 +83,7 @@ func readBoard(name string, a call, b boards.Board, newRepo NewRepo) boardRead {
 	if name == "status" {
 		r.out, r.err = e.Overview(context.Background(), a.mine)
 	} else {
-		r.out, r.err = e.Inbox(context.Background())
+		r.out, r.err = inboxOf(context.Background(), e)
 	}
 	return r
 }

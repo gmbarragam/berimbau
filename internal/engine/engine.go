@@ -56,6 +56,7 @@ type Deps struct {
 	Machine    *Machine      // nil: this checkout's wip is its own, with no launch lock
 	MaxWIP     int           // the board's cap from boards.toml; 0 means none
 	Released   func()        // called when a command frees the project lock; nil: nothing
+	Paused     bool          // boards.toml pauses this board: it starts nothing new
 }
 
 // Machine is what a board shares with the others on this machine. WIP is the capacity
@@ -91,6 +92,9 @@ func Open(d Deps) *Engine {
 
 // Me is config.identity, whose inbox this is.
 func (e *Engine) Me() string { return e.d.Config.Identity }
+
+// Paused reports whether boards.toml pauses this board.
+func (e *Engine) Paused() bool { return e.d.Paused }
 
 // Workspace is the directory the workspace hook prepared for card in this checkout, ""
 // when there is none.
@@ -138,7 +142,7 @@ type View struct {
 func (e *Engine) view(c state.Card, env Env) View {
 	v := View{Card: c, Hold: HoldFor(c, env)}
 	v.Mine, _ = c.ConsentFor(e.d.Actor.Checkout)
-	v.AutoTakeable = e.autoTakes(c, env.Flow) && e.weight(c.Step) <= e.wip()
+	v.AutoTakeable = !e.d.Paused && e.autoTakes(c, env.Flow) && e.weight(c.Step) <= e.wip()
 	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {
 		v.RunsHere = c.Status == state.Running
 		v.Progress = contract.ReadProgress(filepath.Join(runsDir(e.d.Root), c.ID, r.ID))
@@ -258,6 +262,7 @@ type Overview struct {
 	Used, WIP int
 	Name      string
 	Now       stamp.Wall
+	Paused    bool
 }
 
 // Overview is Status, or Status limited to the cards taken in this checkout when mine, with the capacity and the reservation. Used
@@ -272,7 +277,7 @@ func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
 	}
-	o := Overview{WIP: e.wip(), Name: filepath.Base(root), Now: stamp.Of(e.d.Clock.Now())}
+	o := Overview{WIP: e.wip(), Name: filepath.Base(root), Now: stamp.Of(e.d.Clock.Now()), Paused: e.d.Paused}
 	t := &ticker{e: e, runs: runsDir(e.d.Root), flow: env.Flow}
 	ids := make([]string, len(views))
 	for i, v := range views {

@@ -60,6 +60,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau upgrade [--from <checkout>]
   berimbau serve [--interval <duration>] [--once]
   berimbau service install|uninstall|status [--json]
+  berimbau boards [pause|resume <board>] [--json]
   berimbau help [<topic>|<command>|search <words> [--all] [--json]]
 `
 
@@ -225,7 +226,7 @@ var commands = map[string]command{
 		return e.Overview(ctx, a.mine)
 	}},
 	"inbox": {"[-i] [--all]", 0, 0, "interactive all", false, false, false, func(ctx context.Context, e *engine.Engine, _ call) (any, error) {
-		return e.Inbox(ctx)
+		return inboxOf(ctx, e)
 	}},
 	"card": {"<card>", 1, 1, "", false, false, false, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Card(ctx, a.pos[0])
@@ -305,6 +306,7 @@ var ownCommands = map[string]func(args []string, stdout, stderr io.Writer, newRe
 	"graph": func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printGraph(args, stdout, stderr)
 	},
+	"boards": boardsCmd,
 }
 
 // confirm shows the update about to happen and asks for it, unless --yes. With no
@@ -805,7 +807,8 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 	if os.Getenv("BERIMBAU_CONTRACT") != "" {
 		cfg.AutoTake = false
 	}
-	mach, maxWIP := machineFor(root, configPath, cfg, newRepo)
+	mach, entry := machineFor(root, configPath, cfg, newRepo)
+	maxWIP := entry.MaxWIP
 	capacity := cfg.WIP
 	if maxWIP > 0 {
 		capacity = maxWIP
@@ -825,6 +828,7 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 	return engine.Open(engine.Deps{
 		Machine:    mach,
 		MaxWIP:     maxWIP,
+		Paused:     entry.Paused,
 		Released:   func() { _ = machine.Wake() }, // a tick woken under the lock was turned away
 		Pages:      store.Cached(machine.Waking{Pages: pages}, filepath.Join(root, ".berimbau", "runs", "cache", cfg.Store.ID())),
 		IDs:        ids.New(),

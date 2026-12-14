@@ -97,6 +97,9 @@ func renderStatus(w io.Writer, o engine.Overview, opts statusOpts) error {
 
 	var b strings.Builder
 	b.WriteString(summaryLine(o, count) + "\n")
+	if o.Paused {
+		b.WriteString(pausedLine + "\n")
+	}
 
 	var wShort, wStep, wAge int
 	for _, v := range listed {
@@ -166,6 +169,9 @@ func renderStatus(w io.Writer, o engine.Overview, opts statusOpts) error {
 // summaryLine counts the cards by what they need, then the capacity of this checkout.
 func summaryLine(o engine.Overview, count map[state.Status]int) string {
 	parts := []string{clipLine(o.Name, maxAgentLine)}
+	if o.Paused {
+		parts = append(parts, "paused")
+	}
 	add := func(n int, words string) {
 		if n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", n, words))

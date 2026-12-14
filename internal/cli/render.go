@@ -211,6 +211,11 @@ func render(w io.Writer, out any, asJSON bool) error {
 		return err
 	case []engine.InboxItem:
 		return inboxTable(w, v)
+	case pausedInbox:
+		if _, err := fmt.Fprintln(w, pausedLine); err != nil {
+			return err
+		}
+		return inboxTable(w, v)
 	}
 	return fmt.Errorf("cli: nothing renders %T", out)
 }
@@ -226,9 +231,15 @@ func jsonOf(out any) any {
 		for i, c := range v.Cards {
 			cards[i] = toHeldJSON(c)
 		}
-		return map[string]any{"cards": cards, "used": v.Used, "wip": v.WIP}
+		m := map[string]any{"cards": cards, "used": v.Used, "wip": v.WIP}
+		if v.Paused {
+			m["paused"] = true
+		}
+		return m
 	case []engine.InboxItem:
 		return map[string]any{"items": v}
+	case pausedInbox:
+		return map[string]any{"items": []engine.InboxItem(v), "paused": true}
 	case engine.UpdateReport:
 		p := v.Plan
 		why := map[string]string{}

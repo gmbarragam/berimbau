@@ -678,6 +678,10 @@ func interactiveInbox(a call, stdin io.Reader, stdout, stderr io.Writer, newRepo
 		return exitCode(stderr, "inbox", err)
 	}
 	in, out := stdin.(*os.File), stdout.(*os.File) // isTerminal holds only for files
+	// Once, before the session; a project that does not open is the session's to report.
+	if e, _, err := open(newRepo); err == nil && e.Paused() {
+		fmt.Fprintln(out, pausedLine)
+	}
 	restore, err := rawMode(in)
 	if err != nil {
 		return exitCode(stderr, "inbox", err)
