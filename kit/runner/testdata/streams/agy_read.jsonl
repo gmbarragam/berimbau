@@ -1,0 +1,5 @@
+{"type":"init","cwd":"{{CWD}}","model":"{{MODEL}}","tools":["view_file","run_command"],"permission_mode":"default"}
+{"type":"step_update","step_index":0,"step_type":"tool","tool_name":"read_file","tool_info":{"Path":"{{CWD}}/README.md"}}
+{"type":"step_update","step_index":1,"step_type":"tool","tool_name":"read_file","tool_info":{"Path":"/etc/hostname"}}
+{"type":"step_update","step_index":2,"step_type":"agent_response","text_delta":"Ran it.\nBERIMBAU: done"}
+{"type":"result","status":"SUCCESS","response":"Ran it.\nBERIMBAU: done","num_turns":2,"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}

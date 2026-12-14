@@ -167,10 +167,11 @@ scenarios:
                 Each card's status and the harness in its runs' meta.json are printed.
 
   agy-harness   the kit runner and the fake agy and claude of kit/runner/testdata/bin, an
-                agent with `harness: agy, claude`, three cards through `add`, `tick`
+                agent with `harness: agy, claude`, four cards through `add`, `tick`
                 and `card`: done on agy; a command denied by the guard hook, then done on
-                agy; agy signed out, so never called with -p, and done on claude. No
-                .agents/hooks.json is left.
+                agy; agy signed out, so never called with -p, and done on claude; two
+                read_file calls, one in the work tree allowed and /etc/hostname denied,
+                then done on agy. No .agents/hooks.json is left.
 
   sandbox       the kit runner and the fake claude, ai-jail and bwrap, an agent with
                 `sandbox: ai-jail`: one card is done and the ai-jail argv of each call
@@ -1422,8 +1423,9 @@ AGY_AGENT = ("---\nharness: agy, claude\nmodel: {agy: gemini-3-pro, claude: sonn
 
 
 def agy_harness(w):
-    """An agent with `harness: agy, claude` runs on agy, goes on after a denied command, and
-    falls back to claude when agy is signed out (kit runner, fake agy and claude)."""
+    """An agent with `harness: agy, claude` runs on agy, goes on after a denied command,
+    falls back to claude when agy is signed out, and reads with read_file inside the work
+    tree only (kit runner, fake agy and claude)."""
     fakes = os.path.join(CHECKOUT, "kit", "runner", "testdata", "bin")
     path = w.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
     logs = {n: os.path.join(w.dir, f"{n}.log") for n in ("agy", "claude")}
@@ -1498,16 +1500,21 @@ def agy_harness(w):
         decisions = []
         for name in glob.glob(os.path.join(w.repo, ".berimbau", "runs", card, "**", "guard.log"), recursive=True):
             with open(name, encoding="utf-8") as f:
-                decisions += [f"{e['decision']} {e['subject']}" for e in map(json.loads, f)]
+                decisions += [f"{e['decision']} {e['tool'] + ' ' if scenario == 'read' else ''}{e['subject']}"
+                              for e in map(json.loads, f)]
         say(f"[{w.name}] {label}: guard.log {decisions}")
+        # the allowed path is in the card's work tree, whose name changes from run to run
         expect(f"{label}: guard.log", {"done": ["allow git status"], "denied": ["deny curl http://example.invalid/x"],
-                                       "signed_out": []}[scenario], decisions)
+                                       "signed_out": [],
+                                       "read": ["allow read_file README.md", "deny read_file /etc/hostname"]}[scenario],
+               [re.sub(r"^(allow read_file ).*/(README\.md)$", r"\1\2", d) for d in decisions])
         expect(f"{label}: hooks.json left", [],
                glob.glob(os.path.join(w.repo, "**", ".agents", "hooks.json"), recursive=True))
 
     case("agy done", "done", "agy", 1, 0, "Ran it.")
     case("agy denied then done", "denied", "agy", 1, 0, "Ran it.")
     case("agy signed out", "signed_out", "claude", 0, 1, "agy skipped: agy is not signed in: run agy login --no-browser")
+    case("agy reads", "read", "agy", 1, 0, "Ran it.")
 
 
 SANDBOX_AGENT = ("---\nharness: claude\nmodel: sonnet\ntools: Read\nmax_budget_usd: 0.5\nsandbox: ai-jail\n---\n"
