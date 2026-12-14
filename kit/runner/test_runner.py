@@ -1495,8 +1495,9 @@ class AgyKit(unittest.TestCase):
         os.makedirs(d)
         os.makedirs(os.path.join(self.project, ".agents"))
         os.symlink(self.board, os.path.join(self.project, "link"))
+        os.symlink("/etc", os.path.join(self.project, "out"))
         task = os.path.join(d, "task.md")
-        config = {"tools": ["run_command", "write_to_file", "view_file"], "any_bash": False,
+        config = {"tools": ["run_command", "write_to_file", "view_file", "read_file"], "any_bash": False,
                   "allow": ["git status", "git log:*"], "deny": ["*--output*"],
                   "roots": [self.project, d], "task_md": task}
         with open(os.path.join(d, "guard.json"), "w") as f:
@@ -1516,8 +1517,14 @@ class AgyKit(unittest.TestCase):
         def write(path):
             return call("write_to_file", TargetFile=path)
 
+        def read_file(path):
+            return call("read_file", Path=path)
+
+        inside = os.path.join(self.project, "a.txt")
         for stdin in (command("git status"), command("git log"), command("git log -n 3 2>&1"), write(task),
-                      write("src/a.txt"), call("view_file", AbsolutePath="/etc/hostname")):
+                      write("src/a.txt"), call("write_to_file", File="src/a.txt"), read_file(inside), read_file(task),
+                      read_file("src/a.txt"), call("view_file", AbsolutePath=inside),
+                      read_file("link/board.toml")):  # leads to .berimbau, inside: reads may
             self.assertEqual(ask(stdin), {"decision": "allow"}, stdin)
         denied = [command("rm -rf x"), command("git logx"), command("git status && rm x"), command("git log $(rm x)"),
                   command("git log > f"), command("git log --output=f"), command("git status", BypassSandbox=True),
@@ -1526,12 +1533,49 @@ class AgyKit(unittest.TestCase):
                   write(os.path.join(self.project, ".Agents", "x")), write("link/board.toml"),
                   write(os.path.join(d, "guard.json")), write("/etc/passwd"), write("../x"), write("~/x"),
                   write("file:///etc/passwd"), call("write_to_file"), call("replace_file_content", TargetFile="a"),
-                  call("browser"), "", "{", '{"toolCall":{}}']
+                  call("browser"), "", "{", '{"toolCall":{}}',
+                  read_file("/etc/hostname"), read_file("../x"), read_file("~/x"), read_file("file:///etc/passwd"),
+                  read_file("out/hostname"), call("view_file", AbsolutePath="/etc/hostname"),
+                  call("read_file"), read_file(""), read_file([inside]),
+                  call("read_file", AbsolutePath=inside, Path="/etc/hostname"),
+                  call("write_to_file", Path="/etc/passwd")]
         for stdin in denied:
             got = ask(stdin)
             self.assertEqual(got["decision"], "deny", stdin)
             self.assertTrue(got["reason"].startswith("berimbau: "), got)
         self.assertEqual(ask(command("git status"), where=self.tmp)["decision"], "deny", "no guard.json")
+
+    def test_unknown_tool_says_how_to_allow_it(self):
+        d = os.path.join(self.board, "runs", "u")
+        os.makedirs(d)
+        with open(os.path.join(d, "guard.json"), "w") as f:
+            json.dump({"tools": ["run_command"], "any_bash": False, "allow": [], "deny": [],
+                       "roots": [self.project, d], "task_md": ""}, f)
+        for name, why in (
+                ("browser", "berimbau: tool browser is not allowed: no berimbau tool maps to it; if it is agy's "
+                            "name for Bash, Read, Edit, Write, Grep, Glob or LS, add it to AGY_TOOLS in "
+                            "kit/runner/runner"),
+                ("list_dir", "berimbau: tool list_dir is not allowed: LS in the agent's tools allows it")):
+            p = subprocess.run([RUNNER, "guard", d], stdout=subprocess.PIPE, timeout=30,
+                               input=json.dumps({"toolCall": {"name": name, "args": {}}}).encode())
+            self.assertEqual(json.loads(p.stdout), {"decision": "deny", "reason": why})
+
+    def test_read_file_by_path(self):
+        r = self.run_agent("read")
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(self.guard_log(r), [
+            {"tool": "read_file", "subject": os.path.join(self.project, "README.md"), "decision": "allow"},
+            {"tool": "read_file", "subject": "/etc/hostname", "decision": "deny"}])
+        self.assertNotIn("outside the allow list", r.summary)
+        tools = json.loads(read(os.path.join(r.run_dir, "guard.json")))["tools"]
+        self.assertTrue({"view_file", "read_file"} <= set(tools), tools)
+
+    def test_read_without_guard_fails_audit(self):
+        r = self.run_agent("skip_hook_read")
+        self.assertEqual(r.code, 1, r.summary)
+        first = r.summary.split("\n")[0]
+        self.assertIn("read_file /etc/hostname", first)
+        self.assertNotIn("README.md", first)
 
     def test_empty_and_error_results(self):
         for scenario, code, why in (("empty", 76, "empty response"), ("error", 1, "agy failed: ERROR: model unavailable"),
