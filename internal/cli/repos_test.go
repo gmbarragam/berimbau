@@ -205,6 +205,7 @@ func TestInitReposCardsRunTheirOwnTests(t *testing.T) {
 func TestWorkspaceHookClones(t *testing.T) {
 	r, state, trees := hubWith(t, "local")
 	r.publish()
+	id := r.add("--repo", "core", "clone me")
 	remote := loadRepos(t, r.root).ByName["core"].Remote
 	clones := filepath.Join(state, "berimbau", "clones")
 	if err := os.MkdirAll(filepath.Join(clones, "core-1.tmp.left"), 0o755); err != nil {
@@ -231,6 +232,18 @@ func TestWorkspaceHookClones(t *testing.T) {
 		t.Errorf("the worktree is not clean: %q", got)
 	}
 	r.git("-C", dir, "switch", "-q", "-c", "card/01abc")
+
+	// As an agent of the card runs it: in the worktree, with the job's variables.
+	t.Chdir(dir)
+	t.Setenv("BERIMBAU_CONTRACT", "1")
+	t.Setenv("BERIMBAU_PROJECT", r.root)
+	t.Setenv("BERIMBAU_WORKSPACE", dir)
+	if out := r.ok("report", id); !strings.Contains(out, "clone me") {
+		t.Errorf("report in the worktree:\n%s", out)
+	}
+	t.Setenv("BERIMBAU_CONTRACT", "")
+	t.Chdir(r.root)
+
 	clone := strings.TrimSpace(r.git("-C", dir, "rev-parse", "--git-common-dir"))
 	// The entry is gone from the board: release gets no remote.
 	if out, code := r.cardTree(state, trees, "release", "01abc", "core", ""); code != 0 {

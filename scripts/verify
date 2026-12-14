@@ -2031,6 +2031,7 @@ def cut_short(w):
 def repos(w):
     """One board over three repositories, the hub and two cloned from bare remotes: each
     card's commit and tests are in its own, and the other two leave the hub alone."""
+    write(w.config, 'identity = "github:verify"\nmachine = "verify"\n')  # the default store
     names = ["repo", "core", "web"]  # the hub is named after its directory
     bare, marker = {}, {}
     for name in names:
@@ -2051,7 +2052,9 @@ def repos(w):
     write(os.path.join(w.repo, ".berimbau", "agents", "builder"),
           '#!/bin/sh\nset -e\nid=${BERIMBAU_CARD_ID%"${BERIMBAU_CARD_ID#????????}"}\n'
           'git switch -q -c "card/$id"\necho done > "work-$BERIMBAU_REPO"\n'
-          'git add "work-$BERIMBAU_REPO"\ngit commit -q -m "work of $BERIMBAU_REPO"\n', 0o755)
+          'git add "work-$BERIMBAU_REPO"\ngit commit -q -m "work of $BERIMBAU_REPO"\n'
+          # In the card's worktree, as a shipper does: report reads the project's store.
+          f'{shlex.quote(w.binary)} report "$BERIMBAU_CARD_ID" | grep -q "^# Report"\n', 0o755)
     commit_board(w)
     head = w.git("rev-parse", "HEAD").stdout
     w.berimbau("update", "--yes")

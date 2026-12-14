@@ -573,7 +573,7 @@ func printReport(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx := context.Background()
 	err = func() error {
-		root, err := projectRoot()
+		root, err := jobProjectRoot() // agents run it in the card's workspace
 		if err != nil {
 			return err
 		}
