@@ -19,6 +19,7 @@ under `.berimbau/`, as code.
 - `berimbau boards` lists the boards of this machine; `boards pause` / `resume` stops and restarts new runs on one.
 - Events as the record: `berimbau report`, `card`, `status`, `stats`, `lessons`, `flow --json` and `graph`.
 - A file store by default, an ai-memory store for a shared board (preview): `[store]` in `config.toml`.
+- Moving a board you started alone to a shared one (preview): `berimbau copy-store` (`berimbau help config`).
 - Upgrades from a release: `upgrade` (see Install).
 
 Preview: it works in tests; it has not been run by a team or with real agy work yet.

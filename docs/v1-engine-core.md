@@ -174,6 +174,9 @@ someone else.
 
 - **ai-memory keys.** Each person writes with their own `aim_` key. `aimemory.ReadKey` refuses the root token, whose
   writes carry no author. The username is the GitHub login (`state.SameLogin`).
+- **`copy-store` is the only path that rewrites events into another store.** It keeps path and body. It refuses
+  tampered pages and another person's events (the destination stamps the copier as author), refuses while a run is
+  open, and never deletes or overwrites, in the source or the destination.
 - **Consent.** Nothing starts a run on a machine without that checkout's `taken`: a person's `take`, or tick under
   `auto_take`, which the person turns on in their own `config.toml`. Assigning and approving start nothing by
   themselves. An agent or check gets `auto_take` off. A person's confirmed `update` renews a consent valid in this
