@@ -116,6 +116,26 @@ func TestStatusHidesFinished(t *testing.T) {
 	golden(t, "hides_finished", got)
 }
 
+func TestStatusClosedListsEveryAge(t *testing.T) {
+	got := rendered(t, finishedAndOpen(), statusOpts{closed: true})
+	done, cancelled, found := strings.Cut(got, "\ncancelled\n")
+	open, done, hasDone := strings.Cut(done, "\ndone\n")
+	if !found || !hasDone || strings.Count(done, "old work") != 60 || strings.Count(cancelled, "old work") != 20 ||
+		!strings.Contains(open, "the open one") || !strings.Contains(open, "the next one") || strings.Contains(got, "hidden") {
+		t.Fatalf("--closed:\n%s", got)
+	}
+	if both := rendered(t, finishedAndOpen(), statusOpts{closed: true, done: true}); both != got {
+		t.Errorf("--closed --done:\n%s\nwant\n%s", both, got)
+	}
+}
+
+func TestStatusDoneHiddenLineNamesClosed(t *testing.T) {
+	got := rendered(t, statusBoard(statusView(1, state.Done, 25*time.Hour, "too old")), statusOpts{done: true})
+	if !strings.HasSuffix(got, "\n1 done hidden: berimbau status --closed\n") {
+		t.Fatalf("--done:\n%s", got)
+	}
+}
+
 func TestStatusAllListsFinishedLast(t *testing.T) {
 	golden(t, "all", rendered(t, onePerState(), statusOpts{all: true}))
 }

@@ -15,12 +15,13 @@ import (
 	"berimbau/internal/state"
 )
 
-// statusOpts is how status prints: all lists finished cards too, done the ones of the
-// last doneWindow; width cuts lines to a terminal's columns, 0 cuts nothing.
+// statusOpts is how status prints: all and closed list every finished card too, done the
+// ones of the last doneWindow; mine says the cards are only this checkout's, so the hidden
+// line's command keeps --mine; width cuts lines to a terminal's columns, 0 cuts nothing.
 type statusOpts struct {
-	all, done bool
-	width     int
-	color     bool
+	all, done, closed, mine bool
+	width                   int
+	color                   bool
 }
 
 const (
@@ -66,7 +67,7 @@ func showStatus(w io.Writer, out any, a call) error {
 	if !ok || a.json {
 		return render(w, out, a.json)
 	}
-	opts := statusOpts{all: a.all, done: a.done}
+	opts := statusOpts{all: a.all, done: a.done, closed: a.closed, mine: a.mine}
 	if f, ok := w.(*os.File); ok && isTerminal(f) {
 		opts.width = windowSize(f).cols
 		_, noColor := os.LookupEnv("NO_COLOR")
@@ -85,7 +86,7 @@ func renderStatus(w io.Writer, o engine.Overview, opts statusOpts) error {
 	for _, v := range o.Cards {
 		c := v.Card
 		count[c.Status]++
-		if (c.Status == state.Done || c.Status == state.Cancelled) && !opts.all &&
+		if (c.Status == state.Done || c.Status == state.Cancelled) && !opts.all && !opts.closed &&
 			!(opts.done && stateAge(o.Now, c.Since.At) <= doneWindow) {
 			hidden[c.Status]++
 			continue
@@ -157,7 +158,11 @@ func renderStatus(w io.Writer, o engine.Overview, opts statusOpts) error {
 	}
 
 	if done, cancelled := hidden[state.Done], hidden[state.Cancelled]; done+cancelled > 0 {
-		fmt.Fprintf(&b, "%s hidden: berimbau status --all\n", finishedCounts(done, cancelled, " and "))
+		flags := "--closed"
+		if opts.mine {
+			flags = "--mine --closed"
+		}
+		fmt.Fprintf(&b, "%s hidden: berimbau status %s\n", finishedCounts(done, cancelled, " and "), flags)
 	}
 	if checkout != nil {
 		fmt.Fprintf(&b, "hold: %s: %s\n", checkout.Reason, checkout.Detail)

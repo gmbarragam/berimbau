@@ -3,4 +3,4 @@ running
   card0080  build  1m  the open one
 queued
   card0081  build  1m  the next one
-60 done and 20 cancelled hidden: berimbau status --all
+60 done and 20 cancelled hidden: berimbau status --closed
