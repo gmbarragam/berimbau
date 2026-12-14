@@ -17,7 +17,7 @@ import (
 
 // printVersion is `version`: the version and commit this binary was built with.
 func printVersion(args []string, stdout, stderr io.Writer, _ NewRepo) int {
-	a, err := parse("version", command{max: 0}, args)
+	a, err := parse("version", ownSpecs["version"], args)
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau version: %v\nusage: berimbau version [--json]\n", err)
 		return exitInvalid
@@ -36,7 +36,7 @@ func printVersion(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 
 // upgradeCmd is `upgrade [--from <checkout>]`.
 func upgradeCmd(args []string, stdout, stderr io.Writer, _ NewRepo) int {
-	a, err := parse("upgrade", command{max: 0, flags: "from"}, args)
+	a, err := parse("upgrade", ownSpecs["upgrade"], args)
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau upgrade: %v\nusage: berimbau upgrade [--from <checkout>]\n", err)
 		return exitInvalid

@@ -218,6 +218,9 @@ func render(w io.Writer, out any, asJSON bool) error {
 			return err
 		}
 		return inboxTable(w, v)
+	case copyResult:
+		_, err := fmt.Fprintf(w, "copied %d pages, %d already there, %d ignored\n%s\n", v.Copied, v.Already, v.Ignored, v.Next)
+		return err
 	}
 	return fmt.Errorf("cli: nothing renders %T", out)
 }

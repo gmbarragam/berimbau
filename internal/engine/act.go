@@ -134,9 +134,9 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if c.Feedback != nil {
+	if b, ok := t.feedback(c, a.Timeout); ok {
 		in.Feedback = filepath.Join(dir, "feedback.txt")
-		if err := os.WriteFile(in.Feedback, t.feedback(c), 0o600); err != nil {
+		if err := os.WriteFile(in.Feedback, b, 0o600); err != nil {
 			return err
 		}
 	}
@@ -157,13 +157,45 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch) error {
 	return nil
 }
 
-// feedback is the full local output of the check behind c.Feedback, or the stdout the
-// event stored when this checkout has no file for it (see recordCheck).
-func (t *ticker) feedback(c state.Card) []byte {
-	if b, err := os.ReadFile(feedbackFile(t.runs, c.ID, c.Feedback.From)); err == nil {
-		return b
+// feedback is what the next agent reads in BERIMBAU_FEEDBACK, and whether it has any:
+// why the card came back, then the note of a last run that timed out. The note goes
+// last because a runner keeps the tail of a long feedback. limit is the step's time
+// limit.
+//
+// Why the card came back is the full local output of the check behind c.Feedback, or the
+// stdout the event stored when this checkout has no file for it (see recordCheck).
+func (t *ticker) feedback(c state.Card, limit time.Duration) ([]byte, bool) {
+	var out []byte
+	if f := c.Feedback; f != nil {
+		b, err := os.ReadFile(feedbackFile(t.runs, c.ID, f.From))
+		if err != nil {
+			b = []byte(f.Text)
+		}
+		out = b
 	}
-	return []byte(c.Feedback.Text)
+	// The timed-out run's work is only in the checkout that ran it.
+	r := c.LastRun
+	if r == nil || r.Ended == nil || r.Ended.Outcome != string(contract.ClassTimeout) || r.Checkout != t.e.d.Actor.Checkout {
+		return out, c.Feedback != nil
+	}
+	if len(out) > 0 {
+		out = append(bytes.TrimRight(out, "\n"), "\n\n"...)
+	}
+	return fmt.Appendf(out, "The last attempt (run %s) was stopped at its time limit of %s. "+
+		"What it changed is still in the work tree, committed or not: "+
+		"run git status and git diff first, and continue from there.\n", r.ID, shortDuration(limit)), true
+}
+
+// shortDuration is d without the zero units time.Duration prints: 20m, not 20m0s.
+func shortDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 // prepare writes what every agent and check run reads, card.md, params.toml and

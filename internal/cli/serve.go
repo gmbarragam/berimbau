@@ -30,7 +30,7 @@ const serveJSONFile = "serve.json"
 
 // serveCmd is `serve`: tick every registered board in turn, forever (or once).
 func serveCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
-	a, err := parse("serve", command{max: 0, flags: "interval once"}, args)
+	a, err := parse("serve", ownSpecs["serve"], args)
 	switch {
 	case err != nil:
 	case a.json:
