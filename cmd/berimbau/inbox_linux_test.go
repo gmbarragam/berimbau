@@ -80,6 +80,7 @@ func pty(t *testing.T) (master, slave *os.File) {
 // TestInboxInteractivePTY drives the built binary through a pseudo-terminal: approve a
 // gate, answer a held card, quit, and find the terminal as it was.
 func TestInboxInteractivePTY(t *testing.T) {
+	// Serial: signal.Ignore and signal.Notify change this whole process, and every child inherits it.
 	master, slave := pty(t)
 	c := newCLI(t, build(t), config)
 	root := filepath.Dir(c.configPath)

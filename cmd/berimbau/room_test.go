@@ -1,7 +1,8 @@
 package main_test
 
 import (
-	"errors"
+	"bufio"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,16 +97,32 @@ func TestWatchGivesAFreedSlotToTheOldestCard(t *testing.T) {
 	}
 
 	// A's and C's agents are held until the watch's first tick is over, so its output
-	// shows which of the two got the room.
-	opened := make(chan error, 1)
-	go func() {
-		time.Sleep(2 * time.Second)
-		opened <- errors.Join(os.WriteFile(filepath.Join(root, "go-"+a), nil, 0o644),
-			os.WriteFile(filepath.Join(root, "go-"+third), nil, 0o644))
-	}()
-	show("tick", "--watch", "--interval", "1s")
-	if err := <-opened; err != nil {
+	// shows which of the two got the room. That tick ends by moving B to build,
+	// where B finds no room.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	watch := exec.CommandContext(ctx, c.bin, "tick", "--watch", "--interval", "1s")
+	watch.Dir = c.dir
+	watch.Env = []string{"PATH=/usr/bin:/bin:" + filepath.Dir(c.bin), "HOME=" + t.TempDir(), "BERIMBAU_CONFIG=" + c.configPath}
+	out, err := watch.StdoutPipe()
+	if err != nil {
 		t.Fatal(err)
+	}
+	watch.Stderr = os.Stderr
+	if err := watch.Start(); err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	for lines := bufio.NewScanner(out); lines.Scan(); {
+		t.Log(lines.Text())
+		if !released && strings.HasSuffix(lines.Text(), "enter step build") {
+			released = true
+			gate(a)
+			gate(third)
+		}
+	}
+	if err := watch.Wait(); err != nil || !released {
+		t.Fatalf("tick --watch: released %v, %v", released, err)
 	}
 	show("status")
 	// One line per agent run, as they started.

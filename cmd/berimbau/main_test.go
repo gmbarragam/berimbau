@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -23,15 +24,38 @@ type cli struct {
 	configPath string
 }
 
+// binDir holds the one binary all tests run. No test writes to it: one that
+// has to replace or rewrite the binary copies it into its own directory first.
+var binDir string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "berimbau-bin-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	binDir = dir
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+var buildOnce = sync.OnceValues(func() (string, error) {
+	bin := filepath.Join(binDir, "berimbau")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		return "", fmt.Errorf("go build: %v\n%s", err, out)
+	}
+	return bin, nil
+})
+
 func build(t *testing.T) string {
 	t.Helper()
-	gobin, err := exec.LookPath("go")
-	if err != nil {
+	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("no go toolchain on PATH")
 	}
-	bin := filepath.Join(t.TempDir(), "berimbau")
-	if out, err := exec.Command(gobin, "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
+	bin, err := buildOnce()
+	if err != nil {
+		t.Fatal(err)
 	}
 	return bin
 }
@@ -120,6 +144,7 @@ func (c *cli) publish() {
 }
 
 func TestCLI(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t, build(t), config)
 
 	c.publish()
@@ -191,6 +216,7 @@ func TestCLI(t *testing.T) {
 }
 
 func TestCLIExitCodes(t *testing.T) {
+	t.Parallel()
 	bin := build(t)
 	c := newCLI(t, bin, config)
 	for _, tc := range []struct {
@@ -256,6 +282,7 @@ func TestCLIExitCodes(t *testing.T) {
 // TestCLIWithABrokenBoard: a board.toml that does not load still lets a person read
 // the board and stop or cancel a card; the commands that need the board refuse.
 func TestCLIWithABrokenBoard(t *testing.T) {
+	t.Parallel()
 	c := newCLI(t, build(t), config)
 	c.publish()
 	var created card
@@ -299,6 +326,7 @@ func (c *cli) root() string { return filepath.Dir(filepath.Dir(c.dir)) }
 // TestHeldCardShowsTheAgentsQuestion: the built binary, with an agent that leaves a
 // question and exits 76, shows it in card and inbox. `go test -v` prints the session.
 func TestHeldCardShowsTheAgentsQuestion(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("needs git: %v", err)
 	}
@@ -348,6 +376,7 @@ func TestHeldCardShowsTheAgentsQuestion(t *testing.T) {
 // TestBackOnARunningCard: the built binary stops a running agent with `back` and the
 // next tick starts it again with the reason in BERIMBAU_FEEDBACK.
 func TestBackOnARunningCard(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("needs git: %v", err)
 	}
@@ -404,6 +433,7 @@ func TestBackOnARunningCard(t *testing.T) {
 // TestAddThenOkRoundTrip: the built binary's add creates and takes a card, an agent
 // holds it with a question, and ok with no card answers it.
 func TestAddThenOkRoundTrip(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("needs git: %v", err)
 	}
@@ -452,6 +482,7 @@ func TestAddThenOkRoundTrip(t *testing.T) {
 // `tick --watch --forever` idles at the gate, ticks the back another process wrote,
 // and ends with 0 on SIGTERM. `go test -v` prints the session.
 func TestWatchForeverPicksUpARejectFromAnotherProcess(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("needs git: %v", err)
 	}
@@ -506,7 +537,9 @@ func TestWatchForeverPicksUpARejectFromAnotherProcess(t *testing.T) {
 	}
 
 	waitIdle(1)
-	time.Sleep(2500 * time.Millisecond) // two polls that find nothing new
+	// Two polls that find nothing new. They print nothing, so there is no event
+	// to wait for, and 1s is the shortest interval the watch takes.
+	time.Sleep(2500 * time.Millisecond)
 	out, errOut, code := c.run("back", created.ID, "redo", "--to", "plan")
 	if code != 0 {
 		t.Fatalf("back: exit %d\n%s", code, errOut)
@@ -531,6 +564,7 @@ func TestWatchForeverPicksUpARejectFromAnotherProcess(t *testing.T) {
 // TestAgentReadsTheEnginesConfig:an agent that runs `berimbau report` reads the
 // config the engine loaded, not the one in its HOME, which has none.
 func TestAgentReadsTheEnginesConfig(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("needs git: %v", err)
 	}

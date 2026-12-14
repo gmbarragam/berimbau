@@ -13,6 +13,7 @@ import (
 // its card and says 75, and four ticks, one check running in each. The cards alternate,
 // by the ended_mono each check's exit.json carries. `go test -v` prints the session.
 func TestTwoCardsSaying75TakeTurns(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("needs git: %v", err)
 	}

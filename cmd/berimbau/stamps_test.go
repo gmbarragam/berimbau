@@ -14,6 +14,7 @@ import (
 // time.Time's formats, in run files and in --json output, though they are stamp.Wall.
 // `go test -v` prints the session.
 func TestStoredStampsKeepTheirFormat(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("needs git: %v", err)
 	}

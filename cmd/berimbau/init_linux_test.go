@@ -194,6 +194,7 @@ func (w *initWorld) noTrialLeft() {
 }
 
 func TestGuidedInitAllDefaults(t *testing.T) {
+	t.Parallel()
 	w := newInitWorld(t, build(t))
 	out, code := w.terminal(enter(allDefaults...))
 	if code != 0 {
@@ -222,6 +223,7 @@ func TestGuidedInitAllDefaults(t *testing.T) {
 }
 
 func TestGuidedInitClaudeDefaultSpendsNothing(t *testing.T) {
+	t.Parallel()
 	w := newInitWorld(t, build(t))
 	calls := filepath.Join(w.tmp, "claude.log")
 	w.program("claude", "echo \"$*\" >>'"+calls+"'\n")
@@ -241,6 +243,7 @@ func TestGuidedInitClaudeDefaultSpendsNothing(t *testing.T) {
 }
 
 func TestInitAsksNothing(t *testing.T) {
+	t.Parallel()
 	bin := build(t)
 	// initFiles lists what init wrote.
 	initFiles := func(w *initWorld) string {
@@ -324,6 +327,7 @@ func TestInitAsksNothing(t *testing.T) {
 }
 
 func TestGuidedInitRefusesBeforeAsking(t *testing.T) {
+	t.Parallel()
 	bin := build(t)
 	for name, c := range map[string]struct{ prepare, want string }{
 		"a board already": {"mkdir .berimbau", "already has a .berimbau/: init never overwrites a board"},
@@ -343,6 +347,7 @@ func TestGuidedInitRefusesBeforeAsking(t *testing.T) {
 }
 
 func TestGuidedInitEOF(t *testing.T) {
+	t.Parallel()
 	w := newInitWorld(t, build(t))
 	write(t, filepath.Join(w.repo, ".gitignore"), "bin/\n")
 	out, code := w.terminal([]exchange{{askPlatform, "\x04"}})
@@ -359,6 +364,7 @@ func TestGuidedInitEOF(t *testing.T) {
 }
 
 func TestGuidedInitAnswers(t *testing.T) {
+	t.Parallel()
 	w := newInitWorld(t, build(t))
 	out, code := w.terminal([]exchange{
 		{askPlatform, "gitlab\n"}, {askPlatform, "\n"}, {askRunner, "\n"},
@@ -373,6 +379,7 @@ func TestGuidedInitAnswers(t *testing.T) {
 }
 
 func TestGuidedInitDeclines(t *testing.T) {
+	t.Parallel()
 	bin := build(t)
 	t.Run("the commit", func(t *testing.T) {
 		w := newInitWorld(t, bin)
@@ -406,6 +413,7 @@ func TestGuidedInitDeclines(t *testing.T) {
 var noServiceNoTrial = []exchange{{askService, "n\n"}, {askTrial, "n\n"}}
 
 func TestGuidedInitKeepsStagedFiles(t *testing.T) {
+	t.Parallel()
 	w := newInitWorld(t, build(t))
 	write(t, filepath.Join(w.repo, "other.txt"), "mine\n")
 	w.sh("git add other.txt")
@@ -420,6 +428,7 @@ func TestGuidedInitKeepsStagedFiles(t *testing.T) {
 }
 
 func TestGuidedInitDirtyGitignore(t *testing.T) {
+	t.Parallel()
 	w := newInitWorld(t, build(t))
 	write(t, filepath.Join(w.repo, ".gitignore"), "bin/\n")
 	w.sh("git add .gitignore && git commit -qm ignore")
@@ -432,6 +441,7 @@ func TestGuidedInitDirtyGitignore(t *testing.T) {
 }
 
 func TestGuidedInitUpstream(t *testing.T) {
+	t.Parallel()
 	bin := build(t)
 	tracked := func(t *testing.T) *initWorld {
 		w := newInitWorld(t, bin)
@@ -466,6 +476,7 @@ func TestGuidedInitUpstream(t *testing.T) {
 }
 
 func TestGuidedInitCommitFails(t *testing.T) {
+	t.Parallel()
 	w := newInitWorld(t, build(t))
 	w.sh("printf '#!/bin/sh\\necho the hook says no >&2\\nexit 1\\n' >.git/hooks/pre-commit && chmod +x .git/hooks/pre-commit")
 	out, code := w.terminal(enter(askPlatform, askRunner, askTest, askCommit))
@@ -480,6 +491,7 @@ func TestGuidedInitCommitFails(t *testing.T) {
 }
 
 func TestGuidedInitServiceActive(t *testing.T) {
+	t.Parallel()
 	w := newInitWorld(t, build(t))
 	write(t, w.unit, "[Service]\n")
 	write(t, w.state, "active\n")
@@ -494,6 +506,7 @@ func TestGuidedInitServiceActive(t *testing.T) {
 }
 
 func TestGuidedInitServiceFails(t *testing.T) {
+	t.Parallel()
 	w := newInitWorld(t, build(t))
 	w.program("systemctl", "echo 'Failed to connect to bus' >&2\nexit 1\n")
 	out, code := w.terminal(enter(allDefaults...))

@@ -144,6 +144,7 @@ func (c steppedClock) Now() time.Time {
 
 // TestWaitPastOutlastsASteppedBackClock: the clock is behind the last id by three seconds.
 func TestWaitPastOutlastsASteppedBackClock(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	last := ids.NewGen(idstest.NewFakeClock(now), rand.Reader).New("")
 	clock := steppedClock{idstest.NewFakeClock(now.Add(-3 * time.Second))}
@@ -156,6 +157,7 @@ func TestWaitPastOutlastsASteppedBackClock(t *testing.T) {
 // TestHeavyCardReservesRoom: light cards around a weight-3 card. status shows the
 // reservation, and the heavy card launches ahead of a newer light one.
 func TestHeavyCardReservesRoom(t *testing.T) {
+	t.Parallel()
 	s := newReserveSession(t, "", nil)
 	first := s.newCard("light one")
 	s.show("tick")
@@ -191,6 +193,7 @@ func TestHeavyCardReservesRoom(t *testing.T) {
 // TestHeavyCardBehindA75ReservesRoom: the same with a heavy card whose enter check said
 // 75. It asks again with the room kept for it, not after a queued card has taken it.
 func TestHeavyCardBehindA75ReservesRoom(t *testing.T) {
+	t.Parallel()
 	s := newReserveSession(t, "enter = [{ check = \"gate\" }]\n",
 		map[string]string{"checks/gate": `[ -f "$BERIMBAU_PROJECT/ready" ] || exit 75`})
 	heavy := s.newCard("heavy")
