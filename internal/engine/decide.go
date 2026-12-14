@@ -611,9 +611,13 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 	}
 	a := enterAndRoute(c, st, lim, f, env)
 	// Row 14: the pause and WIP gate.
-	switch a.(type) {
+	switch x := a.(type) {
 	case RunCheck, Launch:
 		if env.Paused {
+			// What a dead supervisor left of a check is still killed: it has no deadline.
+			if r, ok := x.(RunCheck); ok && r.Stale != nil {
+				return DropJob{Job: r.Job, Proc: *r.Stale}
+			}
 			return NoRoom{} // not Short: the card keeps its waiting age and writes nothing
 		}
 		if !env.fits(lim.Units()) {

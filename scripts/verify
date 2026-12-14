@@ -2745,6 +2745,47 @@ def pause(w):
     pass_until_gate(repos[0], ids[0])
     expect("claims on the resumed board", 1, claims(repos[0], ids[0]))
 
+    # A supervisor that dies on a paused board.
+    repo = repos[1]
+
+    write(os.path.join(repo, ".berimbau", "checks", "slow"), "#!/bin/sh\nexec sleep 300\n", 0o755)
+    write(os.path.join(repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nenter = [{ check = "slow" }]\nagents = [{ name = "work" }]\ngate = "human"\n')
+    run(w.name, ["git", "add", ".berimbau"], repo, env)
+    run(w.name, ["git", "commit", "-q", "-m", "a slow enter check"], repo, env)
+    at(repo, "update", "--yes")
+    third = json.loads(at(repo, "add", "pause card 3", "--json").stdout)["id"]
+    at(repo, "serve", "--once")
+    jobs = os.path.join(repo, ".berimbau", "runs", third, "jobs", "*", "*", "proc.json")
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while not (found := glob.glob(jobs)):
+        if time.monotonic() > deadline:
+            raise Failure("serve --once", f"the check's proc.json within {DONE_TIMEOUT}s", jobs)
+        time.sleep(0.1)
+    with open(found[0]) as f:
+        proc = json.load(f)
+    supervisor, group = proc["supervisor"]["pid"], proc["agent"]["pid"]
+
+    def gone(kill, pid):
+        while True:
+            try:
+                kill(pid, 0)
+            except ProcessLookupError:
+                return
+            if time.monotonic() > deadline:
+                raise Failure("kill", f"pid or group {pid} gone", "it is still there")
+            time.sleep(0.05)
+
+    at(repo, "boards", "pause", ".")
+    os.kill(supervisor, signal.SIGKILL)
+    say(f"[{w.name}] killed the check's supervisor, pid {supervisor}")
+    gone(os.kill, supervisor)
+    at(repo, "serve", "--once")
+    gone(os.killpg, group)
+    say(f"[{w.name}] the check's process group {group} is gone")
+    expect("the dead check's job on a paused board", [], glob.glob(jobs))
+    expect("claims on the paused board", 0, claims(repo, third))
+
 
 def on_terminal(w, argv, answers, env):
     """Run argv on a pseudo-terminal, typing each answer when its prompt shows. Returns the screen."""

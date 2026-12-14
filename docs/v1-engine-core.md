@@ -141,7 +141,8 @@ same commit.
 in flight is observed and recorded to its end, so a run going at the pause still gets its exit checks and advances
 (`TestPausedRunningFinishes`). The pause is machine-local, in `boards.toml`, and writes no event. A paused card's
 finished check gives its WIP up, or it would keep the other boards out until resume
-(`TestPausedFinishedCheckHoldsNoRoom`).
+(`TestPausedFinishedCheckHoldsNoRoom`). A check whose supervisor died is not run again: its process group is killed
+and its job removed, since nothing else holds its deadline (`TestPausedKillsADeadCheck`).
 
 ## 6. Why WIP has a reservation
 
