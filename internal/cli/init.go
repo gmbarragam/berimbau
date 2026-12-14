@@ -235,6 +235,10 @@ func initArgs(args []string) (initOptions, error) {
 	case (strings.TrimSpace(o.evidence) == "") != (strings.TrimSpace(o.evidencePaths) == ""):
 		err = errors.New("--evidence and --evidence-paths go together")
 	}
+	// Blanks are no command: a subshell of them is a syntax error in sh.
+	if strings.TrimSpace(o.test) == "" {
+		o.test = ""
+	}
 	if strings.TrimSpace(o.evidence) == "" {
 		o.evidence, o.evidencePaths = "", ""
 	}

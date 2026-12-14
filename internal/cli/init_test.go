@@ -555,6 +555,25 @@ func TestInitDetectsTests(t *testing.T) {
 	}
 }
 
+func TestInitBlankTest(t *testing.T) {
+	for runner, want := range map[string]string{
+		"none":   "tests: nothing to test in this example",
+		"claude": "\n(\ngo test ./...\n) 2>&1\n",
+	} {
+		t.Run(runner, func(t *testing.T) {
+			r := newRepo(t)
+			r.put("go.mod", "module x\n")
+			out := r.ok("init", "--runner", runner, "--test", "  ")
+			if check := r.read(".berimbau/checks/tests"); !strings.Contains(check, want) || strings.Contains(out, "from --test") {
+				t.Errorf("a blank --test counted as given:\n%s\n%s", out, check)
+			}
+			if said, code := r.sh(nil, "-n", ".berimbau/checks/tests"); code != 0 {
+				t.Errorf("sh -n: exit %d, %q", code, said)
+			}
+		})
+	}
+}
+
 // The tests check init writes runs the card's workspace, not the shared checkout, when the board has a hook.
 func TestInitTestsCheckRunsInTheWorkspace(t *testing.T) {
 	r := newRepo(t)
