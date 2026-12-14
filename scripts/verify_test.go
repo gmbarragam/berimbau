@@ -96,7 +96,21 @@ func TestVerifyScenarios(t *testing.T) {
 	}
 }
 
-var scenarioEntry = regexp.MustCompile(`^    "([a-z0-9-]+)": [a-z0-9_]+,$`)
+// Several scenarios run side by side: every one runs even when another fails,
+// the output comes in the order named, and one failure fails the whole run.
+func TestPoolRunsEveryScenarioAndFails(t *testing.T) {
+	t.Parallel()
+	out, code := verify(t, nil, "--binary", "/bin/false", "--scenario", "first-run", "--scenario", "back")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	last := lines[len(lines)-1]
+	first, second := strings.Index(out, "[first-run] "), strings.Index(out, "[back] ")
+	if code != 1 || first < 0 || second < first ||
+		!strings.HasPrefix(last, "verify: FAIL first-run: ") || !strings.Contains(last, "; back: ") {
+		t.Errorf("exit %d, want 1 and both scenarios in order:\n%s", code, out)
+	}
+}
+
+var scenarioEntry =regexp.MustCompile(`^    "([a-z0-9-]+)": [a-z0-9_]+,$`)
 
 // One entry per line, each with its comma, lets git merge two added scenarios.
 func TestScenariosOnePerLine(t *testing.T) {

@@ -19,14 +19,17 @@ COMMAND_TIMEOUT = 60
 DONE_TIMEOUT = 60  # for the ticks that take one card to done
 HARNESS_TIMEOUT = 1800  # a real agent plans, builds and reviews
 HARNESSES = ("claude",)
+JOBS = min(8, os.cpu_count() or 1)  # scenarios at once; most of their time is waiting
 
 HELP = """\
 Builds berimbau once from this checkout (go build) and runs it in throwaway
 directories: its own HOME, config, file store and git repository per scenario.
 It needs go, git and python3; no network, no claude, no ai-memory.
 
-With no --scenario every scenario below runs, in the order listed; --scenario
-picks fewer (repeat it for more).
+With no --scenario every scenario below runs; --scenario picks fewer (repeat it
+for more). More than one run side by side, up to 8 at once (or one per CPU), each
+in a verify process of its own. Each one's output prints whole, in the order
+listed or named. One that fails does not stop the others.
 
 scenarios:
   first-run     the documented first-card path, with no config file and no gh on
@@ -2948,6 +2951,46 @@ def remove(path):
     say(f"verify: warning: could not remove {path}")
 
 
+def run_pool(names, tmp, binary, keep):
+    """Run each scenario in a verify process of its own, up to JOBS at once, and print
+    each one's output whole, in the order of names. Returns what failed."""
+    waiting = list(enumerate(names))
+    running, codes, failed, printed = {}, {}, [], 0
+    logs = [os.path.join(tmp, f"{i}.log") for i in range(len(names))]
+    try:
+        while printed < len(names):
+            while waiting and len(running) < JOBS:
+                i, name = waiting.pop(0)
+                argv = [sys.executable, os.path.realpath(__file__), "--binary", binary, "--scenario", name]
+                with open(logs[i], "wb") as log:
+                    running[i] = subprocess.Popen(argv + (["--keep"] if keep else []), stdin=subprocess.DEVNULL,
+                                                  stdout=log, stderr=subprocess.STDOUT)
+            for i, child in list(running.items()):
+                if child.poll() is not None:
+                    codes[i] = running.pop(i).returncode
+            while printed in codes:
+                with open(logs[printed], encoding="utf-8", errors="replace") as f:
+                    lines = f.read().splitlines()
+                why = f"{names[printed]}: exit {codes[printed]}"
+                if lines and lines[-1].startswith("verify: FAIL "):
+                    why = lines.pop()[len("verify: FAIL "):]
+                elif lines and lines[-1].startswith("verify: passed: "):
+                    lines.pop()
+                if lines:
+                    say("\n".join(lines))
+                if codes[printed] != 0:
+                    failed.append(why)
+                printed += 1
+            time.sleep(0.05)
+    finally:
+        # Each child ends its own processes and removes its own directory.
+        for child in running.values():
+            child.terminate()
+        for child in running.values():
+            child.wait()
+    return failed
+
+
 def main(argv):
     args = arguments(argv)
     names = chosen(args)
@@ -2962,10 +3005,14 @@ def main(argv):
             where = names[0]
             run_harness(args, tmp, binary)
             say(f"[{where}] passed")
-        for i, name in enumerate([] if args.harness else names, 1):
-            where = name
-            SCENARIOS[name](World(name, os.path.join(tmp, f"{i}-{name}"), binary))
-            say(f"[{name}] passed")
+        if not args.harness and len(names) > 1:
+            where = "scenarios"
+            failures = run_pool(names, tmp, binary, args.keep)
+            failed = "; ".join(failures) or None
+        elif not args.harness:
+            where = names[0]
+            SCENARIOS[where](World(where, os.path.join(tmp, f"1-{where}"), binary))
+            say(f"[{where}] passed")
     except Failure as e:
         failed = f"{where}: {e}"
     except KeyboardInterrupt:
