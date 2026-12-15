@@ -207,6 +207,7 @@ func testConcurrentCreate(t *testing.T, h Harness) {
 	const rounds = 100
 	for _, n := range []int{2, 5, 10} {
 		t.Run(fmt.Sprintf("N=%d", n), func(t *testing.T) {
+			t.Parallel() // each n has a backing of its own
 			backing := h.NewBacking(t)
 			racers := make([]store.Pages, n)
 			for i := range racers {

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -44,6 +45,7 @@ const (
 	raceAgent    = "---\nharness: claude\nmodel: haiku\ntools: Read\nmax_budget_usd: 0.1\n---\nfake-scenario: done\nwork\n"
 	staleClaim   = "the claim was stale, so nothing was launched"
 	raceRounds   = 50
+	raceAtOnce   = 8
 	raceDeadline = 60 * time.Second
 )
 
@@ -107,23 +109,36 @@ func TestTwoCheckoutsRaceToLaunch(t *testing.T) {
 
 	for _, variant := range []string{"together", "ordered"} {
 		t.Run(variant, func(t *testing.T) {
+			var mu sync.Mutex // guards the counts below
 			var wins [2]int
 			launches, stale := 0, 0
+			// The rounds share nothing, and each mostly waits on its processes.
+			var wg sync.WaitGroup
+			slots := make(chan struct{}, raceAtOnce)
 			for round := range raceRounds {
-				// In ordered, the released checkout's tick returns before the other is
-				// released; A and B take turns at going first.
-				first := -1
-				if variant == "ordered" {
-					first = round % 2
-				}
-				winner, starts, stales := raceRound(t, self, string(runner), first)
-				wins[winner]++
-				launches += starts
-				stale += stales
+				slots <- struct{}{}
 				if t.Failed() {
-					t.Fatalf("round %d failed", round)
+					break
 				}
+				wg.Go(func() {
+					defer func() { <-slots }()
+					t.Run(strconv.Itoa(round), func(t *testing.T) {
+						// In ordered, the released checkout's tick returns before the other is
+						// released; A and B take turns at going first.
+						first := -1
+						if variant == "ordered" {
+							first = round % 2
+						}
+						winner, starts, stales := raceRound(t, self, string(runner), first)
+						mu.Lock()
+						defer mu.Unlock()
+						wins[winner]++
+						launches += starts
+						stale += stales
+					})
+				})
 			}
+			wg.Wait()
 			t.Logf("rounds %d, winners A %d B %d, launches %d, stale claims %d", raceRounds, wins[0], wins[1], launches, stale)
 		})
 	}
