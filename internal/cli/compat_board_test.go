@@ -1,13 +1,17 @@
 package cli_test
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,13 +25,6 @@ import (
 )
 
 const compatRoot = cli.CompatRoot
-
-// compatHashes is compatHashOf the folder of each published version, one entry per version with
-// a v<X.Y.Z> tag that has a folder. The owner adds a version's entry right after its tag: the
-// folder of an unpublished version is not hashed.
-var compatHashes = map[string]string{
-	"v0.2.0": "88e4efdefa55f3a64dd1abd66e89eb7be6044c34c942f93f2370961edefc76bd",
-}
 
 // compatTags lists the release tags of the repository; a variable so a test can inject them.
 var compatTags = func() ([]string, error) {
@@ -77,27 +74,156 @@ func compatHashOf(t *testing.T, dir string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// frozenProblems is what is wrong with the folders under root: a folder of a published version
-// (a name in tags) needs its hash in hashes, and it must match. A folder of an unpublished
-// version is not looked at.
-func frozenProblems(t *testing.T, root string, tags []string, hashes map[string]string) (problems []string) {
+// gitIn runs git in dir through gitrepo, the one package that runs git. Its output is trimmed,
+// which leaves a tar stream whole: it ends in zero bytes, not in whitespace.
+func gitIn(dir string, args ...string) ([]byte, error) {
+	out, err := gitrepo.Run(context.Background(), dir, args...)
+	return []byte(out), err
+}
+
+// extractTar unpacks a tar stream into dir, keeping the executable bit and refusing a path that
+// escapes dir.
+func extractTar(dir string, data []byte) error {
+	tr := tar.NewReader(bytes.NewReader(data))
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if h.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
+		dest := filepath.Join(dir, filepath.FromSlash(h.Name))
+		if rel, err := filepath.Rel(dir, dest); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("tar path %q escapes the folder", h.Name)
+		}
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(dest, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+				return err
+			}
+			mode := os.FileMode(0o644)
+			if h.Mode&0o111 != 0 {
+				mode = 0o755
+			}
+			body, err := io.ReadAll(tr)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(dest, body, mode); err != nil {
+				return err
+			}
+			if err := os.Chmod(dest, mode); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// compatFiles is every file under dir: its slash path to its content and executable bit.
+func compatFiles(t *testing.T, dir string) map[string]string {
 	t.Helper()
-	entries, err := os.ReadDir(root)
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		files[filepath.ToSlash(rel)] = fmt.Sprintf("%t:%s", info.Mode()&0o111 != 0, data)
+		return nil
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// frozenProblems is what is wrong with the folders of the published versions: for each tag in
+// tags whose commit holds testdata/compat/<tag>, the folder under root must be what the tag
+// holds (git archive of the tag in repo). A tag without the folder, and a folder without a tag,
+// are not looked at.
+func frozenProblems(t *testing.T, repo, root string, tags []string) (problems []string) {
+	t.Helper()
+	rel, err := filepath.Rel(repo, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, e := range entries {
-		if !e.IsDir() || !slices.Contains(tags, e.Name()) {
+	rel = filepath.ToSlash(rel)
+	for _, tag := range tags {
+		path := rel + "/" + tag
+		if _, err := gitIn(repo, "cat-file", "-e", tag+":"+path); err != nil {
+			continue // no folder at the tag
+		}
+		archive, err := gitIn(repo, "archive", "--format=tar", tag, "--", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmp := t.TempDir()
+		if err := extractTar(tmp, archive); err != nil {
+			t.Fatal(err)
+		}
+		frozen := filepath.Join(tmp, filepath.FromSlash(path))
+		disk := filepath.Join(root, tag)
+		if compatHashOf(t, frozen) == compatHashOf(t, disk) {
 			continue
 		}
-		want, ok := hashes[e.Name()]
-		if !ok {
-			problems = append(problems, fmt.Sprintf("%s is published (tag %s) and has no entry in compatHashes: add %q", e.Name(), e.Name(), compatHashOf(t, filepath.Join(root, e.Name()))))
-		} else if got := compatHashOf(t, filepath.Join(root, e.Name())); got != want {
-			problems = append(problems, fmt.Sprintf("%s changed: hash %s, want %s\nthe folder of a published version is what it wrote and is never edited", e.Name(), got, want))
+		want, got := compatFiles(t, frozen), compatFiles(t, disk)
+		names := map[string]bool{}
+		for n := range want {
+			names[n] = true
+		}
+		for n := range got {
+			names[n] = true
+		}
+		sorted := slices.Sorted(maps.Keys(names))
+		for _, n := range sorted {
+			w, inWant := want[n]
+			g, inGot := got[n]
+			var why string
+			switch {
+			case !inGot:
+				why = "missing on disk"
+			case !inWant:
+				why = "added on disk"
+			case w == g:
+				continue
+			case w[:strings.Index(w, ":")] != g[:strings.Index(g, ":")]:
+				why = "mode differs"
+			default:
+				why = "content differs"
+			}
+			problems = append(problems, fmt.Sprintf("%s changed: %s (%s)\nthe folder of a published version is what its tag holds and is never edited", tag, n, why))
+			break
 		}
 	}
 	return problems
+}
+
+// noTagsVerdict is what the frozen test does when the repository has no release tags: fail
+// when CI is set (a CI run that lost its tags must not pass unchecked), else skip.
+func noTagsVerdict(ci string) string {
+	if ci != "" {
+		return "fail"
+	}
+	return "skip"
 }
 
 func TestCompatFixtureIsFrozen(t *testing.T) {
@@ -106,29 +232,127 @@ func TestCompatFixtureIsFrozen(t *testing.T) {
 	}
 	tags, err := compatTags()
 	if err != nil || len(tags) == 0 {
-		t.Skipf("no release tags to tell the published versions by (a shallow clone?): %v", err)
+		msg := fmt.Sprintf("no release tags to tell the published versions by (a shallow clone?): %v", err)
+		if noTagsVerdict(os.Getenv("CI")) == "fail" {
+			t.Fatal(msg)
+		}
+		t.Skip(msg)
 	}
-	for _, p := range frozenProblems(t, compatRoot, tags, compatHashes) {
+	for _, p := range frozenProblems(t, "../..", compatRoot, tags) {
 		t.Error(p)
 	}
 }
 
-func TestCompatFrozenCheck(t *testing.T) {
-	root := t.TempDir()
-	for _, v := range []string{"v1.0.0", "v2.0.0"} {
-		write(t, filepath.Join(root, v, "cli.txt"), "init\n", 0o644)
+func TestCompatNoTagsVerdict(t *testing.T) {
+	if got := noTagsVerdict(""); got != "skip" {
+		t.Errorf("CI unset: %q", got)
 	}
-	hash := compatHashOf(t, filepath.Join(root, "v1.0.0"))
-	tags := []string{"v0.9.0", "v1.0.0"} // v2.0.0 has a folder and no tag
-	if got := frozenProblems(t, root, tags, map[string]string{"v1.0.0": hash}); len(got) > 0 {
-		t.Errorf("a published folder with its hash, and an unpublished one: %q", got)
+	if got := noTagsVerdict("true"); got != "fail" {
+		t.Errorf("CI set: %q", got)
 	}
-	write(t, filepath.Join(root, "v1.0.0", "cli.txt"), "init \n", 0o644) // one byte
-	if got := frozenProblems(t, root, tags, map[string]string{"v1.0.0": hash}); len(got) != 1 || !strings.Contains(got[0], "v1.0.0 changed") {
-		t.Errorf("a changed byte: %q", got)
+}
+
+// compatRepo is a throwaway git repository with testdata/compat/v1.0.0 committed and tagged.
+func compatRepo(t *testing.T) (repo, root string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git on PATH")
 	}
-	if got := frozenProblems(t, root, tags, nil); len(got) != 1 || !strings.Contains(got[0], "no entry in compatHashes") {
-		t.Errorf("a published folder without a hash: %q", got)
+	repo = t.TempDir()
+	root = filepath.Join(repo, "testdata", "compat")
+	write(t, filepath.Join(root, "v1.0.0", "cli.txt"), "init\n", 0o644)
+	write(t, filepath.Join(root, "v1.0.0", "project", "run.sh"), "#!/bin/sh\n", 0o755)
+	gitT(t, repo, "init", "-b", "main")
+	gitT(t, repo, "add", ".")
+	gitT(t, repo, "commit", "-m", "init")
+	gitT(t, repo, "tag", "v1.0.0")
+	return repo, root
+}
+
+func gitT(t *testing.T, repo string, args ...string) {
+	t.Helper()
+	for k, v := range map[string]string{
+		"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
+		"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_SYSTEM": os.DevNull,
+	} {
+		t.Setenv(k, v)
+	}
+	if _, err := gitIn(repo, append([]string{"-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"}, args...)...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCompatFrozenAgainstTag(t *testing.T) {
+	one := func(t *testing.T, got []string, names ...string) {
+		t.Helper()
+		if len(got) != 1 {
+			t.Fatalf("want one problem, got %q", got)
+		}
+		for _, n := range append([]string{"v1.0.0"}, names...) {
+			if !strings.Contains(got[0], n) {
+				t.Errorf("problem %q does not name %q", got[0], n)
+			}
+		}
+	}
+	tags := []string{"v1.0.0"}
+	cases := []struct {
+		name  string
+		tags  []string
+		setup func(t *testing.T, repo, root string)
+		want  []string // nil: no problem; else names the one problem holds
+	}{
+		{"unchanged", tags, func(t *testing.T, repo, root string) {}, nil},
+		{"changed_file", tags, func(t *testing.T, repo, root string) {
+			write(t, filepath.Join(root, "v1.0.0", "cli.txt"), "init \n", 0o644)
+		}, []string{"cli.txt", "content differs"}},
+		{"untracked_file", tags, func(t *testing.T, repo, root string) {
+			write(t, filepath.Join(root, "v1.0.0", "extra.txt"), "x\n", 0o644)
+		}, []string{"extra.txt", "added on disk"}},
+		{"mode_changed", tags, func(t *testing.T, repo, root string) {
+			if err := os.Chmod(filepath.Join(root, "v1.0.0", "project", "run.sh"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"run.sh", "mode differs"}},
+		{"deleted_file", tags, func(t *testing.T, repo, root string) {
+			if err := os.Remove(filepath.Join(root, "v1.0.0", "cli.txt")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"cli.txt", "missing on disk"}},
+		{"first_differing_file_only", tags, func(t *testing.T, repo, root string) {
+			write(t, filepath.Join(root, "v1.0.0", "cli.txt"), "init \n", 0o644)
+			write(t, filepath.Join(root, "v1.0.0", "project", "run.sh"), "#!/bin/sh\n# x\n", 0o755)
+		}, []string{"cli.txt"}},
+		{"folder_edited_in_a_later_commit", tags, func(t *testing.T, repo, root string) {
+			write(t, filepath.Join(root, "v1.0.0", "cli.txt"), "later\n", 0o644)
+			gitT(t, repo, "commit", "-a", "-m", "edit after the tag")
+		}, []string{"cli.txt"}},
+		{"tag_without_folder", []string{"v0.1.0", "v1.0.0"}, func(t *testing.T, repo, root string) {
+			gitT(t, repo, "checkout", "--orphan", "old")
+			gitT(t, repo, "rm", "-rf", "-q", ".")
+			gitT(t, repo, "commit", "--allow-empty", "-m", "before the folder")
+			gitT(t, repo, "tag", "v0.1.0")
+			gitT(t, repo, "checkout", "-f", "main")
+		}, nil},
+		{"unpublished_folder", tags, func(t *testing.T, repo, root string) {
+			write(t, filepath.Join(root, "v2.0.0", "cli.txt"), "new\n", 0o644)
+		}, nil},
+		{"empty_tags", nil, func(t *testing.T, repo, root string) {
+			write(t, filepath.Join(root, "v1.0.0", "cli.txt"), "changed\n", 0o644)
+		}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo, root := compatRepo(t)
+			c.setup(t, repo, root)
+			got := frozenProblems(t, repo, root, c.tags)
+			if c.want == nil {
+				if len(got) > 0 {
+					t.Fatalf("no problem expected, got %q", got)
+				}
+				return
+			}
+			one(t, got, c.want...)
+		})
 	}
 }
 

@@ -232,9 +232,9 @@ The first release, `0.1.0`, is the VERSION already on main: run the workflow by 
   pull request runs `scripts/freeze-release` and commits the folder with VERSION, so it holds
   everything main gained since the last release; the branch is rebuilt from main on every
   push, and the folder follows. The folder of a published version (one with a tag) is never
-  edited. Right after the tag, the owner adds the folder's hash to `compatHashes`
-  (`internal/cli/compat_board_test.go`), the hash `TestCompatFixtureIsFrozen` names when it is
-  missing. `scripts/release-check` says to run `scripts/freeze-release <VERSION>` and commit the
+  edited: `TestCompatFixtureIsFrozen` compares each published folder (one with a tag) with the
+  folder at its tag, so nothing is added after a release. CI checks out with full history so the
+  tags exist, and with `CI` set and no tags the test fails. `scripts/release-check` says to run `scripts/freeze-release <VERSION>` and commit the
   folder when it is missing or stale.
 - A command or flag leaves no earlier than two minor releases after it entered
   `internal/cli/deprecation.go`, which keeps it working and names its replacement.
