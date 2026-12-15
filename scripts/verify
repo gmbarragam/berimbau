@@ -3456,7 +3456,9 @@ def upgrade_from_v020(w):
     for args in (("init", "-q", "-b", "main"), ("add", ".berimbau", ".gitignore", "README.md"),
                  ("commit", "-q", "-m", "frozen v0.2.0 board")):
         run(w.name, ["git", *args], w.repo, env)
-    expect("the copy's commit", "bda369239cf9769c7f66ad224181030066716e64\n", w.git("rev-parse", "HEAD").stdout)
+    with open(os.path.join(fixture, "commit"), encoding="utf-8") as f:
+        recorded = f.read().strip()  # the commit update recorded, written by scripts/freeze-release
+    expect("the copy's commit", recorded + "\n", w.git("rev-parse", "HEAD").stdout)
 
     done = w.berimbau("status", "--json")
     expect("status --json: warnings on stderr", "", done.stderr)
@@ -3466,7 +3468,10 @@ def upgrade_from_v020(w):
         raise Failure("status --json", "the frozen cards", one_line(done.stdout))
     expect("the gated card", ("plan", "awaiting_human"), (gated.get("step"), gated.get("status")))
     expect("the untaken card", ("plan", "idle"), (loose.get("step"), loose.get("status")))
-    expect("the finished card", "done", w.json("card", "01m9t7839rktynacempk5px43z", "--json").get("status"))
+    finished = {c.get("title"): c for c in w.json("status", "--done", "--json").get("cards", [])}.get("a finished card")
+    if finished is None:
+        raise Failure("status --done --json", "the finished card", one_line(done.stdout))
+    expect("the finished card", "done", w.json("card", finished["id"], "--json").get("status"))
 
     def tick_to(card, status):
         deadline = time.monotonic() + DONE_TIMEOUT
