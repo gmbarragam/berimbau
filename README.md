@@ -226,4 +226,4 @@ stays in its repository.
 
 MIT, see [LICENSE](LICENSE).
 
-Built with two projects by Fabio Akita: the shared store is [ai-memory](https://github.com/akitaonrails/ai-memory) (MIT), and the optional sandbox is [ai-jail](https://github.com/akitaonrails/ai-jail) (GPL-3.0). berimbau runs them as separate programs and ships neither.
+Built with two projects by Fabio Akita: the shared store is [ai-memory](https://github.com/akitaonrails/ai-memory) (MIT), and the optional sandbox is [ai-jail](https://github.com/akitaonrails/ai-jail) (GPL-3.0). Both run as separate programs, and neither ships with berimbau.
