@@ -1,12 +1,25 @@
-usage: berimbau report <card>
+usage: berimbau report <card> [--pr-body]
 
 Prints the card's merge-decision record as Markdown, built from its events
 alone: the request, the plan, each execution run, the review rounds, the
 validation evidence and the human decisions. It never changes anything,
 takes no lock, and prints the same text every time. It does not read
 board.toml, so it can run inside an agent (a PR agent puts it in the PR body).
+Without --pr-body the report is whole, however long.
 
-report has no --json, and no other flags.
+--pr-body prints at most 65536 bytes, GitHub's limit for a pull request body.
+A report that fits is printed unchanged. A longer one is cut as little as
+needed, and says so under its header:
+  - long check outputs keep their head and tail;
+  - then runs, review rounds and validation visits that are not the last of
+    their step take one line or a few;
+  - then other long texts keep their head and tail too.
+The request, the plan task, the last run and the last evidence of each step,
+the human decisions and the totals are never reduced to a line. A report
+still too long after all that loses its end.
+
+report has no --json.
 
 example:
   berimbau report 01m95ybxn > report.md
+  berimbau report 01m95ybxn --pr-body | gh pr create --fill --body-file -
