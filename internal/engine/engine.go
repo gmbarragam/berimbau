@@ -261,21 +261,24 @@ func takenHere(views []View) []View {
 }
 
 // Overview is what `status` shows: the cards, and how many of this checkout's WIP
-// weight units are used. Name is the project directory's, and Now is when it was read.
+// weight units are used. Weightless counts the cards that run or check here in a step of
+// weight 0, which Used leaves out. Name is the project directory's, and Now is when it
+// was read.
 type Overview struct {
-	Cards     []View
-	Used, WIP int
-	Name      string
-	Now       stamp.Wall
-	Paused    bool
+	Cards      []View
+	Used, WIP  int
+	Weightless int
+	Name       string
+	Now        stamp.Wall
+	Paused     bool
 	// FlowBehind and FetchFailed are nil when there is nothing to say (upstream.go).
 	FlowBehind  *FlowBehind
 	FetchFailed *FetchFailure
 }
 
 // Overview is Status, or Status limited to the cards taken in this checkout when mine, with the capacity and the reservation. Used
-// counts every card of the board either way, and so does the choice of the reserver.
-// It writes nothing.
+// and Weightless count every card of the board either way, and so does the choice of the
+// reserver. It writes nothing.
 func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
 	views, env, board, err := e.status(ctx)
 	if err != nil {
@@ -289,7 +292,11 @@ func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
 	t := &ticker{e: e, runs: runsDir(e.d.Root), flow: env.Flow}
 	ids := make([]string, len(views))
 	for i, v := range views {
-		o.Used += t.slotOnDisk(v.Card).units
+		s := t.slotOnDisk(v.Card)
+		o.Used += s.units
+		if s.kind != noSlot && s.units == 0 {
+			o.Weightless++
+		}
 		ids[i] = v.Card.ID
 	}
 	// Over every card, before the mine filter: a hidden card makes a prefix ambiguous too.
@@ -336,12 +343,13 @@ func shortIDs(ids []string) []string {
 
 // markReserver sets ShortOfRoom on every card of views, which are in id order, that
 // waits for room here, and ReservedSince on the oldest of them that has waited
-// reserve_after.
+// reserve_after. A card of weight 0 never waits for room, whatever waiting-since a
+// weighted step left it.
 func (e *Engine) markReserver(views []View) {
 	after, now := e.d.Config.ReserveAfter, e.d.Clock.Now()
 	reserved := false
 	for i, v := range views {
-		if v.Card.Status != state.Idle || v.Hold != nil {
+		if v.Card.Status != state.Idle || v.Hold != nil || e.weight(v.Card.Step) == 0 {
 			continue
 		}
 		since, ok := waitingSince(runsDir(e.d.Root), v.Card.ID)

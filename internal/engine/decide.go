@@ -47,6 +47,12 @@ func (env Env) fits(units int) bool {
 		(env.MachineWIP == 0 || env.SlotsTaken+env.Elsewhere+units <= env.MachineWIP)
 }
 
+// mayStart reports whether a card of units may start something now. A card of 0 units
+// takes no room, so neither a cap, even one already passed, nor a reservation holds it.
+func (env Env) mayStart(units int) bool {
+	return units == 0 || !env.Reserved && env.fits(units)
+}
+
 // Env is the tick around the card.
 type Env struct {
 	Checkout string // a run is this tick's to act on when its claim came from here
@@ -623,11 +629,9 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 			}
 			return NoRoom{} // not Short: the card keeps its waiting age and writes nothing
 		}
-		if !env.fits(lim.Units()) {
-			return NoRoom{Short: true}
-		}
-		if env.Reserved {
-			return NoRoom{}
+		if !env.mayStart(lim.Units()) {
+			// Short of room, or else it fits and a reservation holds it.
+			return NoRoom{Short: !env.fits(lim.Units())}
 		}
 	}
 	return a

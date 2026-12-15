@@ -105,8 +105,8 @@ func TestLimitsResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fix := board.Resolved{MaxAttempts: 2, MaxResumes: 2, Timeout: 10 * time.Minute, CheckTimeout: 5 * time.Minute, OnExhausted: "failed"}
-	validate := board.Resolved{MaxAttempts: 4, MaxResumes: 2, Timeout: 10 * time.Minute, CheckTimeout: 15 * time.Minute, OnExhausted: "failed"}
+	fix := board.Resolved{MaxAttempts: 2, MaxResumes: 2, Timeout: 10 * time.Minute, CheckTimeout: 5 * time.Minute, OnExhausted: "failed", Weight: 1}
+	validate := board.Resolved{MaxAttempts: 4, MaxResumes: 2, Timeout: 10 * time.Minute, CheckTimeout: 15 * time.Minute, OnExhausted: "failed", Weight: 1}
 	if got := b.Limits("fix"); got != fix {
 		t.Errorf("Limits(fix) = %+v, want %+v (step over defaults)", got, fix)
 	}
@@ -118,7 +118,7 @@ func TestLimitsResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine := board.Resolved{MaxAttempts: 3, MaxResumes: 2, Timeout: 30 * time.Minute, CheckTimeout: 15 * time.Minute, OnExhausted: "awaiting_human"}
+	engine := board.Resolved{MaxAttempts: 3, MaxResumes: 2, Timeout: 30 * time.Minute, CheckTimeout: 15 * time.Minute, OnExhausted: "awaiting_human", Weight: 1}
 	if got := bare.Limits("only"); got != engine {
 		t.Errorf("Limits(only) = %+v, want the engine defaults %+v", got, engine)
 	}
