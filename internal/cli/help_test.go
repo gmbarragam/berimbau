@@ -389,3 +389,83 @@ func TestCardsTopicNamesEveryStatusAndHold(t *testing.T) {
 		}
 	}
 }
+
+// commandGroup is one heading of commandList and the command names listed under it.
+type commandGroup struct {
+	heading string
+	names   []string
+}
+
+// listedGroups parses commandList: `<group>:` headings, then `  berimbau <name> ...` lines.
+func listedGroups(t *testing.T) []commandGroup {
+	t.Helper()
+	var groups []commandGroup
+	heading := regexp.MustCompile(`^[a-z ]+:$`)
+	usageLine := regexp.MustCompile(`^  berimbau (\S+)`)
+	for _, line := range strings.Split(strings.TrimRight(commandList, "\n"), "\n") {
+		m := usageLine.FindStringSubmatch(line)
+		switch {
+		case heading.MatchString(line):
+			groups = append(groups, commandGroup{heading: strings.TrimSuffix(line, ":")})
+		case m != nil && len(groups) > 0:
+			last := &groups[len(groups)-1]
+			last.names = append(last.names, m[1])
+		case m != nil:
+			t.Fatalf("usage line %q comes before any heading", line)
+		case !strings.HasPrefix(line, "   "):
+			t.Fatalf("line %q is neither a heading nor a usage line", line)
+		}
+	}
+	return groups
+}
+
+func TestCommandListIsGrouped(t *testing.T) {
+	want := []commandGroup{
+		{"start and keep a board", []string{"boards", "copy-store", "init", "serve", "service", "update", "upgrade", "version"}},
+		{"move cards", []string{"add", "assign", "back", "cancel", "move", "ok", "stop", "take"}},
+		{"see", []string{"card", "flow", "graph", "inbox", "lessons", "report", "stats", "status"}},
+		{"run by hand", []string{"tick"}},
+		{"help", []string{"help"}},
+	}
+	got := listedGroups(t)
+	for _, g := range got {
+		if len(g.names) == 0 {
+			t.Errorf("group %q has no commands", g.heading)
+		}
+	}
+	if !slices.EqualFunc(got, want, func(a, b commandGroup) bool {
+		return a.heading == b.heading && slices.Equal(a.names, b.names)
+	}) {
+		t.Errorf("command list groups:\n got %v\nwant %v", got, want)
+	}
+}
+
+func TestCommandListIsSorted(t *testing.T) {
+	for _, g := range listedGroups(t) {
+		if !slices.IsSorted(g.names) {
+			t.Errorf("group %q is not alphabetical: %v", g.heading, g.names)
+		}
+	}
+}
+
+func TestEveryCommandIsInAGroup(t *testing.T) {
+	var listed []string
+	for _, g := range listedGroups(t) {
+		listed = append(listed, g.names...)
+	}
+	slices.Sort(listed)
+	if !slices.Equal(listed, commandNames()) {
+		t.Errorf("listed commands %v, want each of %v exactly once", listed, commandNames())
+	}
+}
+
+func TestOverviewHasNoBoardsParagraph(t *testing.T) {
+	const paragraph = "boards lists the boards of this machine"
+	if _, out, _ := run("help"); strings.Contains(out, paragraph) {
+		t.Errorf("help still has the boards paragraph")
+	}
+	// The page of the command says it all, so the overview does not repeat it.
+	if _, out, _ := run("help", "boards"); out != helpText("cmd-boards") || !strings.Contains(out, "Lists the boards registered") {
+		t.Errorf("help boards is not the page of the command:\n%s", out)
+	}
+}
