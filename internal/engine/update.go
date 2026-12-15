@@ -25,6 +25,33 @@ type UpdateReport struct {
 	Pinned    []string // open cards still taken on another flow than the active one
 	// Why says, by card id, why a Pinned card was not moved and what to do.
 	Why map[string]string
+	// Leaves is what the person sees before answering: the open cards of this checkout
+	// the new flow cannot carry (their step or their run's agent is gone), one line each.
+	Leaves []string
+}
+
+// leaves lists, before anything changes, the consented open cards that the flow at
+// tree (board.toml data) leaves without their step or their run's agent.
+func (e *Engine) leaves(ctx context.Context, l *eventlog.Log, data []byte, tree string) ([]string, error) {
+	b, err := board.Parse(data)
+	if err != nil {
+		return nil, nil // repin says so once the flow is active
+	}
+	snap, err := l.Snapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, h := range snap.Cards {
+		c := state.Fold(h)
+		if c.Phase == state.Closed || c.Consent == nil || c.FlowPin == tree || c.NewerEvent != "" {
+			continue
+		}
+		if gone := uncarried(c, b, tree); gone != "" {
+			out = append(out, fmt.Sprintf("card %s would stay on its flow: %s", c.ID, gone))
+		}
+	}
+	return out, nil
 }
 
 // Update brings this checkout and the board's active flow to the upstream's .berimbau/
@@ -60,6 +87,9 @@ func (e *Engine) Update(ctx context.Context, confirm func(UpdateReport) (bool, e
 		return rep, fmt.Errorf("board.toml of flow %s: %w", flow.Short(rep.Plan.To), err)
 	}
 	rep.TooOld = rep.MinEngine != "" && board.EngineBelow(Version, rep.MinEngine)
+	if rep.Leaves, err = e.leaves(ctx, l, data, rep.Plan.To); err != nil {
+		return rep, err
+	}
 	ok, err := confirm(rep)
 	if err != nil {
 		return rep, err

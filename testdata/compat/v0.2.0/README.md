@@ -1,21 +1,27 @@
 # The frozen v0.2.0 board and command line
 
-**Never edit anything here.** These files are what berimbau v0.2.0 wrote; every later engine must
-run them. A test that fails on them is a change that breaks a person who upgrades: fix the change.
-A renamed command or flag gets a row in `internal/cli/deprecation.go`.
+The release pull request writes this folder: `scripts/freeze-release 0.2.0` builds the
+checkout being released and drives it through the steps below. Until `v0.2.0` is tagged, the
+folder follows main. From the tag on, **never edit anything here**: these files are what
+berimbau v0.2.0 wrote, and every later engine must run them. A test that fails on them is a
+change that breaks a person who upgrades: fix the change. A renamed command or flag gets a row in
+`internal/cli/deprecation.go`. The owner adds this folder's hash to `compatHashes`
+(`internal/cli/compat_board_test.go`) right after the tag.
 
 ## Source
 
-No `v0.2.0` tag existed when this was written, so the binary was built from commit `a8e35d6`:
+The binary is built from the checkout the release pull request is made from:
 
 ```
-go build -ldflags "-X berimbau/internal/engine.Version=0.2.0 -X berimbau/internal/engine.Commit=a8e35d6" ./cmd/berimbau
+go build -ldflags "-X berimbau/internal/engine.Version=0.2.0 -X berimbau/internal/engine.Commit=<short sha>" ./cmd/berimbau
 ```
+
+No commit is named here: two runs of the script on one commit write the same bytes.
 
 ## What wrote it
 
 In a throwaway HOME, XDG directories and `BERIMBAU_CONFIG` (`config.toml`, written first), in a new
-repository holding `README.md`, driven by a temporary program:
+repository holding `README.md`, driven by `scripts/freeze-release.py`:
 
 1. `git init -q -b main`
 2. `berimbau init --runner none --platform local --test true`
@@ -27,7 +33,12 @@ repository holding `README.md`, driven by a temporary program:
 7. `add --no-take "a card nobody took"`.
 
 `project/.berimbau/` is that tree without `runs/` and `store/`; `project/gitignore` is init's
-`.gitignore`; `store/` is `.berimbau/store/`; `cli.txt` is v0.2.0's commands, subcommands and flags.
+`.gitignore`; `store/` is `.berimbau/store/`; `cli.txt` is v0.2.0's commands, subcommands and
+flags (`go run ./scripts/cli-surface`); `commit` is the commit `update` recorded.
+
+The script scrubs what differs between two runs: every card, event, run and claim id becomes one
+numbered in the order the events happened, every stamp is a fixed instant of that order, and
+durations, process ids and the checkout id are zero.
 
 ## Using a copy
 
@@ -44,8 +55,8 @@ git add .berimbau .gitignore README.md
 git commit -q -m "frozen v0.2.0 board"
 ```
 
-The commit is `bda369239cf9769c7f66ad224181030066716e64`, the one `update` recorded, so no card is
-held for a changed board.
+The commit is the one in `commit`, the one `update` recorded, so no card is held for a changed
+board.
 
 ## Keys left out
 

@@ -4,9 +4,12 @@ init --platform
 init --test
 init --evidence
 init --evidence-paths
+init --repo
+init --repo-test
 init --auto-merge
 add
 add --no-take
+add --repo
 add --json
 take
 take --json
@@ -27,6 +30,7 @@ cancel --json
 status
 status --mine
 status --done
+status --closed
 status --all
 status --json
 inbox
@@ -48,6 +52,7 @@ flow --json
 graph
 graph --card
 graph --format
+graph --json
 tick
 tick --watch
 tick --interval
@@ -79,3 +84,5 @@ help
 help search
 help search --all
 help search --json
+copy-store
+copy-store --json

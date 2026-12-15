@@ -216,8 +216,14 @@ The first release, `0.1.0`, is the VERSION already on main: run the workflow by 
 ### What a release keeps
 
 - A release reads what the releases before it wrote. `testdata/compat/v<X.Y.Z>` freezes a
-  release's board and command line, and every later main is tested against it: freeze the
-  new version in the release pull request, before it merges.
+  release's board and command line, and every later main is tested against it. The release
+  pull request runs `scripts/freeze-release` and commits the folder with VERSION, so it holds
+  everything main gained since the last release; the branch is rebuilt from main on every
+  push, and the folder follows. The folder of a published version (one with a tag) is never
+  edited. Right after the tag, the owner adds the folder's hash to `compatHashes`
+  (`internal/cli/compat_board_test.go`), the hash `TestCompatFixtureIsFrozen` names when it is
+  missing. `scripts/release-check` says to run `scripts/freeze-release <VERSION>` and commit the
+  folder when it is missing or stale.
 - A command or flag leaves no earlier than two minor releases after it entered
   `internal/cli/deprecation.go`, which keeps it working and names its replacement.
 - A board that uses a key an older engine refuses sets `min_engine` to the first version
