@@ -557,6 +557,29 @@ func TestRow13AttemptsExhausted(t *testing.T) {
 	})
 }
 
+func TestDecideParksOnStalls(t *testing.T) {
+	plain := board.Step{ID: "fix", Agents: []board.AgentEntry{{Name: "fixer"}}}
+	stalled := func(n int) state.Card {
+		c := idleCard()
+		c.Launches, c.Stalls, c.StallSummary = n, n, "CI pending"
+		return c
+	}
+	spent := stalled(3)
+	spent.Attempts, spent.Detail = 3, "failed"
+	failedOn := limits
+	failedOn.OnExhausted = "failed"
+	park := engine.Park{Status: state.AwaitingHuman, Reason: engine.ReasonNotYetRepeated, Detail: "CI pending"}
+	decide(t, []row{
+		{"2 stalls launch", at(stalled(2)).inStep(plain),
+			engine.Launch{Slot: slot(3), Agent: plain.Agents[0], Attempt: 1, Timeout: limits.Timeout}},
+		{"3 stalls park", at(stalled(3)).inStep(plain), park},
+		{"on a paused board", at(stalled(3)).inStep(plain).with(pause), park},
+		{"whatever on_exhausted says", at(stalled(3)).inStep(plain).with(func(x *in) { x.lim = failedOn }), park},
+		{"row 13 wins with the attempts used up", at(spent).inStep(plain),
+			engine.Park{Status: state.AwaitingHuman, Reason: engine.ReasonAttemptsExhausted, Detail: "failed"}},
+	})
+}
+
 func TestRow14WIPPerCheckout(t *testing.T) {
 	running := func(n, wip int) func(*in) { return func(x *in) { x.env.SlotsTaken, x.env.WIP = n, wip } }
 	start := engine.RunCheck{Job: enterJob(1, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout}

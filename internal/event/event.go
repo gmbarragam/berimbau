@@ -174,6 +174,9 @@ type RunEndedData struct {
 	Models         []Usage    `json:"models"` // meta.json models, at most MaxModels; absent on old pages
 	ResumeHex      string     `json:"resume_hex"`
 	FingerprintHex string     `json:"fingerprint_hex"`
+	// SameHead is that the run's working directory had the same HEAD at launch and at
+	// finish. False when unknown, as on old pages.
+	SameHead bool `json:"same_head,omitempty"`
 }
 
 type CheckResultData struct {

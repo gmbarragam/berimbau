@@ -35,7 +35,8 @@ ON: what moves the card
   exit_fail     an exit check failed (a new attempt), or a check or the agent
                 asked for a person
   timeout       the run failed, timed out or was interrupted: it runs again
-  exhausted     attempts or resumes used up
+  exhausted     attempts or resumes used up, or the agent said not yet (75)
+                too many times in a row with no new commit
   stopped       `stop`
   too_heavy     the step weighs more than the machine's wip or the board's
                 max_wip. wip is not in the board, so every step with weight

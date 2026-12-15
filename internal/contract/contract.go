@@ -35,6 +35,7 @@ const (
 	SupervisorLog  = "supervisor.log"
 	SupervisorLock = "supervisor.lock"
 	HomeDir        = "home"
+	HeadFile       = "head.json" // local: written by tick at launch, never read by the supervisor
 )
 
 // MaxMeta is the largest meta.json read.
@@ -128,6 +129,21 @@ type MetaText struct {
 	Changes   string `json:"changes"`
 	Card      string `json:"card"`
 }
+
+// Head is head.json: the directory a run started in and the commit it had there, ""
+// without one.
+type Head struct {
+	Dir  string `json:"dir"`
+	Head string `json:"head"`
+}
+
+// WriteHead writes head.json atomically.
+func WriteHead(dir string, h Head) error {
+	return writeJSON(filepath.Join(dir, HeadFile), h, os.Rename)
+}
+
+// ReadHead returns an error matching fs.ErrNotExist when there is no head.json.
+func ReadHead(dir string) (Head, error) { return readJSON[Head](filepath.Join(dir, HeadFile)) }
 
 // Approval is one entry of approvals.json (BERIMBAU_APPROVALS): a person passed the
 // gate of Step, judging Run, whose meta.json fingerprint was Fingerprint, raw.

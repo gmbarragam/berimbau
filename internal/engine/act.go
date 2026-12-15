@@ -58,6 +58,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		return t.append(ctx, t.event(c, event.Interrupted, &a.Run.ID, d, textOf("resume", hint)))
 	case Finish:
 		d, text := t.runEnded(c.ID, a.Run, a.Outcome, &a.Exit, ct)
+		d.SameHead = t.sameHead(ctx, c.ID, a.Run.ID, ct)
 		return t.append(ctx, t.event(c, event.RunEnded, &a.Run.ID, d, text))
 	case Interrupt:
 		return t.interrupt(ctx, c, a, ct)
@@ -83,7 +84,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		d := event.ParkedData{Status: string(a.Status), Reason: a.Reason}
 		return t.append(ctx, t.event(c, event.Parked, nil, d, textOf("detail", a.Detail)))
 	case Launch:
-		return t.launch(ctx, c, a)
+		return t.launch(ctx, c, a, ct)
 	}
 	panic(fmt.Sprintf("engine: no act for %T", a))
 }
@@ -99,7 +100,7 @@ func (t *ticker) append(ctx context.Context, ev event.Event) error {
 
 // launch claims the slot and starts the run, up to the supervisor. The next turn of the card's loop
 // sees proc.json and adopts the run, the same way a tick that crashed here would.
-func (t *ticker) launch(ctx context.Context, c state.Card, a Launch) error {
+func (t *ticker) launch(ctx context.Context, c state.Card, a Launch, ct *CardTick) error {
 	argv, _, err := t.e.d.Board.Agent(a.Agent.Name)
 	if err != nil {
 		return err
@@ -149,12 +150,44 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch) error {
 	if err != nil {
 		return err
 	}
+	if t.e.d.Repo != nil {
+		h := contract.Head{Dir: spec.Dir, Head: t.headOf(ctx, spec.Dir, run, ct)}
+		if err := contract.WriteHead(dir, h); err != nil {
+			return err
+		}
+	}
 	t.at("materialized")
 	if _, err := supervise.Launch(t.e.d.Supervisor, dir, spec); err != nil {
 		return err
 	}
 	t.at("launched")
 	return nil
+}
+
+// headOf is the HEAD commit at dir, "" without one or when git fails, which warns.
+func (t *ticker) headOf(ctx context.Context, dir, run string, ct *CardTick) string {
+	head, err := t.e.d.Repo.HeadOf(ctx, dir)
+	if err != nil {
+		ct.warn("run %s: cannot read HEAD in %s: %v", run, dir, err)
+		return ""
+	}
+	return head
+}
+
+// sameHead reports whether the HEAD where run started is the one head.json recorded at
+// its launch. Unknown, without that file, is false.
+func (t *ticker) sameHead(ctx context.Context, card, run string, ct *CardTick) bool {
+	if t.e.d.Repo == nil {
+		return false
+	}
+	h, err := contract.ReadHead(t.runDir(card, run))
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			ct.warn("run %s: %v", run, err)
+		}
+		return false
+	}
+	return t.headOf(ctx, h.Dir, run, ct) == h.Head
 }
 
 // feedback is what the next agent reads in BERIMBAU_FEEDBACK, and whether it has any:

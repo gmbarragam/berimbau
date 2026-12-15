@@ -22,7 +22,7 @@ const (
 	OnExitPass    = "exit_pass"    // the step passed: to the next step, or to its gate
 	OnExitFail    = "exit_fail"    // an exit check failed, or a check or the agent asked for a person
 	OnEnterFail   = "enter_fail"   // an enter or when check did not let the step start
-	OnExhausted   = "exhausted"    // attempts or resumes used up
+	OnExhausted   = "exhausted"    // attempts or resumes used up, or not_yet repeated
 	OnGateApprove = "gate_approve" // `ok`
 	OnGateReject  = "gate_reject"  // `back` at the step's gate (stored kind: rejected)
 	OnReject      = "reject"       // `back --to <step>`, or `back` of a running, idle or interrupted card
@@ -158,7 +158,8 @@ func Transitions(b *board.Board) []Edge {
 		switch {
 		case agents:
 			out.add(s.ID, exhausted, OnExhausted, "attempts used up")
-			out.add(s.ID, NodeHuman, OnExhausted, "resumes used up")
+			// Both ask a person whatever on_exhausted says.
+			out.add(s.ID, NodeHuman, OnExhausted, "resumes used up, or not_yet repeated with no new commit")
 		case checks:
 			out.add(s.ID, exhausted, OnExhausted, "a failing check parks at once")
 		}

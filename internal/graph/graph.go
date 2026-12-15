@@ -69,7 +69,7 @@ func Follow(h eventlog.History) Trail {
 					to = engine.NodeFailed
 				}
 				take(s, to, engine.OnExhausted)
-			case engine.ReasonResumesExhausted:
+			case engine.ReasonResumesExhausted, engine.ReasonNotYetRepeated:
 				take(s, engine.NodeHuman, engine.OnExhausted)
 			case engine.ReasonNoAgentMatched:
 				take(s, engine.NodeHuman, engine.OnEnterFail)

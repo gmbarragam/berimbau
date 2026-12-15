@@ -169,6 +169,12 @@ scenarios:
                 a file and outlives it; the second prints the file and what
                 BERIMBAU_FEEDBACK holds, the note of the timed-out run.
 
+  not-yet-stall
+                an agent that writes a summary, commits nothing and always exits
+                75: ticks run it 3 times, then the card waits for a person as
+                not_yet_repeated with the summary as detail, shown by status,
+                card and report, and nothing more runs; back runs it again.
+
   lessons      a board whose markdown check fails with a known line and three cards that
                 park for a person: two are sent back with reasons that differ only
                 in a card id and a sha, one with a line of the check's output:
@@ -1459,6 +1465,62 @@ def timeout_note(w):
     for want in ("was stopped at its time limit of 2s", "run git status and git diff first", "wip.txt: half of the work"):
         if want not in seen:
             raise Failure("second attempt", f"it to see {want!r}", one_line(seen))
+
+
+def not_yet_stall(w):
+    """An agent that keeps saying 75 with no new commit is not launched forever."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    log = os.path.join(w.dir, "agent")
+    os.makedirs(log)
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "ship"\nagents = [{ name = "shipper" }]\nmax_attempts = 2\n')
+    os.makedirs(os.path.join(w.repo, ".berimbau", "agents"), exist_ok=True)
+    summary = "Body is too long (maximum is 65536 characters)"
+    write(os.path.join(w.repo, ".berimbau", "agents", "shipper"),
+          f'#!/bin/sh\necho run >> "{log}/runs"\n'
+          f'printf \'%s\' \'{{"text":{{"summary":"{summary}"}}}}\' > "$BERIMBAU_RUN_DIR/meta.json"\nexit 75\n', 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "ship it", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the new card", "none")
+
+    def now():
+        return next(c for c in w.cards() if c.get("id") == card)
+
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while now().get("status") != "awaiting_human":
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"card {card} parked within {DONE_TIMEOUT}s", one_line(now()))
+        w.berimbau("tick")
+        time.sleep(0.2)
+    for _ in range(5):  # nothing more is launched
+        w.berimbau("tick")
+        time.sleep(0.2)
+
+    def runs():
+        with open(os.path.join(log, "runs"), encoding="utf-8") as f:
+            return len(f.read().splitlines())
+
+    expect("agent runs", 3, runs())
+    status = w.berimbau("status").stdout
+    if "said not_yet 3 times with no new commit" not in status:
+        raise Failure("status", "the reason in words", one_line(status))
+    view = w.json("card", card, "--json")
+    for key, value in (("status", "awaiting_human"), ("reason", "not_yet_repeated"), ("detail", summary)):
+        expect(f"card --json: {key}", value, view.get(key, "(absent)"))
+    report = w.berimbau("report", card).stdout
+    if "not_yet_repeated" not in report:
+        raise Failure("report", "the park's reason", one_line(report))
+    # back gives a fresh allowance: the agent runs again.
+    w.berimbau("back", card, "the body is shorter now")
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while runs() < 4:
+        if time.monotonic() > deadline:
+            raise Failure("tick", "a fourth run after back", one_line(now()))
+        w.berimbau("tick")
+        time.sleep(0.2)
 
 
 def lessons(w):
@@ -3597,6 +3659,7 @@ SCENARIOS = {
     "stats": stats,
     "back": back,
     "timeout-note": timeout_note,
+    "not-yet-stall": not_yet_stall,
     "lessons": lessons,
     "board-config": board_config,
     "newer-engine": newer_engine,
