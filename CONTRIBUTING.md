@@ -12,7 +12,10 @@ packages. Both need make, Go and python3.
   then the last three targets below.
 - `make quick`: `make all` without `-race`, and a product package that did not
   change comes from Go's test cache, also one another worktree left there. A test
-  that opens files of the repository runs again in a new worktree.
+  that opens files of the repository runs again in a new worktree. Where the
+  machine has `/dev/shm`, its temporary directories are there, in memory: on
+  disk the packages stall each other. `make quick QUICK_TMPDIR=` keeps the
+  system's temporary directory.
 - `make test`: the product's tests with `-race`, and the runner's Python unit tests.
 - `make rules`: the tests of the repo's own rules (`AGENTS.md`).
 - `make verify`: every scenario of `scripts/verify`.

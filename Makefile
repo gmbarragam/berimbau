@@ -34,8 +34,12 @@ all:
 	$(MAKE) rules
 	$(MAKE) verify
 
+# Its temp dirs are in memory where the machine has /dev/shm: the tests fsync and delete
+# many small trees, and packages side by side on one disk stall each other. `make all`
+# keeps the disk, and so does `make quick QUICK_TMPDIR=`.
+QUICK_TMPDIR = /dev/shm
 quick:
-	$(MAKE) all TEST_RACE= TEST_COUNT=
+	$(MAKE) all TEST_RACE= TEST_COUNT= $$([ -d "$(QUICK_TMPDIR)" ] && [ -w "$(QUICK_TMPDIR)" ] && echo "TMPDIR=$(QUICK_TMPDIR)")
 
 # The binary with its version, as `berimbau upgrade --from` builds it: the release tag
 # on HEAD, or the last one, the commits since and the commit. `make build BIN=path`.

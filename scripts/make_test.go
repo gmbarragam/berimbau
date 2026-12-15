@@ -205,6 +205,16 @@ func TestQuickDiffersFromAllOnlyInRaceAndCount(t *testing.T) {
 	}
 }
 
+// make quick hands its sub-make a TMPDIR in memory, and none when told not to.
+func TestQuickPutsTempDirsInMemory(t *testing.T) {
+	if quick := dryRun(t, "quick"); !strings.Contains(quick, `echo "TMPDIR=/dev/shm"`) {
+		t.Errorf("make -n quick sets no TMPDIR in memory:\n%s", quick)
+	}
+	if off := dryRun(t, "quick", "QUICK_TMPDIR="); strings.Contains(off, "/dev/shm") {
+		t.Errorf("make -n quick QUICK_TMPDIR= still uses /dev/shm:\n%s", off)
+	}
+}
+
 func TestQuickKeepsUncachedPackages(t *testing.T) {
 	quick := dryRun(t, "quick")
 	uncached := slices.ContainsFunc(recipeLines(quick), func(fields []string) bool {

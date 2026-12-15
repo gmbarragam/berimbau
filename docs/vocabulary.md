@@ -145,6 +145,7 @@ several roles has one row that lists them in `kind`.
 | `tests` | job of the `ci` workflow, check of this repository's board | the job runs `make all`, the check `make quick` |
 | `Makefile` | file | this repository's checks, run by the board and CI |
 | `quick` | target of `Makefile` | `make all` without `-race`, unchanged packages from Go's test cache; the board's `tests` check |
+| `QUICK_TMPDIR` | variable of `Makefile` | where `make quick` puts temporary directories, `/dev/shm` unless set |
 | `changed` | target of `Makefile`, value of `--scenario` | `go test` with its cache on the packages that differ from `origin/main` and their importers, for use while working, not the gate; the scenario runs the target in a small module |
 | `scripts/changed` | file | the program of `make changed` |
 | `test` | target of `Makefile` | the product's tests and the runner's Python unit tests |
