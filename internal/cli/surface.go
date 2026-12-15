@@ -8,7 +8,7 @@ import (
 // surfaceOrder is the order Surface lists commands in, the one cli.txt of testdata/compat has
 // always had; a command it does not name follows, alphabetically.
 var surfaceOrder = strings.Fields("init add take ok back assign move stop cancel status inbox card report " +
-	"stats lessons flow graph tick update version upgrade serve service boards help")
+	"stats lessons flow graph tick update version upgrade uninstall serve service boards help")
 
 // ownJSON is the commands that read their own arguments and take --json.
 var ownJSON = map[string]bool{"tick": true, "stats": true, "lessons": true, "flow": true, "graph": true,
