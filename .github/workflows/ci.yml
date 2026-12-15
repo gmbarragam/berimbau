@@ -33,6 +33,16 @@ jobs:
           go-version-file: go.mod
       - run: sh scripts/release-check
 
+  template-trailer:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: sh scripts/template-trailer "origin/${{ github.base_ref }}" HEAD^2
+
   install-check:
     strategy:
       fail-fast: false

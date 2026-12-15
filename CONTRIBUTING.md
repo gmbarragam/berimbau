@@ -103,7 +103,7 @@ path a person should see before merge: stored records, `.berimbau/`, `.github/`,
 the files `init` copies into projects (and `embed.go`, which says what some of them
 are), the brief, `AGENTS.md` and the `CLAUDE.md`
 that points to it, the gate itself (this script, the `Makefile`, the release and
-install checks CI runs, and their tests) and the rule tests `AGENTS.md` names plus `scripts/rules_test.go`.
+install checks and the template-trailer check CI runs, and their tests) and the rule tests `AGENTS.md` names plus `scripts/rules_test.go`.
 It exits 0 when there is none, and 1 when there is one.
 
 The board's `merge` step merges a two-way door as `.berimbau/auto-merge` on main
@@ -123,6 +123,34 @@ the board's counts. Fetch first, because a stale local branch can miss a revert.
 scripts/two-way-door origin/main HEAD
 git fetch origin && berimbau stats --since 7d
 ```
+
+## Template trailer
+
+A commit that changes this repository's own board (`.berimbau/agents/`,
+`.berimbau/checks/` or `.berimbau/board.toml`) says whether the lesson was carried to
+the files `init` copies into projects (`internal/cli/initfiles/`). Its message ends
+with one trailer line:
+
+- `Template: ported`: the lesson is also in `internal/cli/initfiles/`.
+- `Template: n/a <reason>`: only this repository needs it. The reason is required;
+  `n/a` alone fails.
+
+The line must be in the last paragraph of the message (the trailer block). Commits
+that touch nothing of the board need no line, and neither do commits already on
+main: the check reads `<base>..<head>`, the commits after the merge base. A merge
+of main into the branch counts only what it changes against its first parent, and the
+commits it brings in are not read.
+
+CI runs `scripts/template-trailer` on pull requests only (a push to main has no
+base). For each commit without the line it prints the commit, the touched paths and
+the line to add. Run it locally with:
+
+```sh
+scripts/template-trailer origin/main HEAD
+```
+
+The builder and fixer agents never edit `.berimbau/`, so they never hit it, and
+their commits keep the one trailer their instructions give.
 
 ## Measuring tests
 
