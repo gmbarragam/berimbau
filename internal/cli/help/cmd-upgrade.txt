@@ -26,6 +26,7 @@ flags:
                      it in upgrade-from, next to config.toml, and later
                      upgrades without --from use it. A later --from does not
                      replace the record.
+  --json             accepted and ignored: upgrade prints text
 
 A machine whose version is below the board's min_engine does not claim cards;
 upgrade is how it catches up.
