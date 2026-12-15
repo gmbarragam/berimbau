@@ -41,6 +41,7 @@ inbox --json
 card
 card --json
 report
+report --pr-body
 stats
 stats --since
 stats --json
@@ -66,6 +67,8 @@ version --json
 upgrade
 upgrade --from
 upgrade --json
+uninstall
+uninstall --yes
 serve
 serve --interval
 serve --once
@@ -78,6 +81,8 @@ boards
 boards --json
 boards pause
 boards pause --json
+boards remove
+boards remove --json
 boards resume
 boards resume --json
 help
