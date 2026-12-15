@@ -36,32 +36,37 @@ import (
 )
 
 // commandList is the usage lines, shared by the usage error and the help overview.
-const commandList = `  berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>]
-                [--evidence <cmd> --evidence-paths <paths>] [--auto-merge]
-  berimbau add <words> [--no-take] [--json]
-  berimbau take <card> [--json]
-  berimbau ok [<card>] [<note>] [--json]
-  berimbau back [<card>] <reason> [--to <step>] [--json]
-  berimbau assign <card> <github:login|none> [--step] [--json]
-  berimbau move <card> <step> [<reason>] [--json]
-  berimbau stop <card> [<reason>] [--json]
-  berimbau cancel <card> [<reason>] [--json]
-  berimbau status [--mine] [--done] [--closed] [--all] [--json]
-  berimbau inbox [-i] [--all] [--json]
-  berimbau card <card> [--json]
-  berimbau report <card> [--pr-body]
-  berimbau stats [--since <duration>] [--json]
-  berimbau lessons [--since <duration>] [--json]
-  berimbau flow --json
-  berimbau graph [--card <card>] [--format mermaid|dot|text]
-  berimbau tick [--json]
-  berimbau update [--yes] [--json]
+const commandList = `start and keep a board:
+  berimbau boards [pause|resume <board>] [--json]
   berimbau copy-store <config.toml> [--json]
-  berimbau version [--json]
-  berimbau upgrade [--from <checkout>]
+  berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>]
+                [--evidence <cmd> --evidence-paths <paths>] [--auto-merge]
   berimbau serve [--interval <duration>] [--once]
   berimbau service install|uninstall|status [--json]
-  berimbau boards [pause|resume <board>] [--json]
+  berimbau update [--yes] [--json]
+  berimbau upgrade [--from <checkout>]
+  berimbau version [--json]
+move cards:
+  berimbau add <words> [--no-take] [--json]
+  berimbau assign <card> <github:login|none> [--step] [--json]
+  berimbau back [<card>] <reason> [--to <step>] [--json]
+  berimbau cancel <card> [<reason>] [--json]
+  berimbau move <card> <step> [<reason>] [--json]
+  berimbau ok [<card>] [<note>] [--json]
+  berimbau stop <card> [<reason>] [--json]
+  berimbau take <card> [--json]
+see:
+  berimbau card <card> [--json]
+  berimbau flow --json
+  berimbau graph [--card <card>] [--format mermaid|dot|text]
+  berimbau inbox [-i] [--all] [--json]
+  berimbau lessons [--since <duration>] [--json]
+  berimbau report <card> [--pr-body]
+  berimbau stats [--since <duration>] [--json]
+  berimbau status [--mine] [--done] [--closed] [--all] [--json]
+run by hand:
+  berimbau tick [--json]
+help:
   berimbau help [<topic>|<command>|search <words> [--all] [--json]]
 `
 

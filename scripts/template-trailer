@@ -1,0 +1,47 @@
+#!/bin/sh
+# Says whether every commit that changes this repository's own board carries a Template
+# trailer: "Template: ported" (the lesson is also in internal/cli/initfiles/) or
+# "Template: n/a <reason>" (only this repository needs it).
+#
+# usage: scripts/template-trailer [<base> [<head>]]   the commits of base..head, that is
+#                                                       those after the merge base
+#                                                       (origin/main, HEAD)
+# exit 0: every commit that touches the board has the trailer. exit 1: one has not, each
+# printed with its paths and the line to add. exit 2: usage or git error.
+
+base=${1:-origin/main}
+head=${2:-HEAD}
+[ $# -le 2 ] || { echo "usage: scripts/template-trailer [<base> [<head>]]" >&2; exit 2; }
+
+# First parent only: the commits a merge of main brought in are main's, not the branch's.
+shas=$(git rev-list --first-parent --reverse "$base..$head") || exit 2
+
+# The paths of a commit. A merge lists only what differs from all its parents (a conflict
+# resolution): what it brings in from main is main's, not the branch's.
+paths() {
+	if git rev-parse -q --verify "$1^2" >/dev/null; then
+		git diff-tree -c --no-commit-id --name-only -r "$1"
+	elif git rev-parse -q --verify "$1^" >/dev/null; then
+		git diff --no-renames --name-only "$1^" "$1"
+	else
+		git diff-tree --root --no-commit-id --name-only -r --no-renames "$1"
+	fi
+}
+
+touching=0
+failed=0
+for sha in $shas; do
+	hit=$(paths "$sha" | grep -E '^(\.berimbau/agents/|\.berimbau/checks/|\.berimbau/board\.toml$)' | tr '\n' ' ') || true
+	[ -n "$hit" ] || continue
+	touching=$((touching + 1))
+	if git log -1 --format=%B "$sha" | git interpret-trailers --parse | grep -Eq '^(Template: ported|Template: n/a [^[:space:]].*)$'; then
+		continue
+	fi
+	failed=1
+	short=$(git rev-parse --short "$sha")
+	subject=$(git log -1 --format=%s "$sha")
+	echo "$short $subject: touches ${hit% } but has no Template trailer. Add one line to its message: \"Template: ported\" (the lesson is also in internal/cli/initfiles/) or \"Template: n/a <reason>\" (only this repository needs it)."
+done
+
+[ $failed = 0 ] || exit 1
+echo "template-trailer: ok ($touching commits touch the board)"

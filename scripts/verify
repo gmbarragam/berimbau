@@ -300,6 +300,11 @@ scenarios:
                 --done lists both cards, card shows the done one's history and
                 tick runs the idle one to done.
 
+  help-groups   berimbau help and the usage error of a bad command list the
+                commands in five groups (start and keep a board, move cards,
+                see, run by hand, help), alphabetical in each, and no boards
+                paragraph.
+
   changed       needs go (also with --binary) and make. A small module of four
                 packages in a repository with an origin/main, with this checkout's
                 Makefile and scripts/changed: make changed runs with nothing
@@ -315,6 +320,12 @@ scenarios:
                 the network, ai-memory, a terminal, or never ends) is in SKIPPED
                 with its reason, printed when it is passed over. An entry that
                 matches no example fails, and so does an example that fails.
+
+  template-trailer
+                scripts/template-trailer in a throwaway repository: a branch
+                commit that touches .berimbau/checks/x with no trailer exits 1
+                and the output names the commit, the path and the two lines to
+                add; amended with "Template: n/a only this repo" it exits 0.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -3706,6 +3717,28 @@ def copy_store(w):
             raise Failure("copy-store with the right key", "every page copied", one_line(finished))
 
 
+def help_groups(w):
+    """The command list of help and of the usage error: five groups, each one alphabetical."""
+    want = [("start and keep a board", ["boards", "copy-store", "init", "serve", "service", "update", "upgrade", "version"]),
+            ("move cards", ["add", "assign", "back", "cancel", "move", "ok", "stop", "take"]),
+            ("see", ["card", "flow", "graph", "inbox", "lessons", "report", "stats", "status"]),
+            ("run by hand", ["tick"]),
+            ("help", ["help"])]
+    shown = {"help": w.berimbau("help").stdout,
+             "usage error": w.berimbau("no-such-command", want=1).stderr}
+    for where, text in shown.items():
+        got, heading = [], None
+        for line in text.splitlines():
+            if re.fullmatch(r"[a-z ]+:", line) and line[:-1] in [g for g, _ in want]:
+                heading = (line[:-1], [])
+                got.append(heading)
+            elif heading and (m := re.match(r"  berimbau (\S+)", line)):
+                heading[1].append(m.group(1))
+        expect(f"{where}: groups and their commands", want, [(g, names) for g, names in got])
+        if "berimbau boards lists" in text:
+            raise Failure(where, "no boards paragraph", one_line(text))
+
+
 def changed(w):
     """make changed in a small module: nothing, then a leaf, then internal/state."""
     env = dict(os.environ)
@@ -3899,6 +3932,28 @@ def help_examples(w):
         raise Failure("help examples", "every example to exit 0", "; ".join(failures))
 
 
+def template_trailer(w):
+    """scripts/template-trailer in a throwaway repository: a board commit needs its trailer."""
+    script = os.path.join(CHECKOUT, "scripts", "template-trailer")
+
+    def check(want):
+        return run(w.name, ["sh", script, "main", "HEAD"], w.repo, w.env(), want=want)
+
+    first_commit(w)
+    w.git("switch", "-q", "-c", "work")
+    os.makedirs(os.path.join(w.repo, ".berimbau", "checks"))
+    write(os.path.join(w.repo, ".berimbau", "checks", "x"), "echo ok\n")
+    w.git("add", ".berimbau/checks/x")
+    w.git("commit", "-q", "-m", "fix(board): a check")
+    short = w.git("rev-parse", "--short", "HEAD").stdout.strip()
+    bare = check(1)
+    for want in (short, "fix(board): a check", ".berimbau/checks/x", "Template: ported", "Template: n/a <reason>"):
+        if want not in bare.stdout:
+            raise Failure("template-trailer without the line", f"output naming {want!r}", repr(bare.stdout))
+    w.git("commit", "-q", "--amend", "-m", "fix(board): a check\n\nTemplate: n/a only this repo")
+    expect("template-trailer with the line", True, "1 commits touch the board" in check(0).stdout)
+
+
 PR_BODY_MAX = 65536  # GitHub's limit for a pull request body
 PR_BODY_FAILURES = 3  # the engine keeps 32 KiB of each check output, so three are above PR_BODY_MAX
 
@@ -4003,8 +4058,10 @@ SCENARIOS = {
     "upgrade-from-v0.2.0": upgrade_from_v020,
     "two-people": two_people,
     "copy-store": copy_store,
+    "help-groups": help_groups,
     "changed": changed,
     "help-examples": help_examples,
+    "template-trailer": template_trailer,
 }
 
 
