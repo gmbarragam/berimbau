@@ -55,10 +55,11 @@ unless you ask for it with --auto-merge and then turn it on.
 steps:
   plan      the planner writes the task into the card
   build     the builder implements it on branch card/<id8>; exit tests
-  pr        github: the shipper opens the PR; enter tests, exit pr-synced
+  pr        github: the shipper opens the PR; weight 0; exit pr-synced
   review    the fixer works only when a check fails; exit tests (github:
             merged-tests), review and (github) pr-synced; 3 attempts
-  validate  github: no agent; exit merged-tests, pr-synced
+  validate  github: no agent; exit pr-synced (the suite runs twice per card:
+            build exit and review exit)
 
 checks:
   tests         runs the project's test command in the card's worktree

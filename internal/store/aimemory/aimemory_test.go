@@ -46,6 +46,25 @@ func TestConformance(t *testing.T) {
 		Open:       func(backing, author string) store.Pages { return tamperer{open(backing, author)} },
 		Authors:    [2]string{"alice", "bob"},
 	})
+	if t.Failed() {
+		t.Log(srv.logTail())
+	}
+}
+
+// logTail is the end of the server's log, for a failure message: "" when there is none.
+func (s *server) logTail() string {
+	if s.dir == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(s.dir, "serve.log"))
+	if err != nil {
+		return ""
+	}
+	const keep = 3000
+	if len(data) > keep {
+		data = data[len(data)-keep:]
+	}
+	return "\nserve.log tail:\n" + string(data)
 }
 
 // tamperer adds what berimbau never does, over the server's own API, so the store
@@ -213,8 +232,25 @@ func open(name, author string) *Store {
 	return &Store{URL: b.URL, Workspace: b.Workspace, Project: b.Project, Key: string(key), PageSize: 2}
 }
 
+// tempBase is where the throwaway server keeps its data: memory-backed when the box
+// has /dev/shm. The server syncs its database on every write, and on a disk that
+// other test packages are writing to (make quick) one sync can wait minutes: measured
+// with the io pressure at 40% (/proc/pressure/io), creates took 30 s and more, while
+// the same creates take 60 ms on an idle disk. What the test checks is the client,
+// not the server's durability, so the disk is left out of it.
+func tempBase() string {
+	if fi, err := os.Stat("/dev/shm"); err == nil && fi.IsDir() {
+		if f, err := os.CreateTemp("/dev/shm", "berimbau-probe-"); err == nil {
+			f.Close()
+			os.Remove(f.Name())
+			return "/dev/shm"
+		}
+	}
+	return ""
+}
+
 func (s *server) start() error {
-	dir, err := os.MkdirTemp("", "berimbau-aimemory-")
+	dir, err := os.MkdirTemp(tempBase(), "berimbau-aimemory-")
 	if err != nil {
 		return err
 	}
@@ -281,7 +317,7 @@ func (s *server) start() error {
 	for i := 0; ; i++ {
 		select {
 		case <-s.exited:
-			return fmt.Errorf("ai-memory serve exited; see %s", log.Name())
+			return fmt.Errorf("ai-memory serve exited; see %s%s", log.Name(), s.logTail())
 		case <-time.After(100 * time.Millisecond):
 		}
 		_, err := s.request(rootKey, http.MethodGet, "/api/v1/workspaces", nil)
@@ -289,7 +325,7 @@ func (s *server) start() error {
 			break
 		}
 		if i == 300 {
-			return fmt.Errorf("ai-memory serve on %s did not answer: %v", addr, err)
+			return fmt.Errorf("ai-memory serve on %s did not answer: %v%s", addr, err, s.logTail())
 		}
 	}
 	keys := map[string]string{"root": rootKey}

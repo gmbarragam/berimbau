@@ -234,6 +234,6 @@ by an engine that does not know the key, so no old engine reads `repo` as nothin
 
 A board written by v0.2.0 loads and runs on every later engine: its `board.toml`, its `config.toml` and its store.
 A command, subcommand or flag is renamed or removed only through the deprecation table
-(`internal/cli/deprecation.go`). The frozen board and command line in `testdata/compat/v0.2.0/` are never edited.
+(`internal/cli/deprecation.go`). The board and command line of a published version, in `testdata/compat/v<X.Y.Z>/`, are never edited; the release pull request writes the folder of the version it publishes (`scripts/freeze-release`).
 `TestCompatBoardRuns`, `TestCompatSurfaceParses`, `TestCompatFixtureIsFrozen` and
 `scripts/verify --scenario upgrade-from-v0.2.0` hold this.
