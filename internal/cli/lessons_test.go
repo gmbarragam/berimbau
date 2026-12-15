@@ -50,6 +50,10 @@ func lessonsBoard(t *testing.T) (*repo, []string) {
 		ids = append(ids, c.ID)
 	}
 	r.ok("tick")
+	// The first tick only launches. The docs check has failed, and left the output that
+	// marks a group as caught, once a tick has run after the agents ended.
+	nothingLeft(t, filepath.Join(r.root, ".berimbau", "runs"))
+	r.ok("tick")
 	r.ok("back", ids[0], "card "+ids[0]+" failed at 4157a24: missing documentation")
 	r.ok("back", ids[1], "card "+ids[1]+" failed at eb55bd4: missing documentation")
 	r.ok("back", ids[2], "it said: "+docsLine)
