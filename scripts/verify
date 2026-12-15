@@ -166,6 +166,10 @@ scenarios:
                 --since 72h and --json give each count, name the revert and its
                 pull request, and --since 0 is refused.
 
+  pr-body       a card whose exit check prints 1000 lines and fails three times:
+                report is above 65536 bytes, report --pr-body is at most that,
+                starts with "# Report", says what was cut and is the same twice.
+
   back          takes a few seconds. A board with a sleeping agent, a card taken
                 and ticked until the agent runs, then back "<reason>" on the running
                 card: the first agent's pid is gone, the next tick starts the agent
@@ -3744,6 +3748,64 @@ def changed(w):
         w.git("checkout", "-q", "--", ".")
 
 
+PR_BODY_MAX = 65536  # GitHub's limit for a pull request body
+PR_BODY_FAILURES = 3  # the engine keeps 32 KiB of each check output, so three are above PR_BODY_MAX
+
+
+def pr_body(w):
+    """A card whose report is too long for a pull request body: report --pr-body fits it."""
+    first_commit(w)
+    init(w, "local")
+    board = os.path.join(w.repo, ".berimbau")
+    write(os.path.join(board, "board.toml"),
+          f'[defaults]\nmax_attempts = {PR_BODY_FAILURES + 2}\n\n'
+          '[[step]]\nid = "build"\nagents = [{ name = "ok" }]\nexit = [{ check = "noisy" }]\n')
+    tries = os.path.join(w.dir, "tries")
+    noisy = (f'#!/bin/sh\necho x >> "{tries}"\n'
+             f'[ "$(wc -l < "{tries}")" -gt {PR_BODY_FAILURES} ] && exit 0\n'
+             'i=0\nwhile [ $i -lt 1000 ]; do echo "noisy line $i: a test that failed and said a lot about it"; '
+             'i=$((i+1)); done\nexit 1\n')
+    for kind, name, text in (("agents", "ok", "#!/bin/sh\ntrue\n"), ("checks", "noisy", noisy)):
+        os.makedirs(os.path.join(board, kind), exist_ok=True)
+        write(os.path.join(board, kind, name), text, 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "a card with a long report", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the new card", "none")
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while [c.get("status") for c in w.cards()] != ["done"]:  # not card --json: it holds every output
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"card {card} done within {DONE_TIMEOUT}s", one_line(w.cards()))
+        w.berimbau("tick")
+        time.sleep(0.2)
+
+    def report(*flags):  # the report is long: its size is shown, not its text
+        done = subprocess.run([w.binary, "report", card, *flags], cwd=w.repo, env=w.env(), stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=COMMAND_TIMEOUT)
+        say(f"[{w.name}] $ {shlex.join(['berimbau', 'report', card, *flags])}\n"
+            f"[{w.name}] exit {done.returncode}, {len(done.stdout)} bytes")
+        if done.returncode != 0:
+            raise Failure("report", "exit 0", f"exit {done.returncode}: {one_line(done.stderr)}")
+        return done.stdout
+
+    whole = report()
+    if len(whole) <= PR_BODY_MAX:
+        raise Failure("report", f"more than {PR_BODY_MAX} bytes", f"{len(whole)}")
+    fit = report("--pr-body")
+    if len(fit) > PR_BODY_MAX:
+        raise Failure("report --pr-body", f"at most {PR_BODY_MAX} bytes", f"{len(fit)}")
+    text = fit.decode("utf-8")
+    notice = f"> Cut to fit {PR_BODY_MAX} bytes. "
+    for part in (notice, f"`berimbau report {card}`", "bytes cut ...]"):
+        if part not in text:
+            raise Failure("report --pr-body", repr(part), one_line(text))
+    if not text.startswith("# Report"):
+        raise Failure("report --pr-body", "a first line starting '# Report'", one_line(text))
+    say("\n".join(line for line in text.splitlines() if line.startswith("> ")))
+    expect("report --pr-body twice: the same bytes", True, report("--pr-body") == fit)
+
+
 SCENARIOS = {
     "update-leaves": update_leaves,
     "flow-behind": flow_behind,
@@ -3767,6 +3829,7 @@ SCENARIOS = {
     "workspace-moved": workspace_moved,
     "install": install,
     "stats": stats,
+    "pr-body": pr_body,
     "back": back,
     "timeout-note": timeout_note,
     "not-yet-stall": not_yet_stall,
