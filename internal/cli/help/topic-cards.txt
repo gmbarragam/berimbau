@@ -104,6 +104,12 @@ REASONS (the reason of awaiting_human, or of failed)
       The run was interrupted more than max_resumes times.
       Do: move <card> <its step> for a fresh run, or back with guidance.
 
+  not_yet_repeated
+      The agent exited 75 three times in a row and no run moved HEAD, so it
+      is not launched again. The detail is the first line of the last run's
+      summary.
+      Do: fix the cause, then back <card> <reason>, or move, or stop.
+
   no_agent_matched
       No agent entry of the step had its `when` checks pass. The detail lists
       which check failed for each entry.

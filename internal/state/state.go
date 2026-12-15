@@ -74,6 +74,8 @@ type Card struct {
 	Launches        int    // claims accepted in this epoch
 	Attempts        int    // attempts used in this epoch
 	Resumes         int    // resumes used in the current attempt
+	Stalls          int    // consecutive not_yet runs of this visit that left HEAD where it was
+	StallSummary    string // first line of the last of those runs' summary
 	Feedback        *Feedback
 	Active          *Run  // the run the card is waiting on
 	LastRun         *Run  // last closed run of this epoch
@@ -320,6 +322,7 @@ func (c *Card) enterStep(r eventlog.Record, step, owner string, dropLeft bool) {
 	c.set(Idle, Enter)
 	c.Epoch = r.ID
 	c.Launches, c.Attempts, c.Resumes = 0, 0, 0
+	c.Stalls, c.StallSummary = 0, ""
 	c.Feedback, c.ExitPassed, c.LastRun, c.Active = nil, nil, nil, nil
 	c.StepAssignee, c.AssigneeSet, c.GateApproved, c.StoppedRun, c.StoppedFrom = "", Stamp{}, false, "", nil
 }
@@ -413,6 +416,12 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 	if why := c.closeActive(r, data, data.ResumeHex); why != "" {
 		return why
 	}
+	if data.Outcome == "not_yet" && data.SameHead {
+		c.Stalls++
+		c.StallSummary = firstLine(r.Text["summary"])
+	} else {
+		c.Stalls, c.StallSummary = 0, ""
+	}
 	switch data.Outcome {
 	case "done":
 		c.set(Running, Exit)
@@ -424,8 +433,7 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 		c.set(AwaitingHuman, Held)
 		c.Reason = ReasonAgentNeedsHuman
 		// The summary's first line is the agent's question.
-		question, _, _ := strings.Cut(strings.TrimSpace(r.Text["summary"]), "\n")
-		c.Detail = strings.TrimSpace(question)
+		c.Detail = firstLine(r.Text["summary"])
 	case "failed", "timeout":
 		c.useAttempt()
 		c.set(Idle, Enter)
@@ -437,6 +445,11 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 		c.warn("run_ended %s: outcome %q on the active run uses no attempt", r.ID, data.Outcome)
 	}
 	return ""
+}
+
+func firstLine(s string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(line)
 }
 
 func checkResult(c *Card, r eventlog.Record, d any) string {

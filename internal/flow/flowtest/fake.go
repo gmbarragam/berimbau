@@ -23,7 +23,7 @@ type Fake struct {
 	alone bool // no upstream
 }
 
-// Fail makes method (Fetch, Upstream or Commits) return err from now on; nil ends it.
+// Fail makes method (Fetch, Upstream, Commits or HeadOf) return err from now on; nil ends it.
 func (f *Fake) Fail(method string, err error) {
 	f.o.mu.Lock()
 	defer f.o.mu.Unlock()
@@ -161,6 +161,15 @@ func (f *Fake) Upstream(context.Context) (flow.Ref, error) {
 		return flow.Ref{}, err
 	}
 	return flow.Ref{Commit: f.o.upstream, Tree: f.o.commits[f.o.upstream].tree}, nil
+}
+
+// HeadOf is this checkout's HEAD commit whatever dir is; CommitLocal moves it.
+func (f *Fake) HeadOf(context.Context, string) (string, error) {
+	defer f.call("HeadOf")()
+	if err := f.fails["HeadOf"]; err != nil {
+		return "", err
+	}
+	return f.head, nil
 }
 
 // UpstreamName is origin/main, "" after DropUpstream.

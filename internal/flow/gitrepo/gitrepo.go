@@ -162,6 +162,20 @@ func (r repo) Commit(ctx context.Context, message string, paths ...string) error
 	return err
 }
 
+// HeadOf asks git in dir. With --verify --quiet, git exits 1 for a HEAD with no commit,
+// and 128 outside a repository.
+func (r repo) HeadOf(ctx context.Context, dir string) (string, error) {
+	head, err := repo{root: dir}.git(ctx, "rev-parse", "--verify", "--quiet", "HEAD")
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return head, nil
+	case ctx.Err() == nil && errors.As(err, &exit) && (exit.ExitCode() == 1 || exit.ExitCode() == 128):
+		return "", nil
+	}
+	return "", err
+}
+
 func (r repo) UpstreamName(ctx context.Context) (string, error) {
 	name, err := r.git(ctx, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
 	if err != nil {

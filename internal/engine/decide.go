@@ -107,6 +107,7 @@ const (
 	ReasonBoardChanged      = "board_changed"
 	ReasonWorkspaceFailed   = "workspace_failed"
 	ReasonTooHeavy          = "too_heavy"
+	ReasonNotYetRepeated    = "not_yet_repeated"
 )
 
 // Action is what tick does next for a card. Nothing, NoRoom, Yield and Hold end the
@@ -266,8 +267,12 @@ const launchSlack = 5 * time.Second
 // run before tick signals it.
 const backstopAfter = 60 * time.Second
 
-// Decide is the first matching row, numbered in the comments below (0 to 18, with 13b,
-// H and W). It is pure. It panics on a status or running phase it has no rule for. A
+// maxStalls is how many not_yet runs in a row, with no new commit, park a card. Such a
+// run uses no attempt, so max_attempts does not bound it.
+const maxStalls = 3
+
+// Decide is the first matching row, numbered in the comments below (0 to 18, with 13a,
+// 13b, H and W). It is pure. It panics on a status or running phase it has no rule for. A
 // change to a row that moves a card differently changes Transitions and graph.Follow
 // in the same commit.
 func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
@@ -604,7 +609,7 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 		ResumeOf: &id, Resume: r.ResumeToken, Timeout: lim.Timeout}
 }
 
-// idle is rows 13 to 18, with 13b between 13 and 14. Row 14, the gate of a pause and of
+// idle is rows 13 to 18, with 13a and 13b between 13 and 14. Row 14, the gate of a pause and of
 // the WIP, holds back only what would start a process: what the card's finished jobs say
 // is recorded whatever the pause, the WIP and whoever reserves.
 func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
@@ -619,6 +624,12 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 	// rerunning an unchanged check is pointless.
 	if c.Attempts >= lim.MaxAttempts || checksOnly && c.Feedback != nil {
 		return Park{Status: state.Status(lim.OnExhausted), Reason: ReasonAttemptsExhausted, Detail: lastFailure(c)}
+	}
+	// Row 13a: the agent keeps saying not_yet and committing nothing. A person is asked,
+	// whatever on_exhausted says: no attempt failed.
+	if c.Stalls >= maxStalls {
+		detail := cmp.Or(c.StallSummary, fmt.Sprintf("%d runs said not_yet and the branch head did not move", maxStalls))
+		return Park{Status: state.AwaitingHuman, Reason: ReasonNotYetRepeated, Detail: detail}
 	}
 	// Row 13b: the card could never run here.
 	if w := lim.Units(); w > env.WIP || env.MachineWIP > 0 && w > env.MachineWIP {

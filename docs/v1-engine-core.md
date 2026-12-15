@@ -146,6 +146,14 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
   (`TestFoldUnknownFieldIsIgnored`), so a version that gives a new field a meaning an older fold must not miss has to
   use a new kind or raise `min_engine`.
 
+**An agent's `not_yet` uses no attempt, so it is bounded apart from `max_attempts`**: 3 in a row in one visit with
+the same HEAD park the card `not_yet_repeated`, `awaiting_human` whatever `on_exhausted` says
+(`TestRepeatedNotYetParksTheCard`, `TestDecideParksOnStalls`). The fold runs no git, so the writer records
+`same_head` in `run_ended` from the run's local `head.json`. An event without it never counts
+(`TestStallCountResets`): old logs replay unchanged, and an older engine does not cap. A run with a new commit, any
+other outcome and entering a step start the count over (`TestNotYetWithANewCommitDoesNotPark`), and a crashed tick
+counts a run once (`TestNotYetStallSurvivesATickCrash`).
+
 `rejected` (the `back` command) is valid in running, idle and interrupted as well as at a gate, failed and done; it
 stops the run by the `stop` path (event, then signal), never by name.
 

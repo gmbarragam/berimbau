@@ -268,6 +268,32 @@ func TestNoUpstream(t *testing.T) {
 	}
 }
 
+func TestHeadOf(t *testing.T) {
+	t.Parallel()
+	_, root := project(t, "sha1")
+	linked := filepath.Join(t.TempDir(), "linked")
+	git(t, root, "worktree", "add", "--quiet", "-b", "side", linked)
+	write(t, filepath.Join(linked, "side.txt"), "side")
+	commit(t, linked, "side")
+	fresh, plain := t.TempDir(), t.TempDir()
+	git(t, fresh, "init", "--quiet")
+	r := gitrepo.New(root)
+	mine, side := git(t, root, "rev-parse", "HEAD"), git(t, linked, "rev-parse", "HEAD")
+	if mine == side {
+		t.Fatal("the worktree's commit did not move it")
+	}
+	for _, tc := range []struct{ name, dir, want string }{
+		{"a repository", root, mine},
+		{"a linked worktree", linked, side},
+		{"no commit", fresh, ""},
+		{"a plain directory", plain, ""},
+	} {
+		if got, err := r.HeadOf(ctx, tc.dir); err != nil || got != tc.want {
+			t.Errorf("%s: HeadOf = %q, %v; want %q", tc.name, got, err, tc.want)
+		}
+	}
+}
+
 func TestSHA256Repository(t *testing.T) {
 	t.Parallel()
 	remote, root := project(t, "sha256")
