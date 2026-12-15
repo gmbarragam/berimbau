@@ -29,8 +29,8 @@ var compatHashes = map[string]string{}
 
 // compatTags lists the release tags of the repository; a variable so a test can inject them.
 var compatTags = func() ([]string, error) {
-	out, err := exec.Command("git", "-C", compatRoot, "tag", "--list", "v[0-9]*").Output()
-	return strings.Fields(string(out)), err
+	out, err := gitrepo.Run(context.Background(), compatRoot, "tag", "--list", "v[0-9]*")
+	return strings.Fields(out), err
 }
 
 var compatDirs = cli.CompatDirs
