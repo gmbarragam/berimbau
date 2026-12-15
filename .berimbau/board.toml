@@ -26,6 +26,8 @@ next = "pr"
 id = "pr"
 role = "execution"
 agents = [{ name = "shipper" }]
+weight = 0                     # a few minutes of a cheap agent that pushes or merges: it must not wait behind
+                               # builds. An engine older than weight 0 refuses this file: upgrade before update.
 exit = [{ check = "pr-synced" }]   # no tests here: build's exit just ran them on this same head
 next = "review"
 
@@ -47,5 +49,7 @@ next = "merge"
 id = "merge"                   # on main allows it; a one-way door, or a policy that says no, parks for the owner,
 role = "execution"             # who merges and approves.
 agents = [{ name = "merger" }]
+weight = 0                     # a few minutes of a cheap agent that pushes or merges: it must not wait behind
+                               # builds. An engine older than weight 0 refuses this file: upgrade before update.
 enter = [{ check = "ci-green" }, { check = "pr-synced" }]
 exit = [{ check = "merged" }]
