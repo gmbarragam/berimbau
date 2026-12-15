@@ -46,6 +46,25 @@ func TestConformance(t *testing.T) {
 		Open:       func(backing, author string) store.Pages { return tamperer{open(backing, author)} },
 		Authors:    [2]string{"alice", "bob"},
 	})
+	if t.Failed() {
+		t.Log(srv.logTail())
+	}
+}
+
+// logTail is the end of the server's log, for a failure message: "" when there is none.
+func (s *server) logTail() string {
+	if s.dir == "" {
+		return ""
+	}
+	data, err := os.ReadFile(filepath.Join(s.dir, "serve.log"))
+	if err != nil {
+		return ""
+	}
+	const keep = 3000
+	if len(data) > keep {
+		data = data[len(data)-keep:]
+	}
+	return "\nserve.log tail:\n" + string(data)
 }
 
 // tamperer adds what berimbau never does, over the server's own API, so the store
@@ -281,7 +300,7 @@ func (s *server) start() error {
 	for i := 0; ; i++ {
 		select {
 		case <-s.exited:
-			return fmt.Errorf("ai-memory serve exited; see %s", log.Name())
+			return fmt.Errorf("ai-memory serve exited; see %s%s", log.Name(), s.logTail())
 		case <-time.After(100 * time.Millisecond):
 		}
 		_, err := s.request(rootKey, http.MethodGet, "/api/v1/workspaces", nil)
@@ -289,7 +308,7 @@ func (s *server) start() error {
 			break
 		}
 		if i == 300 {
-			return fmt.Errorf("ai-memory serve on %s did not answer: %v", addr, err)
+			return fmt.Errorf("ai-memory serve on %s did not answer: %v%s", addr, err, s.logTail())
 		}
 	}
 	keys := map[string]string{"root": rootKey}
