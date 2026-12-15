@@ -106,6 +106,8 @@ func TestRepoWaitsForWhatItLaunched(t *testing.T) {
 			}
 			r := repoOf(t)
 			r.ok("init", "--runner", "none")
+			// The agent must outlive the test body, which leaves no event to wait on:
+			// waiting for the body to end is what is under test.
 			agentBoard(t, r, "sleep 1; : > '"+done+"'")
 			serve("--once")
 		})

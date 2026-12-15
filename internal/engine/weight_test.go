@@ -423,6 +423,8 @@ func TestHeavyCheckJobTakesRoom(t *testing.T) {
 // wip, and the card still collects it in the same tick.
 func TestHeavyCardWaitsInlineForItsOwnCheck(t *testing.T) {
 	t.Parallel()
+	// The check must still be running when the tick starts to wait for it. No event
+	// says the tick is waiting, so the check takes a fixed time.
 	b := heavyCheck(t, "sleep 0.3")
 	id := b.cardIn("build")
 	b.tick()

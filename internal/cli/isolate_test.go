@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"flag"
 	"os"
 	"os/exec"
 	"strings"
@@ -30,6 +31,14 @@ func isolate(t *testing.T) bool {
 	args := []string{"-test.run=^" + t.Name() + "$", "-test.v"}
 	if end, ok := t.Deadline(); ok {
 		args = append(args, "-test.timeout="+time.Until(end).String())
+	}
+	// The flags that change what the test does go to the child too. Coverage flags do
+	// not: the child would overwrite the parent's profile.
+	if testing.Short() {
+		args = append(args, "-test.short")
+	}
+	if f := flag.Lookup("test.failfast"); f != nil && f.Value.String() == "true" {
+		args = append(args, "-test.failfast")
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
 	// A state directory of its own: the launch lock and the wake file are there, and
