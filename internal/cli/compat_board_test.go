@@ -24,8 +24,10 @@ const compatRoot = cli.CompatRoot
 
 // compatHashes is compatHashOf the folder of each published version, one entry per version with
 // a v<X.Y.Z> tag that has a folder. The owner adds a version's entry right after its tag: the
-// folder of an unpublished version is not hashed, and v0.2.0 has no entry until its tag exists.
-var compatHashes = map[string]string{}
+// folder of an unpublished version is not hashed.
+var compatHashes = map[string]string{
+	"v0.2.0": "88e4efdefa55f3a64dd1abd66e89eb7be6044c34c942f93f2370961edefc76bd",
+}
 
 // compatTags lists the release tags of the repository; a variable so a test can inject them.
 var compatTags = func() ([]string, error) {
