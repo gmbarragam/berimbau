@@ -521,8 +521,13 @@ func TestInitClaudeBoardLoads(t *testing.T) {
 					}
 				}
 			}
-			if flow == "github" && !strings.Contains(r.read(".berimbau/agents/shipper.md"), "berimbau report {{card_id}}") {
-				t.Error("the shipper lost {{card_id}}")
+			if flow == "github" {
+				shipper := r.read(".berimbau/agents/shipper.md")
+				for _, cmd := range []string{"gh pr create", "gh pr edit --body-file -"} {
+					if !regexp.MustCompile(`berimbau report \{\{card_id\}\} --pr-body \| ` + cmd).MatchString(shipper) {
+						t.Errorf("the shipper's %q does not pipe report {{card_id}} --pr-body", cmd)
+					}
+				}
 			}
 		})
 	}
@@ -884,10 +889,10 @@ esac
 		status                 int
 		says                   []string
 	}{
-		{"no PR", "", "", "", 1, []string{"no pull requests found", "git push", "berimbau report c1 | " + create}},
+		{"no PR", "", "", "", 1, []string{"no pull requests found", "git push", "berimbau report c1 --pr-body | " + create}},
 		{"closed", "CLOSED", head, "# Report", 1, []string{"PR is CLOSED", create}},
 		{"wrong head", "OPEN", "abc", "# Report", 1, []string{"is not local HEAD", "run: git push"}},
-		{"wrong body", "OPEN", head, "hello", 1, []string{"berimbau report c1 | gh pr edit --body-file -"}},
+		{"wrong body", "OPEN", head, "hello", 1, []string{"berimbau report c1 --pr-body | gh pr edit --body-file -"}},
 		{"matching", "OPEN", head, "# Report: x", 0, nil},
 	} {
 		out, code := r.sh([]string{"BERIMBAU_CARD_ID=c1", "STATE=" + c.state, "OID=" + c.oid, "BODY=" + c.body}, ".berimbau/checks/pr-synced")
