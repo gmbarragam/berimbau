@@ -250,7 +250,7 @@ func (p uninstallPlan) print(w io.Writer) {
 	}
 	fmt.Fprintln(w, "keeps:")
 	fmt.Fprintf(w, "  config: %s (identity, store config, key files); delete it by hand: rm -rf %s\n", p.ConfigDir, p.ConfigDir)
-	fmt.Fprintln(w, "  every project's .berimbau/ (to remove one project, see the README, Uninstall: removing one project)")
+	fmt.Fprintln(w, "  every project's .berimbau/ (to remove one project, berimbau boards remove and the README, Remove one project from berimbau)")
 	for _, b := range p.Boards {
 		fmt.Fprintf(w, "  board in boards.toml: %s\n", b.Path)
 	}
