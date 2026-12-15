@@ -343,7 +343,10 @@ scenarios:
                 scripts/template-trailer in a throwaway repository: a branch
                 commit that touches .berimbau/checks/x with no trailer exits 1
                 and the output names the commit, the path and the two lines to
-                add; amended with "Template: n/a only this repo" it exits 0.
+                add; amended with "Template: n/a only this repo" it exits 0. Then the branch
+                is merged into main with a merge commit: --release (rule start set
+                to the first commit) exits 1 naming the commit, PR mode exits 0,
+                and with the trailer in the commit --release exits 0.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -4091,6 +4094,30 @@ def template_trailer(w):
             raise Failure("template-trailer without the line", f"output naming {want!r}", repr(bare.stdout))
     w.git("commit", "-q", "--amend", "-m", "fix(board): a check\n\nTemplate: n/a only this repo")
     expect("template-trailer with the line", True, "1 commits touch the board" in check(0).stdout)
+
+    # Release mode reads the commits of a branch merged into main, which PR mode cannot see.
+    w.git("commit", "-q", "--amend", "-m", "fix(board): a check")
+    short = w.git("rev-parse", "--short", "HEAD").stdout.strip()
+    w.git("switch", "-q", "main")
+    w.git("merge", "-q", "--no-ff", "-m", "Merge work", "work")
+    rule_start = w.git("rev-parse", "main~1").stdout.strip()
+    env = dict(w.env(), TEMPLATE_TRAILER_RULE_START=rule_start)
+
+    def release(want):
+        return run(w.name, ["sh", script, "--release", rule_start, "HEAD"], w.repo, env, want=want)
+
+    merged = release(1)
+    for want in (short, "fix(board): a check", ".berimbau/checks/x"):
+        if want not in merged.stdout:
+            raise Failure("template-trailer --release on a merged branch", f"output naming {want!r}", repr(merged.stdout))
+    expect("template-trailer PR mode on the merge", True,
+           "0 commits touch the board" in run(w.name, ["sh", script, rule_start, "HEAD"], w.repo, w.env(), want=0).stdout)
+    w.git("switch", "-q", "work")
+    w.git("commit", "-q", "--amend", "-m", "fix(board): a check\n\nTemplate: ported")
+    w.git("switch", "-q", "main")
+    w.git("reset", "-q", "--hard", rule_start)
+    w.git("merge", "-q", "--no-ff", "-m", "Merge work", "work")
+    expect("template-trailer --release with the line", True, "1 commits touch the board" in release(0).stdout)
 
 
 PR_BODY_MAX = 65536  # GitHub's limit for a pull request body

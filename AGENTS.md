@@ -17,3 +17,4 @@ Stored wall-clock stamps are `stamp.Wall`; never order or compare them: use even
 | `berimbau flow --help` names every edge the engine can emit | `TestFlowHelpNamesEveryEdge` |
 | Every package is in the layer map, `internal/archtest/layers.go` | `TestEveryPackageIsInTheMap` |
 | A package imports only packages of its own layer or below | `TestImportsOnlyGoDown` |
+| Every commit that touches the board since fb7b93e has a Template trailer at release; the per-PR job only warns | scripts/release-check (scripts/template-trailer --release), `TestTemplateTrailerReleaseSeesMergedBranch`, `TestReleaseCheckRunsTemplateTrailerRelease` |

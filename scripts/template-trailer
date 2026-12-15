@@ -3,18 +3,48 @@
 # trailer: "Template: ported" (the lesson is also in internal/cli/initfiles/) or
 # "Template: n/a <reason>" (only this repository needs it).
 #
-# usage: scripts/template-trailer [<base> [<head>]]   the commits of base..head, that is
-#                                                       those after the merge base
-#                                                       (origin/main, HEAD)
+# usage: scripts/template-trailer [--release] [<base> [<head>]]
+#   without --release (a pull request): the commits of base..head, that is those after the
+#                  merge base, first parent only (origin/main, HEAD)
+#   --release (first argument): every non-merge commit of base..head, merged branches
+#                  included, and the base is the later of <base> and the commit that
+#                  introduced the rule (the last tag, HEAD when run by scripts/release-check)
 # exit 0: every commit that touches the board has the trailer. exit 1: one has not, each
 # printed with its paths and the line to add. exit 2: usage or git error.
 
-base=${1:-origin/main}
-head=${2:-HEAD}
-[ $# -le 2 ] || { echo "usage: scripts/template-trailer [<base> [<head>]]" >&2; exit 2; }
+# The trailer was introduced at this commit (the merge of #110); the 16 earlier board
+# commits predate the rule and are not read. Tests set it to a commit of a throwaway repository.
+rule_start=${TEMPLATE_TRAILER_RULE_START:-fb7b93e6387b3c0c25499873409057a095e06b46}
 
-# First parent only: the commits a merge of main brought in are main's, not the branch's.
-shas=$(git rev-list --first-parent --reverse "$base..$head") || exit 2
+usage="usage: scripts/template-trailer [--release] [<base> [<head>]]"
+release=0
+if [ "${1:-}" = "--release" ]; then
+	release=1
+	shift
+fi
+[ $# -le 2 ] || { echo "$usage" >&2; exit 2; }
+for arg in "$@"; do
+	[ "$arg" != "--release" ] || { echo "$usage" >&2; exit 2; }
+done
+
+head=${2:-HEAD}
+if [ $release = 1 ]; then
+	git rev-parse -q --verify "$rule_start^{commit}" >/dev/null || exit 2
+	git rev-parse -q --verify "$head^{commit}" >/dev/null || exit 2
+	base=$rule_start
+	if [ -n "${1:-}" ]; then
+		git rev-parse -q --verify "$1^{commit}" >/dev/null || exit 2
+		if git merge-base --is-ancestor "$rule_start" "$1"; then
+			base=$1
+		fi
+	fi
+	# Merges are never listed: a branch's own commits are, once, whatever merged them.
+	shas=$(git rev-list --no-merges --reverse "$base..$head") || exit 2
+else
+	base=${1:-origin/main}
+	# First parent only: the commits a merge of main brought in are main's, not the branch's.
+	shas=$(git rev-list --first-parent --reverse "$base..$head") || exit 2
+fi
 
 # The paths of a commit. A merge lists only what differs from all its parents (a conflict
 # resolution): what it brings in from main is main's, not the branch's.

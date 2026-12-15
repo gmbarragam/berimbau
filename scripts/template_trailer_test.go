@@ -56,12 +56,19 @@ func (r *repo) commit(message string, paths ...string) {
 // check runs scripts/template-trailer in the repository and returns its output and exit code.
 func (r *repo) check(args ...string) (string, int) {
 	r.t.Helper()
+	return r.checkEnv(nil, args...)
+}
+
+// checkEnv is check with extra environment variables (TEMPLATE_TRAILER_RULE_START=...).
+func (r *repo) checkEnv(env []string, args ...string) (string, int) {
+	r.t.Helper()
 	script, err := filepath.Abs("template-trailer")
 	if err != nil {
 		r.t.Fatal(err)
 	}
 	cmd := exec.Command("sh", append([]string{script}, args...)...)
 	cmd.Dir = r.dir
+	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	switch {
@@ -83,6 +90,150 @@ func wantExit(t *testing.T, r *repo, want int, args ...string) string {
 		t.Fatalf("exit %d, want %d:\n%s", code, want, out)
 	}
 	return out
+}
+
+// wantExitEnv is wantExit with the rule start set to rev.
+func wantExitEnv(t *testing.T, r *repo, ruleStart string, want int, args ...string) string {
+	t.Helper()
+	out, code := r.checkEnv([]string{"TEMPLATE_TRAILER_RULE_START=" + ruleStart}, args...)
+	if code != want {
+		t.Fatalf("exit %d, want %d:\n%s", code, want, out)
+	}
+	return out
+}
+
+// mergedBoardCommit leaves main with a merge (--no-ff) of a branch whose one commit touches
+// the board with message; it returns the base (main before the branch).
+func mergedBoardCommit(r *repo, message string) string {
+	base := r.git("rev-parse", "HEAD")
+	r.branch()
+	r.commit(message, ".berimbau/agents/builder.md")
+	r.git("switch", "-q", "main")
+	r.git("merge", "-q", "--no-ff", "-m", "Merge work", "work")
+	return base
+}
+
+func TestTemplateTrailerReleaseSeesMergedBranch(t *testing.T) {
+	r := newRepo(t)
+	base := mergedBoardCommit(r, "fix(board): a lesson")
+	short := r.git("rev-parse", "--short", "work")
+	out := wantExitEnv(t, r, base, 1, "--release", base, "HEAD")
+	for _, want := range []string{short, "fix(board): a lesson", ".berimbau/agents/builder.md"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	out = wantExit(t, r, 0, base, "HEAD")
+	if !strings.Contains(out, "0 commits touch the board") {
+		t.Errorf("PR mode output %q", out)
+	}
+}
+
+func TestTemplateTrailerReleasePassesWithTrailer(t *testing.T) {
+	r := newRepo(t)
+	base := mergedBoardCommit(r, "fix(board): a lesson\n\nTemplate: ported")
+	out := wantExitEnv(t, r, base, 0, "--release", base, "HEAD")
+	if !strings.Contains(out, "1 commits touch the board") {
+		t.Errorf("output %q", out)
+	}
+}
+
+func TestTemplateTrailerReleaseStartsAtRuleStart(t *testing.T) {
+	r := newRepo(t)
+	r.commit("fix(board): before the rule", ".berimbau/checks/tests")
+	start := r.git("rev-parse", "HEAD")
+	r.commit("docs: nothing of the board", "README.md")
+	out := wantExitEnv(t, r, start, 0, "--release")
+	if !strings.Contains(out, "0 commits") {
+		t.Errorf("output %q", out)
+	}
+	r.commit("fix(board): after the rule", ".berimbau/checks/tests")
+	out = wantExitEnv(t, r, start, 1, "--release")
+	if !strings.Contains(out, "after the rule") || strings.Contains(out, "before the rule") {
+		t.Errorf("output names the wrong commits:\n%s", out)
+	}
+}
+
+func TestTemplateTrailerReleaseBaseLaterThanRuleStart(t *testing.T) {
+	r := newRepo(t)
+	start := r.git("rev-parse", "HEAD")
+	r.commit("fix(board): early, no trailer", ".berimbau/checks/tests")
+	r.commit("docs: the base", "README.md")
+	base := r.git("rev-parse", "HEAD")
+	r.commit("fix(board): late\n\nTemplate: ported", ".berimbau/agents/fixer.md")
+	out := wantExitEnv(t, r, start, 0, "--release", base, "HEAD")
+	if !strings.Contains(out, "1 commits touch the board") {
+		t.Errorf("output %q", out)
+	}
+	// A base from before the rule start is raised to it.
+	wantExitEnv(t, r, base, 0, "--release", start, "HEAD")
+}
+
+func TestTemplateTrailerReleaseDefaultBase(t *testing.T) {
+	r := newRepo(t)
+	r.commit("fix(board): before", ".berimbau/checks/tests")
+	start := r.git("rev-parse", "HEAD")
+	r.commit("fix(board): after", ".berimbau/checks/tests")
+	out := wantExitEnv(t, r, start, 1, "--release")
+	if !strings.Contains(out, "after") || strings.Contains(out, "before") {
+		t.Errorf("output %q", out)
+	}
+}
+
+func TestTemplateTrailerReleaseIgnoresMergeCommits(t *testing.T) {
+	r := newRepo(t)
+	base := r.git("rev-parse", "HEAD")
+	r.branch()
+	r.commit("fix(board): on the branch\n\nTemplate: ported", ".berimbau/agents/builder.md")
+	r.git("switch", "-q", "main")
+	r.commit("fix(board): on main\n\nTemplate: ported", ".berimbau/checks/tests")
+	// A merge of main into the branch does not blame the branch.
+	r.git("switch", "-q", "work")
+	r.git("merge", "-q", "--no-ff", "-m", "Merge main", "main")
+	wantExitEnv(t, r, base, 0, "--release", base, "HEAD")
+	// A merge whose resolution touches the board is not read; its parents' commits are.
+	r.git("switch", "-q", "main")
+	r.git("merge", "-q", "--no-ff", "--no-commit", "work")
+	r.commit("Merge work, touching the board", ".berimbau/board.toml")
+	if r.git("rev-list", "--min-parents=2", "-1", "HEAD") != r.git("rev-parse", "HEAD") {
+		t.Fatal("the last commit is not a merge")
+	}
+	out := wantExitEnv(t, r, base, 0, "--release", base, "HEAD")
+	if !strings.Contains(out, "2 commits touch the board") {
+		t.Errorf("output %q", out)
+	}
+}
+
+func TestTemplateTrailerReleaseEmptyRange(t *testing.T) {
+	r := newRepo(t)
+	out := wantExitEnv(t, r, "HEAD", 0, "--release", "HEAD", "HEAD")
+	if !strings.Contains(out, "0 commits") {
+		t.Errorf("output %q", out)
+	}
+}
+
+func TestTemplateTrailerReleaseUnknownRef(t *testing.T) {
+	r := newRepo(t)
+	wantExitEnv(t, r, "HEAD", 2, "--release", "nope", "HEAD")
+	wantExitEnv(t, r, "HEAD", 2, "--release", "HEAD", "nope")
+}
+
+func TestTemplateTrailerBadUsage(t *testing.T) {
+	r := newRepo(t)
+	wantExit(t, r, 2, "main", "--release")
+	wantExit(t, r, 2, "main", "HEAD", "--release")
+	wantExit(t, r, 2, "a", "b", "c")
+	wantExit(t, r, 2, "--release", "a", "b", "c")
+}
+
+func TestReleaseCheckRunsTemplateTrailerRelease(t *testing.T) {
+	data, err := os.ReadFile("release-check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "template-trailer --release") {
+		t.Error("release-check does not run scripts/template-trailer --release")
+	}
 }
 
 func TestTemplateTrailerAcceptsPorted(t *testing.T) {
