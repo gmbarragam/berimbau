@@ -101,7 +101,8 @@ func TestFreezeReleaseIsDeterministic(t *testing.T) {
 	}
 	for path, h := range ha {
 		if hb[path] != h {
-			t.Errorf("%s differs between two runs: %q and %q", path, h, hb[path])		}
+			t.Errorf("%s differs between two runs: %q and %q", path, h, hb[path])
+		}
 	}
 	for path := range hb {
 		if _, ok := ha[path]; !ok {
