@@ -93,7 +93,8 @@ The engine needs only `git`. The rest depends on what you use:
 | the `agy` CLI, signed in, and `python3` 3.9+ | agents with `harness: agy` (preview); their guard is a hook that runs on `python3` |
 | `gh`, logged in | the github template only |
 | systemd user services | `berimbau service`; macOS has no service yet (launchd), run boards with `berimbau serve` in a terminal |
-| an ai-memory server | only a board that several people or machines share, which is preview (`[store] kind = "ai-memory"`); the default store is local files; move a board you started alone with `berimbau copy-store` (`berimbau help config`) |
+| an ai-memory server ([ai-memory](https://github.com/akitaonrails/ai-memory), tested with 3.2.3) | only a board that several people or machines share, which is preview (`[store] kind = "ai-memory"`); the default store is local files; move a board you started alone with `berimbau copy-store` (`berimbau help config`) |
+| [ai-jail](https://github.com/akitaonrails/ai-jail) on `PATH`, tested with 3.8.0, and `bwrap` on Linux | only agents with `sandbox: ai-jail`, which is experimental (`berimbau help agents`, SANDBOX) |
 
 ## First card in five minutes
 
@@ -224,3 +225,5 @@ stays in its repository.
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+Built with two projects by Fabio Akita: the shared store is [ai-memory](https://github.com/akitaonrails/ai-memory) (MIT), and the optional sandbox is [ai-jail](https://github.com/akitaonrails/ai-jail) (GPL-3.0). Both run as separate programs, and neither ships with berimbau.

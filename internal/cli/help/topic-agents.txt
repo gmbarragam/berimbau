@@ -171,8 +171,9 @@ THE AGENT FILE (read by the runner, not by the engine)
                      runs on the agent's harness
     writes_card      true | false (default false): the agent must write the
                      task to $BERIMBAU_RUN_DIR/task.md, and it becomes the card
-    sandbox          ai-jail: every harness call runs inside ai-jail (SANDBOX
-                     below). Absent means no sandbox; any other value refuses
+    sandbox          ai-jail, experimental: every harness call runs inside
+                     ai-jail (SANDBOX below). Absent means no sandbox; any
+                     other value refuses
     sandbox_hosts    a comma list of hosts, each passed as --allow-host; none
                      by default. Only with sandbox; no item starts with -
   A harness list runs the agent on its first harness that this machine has.
@@ -211,6 +212,9 @@ stdout and sent back to the agent as feedback. A missing VERDICT means
 needs_human.
 
 SANDBOX
+  Experimental: tested in throwaway runs only, never on a board that ships
+  work. An agent that pushes or calls gh may need hosts and credentials the
+  sandbox does not give it; try one agent on a throwaway board first.
   Optional. `sandbox: ai-jail` in an agent or .md check file runs its claude,
   pi and agy calls (agent, check and scribe) inside ai-jail:
     ai-jail --harness <name> --agent-state --worktree --protect-git-metadata
