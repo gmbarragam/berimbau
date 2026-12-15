@@ -245,7 +245,7 @@ worktree holds work no remote has. It keeps the config (`~/.config/berimbau`:
 delete it by hand) and every project's `.berimbau/`. A package install is removed
 with `sudo apt remove berimbau` or `sudo dnf remove berimbau`.
 
-To remove berimbau from one project first, see
+To take one project off first, see
 [Remove one project from berimbau](#remove-one-project-from-berimbau).
 
 ## License
