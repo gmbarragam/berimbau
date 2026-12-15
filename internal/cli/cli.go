@@ -349,6 +349,9 @@ func (a call) confirm(r engine.UpdateReport) (bool, error) {
 		fmt.Fprintln(a.out, r.Plan.Reason)
 	}
 	fmt.Fprintln(a.out, verdict(r))
+	for _, line := range r.Leaves {
+		fmt.Fprintln(a.out, line)
+	}
 	if a.yes {
 		return true, nil
 	}
