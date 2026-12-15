@@ -91,6 +91,9 @@ scenarios:
   github        an origin on github.com (a local bare repository stands in for it,
                 and a fake gh answers): init --runner none must choose platform
                 github; the same card walk and checks.
+  suite-runs    the github board init writes, with counting scripts for its
+                tests and merged-tests checks: one card takes the suite
+                twice (build exit, review exit), not four times.
   store-switch  A done card of one file store must be gone
                 after [store] root changes (#34): each store has its own cache
                 under .berimbau/runs/cache.
@@ -609,6 +612,29 @@ def github(w):
     commit_board(w)
     w.git("push", "-q", "-u", "origin", "main")
     card_to_done(w, f"verify {w.name}", "validate")
+
+
+def suite_runs(w):
+    remote = os.path.join(w.dir, "remote.git")
+    w.git("init", "-q", "--bare", "-b", "main", remote, cwd=w.dir)
+    write(os.path.join(w.bin, "gh"), "#!/bin/sh\necho '{}'\n", 0o755)
+    first_commit(w)
+    w.git("remote", "add", "origin", ORIGIN)
+    init(w, "github")
+    w.git("config", f"url.{remote}.insteadOf", ORIGIN)
+    counter = os.path.join(w.dir, "suite-runs")
+    for name in ("tests", "merged-tests"):
+        write(os.path.join(w.repo, ".berimbau", "checks", name),
+              f"#!/bin/sh\necho {name} >> {shlex.quote(counter)}\nexit 0\n", 0o755)
+    commit_board(w)
+    w.git("push", "-q", "-u", "origin", "main")
+    card_to_done(w, f"verify {w.name}", "validate")
+    try:
+        with open(counter, encoding="utf-8") as f:
+            runs = len(f.read().splitlines())
+    except FileNotFoundError:
+        runs = 0
+    expect("suite runs of one card (init's github board runs the suite twice per card)", 2, runs)
 
 
 def store_switch(w):
@@ -3703,6 +3729,7 @@ SCENARIOS = {
     "init-guided": init_guided,
     "short-names": short_names,
     "github": github,
+    "suite-runs": suite_runs,
     "store-switch": store_switch,
     "serve": serve,
     "capacity": capacity,

@@ -35,8 +35,9 @@ next = "pr"
 id = "pr"
 role = "execution"
 agents = [{ name = "shipper" }]
-enter = [{ check = "tests" }]    # run before the agent starts
 exit = [{ check = "pr-synced" }]
+weight = 0                     # only pushes and opens the PR (a few minutes of a cheap agent), so it
+                                 # takes no wip room; weight 0 needs the workspace hook above
 next = "review"
 
 [[step]]                         # review <-> fix: the reviewer is the fix step's exit check
@@ -55,4 +56,4 @@ next = "validate"
 [[step]]                         # checks only: @VALIDATE@
 id = "validate"
 role = "validation"
-exit = [{ check = "merged-tests" }, { check = "pr-synced" }]@MERGE@
+exit = [{ check = "pr-synced" }]@MERGE@
