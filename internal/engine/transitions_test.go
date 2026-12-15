@@ -49,7 +49,7 @@ func checkEdge(t *testing.T, x in, a engine.Action) {
 		switch a.Reason {
 		case engine.ReasonGate:
 			want(s, to, engine.OnExitPass)
-		case engine.ReasonAttemptsExhausted, engine.ReasonResumesExhausted:
+		case engine.ReasonAttemptsExhausted, engine.ReasonResumesExhausted, engine.ReasonNotYetRepeated:
 			want(s, to, engine.OnExhausted)
 		case engine.ReasonNoAgentMatched:
 			want(s, to, engine.OnEnterFail)

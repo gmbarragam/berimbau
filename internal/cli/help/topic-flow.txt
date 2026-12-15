@@ -71,7 +71,9 @@ WHAT TICK DOES IN A STEP
      the fallback. If none matches the card parks (no_agent_matched).
   4. The agent runs detached, with `timeout`. Its exit code decides:
        0   done: go to the exit checks
-       75  not yet: runs again next tick, uses no attempt
+       75  not yet: runs again next tick, uses no attempt. 3 in a row with
+           no new commit park it (not_yet_repeated): wait on something
+           outside (CI) in a check, not in the agent
        76  needs a human: parks (agent_needs_human)
        other, or timeout: failed, uses one attempt
   5. Exit checks, in order. Pass: next check. 75: check again next tick. 76:

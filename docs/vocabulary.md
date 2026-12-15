@@ -36,6 +36,10 @@ several roles has one row that lists them in `kind`.
 | `flow_behind` | inbox item kind, notifier kind, JSON key of `status` | the upstream's `.berimbau/` is ahead of the board's active flow |
 | `fetch_failed` | JSON key of `status` | `serve`'s last fetch of the upstream failed |
 | `upstream.json` | file | in a board's `.berimbau/runs/`: what the last fetch saw of the upstream |
+| `head.json` | file | in a run directory: where the run started and the HEAD it had there |
+| `same_head` | field of `run_ended` | the run finished with the HEAD it started with |
+| `not_yet_repeated` | card reason | the agent said `not_yet` 3 times in a row with no new commit |
+| `not-yet-stall` | value of `--scenario` | an agent that always says 75 runs 3 times, then its card parks |
 | `flow-behind` | file | in `.berimbau/runs/notify/`: the upstream tree the notifiers were told about |
 | `service` | command | puts `serve` under `systemctl --user` |
 | `boards` | command; JSON key of `boards`, `status --all` and `inbox --all` | lists the registered boards of this machine |

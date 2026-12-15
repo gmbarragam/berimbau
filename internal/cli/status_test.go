@@ -284,7 +284,7 @@ func TestStatusRoomAndHolds(t *testing.T) {
 
 func TestStatusReasonsHaveWords(t *testing.T) {
 	for _, reason := range []string{engine.ReasonAttemptsExhausted, engine.ReasonResumesExhausted, engine.ReasonNoAgentMatched,
-		engine.ReasonGate, engine.ReasonBoardChanged, engine.ReasonWorkspaceFailed, engine.ReasonTooHeavy,
+		engine.ReasonGate, engine.ReasonBoardChanged, engine.ReasonWorkspaceFailed, engine.ReasonTooHeavy, engine.ReasonNotYetRepeated,
 		state.ReasonLogTampered, state.ReasonGate, state.ReasonAgentNeedsHuman} {
 		if reasonWords[reason] == "" {
 			t.Errorf("reason %q has no words", reason)

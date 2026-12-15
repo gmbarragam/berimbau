@@ -44,6 +44,9 @@ type Repo interface {
 	FastForward(ctx context.Context) error                             // merge --ff-only @{u}; ErrDiverged
 	File(ctx context.Context, tree, name string) ([]byte, error)       // the blob at <tree>:<name>
 	Origin(ctx context.Context) (Origin, error)
+	// HeadOf is the HEAD commit of the work tree at dir, which need not be this checkout;
+	// "" when dir is not in a repository or has no commit.
+	HeadOf(ctx context.Context, dir string) (string, error)
 	// UpstreamName is the branch's upstream as "remote/branch"; "" when it has none.
 	UpstreamName(ctx context.Context) (string, error)
 	// Commits counts the commits of from..to that change .berimbau/.

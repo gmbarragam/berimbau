@@ -184,3 +184,14 @@ Then, on Linux and macOS, `scripts/install-check --published <tag>` installs the
 release with the README's command and no login, checks the version, and takes a card
 to done with it; a red result there means people cannot install what was published.
 The first release, `0.1.0`, is the VERSION already on main: run the workflow by hand.
+
+### What a release keeps
+
+- A release reads what the releases before it wrote. `testdata/compat/v<X.Y.Z>` freezes a
+  release's board and command line, and every later main is tested against it: freeze the
+  new version in the release pull request, before it merges.
+- A command or flag leaves no earlier than two minor releases after it entered
+  `internal/cli/deprecation.go`, which keeps it working and names its replacement.
+- A board that uses a key an older engine refuses sets `min_engine` to the first version
+  that reads it, so that engine says to upgrade instead of failing on the key.
+- The people on one store run the same release, and upgrade together.
