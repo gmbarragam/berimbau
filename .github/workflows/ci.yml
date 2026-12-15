@@ -49,6 +49,8 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
+    # macOS is experimental (CONTRIBUTING.md): its result informs and never blocks.
+    continue-on-error: ${{ matrix.os == 'macos-15' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5

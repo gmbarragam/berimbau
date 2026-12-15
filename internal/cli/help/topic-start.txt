@@ -2,8 +2,9 @@ berimbau help start: from zero to a first card
 
 1. INSTALL
 
-berimbau is one static Go binary for Linux, macOS and WSL. From a release, with
-no Go needed:
+berimbau is one static Go binary for Linux and WSL; macOS is experimental (CI
+installs it there, nobody has run a board on a Mac). From a release, with no
+Go needed:
 
   curl -fsSL \
     https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh \
