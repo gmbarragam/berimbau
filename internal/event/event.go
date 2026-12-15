@@ -38,6 +38,10 @@ const (
 	CardEdited  Kind = "card_edited"
 )
 
+// FlowBehind is a kind only notifiers see: the upstream's .berimbau/ is ahead of the
+// board's flow. It is never written, so it is not in specs or Kinds.
+const FlowBehind Kind = "flow_behind"
+
 const (
 	ActorHuman  = "human"
 	ActorAgent  = "agent"

@@ -167,6 +167,9 @@ ignored. `update` refolds after writing to see whether it won. It fast-forwards 
 version is always a tree a clean checkout has reached, and `flow.PlanUpdate` refuses to roll the board back or to
 touch a diverged branch. Only a person's `update` moves the board; the engine never pulls.
 
+`serve` does fetch (refs only, outside the project lock, so a slow remote stops no command) so the lag is shown.
+`status` and `inbox` read local refs only, and `runs/upstream.json` for what `serve`'s fetches saw.
+
 A confirmed `update` also re-pins, under the same lock, the open cards this checkout already consented to: the
 consent is valid here, the card's owner is the person or nobody, it is not stopped, the new board has its step and
 the agent of a run in flight or to be resumed, and the checkout can run the new flow. It reads that board from the
@@ -196,7 +199,12 @@ by an engine that does not know the key, so no old engine reads `repo` as nothin
 - **Consent.** Nothing starts a run on a machine without that checkout's `taken`: a person's `take`, or tick under
   `auto_take`, which the person turns on in their own `config.toml`. Assigning and approving start nothing by
   themselves. An agent or check gets `auto_take` off. A person's confirmed `update` renews a consent valid in this
-  checkout onto the new flow (§7), with its scope, and never creates or moves one.
+  checkout onto the new flow (§7), with its scope, and never creates or moves one. `auto_take` consents only to a
+  card whose effective owner is that person, or an unowned card they created (`TestAutoTakeOnlyMine`,
+  `TestAutoTakeOwnerBeatsCreator`), so one person's card never spends another's tokens. The fold refuses an auto
+  take of a card owned by someone else, such as one assigned between a tick's read and its append
+  (`TestFoldAutoTakenRefusesAnothersCard`). The creator rule is the engine's, not the fold's, so older logs replay
+  unchanged (`TestFoldAutoTakenUnownedByNonCreator`).
 - **Approvals.** A gate is decided only by its effective owner, when it has one. An approval records the run and
   fingerprint it saw, and a check compares them with the current state.
 - **People commands refuse inside an agent or check** (`BERIMBAU_CONTRACT`). This stops accidents only: an agent

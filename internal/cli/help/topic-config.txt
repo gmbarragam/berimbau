@@ -65,13 +65,18 @@ TOP-LEVEL KEYS
                true, each tick takes the free cards that fit in wip, so you
                need not run `take` card by card. Every card taken runs an agent
                and spends tokens. A
-               free card is idle, held only needs_take, and unowned or owned by
-               you. It never takes a card taken elsewhere, parked or stopped,
-               and never approves or sends back. A card behind a reservation, or
-               too heavy for the room free now, stays as it is. tick says each
-               take, and the cost once per checkout. Nothing is taken when tick
-               runs inside an agent or a check. On a shared board, upgrade every
-               machine first: an older berimbau skips an automatic take.
+               free card is idle and held only needs_take. tick takes it only
+               when its effective owner (the card's owner, else the step's
+               assignee, else the step's owner) is you, or it has no owner and
+               you created it. An unowned card someone else created waits for
+               `take` or `assign`, and `status` and `inbox` say "not yours"; a
+               `take` by hand works as ever. It never takes a card taken
+               elsewhere, parked or stopped, and never approves or sends back.
+               A card behind a reservation, or too heavy for the room free now,
+               stays as it is. tick says each take, and the cost once per
+               checkout. Nothing is taken when tick runs inside an agent or a
+               check. On a shared board, upgrade every machine first: an older
+               berimbau skips an automatic take, or takes any unowned card.
 
 [store]  where the events live. kind = "file" (default) or "ai-memory".
   kind = "file"
@@ -105,7 +110,12 @@ a command.
             card_created step_entered moved claimed run_started resumed
             run_ended check_result interrupted parked card_done stopped
             cancelled taken approved rejected assigned flow_version_set
-  about     "me" (default): events about you; "all": every event
+            flow_behind
+            flow_behind is no written event: serve sends it, once per new
+            upstream, when the upstream's .berimbau/ is ahead of the board's
+            flow. Its "why" is "board", its "card" null, and event.data is
+            {"upstream": s, "tree": s, "commits": n}.
+  about    "me" (default): events about you; "all": every event
   self      true: also deliver the events you wrote yourself (default false)
   timeout   default "5s". Per delivery.
   env       variable names it may see, besides PATH, HOME and

@@ -23,14 +23,22 @@ HARNESSES = ("claude",)
 HELP = """\
 Builds berimbau once from this checkout (go build) and runs it in throwaway
 directories: its own HOME, config, file store and git repository per scenario.
-It needs go, git and python3; no network and no claude. Only copy-store uses
-ai-memory, a throwaway server of its own, and says it skipped without it.
+It needs go, git and python3 (changed also make); no network and no claude. Only
+copy-store uses ai-memory, a throwaway server of its own, and says it skipped
+without it.
 
 With no --scenario every scenario below runs, in the order listed; --scenario
 picks fewer (repeat it for more).
 
 scenarios:
-  first-run     the documented first-card path, with no config file and no gh on
+  flow-behind   a board on a branch that tracks a local bare remote, with a
+                notifier. A second clone pushes a commit outside .berimbau/:
+                after serve --once status says nothing. It pushes one inside:
+                status, inbox and the notifier say the flow is behind, once
+                across two passes; update --yes clears it. With the remote moved
+                away, serve --once succeeds and status says the fetch fails.
+
+  first-run    the documented first-card path, with no config file and no gh on
                 PATH: init --runner none writes a local:<user> identity, names it
                 and the file, and names service install before add; the board is
                 committed; add exits 1 and creates no card before update --yes;
@@ -207,7 +215,17 @@ scenarios:
                 the answer and not tagged yet, closes it or does nothing; body lists
                 the feat and fix commits.
 
-  auto-merge   a board whose one step runs a copy of this checkout's
+  build-versions
+                about 10 s, needs go and make. A throwaway clone of this
+                checkout: upgrade --from builds a release tag, two commits after
+                it, the next release and one commit after that, and make build
+                the last one too: X.Y.Z, then X.Y.Z-N-gCOMMIT. A board with
+                min_engine at the first commit's build is run to done by the
+                second and held engine_too_old by the older release; one with
+                min_engine at the new release is met by the build after it and
+                holds a build before it.
+
+  auto-merge  a board whose one step runs a copy of this checkout's
                 .berimbau/agents/merger, a bare origin and a fake gh that logs its
                 arguments. Cards through add, tick and card: a two-way door
                 merges; with enabled = false, then a past review_by, then an
@@ -226,7 +244,8 @@ scenarios:
                 then reports MERGED, ok <card> and tick end it done.
 
   status-board  one board with a card done, cancelled, at a gate, stopped,
-                running, waiting for room and not taken: status, status --done,
+                running, waiting for room and not taken: status, the command its
+                hidden line names (it lists both finished cards), status --done,
                 status --all and status --help are run and printed, every short
                 id of status --all resolves with card, and status runs in a
                 pseudo-terminal of 44 columns, with color and with NO_COLOR.
@@ -241,6 +260,12 @@ scenarios:
                 the frozen board of testdata/compat/v0.2.0, copied and never
                 updated: status loads it with no warning, take and ok move its
                 card at the plan gate on to done, and a new card goes to done.
+  two-people    one board on a shared file store, two checkouts, each with its
+                own config (github:ana and github:bob) and auto_take on: each
+                adds a card with add --no-take, status and inbox say "not yours"
+                of the other's card, and each one's tick takes only their own.
+                Then ana adds a card and assigns it to bob: ana's tick leaves
+                it and bob's takes it.
 
   copy-store    needs ai-memory on PATH, else it says it skipped. A board on
                 the file store with a card done and one idle: boards pause, then
@@ -249,6 +274,12 @@ scenarios:
                 BERIMBAU_CONFIG unset and the file store moved away, status
                 --done lists both cards, card shows the done one's history and
                 tick runs the idle one to done.
+
+  changed       needs go (also with --binary) and make. A small module of four
+                packages in a repository with an origin/main, with this checkout's
+                Makefile and scripts/changed: make changed runs with nothing
+                changed (no go test), with a change in leaf (leaf alone) and with
+                one in internal/state (it and its importers, direct or not).
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -2175,6 +2206,71 @@ def board_config(w):
     say(f"[{w.name}] board config: laptop {laptop_checkout}; BERIMBAU_CONFIG: pc {pc_checkout}")
 
 
+def two_people(w):
+    """On one shared store, each person's auto_take takes only their own cards."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\n')
+    write(os.path.join(w.repo, ".berimbau", "agents", "ok"), "#!/bin/sh\ntrue\n", 0o755)
+    commit_board(w)
+    w.git("clone", "-q", w.repo, os.path.join(w.dir, "bobs"), cwd=w.dir)
+
+    store = json.dumps(os.path.join(w.dir, "store"))
+    people = {}
+    for name, repo in (("ana", w.repo), ("bob", os.path.join(w.dir, "bobs"))):
+        config = os.path.join(w.dir, f"{name}.toml")
+        write(config, f'identity = "github:{name}"\nmachine = "{name}-pc"\nauto_take = true\n\n'
+                      f'[store]\nkind = "file"\nroot = {store}\n')
+        env = w.env()
+        env["BERIMBAU_CONFIG"] = config
+        env["XDG_STATE_HOME"] = os.path.join(w.dir, f"{name}-state")  # two machines
+        people[name] = (repo, env)
+
+    def does(name, *args):
+        repo, env = people[name]
+        return run(f"{w.name}/{name}", [w.binary, *args], repo, env).stdout
+
+    def add(name, title):
+        return json.loads(does(name, "add", "--no-take", title, "--json"))["id"]
+
+    def taker(name, card):
+        consent = json.loads(does(name, "card", card, "--json")).get("consent")
+        return consent["by"] if consent else None
+
+    def tick(name, takes, leaves):
+        out = does(name, "tick", "--watch", "--interval", "1s")
+        for card in takes:
+            expect(f"{name}'s tick takes {card}", True, f"auto-take: took card {card} " in out)
+        for card in leaves:
+            expect(f"{name}'s tick leaves {card}", False, f"auto-take: took card {card} " in out)
+
+    def not_yours(name, mine, theirs):
+        said = "not yours: take it or assign it"
+        expect(f"{name}: status says it", True, said in does(name, "status"))
+        expect(f"{name}: inbox says it", True, f"{said} (`berimbau take {theirs}`)" in does(name, "inbox"))
+        for command in ("status", "inbox"):
+            out = does(name, command, "--json")
+            expect(f"{name}: {command} --json says it of the other's card", True, f"berimbau take {theirs}" in out)
+            expect(f"{name}: {command} --json says it of their own", False, f"{said} (`berimbau take {mine}" in out)
+
+    for name in people:
+        does(name, "update", "--yes")
+    anas, bobs = add("ana", "ana's card"), add("bob", "bob's card")
+    not_yours("ana", anas, bobs)
+    not_yours("bob", bobs, anas)
+    tick("ana", [anas], [bobs])
+    not_yours("ana", anas, bobs)
+    tick("bob", [bobs], [anas])
+    expect("who took each card", ["github:ana", "github:bob"], [taker("ana", anas), taker("ana", bobs)])
+
+    given = add("ana", "for bob")
+    does("ana", "assign", given, "bob")
+    tick("ana", [], [given])
+    expect("the assigned card after ana's tick", None, taker("ana", given))
+    tick("bob", [given], [])
+    expect("who took the assigned card", "github:bob", taker("ana", given))
+
+
 class HarnessWorld(World):
     """A World whose children keep the caller's HOME (a harness's login lives there):
     only berimbau's own config, registry, state and temp are moved into the world."""
@@ -2533,6 +2629,109 @@ def release_pr(w):
     plan("0.2.0", "", "nothing")
 
 
+def build_versions(w):
+    """upgrade --from builds commits of a throwaway clone; min_engine orders their versions."""
+    clone = os.path.join(w.dir, "clone")
+    w.git("clone", "-q", "--no-tags", CHECKOUT, clone, cwd=w.dir)
+    w.git("remote", "remove", "origin", cwd=clone)
+    w.git("checkout", "-q", "-B", "main", cwd=clone)
+
+    # The clone holds the checkout as it is, uncommitted changes too.
+    listed = subprocess.run(["git", "ls-files", "-z", "-c", "-o", "--exclude-standard"], cwd=CHECKOUT,
+                            env=w.env(), capture_output=True, check=True, timeout=COMMAND_TIMEOUT)
+    for name in filter(None, listed.stdout.decode().split("\0")):
+        source, copied = os.path.join(CHECKOUT, name), os.path.join(clone, name)
+        if os.path.isfile(source):
+            os.makedirs(os.path.dirname(copied), exist_ok=True)
+            shutil.copy2(source, copied)
+        elif os.path.lexists(copied) and not os.path.lexists(source):
+            os.remove(copied)
+    w.git("add", "-A", cwd=clone)
+
+    # upgrade runs go, which must keep the caller's caches and not the world's HOME.
+    caller = dict(os.environ)
+    caller["PATH"] = caller.get("PATH", os.defpath) + os.pathsep + os.path.join(caller.get("HOME", ""), ".local", "go", "bin")
+    goenv = subprocess.run([shutil.which("go", path=caller["PATH"]) or "go", "env", "-json", "GOCACHE", "GOMODCACHE", "GOPATH"],
+                           cwd=CHECKOUT, env=caller, capture_output=True, text=True, check=True, timeout=COMMAND_TIMEOUT)
+    w.extra = dict(json.loads(goenv.stdout), PATH=w.bin + os.pathsep + caller["PATH"])
+
+    installed = os.path.join(w.dir, "installed", "berimbau")
+    os.makedirs(os.path.dirname(installed))
+    shutil.copy2(w.binary, installed)
+    built = {}
+
+    def build(name, subject, tag=None):
+        """Commit to the clone, upgrade from it and keep the binary; returns its version."""
+        w.git("commit", "-q", "--allow-empty", "-m", subject, cwd=clone)
+        if tag:
+            w.git("tag", tag, cwd=clone)
+        run(w.name, [installed, "upgrade", "--from", clone], w.repo, w.env(), timeout=BUILD_TIMEOUT)
+        built[name] = os.path.join(w.dir, name)
+        shutil.copy2(installed, built[name])
+        out = run(w.name, [built[name], "version", "--json"], w.repo, w.env()).stdout
+        version = json.loads(out)["version"]
+        sha = w.git("rev-parse", "--short=12", "HEAD", cwd=clone).stdout.strip()
+        return version, sha
+
+    old, _ = build("old", "the release", "v0.1.0")
+    first, sha = build("first", "one commit after it")
+    expect("the first build's version", f"0.1.0-1-g{sha}", first)
+    second, sha = build("second", "another")
+    expect("the second build's version", f"0.1.0-2-g{sha}", second)
+    released, _ = build("released", "the next release", "v0.2.0")
+    after, sha = build("after", "after it")
+    expect("the versions of the releases", ("0.1.0", "0.2.0"), (old, released))
+    expect("the version after the release", f"0.2.0-1-g{sha}", after)
+    made = os.path.join(w.dir, "made")
+    run(w.name, ["make", "-C", clone, "build", f"BIN={made}"], w.repo, w.env(), timeout=BUILD_TIMEOUT)
+    out = run(w.name, [made, "version", "--json"], w.repo, w.env()).stdout
+    expect("make build's version", after, json.loads(out)["version"])
+
+    first_commit(w)
+    init(w, "local")
+    board = os.path.join(w.repo, ".berimbau", "board.toml")
+    with open(board, encoding="utf-8") as f:
+        text = f.read()
+
+    def require(version):
+        write(board, f'min_engine = "{version}"\n' + text)
+        commit_board(w)
+
+    # A board that needs the first build: the second takes a card to done.
+    require(first)
+    w.binary = built["second"]
+    card_to_done(w, "needs the first build", "review")
+    stamped = 0
+    for path in glob.glob(os.path.join(w.dir, "store", "**"), recursive=True):
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                stamped += second in f.read()
+    if stamped == 0:
+        raise Failure("the events", f"the engine version {second}", "no page holds it")
+    say(f"[{w.name}] {stamped} pages of the store hold the engine version {second}")
+
+    def too_old(name, version):
+        card = w.json("add", f"held from {version}", "--json").get("id")
+        w.binary = built[name]
+        w.berimbau("tick")
+        held = next(c for c in w.cards() if c.get("id") == card)
+        if "engine_too_old" not in json.dumps(held):
+            raise Failure("status --json", f"engine_too_old for {version}", one_line(held))
+        w.berimbau("status")
+
+    too_old("old", old)
+    say(f"[{w.name}] min_engine {first}: {second} runs the board, {old} is refused")
+
+    # A board that needs the release: a later build of main meets it, one before does not.
+    w.binary = built["after"]
+    require("0.2.0")
+    updated = w.berimbau("update", "--yes").stdout
+    if "meets it" not in updated:
+        raise Failure("update", f"{after} to meet min_engine 0.2.0", one_line(updated))
+    too_old("second", second)
+    say(f"[{w.name}] min_engine 0.2.0: {after} meets it, {second} is refused")
+
+
 def auto_merge(w):
     """Real cards run this checkout's merger; main's .berimbau/auto-merge decides what it does."""
     remote, other = (os.path.join(w.dir, n) for n in ("remote.git", "other"))
@@ -2765,16 +2964,20 @@ def status_board(w):
                lines[0])
         expect("status: the groups", ["waits for you", "running", "queued", "stopped or failed"],
                [l for l in lines[1:-1] if not l.startswith(" ")])
-        expect("status: the footer", "1 done and 1 cancelled hidden: berimbau status --all", lines[-1])
+        expect("status: the footer", "1 done and 1 cancelled hidden: berimbau status --closed", lines[-1])
         for want in ("waits for your approval", "turn 3, reading the board", "waiting for room", "hold: needs_take"):
             if "      " + want not in lines:
                 raise Failure("status", f"a line {want!r} under a card", one_line(plain))
         if "ship the first release" in plain or "\x1b" in plain:
             raise Failure("status", "no finished card and no escape code", one_line(plain))
 
+        named = lines[-1].partition("hidden: berimbau ")[2].split()
+        closed = w.berimbau(*named).stdout
+        if "hidden:" in closed:
+            raise Failure(shlex.join(named), "no hidden line", one_line(closed))
         recent = w.berimbau("status", "--done").stdout
         everything = w.berimbau("status", "--all").stdout
-        for label, text in (("status --done", recent), ("status --all", everything)):
+        for label, text in ((shlex.join(named), closed), ("status --done", recent), ("status --all", everything)):
             for want in ("\ndone\n", "\ncancelled\n", "ship the first release", "drop the old importer"):
                 if want not in text:
                     raise Failure(label, repr(want), one_line(text))
@@ -2993,6 +3196,67 @@ def init_guided(w):
     expect("commits of the second repository", "1\n", w.git("rev-list", "--count", "HEAD").stdout)
 
 
+def flow_behind(w):
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    remote, other = os.path.join(w.dir, "remote.git"), os.path.join(w.dir, "other")
+    w.git("init", "-q", "--bare", "-b", "main", remote)
+    w.git("remote", "add", "origin", remote)
+    w.git("push", "-q", "-u", "origin", "main")
+    w.berimbau("update", "--yes")
+
+    told = os.path.join(w.dir, "told")
+    hook = os.path.join(w.bin, "tell")
+    write(hook, f"#!/bin/sh\ncat >> {shlex.quote(told)}\necho >> {shlex.quote(told)}\n", 0o755)
+    with open(w.config, "a", encoding="utf-8") as f:
+        f.write(f'\n[[notifier]]\nname = "tell"\nargv = [{json.dumps(hook)}]\nkinds = ["flow_behind"]\n')
+
+    def deliveries():
+        if not os.path.exists(told):
+            return []
+        with open(told, encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+
+    def push(path, line):
+        with open(os.path.join(other, path), "a", encoding="utf-8") as f:
+            f.write(line)
+        w.git("commit", "-q", "-am", f"change {path}", cwd=other)
+        w.git("push", "-q", cwd=other)
+
+    w.git("clone", "-q", remote, other)
+    push("README.md", "a line outside the flow\n")
+    w.berimbau("serve", "--once")
+    out = w.berimbau("status").stdout
+    if "flow behind" in out or "fetch of" in out:
+        raise Failure("status", "no line for a commit outside .berimbau/", one_line(out))
+
+    push(".berimbau/board.toml", "# a change of the flow\n")
+    line = "flow behind origin/main: 1 commit changes .berimbau/; run berimbau update"
+    w.berimbau("serve", "--once")
+    for command in ("status", "inbox"):
+        out = w.berimbau(command).stdout
+        if line not in out:
+            raise Failure(command, repr(line), one_line(out))
+    w.berimbau("serve", "--once")
+    got = deliveries()
+    say(f"[{w.name}] the notifier read: {json.dumps(got)}")
+    expect("notifier deliveries after two passes", 1, len(got))
+    expect("notifier: card", None, got[0].get("card"))
+    expect("notifier: kind", "flow_behind", got[0].get("event", {}).get("kind"))
+
+    w.berimbau("update", "--yes")
+    out = w.berimbau("status").stdout + w.berimbau("inbox").stdout
+    if "flow behind" in out or "nothing waits for you" not in out:
+        raise Failure("after update", "no line and an empty inbox", one_line(out))
+
+    os.rename(remote, remote + ".away")
+    w.berimbau("serve", "--once")
+    out = w.berimbau("status").stdout
+    if "fetch of origin/main fails; last one worked " not in out:
+        raise Failure("status with no remote", "the fetch line", one_line(out))
+
+
 def upgrade_from_v020(w):
     """This build runs the board v0.2.0 wrote, as it is: it never runs update."""
     fixture = os.path.join(CHECKOUT, "testdata", "compat", "v0.2.0")
@@ -3196,7 +3460,60 @@ def copy_store(w):
             raise Failure("copy-store with the right key", "every page copied", one_line(finished))
 
 
+def changed(w):
+    """make changed in a small module: nothing, then a leaf, then internal/state."""
+    env = dict(os.environ)
+    gobin = os.path.join(env.get("HOME", ""), ".local", "go", "bin")  # as go_build
+    env["PATH"] = env.get("PATH", os.defpath) + os.pathsep + gobin
+    # The world's HOME is empty: the caller's cache, or every package builds cold.
+    cache = run(w.name, ["go", "env", "GOCACHE"], CHECKOUT, env).stdout.strip()
+    w.extra = {"GOCACHE": cache, "GOTOOLCHAIN": "local", "GOWORK": "off", "GOFLAGS": "", "PATH": env["PATH"]}
+    env = w.env()
+    for name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL"):  # this may run inside make verify
+        env.pop(name, None)
+
+    with open(os.path.join(CHECKOUT, "go.mod"), encoding="utf-8") as f:
+        version = re.search(r"(?m)^go (\S+)$", f.read()).group(1)
+    first_commit(w)
+    write(os.path.join(w.repo, "go.mod"), f"module example\n\ngo {version}\n")
+    for directory, imported in (("leaf", None), ("internal/state", None),
+                                ("internal/report", "internal/state"), ("cmd/app", "internal/report")):
+        os.makedirs(os.path.join(w.repo, directory))
+        name = os.path.basename(directory)
+        code = f"package {name}\n\n"
+        if imported:
+            code += f'import _ "example/{imported}"\n'
+        write(os.path.join(w.repo, directory, name + ".go"), code)
+        write(os.path.join(w.repo, directory, name + "_test.go"),
+              f'package {name}\n\nimport "testing"\n\nfunc Test(t *testing.T) {{}}\n')
+    for name in ("Makefile", "scripts/changed/main.go"):
+        os.makedirs(os.path.dirname(os.path.join(w.repo, name)), exist_ok=True)
+        shutil.copyfile(os.path.join(CHECKOUT, name), os.path.join(w.repo, name))
+    w.git("add", "-A")
+    w.git("commit", "-q", "-m", "a small module")
+    w.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    for edited, selected in ((None, []), ("leaf", ["leaf"]),
+                             ("internal/state", ["cmd/app", "internal/report", "internal/state"])):
+        if edited:
+            with open(os.path.join(w.repo, edited, os.path.basename(edited) + ".go"), "a", encoding="utf-8") as f:
+                f.write("\n// edited\n")
+        out = run(w.name, ["make", "changed"], w.repo, env, timeout=BUILD_TIMEOUT).stdout
+        lines = out.splitlines()
+        listed = [line for line in lines if line.startswith("example/")]
+        tested = [line.split()[1] for line in lines if line.startswith("ok ")]
+        want = [f"example/{d}" for d in selected]
+        expect(f"make changed after {edited}: listed", want, listed)
+        expect(f"make changed after {edited}: tested", want, tested)
+        header = (f"changed: {len(want)} packages differ from origin/main or import one that does:"
+                  if want else "changed: no package differs from origin/main")
+        if header not in lines:
+            raise Failure(f"make changed after {edited}", f"the line {header!r}", one_line(out))
+        w.git("checkout", "-q", "--", ".")
+
+
 SCENARIOS = {
+    "flow-behind": flow_behind,
     "first-run": first_run,
     "init-config": init_config,
     "agent-setup": agent_setup,
@@ -3225,6 +3542,7 @@ SCENARIOS = {
     "agy-harness": agy_harness,
     "sandbox": sandbox,
     "release-pr": release_pr,
+    "build-versions": build_versions,
     "auto-merge": auto_merge,
     "init-auto-merge": init_auto_merge,
     "merge-refused": merge_refused,
@@ -3232,7 +3550,9 @@ SCENARIOS = {
     "pause": pause,
     "repos": repos,
     "upgrade-from-v0.2.0": upgrade_from_v020,
+    "two-people": two_people,
     "copy-store": copy_store,
+    "changed": changed,
 }
 
 

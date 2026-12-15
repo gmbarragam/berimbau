@@ -216,7 +216,7 @@ func initGuide(ctx context.Context, dir string, o initOptions, stdin io.Reader, 
 		fmt.Fprint(stdout, nextSteps(o, gitignore))
 		return nil
 	}
-	upstream, err := repo.UpstreamName(ctx)
+	upstream, err := newRepo(dir).UpstreamName(ctx)
 	if err != nil {
 		return err
 	}

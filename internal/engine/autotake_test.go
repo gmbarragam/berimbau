@@ -289,6 +289,209 @@ func TestAutoTakeCrashAfterTaken(t *testing.T) {
 	}
 }
 
+// bobsCheckout is a second checkout of b's project, run by github:bob.
+func (b *bench) bobsCheckout() engine.Deps {
+	b.t.Helper()
+	d := b.as("github:bob", b.checkout())
+	if got := engine.ActorOf(engine.Open(d)).ID; got != "github:bob" || b.deps.Config.Identity != "github:ana" {
+		b.t.Fatalf("the second person is %s and the first %s", got, b.deps.Config.Identity)
+	}
+	b.activate(d)
+	return d
+}
+
+// cardBy is `add --no-take` in the checkout d.
+func (b *bench) cardBy(d engine.Deps) string {
+	b.t.Helper()
+	c, err := engine.Open(d).New(ctx, "a card", "")
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return c.ID
+}
+
+func (b *bench) tickIn(d engine.Deps) engine.TickResult {
+	b.t.Helper()
+	res, err := engine.Open(d).Tick(ctx)
+	if err != nil || slices.ContainsFunc(res.Cards, func(c engine.CardTick) bool { return c.Err != nil }) {
+		b.t.Fatalf("tick: %+v, %v", res, err)
+	}
+	return res
+}
+
+func TestAutoTakeOnlyMine(t *testing.T) {
+	t.Parallel()
+	b := autoBench(t, soloStep)
+	bob := b.bobsCheckout()
+	anas, bobs := b.cardBy(b.deps), b.cardBy(bob)
+	for _, who := range []struct {
+		d    engine.Deps
+		mine string
+	}{{b.deps, anas}, {bob, bobs}} {
+		if got, _ := autoTook(b.tickIn(who.d)); !slices.Equal(got, []string{who.mine}) {
+			t.Fatalf("%s took %v, want only %s", who.d.Config.Identity, got, who.mine)
+		}
+	}
+	for _, card := range []string{anas, bobs} {
+		if d := b.takens(card); len(d) != 1 || !d[0].Auto {
+			t.Errorf("taken of %s = %+v, want one auto take", card, d)
+		}
+	}
+}
+
+func TestAutoTakeOwnerBeatsCreator(t *testing.T) {
+	t.Parallel()
+	owned := soloStep + "owner = \"github:ana\"\n"
+	bobsStep := soloStep + "owner = \"github:bob\"\n"
+	assign := func(to string, step bool) func(b *bench, by *engine.Engine, card string) {
+		return func(b *bench, by *engine.Engine, card string) {
+			if _, err := by.Assign(ctx, card, to, step); err != nil {
+				b.t.Fatal(err)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name, board string
+		bobCreates  bool
+		setup       []func(b *bench, by *engine.Engine, card string)
+		takes       string
+	}{
+		{"card owner", soloStep, true, []func(*bench, *engine.Engine, string){assign("github:ana", false)}, "github:ana"},
+		{"assigned", soloStep, false, []func(*bench, *engine.Engine, string){assign("github:bob", false)}, "github:bob"},
+		{"step assignee", soloStep, true, []func(*bench, *engine.Engine, string){assign("github:ana", true)}, "github:ana"},
+		{"step owner over creator", owned, true, nil, "github:ana"},
+		{"another's step", bobsStep, false, nil, "github:bob"},
+		{"assigned then none", soloStep, false, []func(*bench, *engine.Engine, string){assign("github:bob", false), assign("none", false)}, "github:ana"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b := autoBench(t, tc.board)
+			bob := b.bobsCheckout()
+			creator := b.deps
+			if tc.bobCreates {
+				creator = bob
+			}
+			card := b.cardBy(creator)
+			// An assignment is refused to all but the owner: ana's first, bob's after it.
+			by := creator
+			for _, set := range tc.setup {
+				set(b, engine.Open(by), card)
+				if v := b.view(card); v.Card.EffectiveOwner() == "github:bob" {
+					by = bob
+				}
+			}
+			// The one who must not take ticks first, so the other's take cannot hide it.
+			order := []engine.Deps{bob, b.deps}
+			if tc.takes == "github:bob" {
+				order = []engine.Deps{b.deps, bob}
+			}
+			for _, d := range order {
+				got, _ := autoTook(b.tickIn(d))
+				if want := d.Config.Identity == tc.takes; want != (len(got) == 1) {
+					t.Errorf("%s took %v, want taken %v", d.Config.Identity, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestAutoTakeCreatorCase(t *testing.T) {
+	t.Parallel()
+	b := autoBench(t, soloStep)
+	c := b.untaken()
+	ff := engine.FlowFacts{Active: &state.FlowVersion{Tree: "t"}, Local: flow.Local{Tree: "t"}}
+	for _, tc := range []struct {
+		creator, who string
+		want         bool
+	}{
+		{"github:ana", "github:Ana", true},
+		{"github:ana", "github:bob", false},
+		{"", "github:ana", false},
+		{"", "github:bob", false},
+		{"", "", false},
+	} {
+		c.Creator = tc.creator
+		if got := engine.FreeToTake(c, ff, tc.who, "here"); got != tc.want {
+			t.Errorf("created by %q, free to take for %q = %v, want %v", tc.creator, tc.who, got, tc.want)
+		}
+	}
+}
+
+func TestManualTakeOfAnothersCard(t *testing.T) {
+	t.Parallel()
+	b := autoBench(t, soloStep)
+	card := b.cardBy(b.bobsCheckout())
+	b.take(card)
+	b.until(card, "done", is(state.Done))
+}
+
+func TestAutoTakeStepScopeOthersCard(t *testing.T) {
+	t.Parallel()
+	b := autoBench(t, "[[step]]\nid = \"a\"\nagents = [{ name = \"once\" }]\nnext = \"b\"\n"+
+		"[[step]]\nid = \"b\"\nagents = [{ name = \"once\" }]\n")
+	b.deps.Config.Consent = "step"
+	card := b.cardBy(b.bobsCheckout())
+	b.take(card)
+	b.until(card, "idle in step b", func(c state.Card) bool { return c.Step == "b" && c.Status == state.Idle })
+	b.tick()
+	if d := b.takens(card); len(d) != 1 || d[0].Auto {
+		t.Fatalf("taken = %+v, want only ana's by hand", d)
+	}
+	h := b.hold(card)
+	want := "not yours: take it or assign it (`berimbau take " + card + "`) for step b"
+	if h == nil || h.Reason != engine.HoldNeedsTake || h.Detail != want {
+		t.Errorf("hold in step b = %+v, want %q", h, want)
+	}
+}
+
+func TestNotYours(t *testing.T) {
+	t.Parallel()
+	b := autoBench(t, soloStep)
+	bob := b.bobsCheckout()
+	other := b.checkout()
+	b.activate(other)
+	anas, bobs := b.cardBy(b.deps), b.cardBy(bob)
+	assigned, stopped, elsewhere := b.cardBy(b.deps), b.cardBy(bob), b.cardBy(bob)
+	if _, err := b.engine().Assign(ctx, assigned, "github:bob", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.engine().Stop(ctx, stopped, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Open(other).Take(ctx, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	check := func(autoTake bool) {
+		t.Helper()
+		b.deps.Config.AutoTake = autoTake
+		items, err := b.engine().Inbox(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		details := map[string]string{}
+		for _, it := range items {
+			if it.Kind == "needs_take" {
+				details[it.Card] = it.Detail
+			}
+		}
+		for name, card := range map[string]string{"ana's": anas, "bob's": bobs, "assigned to bob": assigned,
+			"stopped": stopped, "taken elsewhere": elsewhere} {
+			v := b.view(card)
+			want := autoTake && card == bobs
+			said := v.Hold != nil && strings.HasPrefix(v.Hold.Detail, "not yours: take it or assign it")
+			if v.NotYours != want || said != want || strings.HasPrefix(details[card], "not yours") != want {
+				t.Errorf("auto_take %v, %s card: NotYours %v, hold %+v, inbox %q; want %v",
+					autoTake, name, v.NotYours, v.Hold, details[card], want)
+			}
+		}
+		if details[bobs] == "" {
+			t.Errorf("bob's unowned card left ana's inbox: %v", details)
+		}
+	}
+	check(true)
+	check(false)
+}
+
 // ahead is a clock that runs this far in the future.
 type ahead time.Duration
 

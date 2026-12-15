@@ -227,6 +227,32 @@ func TestEngineBelow(t *testing.T) {
 	}
 }
 
+// TestEngineBelowOrdersBuilds: a build of main is above the release it follows and
+// below the next one, by its count of commits as a number; the commit does not order.
+func TestEngineBelowOrdersBuilds(t *testing.T) {
+	ascending := []string{"0.1.0", "0.1.0-9-gffff000", "0.1.0-10-g0000aaa", "0.1.1", "0.2.0", "0.2.0-1-gabcd123"}
+	for i, v := range ascending {
+		for j, min := range ascending {
+			if got := board.EngineBelow(v, min); got != (i < j) {
+				t.Errorf("EngineBelow(%q, %q) = %v, want %v", v, min, got, i < j)
+			}
+		}
+	}
+	if board.EngineBelow("0.1.0-9-gaaaa", "0.1.0-9-gbbbb") {
+		t.Error("two builds with one count are not equal")
+	}
+	for _, junk := range []string{"0.1.0-9", "0.1.0-gabcd", "0.1.0-9-gxyz1", "0.1.0-9-gabcd-dirty", "0.0.0-snapshot.abc"} {
+		if !board.EngineBelow(junk, "0.1.0") {
+			t.Errorf("EngineBelow(%q, 0.1.0) = false, want true", junk)
+		}
+	}
+	for _, min := range []string{"0.1.0", "0.1.0-9-gffff000"} {
+		if got, err := board.MinEngine([]byte("min_engine = \"" + min + "\"\n")); err != nil || got != min {
+			t.Errorf("MinEngine(%q) = %q, %v", min, got, err)
+		}
+	}
+}
+
 func TestEngineBelowDevMeetsAny(t *testing.T) {
 	if board.EngineBelow("dev", "9.9.9") {
 		t.Error(`a "dev" build is below 9.9.9`)

@@ -44,6 +44,10 @@ type Repo interface {
 	FastForward(ctx context.Context) error                             // merge --ff-only @{u}; ErrDiverged
 	File(ctx context.Context, tree, name string) ([]byte, error)       // the blob at <tree>:<name>
 	Origin(ctx context.Context) (Origin, error)
+	// UpstreamName is the branch's upstream as "remote/branch"; "" when it has none.
+	UpstreamName(ctx context.Context) (string, error)
+	// Commits counts the commits of from..to that change .berimbau/.
+	Commits(ctx context.Context, from, to string) (int, error)
 }
 
 // Publisher is what the guided `init` needs beyond Repo: it commits the board it wrote,
@@ -55,8 +59,6 @@ type Publisher interface {
 	Changes(ctx context.Context, paths ...string) ([]string, error)
 	// Commit commits paths and nothing else: what else is staged stays staged.
 	Commit(ctx context.Context, message string, paths ...string) error
-	// UpstreamName is the branch's upstream as "remote/branch"; "" when it has none.
-	UpstreamName(ctx context.Context) (string, error)
 	Push(ctx context.Context) error
 	// Create makes the directory a repository whose first commit holds everything in
 	// it, with an author of its own and no signature.

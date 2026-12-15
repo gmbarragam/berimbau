@@ -36,6 +36,62 @@ func TestStatusCommandOffATerminal(t *testing.T) {
 	}
 }
 
+// hiddenCommand is the arguments of the command status's "hidden:" line names.
+func hiddenCommand(t *testing.T, out string) []string {
+	t.Helper()
+	_, rest, found := strings.Cut(out, "hidden: berimbau ")
+	if !found {
+		t.Fatalf("no hidden line:\n%s", out)
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	return strings.Fields(line)
+}
+
+// TestStatusHiddenLineNamesACommandThatShowsIt: the command status names for its hidden
+// cards lists them; a board with no finished card names none.
+func TestStatusHiddenLineNamesACommandThatShowsIt(t *testing.T) {
+	p := newProject(t, plainSteps, nil)
+	p.run("update", "--yes")
+	var c card
+	p.ok(&c, "add", "--no-take", "an abandoned card")
+	for _, args := range [][]string{{"status"}, {"status", "--closed"}} {
+		if out, errOut, code := p.run(args...); code != 0 || strings.Contains(out, "hidden") {
+			t.Fatalf("berimbau %v with nothing finished: exit %d\n%s%s", args, code, out, errOut)
+		}
+	}
+	p.ok(&c, "cancel", c.ID)
+	out, errOut, code := p.run("status")
+	if code != 0 {
+		t.Fatalf("status: exit %d\n%s", code, errOut)
+	}
+	args := hiddenCommand(t, out)
+	out, errOut, code = p.run(args...)
+	if code != 0 || !strings.Contains(out, "an abandoned card") || strings.Contains(out, "hidden") {
+		t.Fatalf("berimbau %v: exit %d\n%s%s", args, code, out, errOut)
+	}
+}
+
+// TestStatusMineHiddenLineKeepsMine: under --mine the named command lists the cards that
+// were counted and no others.
+func TestStatusMineHiddenLineKeepsMine(t *testing.T) {
+	p := newProject(t, plainSteps, nil)
+	p.run("update", "--yes")
+	var mine, other card
+	p.ok(&mine, "add", "taken here")
+	p.ok(&other, "add", "--no-take", "never taken")
+	p.ok(&mine, "cancel", mine.ID)
+	p.ok(&other, "cancel", other.ID)
+	out, errOut, code := p.run("status", "--mine")
+	if code != 0 || !strings.Contains(out, "1 cancelled hidden: berimbau status --mine --closed\n") {
+		t.Fatalf("status --mine: exit %d\n%s%s", code, out, errOut)
+	}
+	args := hiddenCommand(t, out)
+	out, errOut, code = p.run(args...)
+	if code != 0 || !strings.Contains(out, "taken here") || strings.Contains(out, "never taken") {
+		t.Fatalf("berimbau %v: exit %d\n%s%s", args, code, out, errOut)
+	}
+}
+
 // TestStatusAllSummarizesEachBoard: status --all prints one summary line under each
 // board's path, and a board that does not read keeps the other's.
 func TestStatusAllSummarizesEachBoard(t *testing.T) {

@@ -11,6 +11,10 @@ this checkout's flow; without -i it writes nothing. The kinds:
   needs_take  a card nobody took in this checkout that you may take
   blocked     a card taken here that this checkout holds back (a flow hold), or
               yours or nobody's from a newer berimbau (newer_engine)
+  flow_behind the upstream's .berimbau/ is ahead of the board's flow: run
+              berimbau update. One per board, with no card, title or step, and
+              only for the identity serve runs as. It offers no key in
+              --interactive, and `ok` with no card never picks it.
 
 "Your" card means you own it or you took it. Prints "nothing waits for you"
 when the list is empty.

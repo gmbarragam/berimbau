@@ -48,7 +48,14 @@ func newRepo(t *testing.T) *repo {
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Chdir(root)
+	r.waitAtCleanup()
 	return r
+}
+
+// waitAtCleanup holds the removal of the test's temporary directories until the
+// supervisors and agents this repository launched have ended.
+func (r *repo) waitAtCleanup() {
+	r.t.Cleanup(func() { nothingLeft(r.t, filepath.Join(r.root, ".berimbau", "runs")) })
 }
 
 func (r *repo) git(args ...string) string {

@@ -158,8 +158,9 @@ HOLDS (the `hold:` line; checked in this order)
       With no active flow version the detail says to run berimbau update --yes
       instead, since take is refused: do that, then take.
       With auto_take = true in config.toml, tick takes it by itself when it is
-      yours or nobody's and its step fits; `card` then says "taken
-      automatically by <machine>".
+      yours (berimbau help config) and its step fits; `card` then says "taken
+      automatically by <machine>". An unowned card someone else created says
+      "not yours: take it or assign it".
 
   engine_too_old
       The board's min_engine is above this binary.

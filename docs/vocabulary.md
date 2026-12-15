@@ -33,6 +33,10 @@ several roles has one row that lists them in `kind`.
 | `--once` | flag | `serve`: one pass over the boards, then exit |
 | `serve.json` | file | next to `boards.toml`: the pid, version and commit of the running `serve` |
 | `serve-tick` | file | in a board's `.berimbau/runs/`: how the last tick of `serve` went; its mtime is when |
+| `flow_behind` | inbox item kind, notifier kind, JSON key of `status` | the upstream's `.berimbau/` is ahead of the board's active flow |
+| `fetch_failed` | JSON key of `status` | `serve`'s last fetch of the upstream failed |
+| `upstream.json` | file | in a board's `.berimbau/runs/`: what the last fetch saw of the upstream |
+| `flow-behind` | file | in `.berimbau/runs/notify/`: the upstream tree the notifiers were told about |
 | `service` | command | puts `serve` under `systemctl --user` |
 | `boards` | command; JSON key of `boards`, `status --all` and `inbox --all` | lists the registered boards of this machine |
 | `pause` | `boards` subcommand | stops new runs on one board |
@@ -95,6 +99,7 @@ several roles has one row that lists them in `kind`.
 | `--mine` | flag | only the cards taken here |
 | `--all` | flag | every registered board; in `status`, also every card of each, the finished ones last; in `help search`, every matching page |
 | `--done` | flag | `status` lists the cards done or cancelled in the last 24 hours too |
+| `--closed` | flag | `status` lists every done and cancelled card too |
 | `waits for you` | `status` group and summary | the cards `awaiting_human` |
 | `queued` | `status` group and summary | the cards `idle` or `interrupted`: a tick goes on with them |
 | `stopped or failed` | `status` group | the cards `stopped` or `failed` |
@@ -140,9 +145,14 @@ several roles has one row that lists them in `kind`.
 | `tests` | job of the `ci` workflow, check of this repository's board | the job runs `make all`, the check `make quick` |
 | `Makefile` | file | this repository's checks, run by the board and CI |
 | `quick` | target of `Makefile` | `make all` without `-race`, unchanged packages from Go's test cache; the board's `tests` check |
+| `changed` | target of `Makefile`, value of `--scenario` | `go test` with its cache on the packages that differ from `origin/main` and their importers, for use while working, not the gate; the scenario runs the target in a small module |
+| `scripts/changed` | file | the program of `make changed` |
 | `test` | target of `Makefile` | the product's tests and the runner's Python unit tests |
 | `rules` | target of `Makefile` | the tests of the repository's own rules (`AGENTS.md`) |
 | `verify` | target of `Makefile` | runs `scripts/verify` |
+| `build` | target of `Makefile` | the binary with its commit's version; `BIN` names the file |
+| `BIN` | variable of `Makefile` | where `make build` writes the binary; `berimbau` by default |
+| `build-versions` | value of `--scenario` | builds commits of a throwaway clone and checks `min_engine` orders their versions |
 | `-make` | flag of `go test ./scripts` | also run the `Makefile`'s targets |
 | `.github/workflows/release-pr.yml` | file | keeps the release pull request up to date on every push to main |
 | `release-pr` | GitHub Actions workflow, value of `--scenario` | the workflow of `.github/workflows/release-pr.yml`; the scenario runs `scripts/release-pr` on the answer of `release-next` |
