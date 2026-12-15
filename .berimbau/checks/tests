@@ -10,4 +10,12 @@ if [ ! -f Makefile ]; then
 	echo "no Makefile: merge origin/main into the card branch"
 	exit 1
 fi
+# One suite at a time on this machine: two at once (wip 2), or one beside a person's own
+# go test, made timing tests fail at random (2026-12-15: four cards used all their attempts on
+# a different failing test each time). The second suite waits for the lock instead. A person
+# running the suite by hand takes the same lock: flock "$lock" make quick.
+lock=${XDG_RUNTIME_DIR:-/tmp}/berimbau-suite.lock
+if command -v flock >/dev/null 2>&1; then
+	exec flock "$lock" make quick 2>&1
+fi
 exec make quick 2>&1

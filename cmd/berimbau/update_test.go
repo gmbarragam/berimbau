@@ -118,4 +118,9 @@ func TestUpdateMovesOpenCards(t *testing.T) {
 		!strings.Contains(text, "; also step verify is not on flow ") {
 		t.Errorf("update:\n%s", text)
 	}
+	// What the flow leaves behind is listed before the flow is made active.
+	would := strings.Index(text, "card "+stopped+" would stay on its flow: step verify is not on flow ")
+	if active := strings.Index(text, " is active ("); would < 0 || active < 0 || would > active {
+		t.Errorf("update lists the cards left behind at %d, the flow is active at %d:\n%s", would, active, text)
+	}
 }
