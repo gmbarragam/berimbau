@@ -3,7 +3,9 @@ package aimemory
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -66,6 +68,17 @@ func TestClientSurvivesParallelCreates(t *testing.T) {
 
 // TestServerStartIsReady: right after newBacking, alice and bob each create once on
 // the first try, with no retry: the start does not return before the server writes.
+func TestServerDataIsOffTheDisk(t *testing.T) {
+	needServer(t)
+	srv.newBacking(t)
+	if _, err := os.Stat("/dev/shm"); err != nil {
+		t.Skip("no /dev/shm on this box")
+	}
+	if !strings.HasPrefix(srv.dir, "/dev/shm/") {
+		t.Errorf("the throwaway server keeps its data in %s: a disk under load stalls its syncs for minutes", srv.dir)
+	}
+}
+
 func TestServerStartIsReady(t *testing.T) {
 	needServer(t)
 	backing := srv.newBacking(t)

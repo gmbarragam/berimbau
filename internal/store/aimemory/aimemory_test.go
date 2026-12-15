@@ -232,8 +232,25 @@ func open(name, author string) *Store {
 	return &Store{URL: b.URL, Workspace: b.Workspace, Project: b.Project, Key: string(key), PageSize: 2}
 }
 
+// tempBase is where the throwaway server keeps its data: memory-backed when the box
+// has /dev/shm. The server syncs its database on every write, and on a disk that
+// other test packages are writing to (make quick) one sync can wait minutes: measured
+// with the io pressure at 40% (/proc/pressure/io), creates took 30 s and more, while
+// the same creates take 60 ms on an idle disk. What the test checks is the client,
+// not the server's durability, so the disk is left out of it.
+func tempBase() string {
+	if fi, err := os.Stat("/dev/shm"); err == nil && fi.IsDir() {
+		if f, err := os.CreateTemp("/dev/shm", "berimbau-probe-"); err == nil {
+			f.Close()
+			os.Remove(f.Name())
+			return "/dev/shm"
+		}
+	}
+	return ""
+}
+
 func (s *server) start() error {
-	dir, err := os.MkdirTemp("", "berimbau-aimemory-")
+	dir, err := os.MkdirTemp(tempBase(), "berimbau-aimemory-")
 	if err != nil {
 		return err
 	}
