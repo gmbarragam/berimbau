@@ -9,7 +9,7 @@
 # `make test` every other one.
 RULE_PKGS = ./internal/archtest ./internal/stamp ./internal/testenv ./scripts
 # The rule tests of internal/cli, a product package too: `make test` runs all of it.
-CLI_RULES = ^(TestVocabularyListsEveryName|TestFlowHelpNamesEveryEdge|TestCompatBoardRuns|TestCompatSurfaceParses|TestCompatFixtureIsFrozen)$$
+CLI_RULES = ^(TestVocabularyListsEveryName|TestFlowHelpNamesEveryEdge|TestHelpFlagsMatchParser|TestCompatBoardRuns|TestCompatSurfaceParses|TestCompatFixtureIsFrozen)$$
 
 # What `quick` drops, and nothing else.
 TEST_RACE = -race

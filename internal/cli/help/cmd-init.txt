@@ -114,7 +114,7 @@ flags:
           enabled = false: a card waits for you there until you turn it on.
           With the local platform, forced or detected, init refuses and
           writes nothing (berimbau help flow, AUTO-MERGE).
-  --json not supported: init prints plain text
+  --json  not supported: init prints plain text
 
 init also registers the project in boards.toml, next to config.toml (once: a
 project already listed stays as it is), which status --all and inbox --all

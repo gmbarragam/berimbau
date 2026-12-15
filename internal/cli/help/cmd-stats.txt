@@ -33,11 +33,17 @@ run git fetch --unshallow. A board that is no repository, or has no main, shows
 A board that is gone shows "missing", one that does not read shows "error", and
 the others are still counted.
 
---json prints {"since","from","to","boards":[{"path","created","done",
-"cancelled","runs","cards_with_runs","max_runs_per_card","rejections","moves",
-"stops","attempts_exhausted","auto_merges","reverts":[{"commit","of","pr"}]}]};
-a bad board has "missing":true or "error" instead of the counts. When git cannot
-say, "reverts" is [] and "reverts_error" tells why.
+flags:
+  --since <duration>  the window: it starts this long before now (default 7d;
+                      72h and 7d both work; it must be above 0)
+  --json              prints {"since","from","to","boards":[{"path","created",
+                      "done","cancelled","runs","cards_with_runs",
+                      "max_runs_per_card","rejections","moves","stops",
+                      "attempts_exhausted","auto_merges",
+                      "reverts":[{"commit","of","pr"}]}]}; a bad board has
+                      "missing":true or "error" instead of the counts. When
+                      git cannot say, "reverts" is [] and "reverts_error"
+                      tells why.
 
 exit codes: 0 ok, 1 usage error or a board that does not read, 3 store
 unavailable

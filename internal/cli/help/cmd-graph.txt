@@ -7,6 +7,7 @@ lock, writes nothing and may run inside an agent.
   --card <card>   mark a card's trail on the drawing; an id or a unique prefix
   --format <f>    mermaid (default; GitHub renders it), dot (Graphviz) or text
                   (the chain of steps, at most 80 columns, for a terminal)
+  --json          not supported: the flow as data is `berimbau flow --json`
 
 EDGES (mermaid and dot)
   Always drawn: new, each step to its next or to done, a gate (step to you, and

@@ -7,6 +7,10 @@ takes no lock, and prints the same text every time. It does not read
 board.toml, so it can run inside an agent (a PR agent puts it in the PR body).
 Without --pr-body the report is whole, however long.
 
+flags:
+  --pr-body  fit a pull request body, at most 65536 bytes
+  --json     not supported: report prints Markdown
+
 --pr-body prints at most 65536 bytes, GitHub's limit for a pull request body.
 A report that fits is printed unchanged. A longer one is cut as little as
 needed, and says so under its header:
@@ -17,8 +21,6 @@ needed, and says so under its header:
 The request, the plan task, the last run and the last evidence of each step,
 the human decisions and the totals are never reduced to a line. A report
 still too long after all that loses its end.
-
-report has no --json.
 
 example:
   berimbau report 01m95ybxn > report.md

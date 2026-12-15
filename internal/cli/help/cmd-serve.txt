@@ -32,6 +32,7 @@ flags:
                          file's mtime changes), so a new card starts at once
   --once                 one pass, then exit: 0 when every board ticked, 1 when
                          any failed (for scripts and tests)
+  --json                 not supported: serve prints text
 
 To keep it running across reboots: berimbau service install.
 
