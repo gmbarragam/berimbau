@@ -15,8 +15,8 @@ max_attempts  = 2                # runs of an agent per visit to a step before g
 max_resumes   = 1                # times a stopped or lost run is picked up again
 timeout       = "20m"            # time limit of one agent run
 check_timeout = "10m"            # time limit of one check
-weight        = 1
 on_exhausted  = "awaiting_human" # when attempts run out: park for a person (or "failed")
+weight        = 1
 
 [[step]]                         # the first step is where `berimbau add` puts a card
 id = "plan"                      # a name: lowercase letters, digits, - and _
