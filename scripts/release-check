@@ -19,6 +19,15 @@ if [ -z "$(git tag --list "v$version")" ]; then
     exit 1
   fi
 fi
+# Every commit that touches the board since the Template trailer rule has the trailer: the
+# per-PR CI job only warns, this enforces. The range starts at the later of the last tag and
+# the commit that introduced the rule, and reads merged branches' commits too.
+last=$(git describe --tags --abbrev=0 2>/dev/null || true)
+if ! trailer=$(sh scripts/template-trailer --release ${last:+"$last"} HEAD 2>&1); then
+  printf '%s\n' "$trailer" | sed 's/^/release-check: /' >&2
+  exit 1
+fi
+printf '%s\n' "$trailer"
 go run "$gitleaks" git . --no-banner --redact --config .gitleaks.toml
 go run "$goreleaser" check
 go run "$goreleaser" release --snapshot --clean --skip=publish

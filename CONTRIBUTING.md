@@ -144,11 +144,21 @@ of main into the branch counts only what it changes against its first parent, an
 commits it brings in are not read.
 
 CI runs `scripts/template-trailer` on pull requests only (a push to main has no
-base). For each commit without the line it prints the commit, the touched paths and
-the line to add. Run it locally with:
+base); that job warns only: it is information, not a required check. For each commit
+without the line it prints the commit, the touched paths and the line to add. Run it
+locally with:
 
 ```sh
 scripts/template-trailer origin/main HEAD
+```
+
+`scripts/release-check` enforces the rule: it runs `scripts/template-trailer --release`
+over every non-merge commit (the commits of merged branches included) from the later of
+the last tag and fb7b93e, the merge that introduced the rule, to HEAD, and fails when one
+touches the board without the line. Run it locally with:
+
+```sh
+scripts/template-trailer --release <last-tag> HEAD
 ```
 
 The builder and fixer agents never edit `.berimbau/`, so they never hit it, and
