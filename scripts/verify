@@ -290,6 +290,14 @@ scenarios:
                 the frozen board of testdata/compat/v0.2.0, copied and never
                 updated: status loads it with no warning, take and ok move its
                 card at the plan gate on to done, and a new card goes to done.
+  uninstall     a copy of the binary in the throwaway HOME, a fake systemctl and a
+                unit file. Without a terminal or --yes, and inside an agent, it
+                refuses; a card worktree with an uncommitted file, then one with a
+                commit no remote has, makes it refuse even with --yes and remove
+                nothing. Once pushed, --yes removes the unit, the state directory
+                and the installed binary, keeps the config and the project's
+                .berimbau/, and lists them. A second run from a spare copy says
+                already gone.
   two-people    one board on a shared file store, two checkouts, each with its
                 own config (github:ana and github:bob) and auto_take on: each
                 adds a card with add --no-take, status and inbox say "not yours"
@@ -1475,6 +1483,84 @@ def install(w):
         raise Failure("install.sh output", f"an end with {hint!r}", one_line(done.stdout))
     if not on_path.stdout.rstrip().endswith("Next: cd <your project> && berimbau init"):
         raise Failure("install.sh output, on PATH", "an end with the bare command", one_line(on_path.stdout))
+
+
+def uninstall(w):
+    """uninstall refuses while a worktree holds unsaved work, then removes the unit, the state and the binary, and keeps the config and the project."""
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    card_to_done(w, f"verify {w.name}", "review")
+    env = w.env()
+    installed = os.path.join(w.home, ".local", "bin", "berimbau")
+    spare = os.path.join(w.dir, "spare", "berimbau")
+    for target in (installed, spare):
+        os.makedirs(os.path.dirname(target))
+        shutil.copy2(w.binary, target)
+    systemctl_log = os.path.join(w.dir, "systemctl.log")
+    write(os.path.join(w.bin, "systemctl"), f'#!/bin/sh\necho "$*" >> {shlex.quote(systemctl_log)}\n', 0o755)
+    unit = os.path.join(w.xdg, "systemd", "user", "berimbau.service")
+    os.makedirs(os.path.dirname(unit))
+    write(unit, "[Service]\n")
+    state = os.path.join(env["XDG_STATE_HOME"], "berimbau")
+    config_dir = os.path.dirname(w.config)
+
+    def uninstall_run(binary, *args, want=0, extra=None):
+        return run(w.name, [binary, "uninstall", *args], w.repo, dict(env, **(extra or {})), want=want)
+
+    def present(*paths):
+        for path in paths:
+            if not os.path.exists(path):
+                raise Failure("uninstall", f"{path} to be there", "gone")
+
+    # No terminal and no --yes, and inside an agent: refused, nothing removed.
+    bare = uninstall_run(installed, want=1)
+    if "confirm it from a terminal, or pass --yes" not in bare.stderr:
+        raise Failure("uninstall, no terminal", "the terminal rule", one_line(bare.stderr))
+    contract = uninstall_run(installed, "--yes", want=1, extra={"BERIMBAU_CONTRACT": "1"})
+    if "people commands cannot run inside an agent or a check" not in contract.stderr:
+        raise Failure("uninstall, in a contract", "the people-commands refusal", one_line(contract.stderr))
+    present(unit, state, installed)
+
+    # A card worktree with an uncommitted file blocks, even with --yes.
+    tree = os.path.join(state, "trees", "verify", "c1")
+    os.makedirs(os.path.dirname(tree), exist_ok=True)
+    w.git("worktree", "add", "-q", "-b", "card/c1", tree, "main")
+    write(os.path.join(tree, "unsaved.txt"), "not saved\n")
+    blocked = uninstall_run(installed, "--yes", want=1)
+    if tree not in blocked.stderr or "uncommitted changes" not in blocked.stderr:
+        raise Failure("uninstall, dirty worktree", f"a refusal naming {tree}", one_line(blocked.stderr))
+    present(unit, state, installed)
+
+    # Saved but not pushed still blocks; pushed to a bare remote, it goes.
+    bare_remote = os.path.join(w.dir, "remote.git")
+    run(w.name, ["git", "init", "-q", "--bare", "-b", "main", bare_remote], w.dir, env)
+    w.git("remote", "add", "origin", bare_remote)
+    w.git("push", "-q", "origin", "main")
+    w.git("-C", tree, "add", "unsaved.txt")
+    w.git("-C", tree, "commit", "-q", "-m", "save the unsaved file")
+    still = uninstall_run(installed, "--yes", want=1)
+    if "1 commits no remote has" not in still.stderr:
+        raise Failure("uninstall, unpushed commit", "a refusal for 1 commit", one_line(still.stderr))
+    w.git("-C", tree, "push", "-q", "-u", "origin", "card/c1")
+    done = uninstall_run(installed, "--yes")
+    for part in (unit, state, installed, config_dir, "delete it by hand", ".berimbau/", w.repo):
+        if part not in done.stdout:
+            raise Failure("uninstall output", f"it to say {part!r}", one_line(done.stdout))
+    for path in (unit, state, installed):
+        if os.path.exists(path):
+            raise Failure("uninstall", f"{path} removed", "still there")
+    present(config_dir, w.config, os.path.join(w.repo, ".berimbau", "board.toml"))
+    with open(systemctl_log, encoding="utf-8") as f:
+        if "--user disable --now berimbau.service" not in f.read():
+            raise Failure("uninstall", "the fake systemctl to be asked to disable the unit", "no call")
+
+    # A second run, from the spare copy: everything is already gone.
+    again = uninstall_run(spare, "--yes")
+    for part in (f"already gone service unit {unit}", f"already gone machine state {state}"):
+        if part not in again.stdout:
+            raise Failure("uninstall, second run", f"it to say {part!r}", one_line(again.stdout))
+    present(spare)
 
 
 def stats(w):
@@ -3740,7 +3826,7 @@ def copy_store(w):
 
 def help_groups(w):
     """The command list of help and of the usage error: five groups, each one alphabetical."""
-    want = [("start and keep a board", ["boards", "copy-store", "init", "serve", "service", "update", "upgrade", "version"]),
+    want = [("start and keep a board", ["boards", "copy-store", "init", "serve", "service", "uninstall", "update", "upgrade", "version"]),
             ("move cards", ["add", "assign", "back", "cancel", "move", "ok", "stop", "take"]),
             ("see", ["card", "flow", "graph", "inbox", "lessons", "report", "stats", "status"]),
             ("run by hand", ["tick"]),
@@ -3821,6 +3907,8 @@ SKIPPED = {
     "berimbau upgrade --from ~/src/berimbau": "builds a checkout of berimbau: there is none in the world",
     "berimbau copy-store ~/.config/berimbau/team.toml": "needs ai-memory: the copy-store scenario covers it",
     "berimbau service install": "writes a systemd unit: the first-run scenario runs it against a fake systemctl",
+    "berimbau uninstall": "removes the binary and the machine state: the uninstall scenario runs it on a copy",
+    "berimbau uninstall --yes": "removes the binary and the machine state: the uninstall scenario runs it on a copy",
     "berimbau service status": "reads the systemd unit: the first-run scenario covers it",
     "berimbau tick --watch --interval 5s": "never ends: tick --watch has no end but a signal",
     "berimbau tick --watch --forever": "never ends: --forever keeps it running",
@@ -4078,6 +4166,7 @@ SCENARIOS = {
     "repos": repos,
     "plan-size": plan_size,
     "upgrade-from-v0.2.0": upgrade_from_v020,
+    "uninstall": uninstall,
     "two-people": two_people,
     "copy-store": copy_store,
     "help-groups": help_groups,

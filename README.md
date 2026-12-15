@@ -214,14 +214,21 @@ is known to be missing:
 ## Uninstall
 
 ```sh
-berimbau service uninstall
+berimbau uninstall
 ```
 
-Then remove the binary (`~/.local/bin/berimbau`, or where `BERIMBAU_BIN_DIR`
-put it; `sudo apt remove berimbau` for a package), the config
-(`~/.config/berimbau`) and the machine state, which holds the launch lock and
-the card worktrees (`~/.local/state/berimbau`). Each project's `.berimbau/`
-stays in its repository.
+It lists what it will remove, asks once (`--yes` skips the question), and removes
+the service, the machine state (the launch lock and the card worktrees,
+`~/.local/state/berimbau`) and the binary. It refuses while a card runs or a card
+worktree holds work no remote has. It keeps the config (`~/.config/berimbau`:
+delete it by hand) and every project's `.berimbau/`. A package install is removed
+with `sudo apt remove berimbau` or `sudo dnf remove berimbau`.
+
+### Removing one project
+
+Remove the project from `berimbau boards` (the entry in `boards.toml`, by hand),
+delete its `.berimbau/` and the `.gitignore` lines `berimbau init` added, and run
+`git worktree prune` in the repository.
 
 ## License
 

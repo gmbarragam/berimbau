@@ -1,0 +1,41 @@
+usage: berimbau uninstall [--yes]
+
+Removes what berimbau put on this machine: the service unit that
+'berimbau service install' wrote, the machine state directory
+($XDG_STATE_HOME/berimbau, which holds the launch lock, the card worktrees and
+the clones) and, last, the binary. It lists what it will remove and what it
+keeps, then asks once.
+
+It keeps the config directory (identity, store config, key files; delete it by
+hand, the listing names the path) and every project's .berimbau/. It lists each
+project in boards.toml. To remove one project, see the README, Uninstall:
+removing one project.
+
+It refuses, exits 1 and removes nothing (also with --yes) while work would be
+lost, and names every case at once, each with how to finish or save it:
+  - a card is running on a registered board (a board that does not open also
+    refuses: it cannot tell)
+  - a card worktree under the state directory has uncommitted changes
+  - a card worktree has commits no remote has (the branch's commits beyond its
+    upstream, or with no upstream beyond main)
+
+flags:
+  --yes  do not ask. Without it, stdin and stdout must be a terminal: it asks
+         "remove these? [y/N] " and only y or yes removes; anything else
+         removes nothing and exits 1.
+  --json refused: uninstall prints text
+
+The order is the unit, the state directory, then the binary; a failure stops
+the run and says what was already removed. A binary outside your home
+directory was installed by a package manager: it is not deleted, and the
+command to run is printed (sudo apt remove berimbau, sudo dnf remove
+berimbau). Run it twice and the second says "already gone" for each item and
+exits 0. macOS has no service: the unit is reported already gone.
+
+It writes no event.
+
+A person's command: refused inside an agent or a check.
+
+example:
+  berimbau uninstall
+  berimbau uninstall --yes

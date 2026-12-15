@@ -51,7 +51,7 @@ several roles has one row that lists them in `kind`.
 | `running` | JSON key of `boards` | how many cards are running |
 | `waiting` | JSON key of `boards` | how many cards wait for a person |
 | `install` | `service` subcommand | writes and starts the unit, with the PATH of the installing shell |
-| `uninstall` | `service` subcommand | stops and removes the unit |
+| `uninstall` | command; `service` subcommand | the command removes the service unit, the machine state directory and the binary, and keeps the config directory and every project's `.berimbau/`; the subcommand stops and removes the unit |
 | `berimbau.service` | unit name | the systemd user unit `service install` writes |
 | `VERSION` | file | the release number at the root of the repository |
 | `help` | command | explains the topics and the commands |

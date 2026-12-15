@@ -45,6 +45,15 @@ func SetGOOS(name string) (restore func()) {
 	return func() { goos = old }
 }
 
+// SetUninstallHooks replaces the running binary's path and the terminal test uninstall
+// uses until restore is called.
+func SetUninstallHooks(exe string, terminal func(any) bool) (restore func()) {
+	oe, ot := executablePath, askable
+	executablePath = func() (string, error) { return exe, nil }
+	askable = terminal
+	return func() { executablePath, askable = oe, ot }
+}
+
 // GuideService is the service step of the guided init on any reader and writer.
 func GuideService(in io.Reader, out io.Writer) error {
 	return guide{in: bufio.NewReader(in), out: out}.service(context.Background())
