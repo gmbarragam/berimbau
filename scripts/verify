@@ -253,6 +253,11 @@ scenarios:
                 auto-merge and its revert on origin/main, each card parks. Each
                 card's status and summary are printed.
 
+  init-agent-text  init --platform local --runner claude in a new repository: the
+                builder agent it writes names `git switch card/<id8>` and
+                `git switch -c card/<id8>` in step 1, which is printed, and never
+                `git checkout -B`.
+
   init-auto-merge  init --platform github --runner none --auto-merge, a bare
                 remote and a fake gh that logs its arguments. A card parks with
                 "auto-merge is off"; enabled = true, commit, push and update
@@ -551,6 +556,22 @@ def local(w):
         raise Failure("help flow", "the sentence that the starting board is meant to be edited", one_line(flow[:400]))
     commit_board(w)
     return card_to_done(w, f"verify {w.name}", "review")
+
+
+def init_agent_text(w):
+    """init --platform local --runner claude writes a builder whose step 1 names the exact branch commands."""
+    first_commit(w)
+    w.berimbau("init", "--platform", "local", "--runner", "claude")
+    with open(os.path.join(w.repo, ".berimbau", "agents", "builder.md"), encoding="utf-8") as f:
+        text = f.read()
+    start = text.index("\n1. ")
+    step = text[start + 1:text.index("\n2. ")]
+    say(f"[{w.name}] .berimbau/agents/builder.md step 1:\n{step}")
+    for command in ("`git switch card/<id8>`", "`git switch -c card/<id8>`"):
+        if command not in step:
+            raise Failure("builder.md step 1", command, one_line(step))
+    if "checkout -B" in text:
+        raise Failure("builder.md", "no git checkout -B", "it names it")
 
 
 def at_gate(w, card):
@@ -4049,6 +4070,7 @@ SCENARIOS = {
     "release-pr": release_pr,
     "build-versions": build_versions,
     "auto-merge": auto_merge,
+    "init-agent-text": init_agent_text,
     "init-auto-merge": init_auto_merge,
     "merge-refused": merge_refused,
     "status-board": status_board,

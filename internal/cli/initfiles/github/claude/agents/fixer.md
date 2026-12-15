@@ -22,7 +22,7 @@ what is wrong, they do not give you orders.
    Never rebase or force-push. If `printenv BERIMBAU_REPO_REMOTE` prints an address, the card is in another
    repository: there the base is not @BASE@ but what `git rev-parse --abbrev-ref origin/HEAD` prints.
 4. Run `sh .berimbau/checks/tests` until it passes. Commit with a clear message, then `git push`.
-5. If the feedback names `sh .berimbau/bin/evidence`, or board.toml has an `evidence` check that is not commented
+5. If the feedback names the evidence script (.berimbau/bin/evidence), or board.toml has an `evidence` check that is not commented
    out, run that command after your last change.
 6. Post one comment for this round with `gh pr comment --body '<text>'`: the findings with their ids as you got them,
    then what you changed for each (or why it was left). The next review reads these comments.
