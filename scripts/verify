@@ -260,6 +260,10 @@ scenarios:
                 in each reaches done, its commit and its test command's marker
                 are its own repository's, status shows the repository, and the
                 hub's tree and branches are untouched by the other two.
+  plan-size     needs go (also with --binary). A plan step whose check is this
+                checkout's run-times -plan and a script planner: a small plan
+                goes to done, one over the file limit stays at plan and the next
+                attempt's feedback says to split it.
   upgrade-from-v0.2.0
                 the frozen board of testdata/compat/v0.2.0, copied and never
                 updated: status loads it with no warning, take and ok move its
@@ -896,6 +900,60 @@ def weight_zero(w):
             raise Failure("tick", f"both cards done within {DONE_TIMEOUT}s", one_line(w.cards(), 300))
         w.berimbau("tick")
         time.sleep(0.2)
+
+
+def plan_size(w):
+    """A plan over run-times' file limit fails the plan step's check and is told to split."""
+    run_times = go_build(w.name, os.path.join(w.dir, "bin", "run-times"), "./scripts/run-times")
+    first_commit(w)
+    init(w, "local")
+    berimbau = os.path.join(w.repo, ".berimbau")
+    for d in ("agents", "checks"):
+        os.makedirs(os.path.join(berimbau, d), exist_ok=True)
+    plans = os.path.join(w.dir, "plans")
+    os.makedirs(plans)
+    seen = os.path.join(w.dir, "feedback")
+    # The planner returns its plan as the run's card text, which replaces the card's body.
+    write(os.path.join(berimbau, "agents", "planner"),
+          f'#!/bin/sh\ncat "$BERIMBAU_FEEDBACK" >> {shlex.quote(seen)} 2>/dev/null\n'
+          f'cp {shlex.quote(plans)}/"$BERIMBAU_CARD_ID" "$BERIMBAU_RUN_DIR/meta.json"\n', 0o755)
+    write(os.path.join(berimbau, "agents", "builder"), "#!/bin/sh\nexit 0\n", 0o755)
+    write(os.path.join(berimbau, "checks", "plan-size"),
+          f'#!/bin/sh\nexec {shlex.quote(run_times)} -plan "$BERIMBAU_CARD" 2>&1\n', 0o755)
+    write(os.path.join(berimbau, "board.toml"),
+          '[[step]]\nid = "plan"\nagents = [{ name = "planner" }]\nexit = [{ check = "plan-size" }]\nnext = "build"\n\n'
+          '[[step]]\nid = "build"\nagents = [{ name = "builder" }]\n')
+    commit_board(w)
+    w.berimbau("update", "--yes")
+
+    ids = {}
+    for name, files in (("small", 2), ("big", 40)):
+        ids[name] = w.json("add", f"a {name} plan", "--json")["id"]
+        body = "## Changes\n" + "".join(f"- `internal/x/f{i}.go`\n" for i in range(files))
+        write(os.path.join(plans, ids[name]), json.dumps({"text": {"card": body}}))
+
+    def card(name):
+        return next(c for c in w.cards() if c.get("id") == ids[name])
+
+    def refused():
+        try:
+            with open(seen, encoding="utf-8") as f:
+                return f.read()
+        except FileNotFoundError:
+            return ""
+
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while card("small").get("status") != "done" or "needs_human: split:" not in refused():
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"the small card done and the refusal in the next attempt's feedback within {DONE_TIMEOUT}s",
+                          one_line(f"{w.cards()} feedback: {refused()}", 600))
+        w.berimbau("tick")
+        time.sleep(0.2)
+    expect("the small plan's step, past the plan step", "build", card("small").get("step"))
+    expect("the oversized plan's step", "plan", card("big").get("step"))
+    if "names 40 files, over the limit of" not in refused():
+        raise Failure("the next attempt's feedback", "'names 40 files, over the limit of'", one_line(refused(), 600))
+    say(f"[{w.name}] the next attempt's feedback:\n{refused().rstrip()}")
 
 
 IDLE_CARDS, IDLE_MOVES = 30, 6  # the running card aside: 1 card_created and IDLE_MOVES moved events each
@@ -3612,6 +3670,7 @@ SCENARIOS = {
     "status-board": status_board,
     "pause": pause,
     "repos": repos,
+    "plan-size": plan_size,
     "upgrade-from-v0.2.0": upgrade_from_v020,
     "two-people": two_people,
     "copy-store": copy_store,
