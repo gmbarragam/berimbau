@@ -306,7 +306,35 @@ func (s *Store) get(ctx context.Context, u string, out any) error {
 // call runs an MCP tool over the stateless POST /mcp: one JSON-RPC request, no
 // initialize. The server answers a create_only write on a taken path with
 // reason precondition_failed, which is store.ErrExists.
+//
+// The server 3.2.3 has a race when writers create files in a directory it has just
+// made: the loser of the mkdir answers -32603 "File exists (os error 17)" before it
+// writes anything (measured: 4 to 9 of 100 creates on distinct paths, and the pages
+// are absent from /pages). Nothing was stored, so the same create_only request is
+// sent again, up to maxAttempts times; if another writer took the path meanwhile the
+// retry answers precondition_failed, which is store.ErrExists, so the launch claim
+// still has exactly one winner. No other error is retried.
 func (s *Store) call(ctx context.Context, tool string, args any) error {
+	var err error
+	for attempt := range maxAttempts {
+		if err = s.callOnce(ctx, tool, args); !errors.Is(err, errServerRace) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", store.ErrUnavailable, ctx.Err())
+		case <-time.After(time.Duration(attempt+1) * 20 * time.Millisecond):
+		}
+	}
+	return err
+}
+
+const maxAttempts = 6
+
+// errServerRace is the server's lost mkdir race: see call.
+var errServerRace = errors.New("aimemory: server lost a directory race")
+
+func (s *Store) callOnce(ctx context.Context, tool string, args any) error {
 	req, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
 		"params": map[string]any{"name": tool, "arguments": args}})
 	if err != nil {
@@ -332,6 +360,8 @@ func (s *Store) call(ctx context.Context, tool string, args any) error {
 	switch {
 	case resp.Error != nil && resp.Error.Data.Reason == "precondition_failed":
 		return fmt.Errorf("%w: %s", store.ErrExists, resp.Error.Message)
+	case resp.Error != nil && tool == "memory_write_page" && strings.Contains(resp.Error.Message, "File exists (os error 17)"):
+		return fmt.Errorf("%w: %s", errServerRace, resp.Error.Message)
 	case resp.Error != nil:
 		return fmt.Errorf("aimemory: %s: %s", tool, resp.Error.Message)
 	case resp.Result.IsError:
