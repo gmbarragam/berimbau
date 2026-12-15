@@ -1,7 +1,15 @@
 // Command run-times says where the time of a board's agent runs went, from the files the
 // runs left: exit.json, spec.json and the Claude runner's stream.jsonl. It only reads.
 //
-//	go run ./scripts/run-times -runs <project>/.berimbau/runs
+//	go run ./scripts/run-times -runs <project>/.berimbau/runs [-repo <dir>]
+//	go run ./scripts/run-times -plan <file>
+//
+// The first form ends with PLAN SIZE: per card, the files and packages its plan's Changes
+// section names beside its build runs, build timeouts and tokens (from task.md, spec.json,
+// exit.json and meta.json), and with -repo the PR and lines added by its merge commit.
+//
+// The second is a board check on a plan step: it exits 1 when the plan in file names more
+// than maxPlanFiles files in its "## Changes" section, or has none.
 package main
 
 import (
@@ -31,19 +39,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 	f.SetOutput(stderr)
 	dir := f.String("runs", "", "the board's runs directory")
 	edits := f.String("execution", "build,review", "the steps whose runs change code, for the calls per run")
+	repo := f.String("repo", "", "the board's repository, for the lines each card added")
+	plan := f.String("plan", "", "a plan to check against the file limit, instead of a report")
 	if err := f.Parse(args); err != nil {
 		return 2
 	}
-	if *dir == "" || f.NArg() > 0 {
-		fmt.Fprintln(stderr, "usage: run-times -runs <dir> [-execution step,step]")
+	if (*dir == "") == (*plan == "") || *plan != "" && *repo != "" || f.NArg() > 0 {
+		fmt.Fprintln(stderr, "usage: run-times -runs <dir> [-execution step,step] [-repo <dir>] | run-times -plan <file>")
 		return 2
+	}
+	if *plan != "" {
+		return checkPlan(*plan, stdout, stderr)
 	}
 	b, err := load(*dir)
 	if err != nil {
 		fmt.Fprintln(stderr, "run-times:", err)
 		return 1
 	}
-	b.report(stdout, strings.Split(*edits, ","))
+	b.report(stdout, strings.Split(*edits, ","), *repo)
 	return 0
 }
 
@@ -55,6 +68,7 @@ type agentRun struct {
 	ms                        int64
 	start, end                int64 // nanoseconds
 	calls                     []call
+	limit                     time.Duration // spec.json's timeout, 0 when unknown
 }
 
 type call struct {
@@ -65,6 +79,7 @@ type call struct {
 }
 
 type board struct {
+	dir            string
 	runs           []agentRun
 	skipped, notes []string
 }
@@ -72,7 +87,7 @@ type board struct {
 // load reads <dir>/<card>/<run>. Cards and runs are named by 26-character ids; anything
 // else there (the cache, feedback, check jobs) is not a run.
 func load(dir string) (board, error) {
-	var b board
+	b := board{dir: dir}
 	cards, err := os.ReadDir(dir)
 	if err != nil {
 		return b, err
@@ -135,7 +150,7 @@ func (b *board) read(dir, card, id string) {
 	// A stop after the time limit is a timeout too, as the engine counts it.
 	late := exit.Stopped && spec.TimeoutNs > 0 && *exit.Ms >= spec.TimeoutNs/1e6
 	r := agentRun{card: card, id: id, step: step, day: exit.EndedAt[:10], boot: exit.Mono.Boot, timedOut: exit.TimedOut || late,
-		ms: *exit.Ms, start: exit.Mono.Nanos - *exit.Ms*1e6, end: exit.Mono.Nanos}
+		ms: *exit.Ms, start: exit.Mono.Nanos - *exit.Ms*1e6, end: exit.Mono.Nanos, limit: time.Duration(spec.TimeoutNs)}
 	stream, err := os.Open(filepath.Join(dir, "stream.jsonl"))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -510,7 +525,7 @@ func short(s string) string {
 	return s
 }
 
-func (b *board) report(w io.Writer, execution []string) {
+func (b *board) report(w io.Writer, execution []string, repo string) {
 	slices.SortFunc(b.runs, func(x, y agentRun) int { return cmp.Or(cmp.Compare(x.day, y.day), cmp.Compare(x.id, y.id)) })
 	days := map[string][]agentRun{}
 	steps := map[string][]agentRun{}
@@ -657,10 +672,12 @@ func (b *board) report(w io.Writer, execution []string) {
 		}
 	}
 
+	planNotes := b.reportPlanSize(w, repo)
+
 	for _, list := range []struct {
 		title string
 		lines []string
-	}{{"SKIPPED", b.skipped}, {"NOTES", b.notes}} {
+	}{{"SKIPPED", b.skipped}, {"NOTES", slices.Concat(b.notes, planNotes)}} {
 		if len(list.lines) > 0 {
 			fmt.Fprintf(w, "\n%s\n", list.title)
 			for _, l := range list.lines {
