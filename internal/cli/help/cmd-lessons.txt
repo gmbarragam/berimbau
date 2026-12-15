@@ -37,9 +37,14 @@ first. A board with no groups ends with "no repeated reasons".
 A board that is gone shows "missing", one that does not read (or has checks and
 a board.toml that does not load) shows "error"; the others are still read.
 
---json prints {"since","from","to","boards":[{"path","groups":[{"count","first",
-"last","sample","checks":[],"caught","kinds":{"rejected":n}}]}]}; a bad board
-has "missing":true or "error" instead of "groups". first and last are card ids.
+flags:
+  --since <duration>  the window: it starts this long before now (default 7d;
+                      72h and 7d both work; it must be above 0)
+  --json              prints {"since","from","to","boards":[{"path","groups":[
+                      {"count","first","last","sample","checks":[],"caught",
+                      "kinds":{"rejected":n}}]}]}; a bad board has
+                      "missing":true or "error" instead of "groups". first and
+                      last are card ids.
 
 exit codes: 0 ok, 1 usage error or a board that does not read, 3 store
 unavailable

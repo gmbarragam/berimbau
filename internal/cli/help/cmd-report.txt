@@ -6,7 +6,8 @@ validation evidence and the human decisions. It never changes anything,
 takes no lock, and prints the same text every time. It does not read
 board.toml, so it can run inside an agent (a PR agent puts it in the PR body).
 
-report has no --json, and no other flags.
+flags:
+  --json  not supported: report prints Markdown. It has no other flags.
 
 example:
   berimbau report 01m95ybxn > report.md

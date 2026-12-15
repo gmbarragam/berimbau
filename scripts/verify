@@ -295,6 +295,16 @@ scenarios:
                 changed (no go test), with a change in leaf (leaf alone) and with
                 one in internal/state (it and its importers, direct or not).
 
+  help-examples
+                a board with a human gate and a `berimbau` shim on PATH. It reads
+                every `example:` line of every command's help (berimbau <name>
+                --help) and runs each with sh -c, as written, on a card made for
+                it (at the gate; take's is not taken yet) where it names a card
+                id, and checks exit 0. An example this world cannot run (needs
+                the network, ai-memory, a terminal, or never ends) is in SKIPPED
+                with its reason, printed when it is passed over. An entry that
+                matches no example fails, and so does an example that fails.
+
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
 HOME, where the harness keeps its login, and moves only berimbau's own files to
@@ -3694,6 +3704,146 @@ def changed(w):
         w.git("checkout", "-q", "--", ".")
 
 
+EXAMPLE_ID = re.compile(r"\b01m[0-9a-z]{3,}\b|<card>")
+
+# Examples this scenario does not run, each with its reason. One entry per example,
+# keyed by its text; an entry that matches no example fails the scenario.
+SKIPPED = {
+    "berimbau upgrade": "downloads the latest release: needs the network",
+    "berimbau upgrade --from ~/src/berimbau": "builds a checkout of berimbau: there is none in the world",
+    "berimbau copy-store ~/.config/berimbau/team.toml": "needs ai-memory: the copy-store scenario covers it",
+    "berimbau service install": "writes a systemd unit: the first-run scenario runs it against a fake systemctl",
+    "berimbau service status": "reads the systemd unit: the first-run scenario covers it",
+    "berimbau tick --watch --interval 5s": "never ends: tick --watch has no end but a signal",
+    "berimbau tick --watch --forever": "never ends: --forever keeps it running",
+    "berimbau inbox -i": "needs a terminal: the init-guided scenario has a pty",
+    "berimbau boards pause shop": "names a board called shop: the one board here is repo; the pause scenario runs it",
+}
+
+
+def open_quote(text):
+    try:
+        shlex.split(text, comments=True)
+    except ValueError:
+        return True
+    return False
+
+
+def examples_of(text):
+    """The `berimbau ...` commands under the example: line of a help text. An indented line that does
+    not start with berimbau is a note or a shell line, and is not one; a command goes on while a quote is open."""
+    found, current = [], None
+    for line in text.partition("\nexample:\n")[2].split("\n"):
+        if current is not None:
+            current += "\n" + (line[2:] if line.startswith("  ") else line)
+            if not open_quote(current):
+                found.append(current)
+                current = None
+            continue
+        if line and not line.startswith("  "):
+            break
+        shown = line.strip()
+        if not shown.startswith("berimbau "):
+            continue
+        if open_quote(shown):
+            current = shown
+        else:
+            found.append(re.sub(r"\s{2,}#.*$", "", shown))
+    return found
+
+
+def help_examples(w):
+    """Every `example:` line of every command's help runs as written, on a card made for it."""
+    def helped(*args, want=0):  # help texts and card lists are long: read them without the transcript
+        done = subprocess.run([w.binary, *args], cwd=w.repo, env=w.env(), stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
+        if want is not None and done.returncode != want:
+            raise Failure(shlex.join(args), f"exit {want}", f"exit {done.returncode}: {one_line(done.stderr)}")
+        return done.stdout
+
+    first_commit(w)
+    helped("init", "--runner", "none")
+    board = os.path.join(w.repo, ".berimbau", "board.toml")
+    with open(board, encoding="utf-8") as f:
+        text = f.read()
+    marker = 'next = "build"'
+    if text.count(marker) != 1:
+        raise Failure("board.toml", "one plan step to put a gate on", f"{text.count(marker)} matches")
+    write(board, text.replace(marker, 'gate = "human"\n' + marker))
+    commit_board(w)
+    helped("update", "--yes")
+    # The examples say `berimbau`: a shim on PATH runs the binary under test.
+    write(os.path.join(w.bin, "berimbau"), f'#!/bin/sh\nexec {shlex.quote(w.binary)} "$@"\n', 0o755)
+
+    def statuses():
+        return {c["id"]: c.get("status") for c in json.loads(helped("status", "--json"))["cards"]}
+
+    names = []
+    for name in re.findall(r"(?m)^  berimbau (\S+)", helped("help")):
+        if name not in names:
+            names.append(name)
+    examples = []
+    for name in names:
+        examples += [(name, e) for e in examples_of(helped(name, "--help"))]
+    say(f"[{w.name}] {len(examples)} examples in the help of {len(names)} commands")
+    if len(examples) < 30:
+        raise Failure("help", "30 examples or more", f"{len(examples)}")
+
+    def clear():
+        for card, status in statuses().items():
+            if status not in ("done", "cancelled"):
+                helped("cancel", card, "verify cleanup", want=None)
+
+    def fresh(taken):
+        card = json.loads(helped("add", "--no-take", "an example card", "--json")).get("id")
+        if not card:
+            raise Failure("add --no-take --json", "the id of the card", "none")
+        if taken:
+            helped("take", card)
+            deadline = time.monotonic() + DONE_TIMEOUT
+            while statuses().get(card) != "awaiting_human":
+                if time.monotonic() > deadline:
+                    raise Failure("tick", f"card {card} at the gate within {DONE_TIMEOUT}s", repr(statuses().get(card)))
+                helped("tick")
+        return card
+
+    used, failures = set(), []
+    for name, example in examples:
+        if example in SKIPPED:
+            used.add(example)
+            say(f"[{w.name}] SKIPPED {example}: {SKIPPED[example]}")
+            continue
+        clear()
+        command = example
+        if EXAMPLE_ID.search(example) or name in ("ok", "back"):
+            card = fresh(taken=name != "take")
+            command = EXAMPLE_ID.sub(card, example)
+        command = re.sub(r"\s>\s*(\S+)\s*$", lambda m: f" > {shlex.quote(os.path.join(w.tmp, m.group(1)))}", command)
+        where = w.repo
+        if example.startswith("berimbau init"):  # init never overwrites a board: it gets a project of its own
+            where = os.path.join(w.tmp, "init-project")
+            shutil.rmtree(where, ignore_errors=True)
+            os.makedirs(where)
+            for git in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "first commit"]):
+                run(w.name, ["git", *git], where, w.env())
+        say(f"[{w.name}] $ {one_line(command, 200)}")
+        try:
+            done = subprocess.run(["sh", "-c", command], cwd=where, env=w.env(), stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, errors="replace", timeout=COMMAND_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            failures.append(f"{example!r}: no end within {COMMAND_TIMEOUT}s")
+            continue
+        shown = (done.stdout + done.stderr).strip().splitlines()
+        say(f"[{w.name}] exit {done.returncode}: {one_line(shown[0], 120) if shown else 'no output'}")
+        if done.returncode != 0:
+            failures.append(f"{example!r}: exit {done.returncode}: {one_line(' '.join(shown[-2:]), 200)}")
+    stale = [k for k in SKIPPED if k not in used]
+    if stale:
+        raise Failure("SKIPPED", "every entry to match an example", f"no example for {stale}")
+    if failures:
+        raise Failure("help examples", "every example to exit 0", "; ".join(failures))
+
+
 SCENARIOS = {
     "flow-behind": flow_behind,
     "first-run": first_run,
@@ -3738,6 +3888,7 @@ SCENARIOS = {
     "two-people": two_people,
     "copy-store": copy_store,
     "changed": changed,
+    "help-examples": help_examples,
 }
 
 

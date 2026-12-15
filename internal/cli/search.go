@@ -239,11 +239,11 @@ func helpSearch(args []string, stdout, stderr io.Writer) int {
 			given = append(given, args[i+1:]...)
 			break
 		}
-		if a == "--json" {
+		switch {
+		case a == "--"+helpFlagNames[1]:
 			asJSON = true
 			continue
-		}
-		if a == "--all" {
+		case a == "--"+helpFlagNames[0]:
 			all = true
 			continue
 		}

@@ -20,6 +20,10 @@ var helpFiles embed.FS
 // lists them.
 var topics = []string{"setup", "start", "flow", "cards", "agents", "config"}
 
+// helpFlagNames are the flags of `help search`, all first and json second: help reads
+// its own arguments, so it has no spec, and the help test reads this list.
+var helpFlagNames = []string{"all", "json"}
+
 // helpText returns the embedded text of a help file, or "".
 func helpText(file string) string {
 	b, err := helpFiles.ReadFile("help/" + file + ".txt")
