@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -141,12 +142,16 @@ type View struct {
 	// NotYours is auto_take on here and leaving a free card because it has no effective
 	// owner and someone else created it.
 	NotYours bool
+	Repo     string // the card's repository, only on a board with more than one
 }
 
 // view is c as Status and Card show it. It reads the run directory and writes nothing.
 func (e *Engine) view(c state.Card, env Env) View {
 	v := View{Card: c, Hold: e.holdOf(c, env), NotYours: e.notYours(c, env.Flow)}
 	v.Mine, _ = c.ConsentFor(e.d.Actor.Checkout)
+	if b := e.d.Board; b != nil && len(b.Repos.ByName) > 1 { // nil: it does not load
+		v.Repo, _, _ = b.Repo(c.Repo)
+	}
 	v.AutoTakeable = !e.d.Paused && e.autoTakes(c, env.Flow) && e.weight(c.Step) <= e.wip()
 	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {
 		v.RunsHere = c.Status == state.Running
@@ -165,8 +170,22 @@ func (e *Engine) HasActiveFlow(ctx context.Context) (bool, error) {
 	return state.FoldBoard(h).Flow != nil, nil
 }
 
-// New creates a card in the board's first step.
+// New creates a card in the board's first step, in its default repository.
 func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error) {
+	return e.NewIn(ctx, title, body, "")
+}
+
+// NewIn is New in the repository repo of the board's [repos]; "" is the default. The
+// event records the name, so changing the default later moves no card.
+func (e *Engine) NewIn(ctx context.Context, title, body, repo string) (state.Card, error) {
+	name, _, ok := e.d.Board.Repo(repo)
+	switch {
+	case !ok && len(e.d.Board.Repos.ByName) == 0:
+		return state.Card{}, fmt.Errorf("repository %q: board.toml has no [repos]", repo)
+	case !ok:
+		return state.Card{}, fmt.Errorf("repository %q is not in board.toml (repositories: %s)", repo,
+			strings.Join(slices.Sorted(maps.Keys(e.d.Board.Repos.ByName)), ", "))
+	}
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return state.Card{}, fmt.Errorf("a card needs a title")
@@ -188,7 +207,7 @@ func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error
 	if err != nil {
 		return state.Card{}, err
 	}
-	ev := l.NewEvent("", newest, event.CardCreated, first.ID, nil, event.CardCreatedData{Step: first.ID, StepOwner: first.Owner, Role: first.Role}, text)
+	ev := l.NewEvent("", newest, event.CardCreated, first.ID, nil, event.CardCreatedData{Step: first.ID, StepOwner: first.Owner, Role: first.Role, Repo: name}, text)
 	if err := l.Append(ctx, ev); err != nil {
 		return state.Card{}, err
 	}

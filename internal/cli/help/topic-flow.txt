@@ -145,6 +145,12 @@ WORKSPACES
   run and job files stay in the project root. The directory is remembered
   in .berimbau/runs/<card>/workspace, per checkout.
 
+  A board may cover several repositories, each card in one of them: add a
+  [repos] table (berimbau help config), or start with
+  `berimbau init --repo <name>=<remote> --repo-test <name>=<command>`. The hook
+  and the jobs then get BERIMBAU_REPO and BERIMBAU_REPO_REMOTE, and the jobs
+  BERIMBAU_REPO_TEST too.
+
 FLOW VERSIONS AND UPDATE
   The flow version is the git tree hash of .berimbau/ at HEAD. The board keeps
   one active version, set by `berimbau update`. Before every step a checkout

@@ -34,7 +34,9 @@ The groups, each shown only when it has cards:
 A card is one row: its short id (the start of the id, at least 8 characters,
 enough to be unique on the board; every command takes it), its step, its age
 (how long ago its status or reason last changed: 12m, 3h or 2d, rounded down)
-and its title. Under it, as they apply: why it waits, stopped or failed, in
+and its title; on a board with more than one repository (help config, [repos]),
+the card's repository comes before the title, and --json has it as "repo".
+Under it, as they apply: why it waits, stopped or failed, in
 plain words; "interrupted: the next tick resumes it"; "hold: <reason>", the
 hold in this checkout; the live progress line its agent writes; and "waiting
 for room", a card this checkout has no capacity for. The one card that has

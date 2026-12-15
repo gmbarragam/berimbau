@@ -211,6 +211,7 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 	}
 	in.Project, in.CardID, in.Step, in.Timeout, in.Config = t.e.d.Root, c.ID, c.Step, timeout, t.e.d.Config.Path
 	in.Card = filepath.Join(t.cardDir(c.ID), "card.md")
+	in.Repo, in.RepoRemote, in.RepoTest = t.repoOf(c)
 	in.Params, in.Approvals = filepath.Join(dir, "params.toml"), filepath.Join(dir, "approvals.json")
 	approvals, err := approvalsJSON(c.Approvals)
 	if err != nil {

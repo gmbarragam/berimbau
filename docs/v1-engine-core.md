@@ -188,6 +188,13 @@ The lock covers one checkout, so another may write while `update` runs. Its `tak
 ignores it when the card is by then stopped, no longer consented to by this checkout, on another visit, or owned by
 someone else.
 
+### A card's repository
+
+On a board with `[repos]`, a card's repository is fixed at `card_created` (`repo`, an additive field). A card whose
+repository the board does not have runs no job: it parks, and never falls back to the default. Clone paths are facts
+of a machine, which only the workspace hook knows: no board and no event stores one. A board with `[repos]` is refused
+by an engine that does not know the key, so no old engine reads `repo` as nothing on such a board.
+
 ## 8. Auth
 
 - **ai-memory keys.** Each person writes with their own `aim_` key. `aimemory.ReadKey` refuses the root token, whose

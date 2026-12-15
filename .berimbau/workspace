@@ -22,17 +22,45 @@ dir=${BERIMBAU_TREES:-${XDG_STATE_HOME:-$HOME/.local/state}/berimbau/trees/$(bas
 
 case $1 in
 prepare)
-  start=refs/heads/$base
-  if [ "$remote" = yes ] && git -C "$root" remote get-url origin >/dev/null 2>&1; then
-    GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "$base" >&2 ||
-      echo "warning: could not fetch; run: git fetch origin $base" >&2
-    if git -C "$root" rev-parse -q --verify "refs/remotes/origin/$base" >/dev/null; then
-      start=refs/remotes/origin/$base
+  # repo is where the worktree comes from: this project, or, for a card of another
+  # repository of board.toml's [repos], a clone of that one kept for every card.
+  repo=$root
+  if [ -n "${BERIMBAU_REPO_REMOTE:-}" ]; then
+    sum=$(printf %s "$BERIMBAU_REPO_REMOTE" | cksum)
+    repo=${XDG_STATE_HOME:-$HOME/.local/state}/berimbau/clones/$BERIMBAU_REPO-${sum%% *}
+    if [ ! -d "$repo" ]; then
+      # Cloned beside and renamed into place: an interrupted clone leaves no half clone.
+      mkdir -p "$(dirname "$repo")"
+      tmp=$(mktemp -d "$repo.tmp.XXXXXX")
+      trap 'rm -rf "$tmp"' EXIT
+      GIT_TERMINAL_PROMPT=0 git clone -q -- "$BERIMBAU_REPO_REMOTE" "$tmp" >&2
+      [ -d "$repo" ] || mv "$tmp" "$repo"
+      rm -rf "$repo/${tmp##*/}"   # another card's clone got there first, and mv went inside it
+    fi
+    GIT_TERMINAL_PROMPT=0 git -C "$repo" fetch -q origin >&2 ||
+      echo "warning: could not fetch $BERIMBAU_REPO" >&2
+    GIT_TERMINAL_PROMPT=0 git -C "$repo" remote set-head origin -a >/dev/null 2>&1 || true
+    start=refs/remotes/origin/HEAD
+    git -C "$repo" rev-parse -q --verify "$start" >/dev/null || { echo "$BERIMBAU_REPO has no default branch with a commit" >&2; exit 1; }
+    if [ -n "$(git -C "$repo" ls-tree --name-only "$start" -- .berimbau)" ]; then
+      echo "repository $BERIMBAU_REPO tracks a .berimbau/ of its own: the board's goes there; remove it from that repository" >&2
+      exit 1
+    fi
+    git -C "$repo" worktree prune
+    prefix=
+  else
+    start=refs/heads/$base
+    if [ "$remote" = yes ] && git -C "$root" remote get-url origin >/dev/null 2>&1; then
+      GIT_TERMINAL_PROMPT=0 git -C "$root" fetch -q origin "$base" >&2 ||
+        echo "warning: could not fetch; run: git fetch origin $base" >&2
+      if git -C "$root" rev-parse -q --verify "refs/remotes/origin/$base" >/dev/null; then
+        start=refs/remotes/origin/$base
+      fi
     fi
   fi
   if [ ! -d "$dir" ]; then
     mkdir -p "$(dirname "$dir")"
-    git -C "$root" worktree add -q --detach "$dir" "$start" >&2
+    git -C "$repo" worktree add -q --detach "$dir" "$start" >&2
   elif [ -z "$(git -C "$dir" status --porcelain)" ] && git -C "$dir" merge-base --is-ancestor HEAD "$start"; then
     # A card prepared early and not started yet would build on an old base: move it up. A tree
     # with the card's own commits or changes is left alone.
@@ -42,11 +70,28 @@ prepare)
   work=$dir${prefix:+/$prefix}
   # The project's dependencies: .berimbau/deps, run in the card's tree. Its output goes to
   # stderr, because the only thing this hook prints on stdout is the path below.
-  if [ -x "$root/.berimbau/deps" ]; then (cd "$work" && "$root/.berimbau/deps") >&2; fi
+  if [ "$repo" != "$root" ]; then
+    # The board's committed .berimbau/, so its checks and `berimbau report` work here too.
+    exclude=$repo/.git/info/exclude
+    mkdir -p "$repo/.git/info"
+    grep -qxF '/.berimbau/' "$exclude" 2>/dev/null || echo '/.berimbau/' >>"$exclude"
+    tar=$(mktemp "${TMPDIR:-/tmp}/berimbau-board.XXXXXX")
+    git -C "$root" archive -o "$tar" HEAD .berimbau
+    rm -rf "$dir/.berimbau"
+    tar -xf "$tar" -C "$dir"
+    rm -f "$tar"
+  elif [ -x "$root/.berimbau/deps" ]; then
+    (cd "$work" && "$root/.berimbau/deps") >&2
+  fi
   echo "$work"
   ;;
 release)
-  if [ -d "$dir" ]; then git -C "$root" worktree remove --force "$dir"; fi
+  # The worktree says which repository owns it, so this works after its entry left the board.
+  if [ -d "$dir" ]; then
+    common=$(cd "$dir" && cd "$(git rev-parse --git-common-dir)" && pwd)
+    git --git-dir="$common" worktree remove --force "$dir"
+    git --git-dir="$common" worktree prune
+  fi
   git -C "$root" worktree prune
   ;;
 *) echo "$usage" >&2; exit 2 ;;

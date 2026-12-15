@@ -135,7 +135,8 @@ type command struct {
 type call struct {
 	pos                     []string
 	to, runner              string
-	platform, test          string // init's
+	platform, test          string   // init's
+	repos, repoTests        []string // add's one --repo; init's pairs
 	evidence                string
 	evidencePaths           string
 	autoMerge               bool
@@ -159,7 +160,7 @@ type call struct {
 }
 
 var commands = map[string]command{
-	"add": {"<words>", 1, -1, "no-take", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"add": {"<words>", 1, -1, "no-take repo", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		title, body, _ := strings.Cut(strings.Join(a.pos, " "), "\n")
 		title, body = strings.TrimSpace(title), strings.TrimSpace(body)
 		if title == "" {
@@ -171,7 +172,10 @@ var commands = map[string]command{
 		case !active:
 			return nil, errors.New("no active flow: run `berimbau update --yes` first (berimbau help flow)")
 		}
-		c, err := e.New(ctx, title, body)
+		if len(a.repos) > 1 {
+			return nil, errors.New("a card has one repository: give --repo once")
+		}
+		c, err := e.NewIn(ctx, title, body, strings.Join(a.repos, ""))
 		if err != nil {
 			return c, err
 		}
@@ -314,7 +318,7 @@ var ownCommands = map[string]ownCommand{
 
 // ownSpecs is what each of ownCommands takes, for parse; help reads its own arguments.
 var ownSpecs = map[string]command{
-	"init":    {max: 0, flags: "runner platform test evidence evidence-paths auto-merge"},
+	"init":    {max: 0, flags: "runner platform test evidence evidence-paths repo repo-test auto-merge"},
 	"tick":    {max: 0, flags: "watch interval forever"},
 	"report":  {min: 1, max: 1},
 	"stats":   {max: 0, flags: "since"},
@@ -596,7 +600,7 @@ func printReport(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx := context.Background()
 	err = func() error {
-		root, err := projectRoot()
+		root, err := jobProjectRoot() // agents run it in the card's workspace
 		if err != nil {
 			return err
 		}
@@ -757,6 +761,12 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 	"evidence":       func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.evidence, "evidence", "", "") },
 	"evidence-paths": func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.evidencePaths, "evidence-paths", "", "") },
 	"auto-merge":     func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.autoMerge, "auto-merge", false, "") },
+	"repo": func(fs *flag.FlagSet, a *call) {
+		fs.Func("repo", "", func(v string) error { a.repos = append(a.repos, v); return nil })
+	},
+	"repo-test": func(fs *flag.FlagSet, a *call) {
+		fs.Func("repo-test", "", func(v string) error { a.repoTests = append(a.repoTests, v); return nil })
+	},
 	"card": func(fs *flag.FlagSet, a *call) {
 		fs.Func("card", "", func(v string) error {
 			a.card, a.cardSet = v, true

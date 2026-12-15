@@ -16,6 +16,9 @@ type EnvInput struct {
 	Config       string // optional: BERIMBAU_CONFIG, the absolute path of the engine's config.toml
 	CardID       string
 	Card         string // path of card.md
+	Repo         string // optional: BERIMBAU_REPO, the card's repository; set with [repos]
+	RepoRemote   string // optional: BERIMBAU_REPO_REMOTE, empty for the hub
+	RepoTest     string // optional: BERIMBAU_REPO_TEST; jobs only
 	Step         string
 	RunID        string        // optional; for a check, the agent's last run in the step
 	RunDir       string        // optional, with RunID
@@ -69,6 +72,9 @@ func Env(in EnvInput, lookup func(string) (string, bool)) []string {
 		set("BERIMBAU_TIMEOUT", strconv.FormatInt(max(1, int64(in.Timeout/time.Second)), 10))
 	}
 	setOpt("BERIMBAU_CONFIG", in.Config)
+	setOpt("BERIMBAU_REPO", in.Repo)
+	setOpt("BERIMBAU_REPO_REMOTE", in.RepoRemote)
+	setOpt("BERIMBAU_REPO_TEST", in.RepoTest)
 
 	allow := slices.Clone(in.Allow)
 	slices.Sort(allow)
@@ -84,7 +90,8 @@ func Env(in EnvInput, lookup func(string) (string, bool)) []string {
 }
 
 // HookEnv is the workspace hook's environment: PATH, HOME, BERIMBAU_CONTRACT,
-// BERIMBAU_PROJECT, BERIMBAU_CARD_ID, BERIMBAU_STEP and, when set, BERIMBAU_CONFIG.
+// BERIMBAU_PROJECT, BERIMBAU_CARD_ID, BERIMBAU_STEP and, when set, BERIMBAU_CONFIG,
+// BERIMBAU_REPO and BERIMBAU_REPO_REMOTE.
 // The hook runs before any job of the card, so it has no run, job or card file.
 func HookEnv(in EnvInput, lookup func(string) (string, bool)) []string {
 	var env []string
@@ -96,6 +103,12 @@ func HookEnv(in EnvInput, lookup func(string) (string, bool)) []string {
 	env = append(env, "BERIMBAU_CONTRACT=1", "BERIMBAU_PROJECT="+in.Project, "BERIMBAU_CARD_ID="+in.CardID, "BERIMBAU_STEP="+in.Step)
 	if in.Config != "" {
 		env = append(env, "BERIMBAU_CONFIG="+in.Config)
+	}
+	if in.Repo != "" {
+		env = append(env, "BERIMBAU_REPO="+in.Repo)
+	}
+	if in.RepoRemote != "" {
+		env = append(env, "BERIMBAU_REPO_REMOTE="+in.RepoRemote)
 	}
 	return env
 }
