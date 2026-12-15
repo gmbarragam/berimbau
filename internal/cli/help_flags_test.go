@@ -89,7 +89,7 @@ func TestHelpFlagsMatchParser(t *testing.T) {
 
 func TestHelpFlagsParserSeesAFlag(t *testing.T) {
 	for name, want := range map[string][]string{
-		"report": {"json"},
+		"report": {"pr-body", "json"},
 		"status": {"mine", "done", "closed", "all", "json"},
 		"inbox":  {"interactive", "i", "all"},
 	} {
@@ -100,8 +100,8 @@ func TestHelpFlagsParserSeesAFlag(t *testing.T) {
 			}
 		}
 	}
-	if got := parserFlags("report"); !slices.Equal(got, []string{"json"}) {
-		t.Errorf("parserFlags(report) = %v, want [json]", got)
+	if got := parserFlags("report"); !slices.Equal(got, []string{"pr-body", "json"}) {
+		t.Errorf("parserFlags(report) = %v, want [pr-body json]", got)
 	}
 }
 

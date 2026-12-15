@@ -860,3 +860,24 @@ func TestReportReadsOnlyTheStore(t *testing.T) {
 		t.Fatalf("report --json: exit %d, %s", code, errOut)
 	}
 }
+
+// TestReportPRBody: a report that fits a pull request body is printed unchanged, and
+// --pr-body keeps report's other answers.
+func TestReportPRBody(t *testing.T) {
+	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
+	p.ok(&struct{}{}, "update", "--yes")
+	var created card
+	p.ok(&created, "add", "ship", "it")
+	plain, errOut, code := p.run("report", created.ID)
+	fit, errFit, codeFit := p.run("report", created.ID, "--pr-body")
+	if code != 0 || codeFit != 0 || plain != fit {
+		t.Fatalf("report: exit %d, %s\n%s\n--pr-body: exit %d, %s\n%s", code, errOut, plain, codeFit, errFit, fit)
+	}
+	if _, errOut, code := p.run("report", created.ID, "--pr-body", "--json"); code != 1 || !strings.Contains(errOut, "no --json") {
+		t.Fatalf("report --pr-body --json: exit %d, %s", code, errOut)
+	}
+	_, want, wantCode := p.run("report", "zzzz")
+	if _, got, code := p.run("report", "zzzz", "--pr-body"); code != wantCode || got != want || code == 0 {
+		t.Fatalf("unknown id: exit %d, %q; report says exit %d, %q", code, got, wantCode, want)
+	}
+}

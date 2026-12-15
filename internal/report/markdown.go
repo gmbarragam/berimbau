@@ -15,9 +15,18 @@ const none = "(none)"
 // Markdown renders the report. Free text goes verbatim inside a fence one backtick
 // longer than its longest backtick run; times are RFC 3339 UTC as stored.
 func (r Report) Markdown() []byte {
-	var w writer
+	return []byte(r.render(cut{}).String())
+}
+
+// render writes the report at cut level c.
+func (r Report) render(c cut) *writer {
+	w := &writer{cut: c}
+	if c.reduce {
+		w.olderRuns, w.olderRounds, w.olderVisits = r.older()
+	}
 	w.f("# Report · card %s\n\n", cmp.Or(r.Card, none))
 	w.f("- status: %s\n- step: %s\n- owner: %s\n\n", cmp.Or(r.Status, none), cmp.Or(r.Step, none), cmp.Or(r.Owner, none))
+	w.header = w.Len()
 
 	w.f("## 1. Request\n\n")
 	if c := r.Created; c != nil {
@@ -42,18 +51,26 @@ func (r Report) Markdown() []byte {
 	for _, rd := range r.Rounds {
 		w.f("### Round %d · step %s · check %s\n\n", rd.N, rd.Step, rd.Check.Check)
 		w.f("- %s\n\n", checkLine(rd.Check))
-		w.text("Findings", rd.Check.Output)
-		if rd.Fix != nil {
+		older := w.olderRounds[rd]
+		if older {
+			w.roundsReduced++
+		} else {
+			w.output("Findings", rd.Check.Output)
+		}
+		switch {
+		case rd.Fix == nil:
+			w.f("- fix: %s\n\n", none)
+		case older:
+			w.f("- fix: run %s\n\n", rd.Fix.ID)
+		default:
 			w.f("- fix: run %s · %s\n\n", rd.Fix.ID, outcome(rd.Fix))
 			w.text("Fix summary", rd.Fix.Text["summary"])
 			w.text("Fix changes", rd.Fix.Text["changes"])
-		} else {
-			w.f("- fix: %s\n\n", none)
 		}
 		w.f("- ended: %s\n\n", rd.End)
 		if d := rd.Human; d != nil {
 			w.f("- then: %s\n\n", d.line())
-			if d.Label != "" {
+			if d.Label != "" && !older {
 				w.text(title(d.Label), d.Text)
 			}
 		}
@@ -69,9 +86,14 @@ func (r Report) Markdown() []byte {
 		if len(v.Checks) == 0 {
 			w.f("- checks: %s\n\n", none)
 		}
-		w.checks(v.Checks)
+		if w.olderVisits[v] {
+			w.visitsReduced++
+			w.checkLines(v.Checks)
+		} else {
+			w.checks(v.Checks)
+		}
 		for _, run := range v.Runs {
-			w.brief(run)
+			w.run(run, w.brief)
 		}
 	}
 
@@ -96,7 +118,7 @@ func (r Report) Markdown() []byte {
 	w.list("Skipped pages", len(r.Skipped), func(i int) string { return r.Skipped[i].Path + ": " + r.Skipped[i].Why })
 	w.list("Fold warnings", len(r.Warnings), func(i int) string { return r.Warnings[i] })
 	w.f("as of %s\n", cmp.Or(r.AsOf, none))
-	return []byte(w.String())
+	return w
 }
 
 // task is the plan's task: the last non-empty card text a plan run handed in done.
@@ -126,12 +148,34 @@ func (d Decision) line() string {
 	return fmt.Sprintf("%s · %s · step %s · by %s · %s", stampText(d.At), d.Kind, cmp.Or(d.Step, none), d.Who, cmp.Or(d.What, none))
 }
 
-type writer struct{ strings.Builder }
+type writer struct {
+	strings.Builder
+	cut         cut
+	header      int // bytes before the first section: where a cut report's notice goes
+	olderRuns   map[*Run]bool
+	olderRounds map[*Round]bool
+	olderVisits map[*Visit]bool
+
+	outputs, texts, runsReduced, roundsReduced, visitsReduced int // what the cut took
+}
 
 func (w *writer) f(format string, args ...any) { fmt.Fprintf(w, format, args...) }
 
-// text writes a labelled free text verbatim, or (none).
-func (w *writer) text(label, s string) {
+// text writes a labelled free text, or (none).
+func (w *writer) text(label, s string) { w.fenced(label, s, w.cut.text, &w.texts) }
+
+// output is text for a check's output, which has its own limit.
+func (w *writer) output(label, s string) { w.fenced(label, s, w.cut.output, &w.outputs) }
+
+// fenced writes s verbatim unless the cut level shortens it, which shortened counts.
+func (w *writer) fenced(label, s string, limit int, shortened *int) {
+	if w.cut != (cut{}) {
+		s = strings.ToValidUTF8(s, "�") // a cut report is valid UTF-8 whatever a check printed
+	}
+	if m := middle(s, limit); m != s {
+		s = m
+		*shortened++
+	}
 	if s == "" {
 		w.f("%s: %s\n\n", label, none)
 		return
@@ -145,7 +189,7 @@ func (w *writer) runs(vs []*Visit, each func(*Run)) {
 	for _, v := range vs {
 		for _, run := range v.Runs {
 			w.f("### Run %s · step %s · attempt %d\n\n", run.ID, v.Step, run.Attempt)
-			each(run)
+			w.run(run, each)
 			n++
 		}
 		var alone []Check
@@ -163,6 +207,16 @@ func (w *writer) runs(vs []*Visit, each func(*Run)) {
 	if n == 0 {
 		w.f("%s\n\n", none)
 	}
+}
+
+// run writes a run with each, or in one line when the cut level reduces it.
+func (w *writer) run(run *Run, each func(*Run)) {
+	if !w.olderRuns[run] {
+		each(run)
+		return
+	}
+	w.runsReduced++
+	w.f("- %s · %s\n\n", cmp.Or(run.Agent, none), outcome(run))
 }
 
 // brief is a plan or validation run: agent, outcome, summary, decisions.
@@ -199,15 +253,19 @@ func (w *writer) full(run *Run) {
 
 // checks lists check results, then the output of each that did not pass.
 func (w *writer) checks(cks []Check) {
+	w.checkLines(cks)
+	for _, ck := range cks {
+		if ck.Outcome != "pass" {
+			w.output("Output of "+ck.Check+" ("+ck.ID+")", ck.Output)
+		}
+	}
+}
+
+func (w *writer) checkLines(cks []Check) {
 	for _, ck := range cks {
 		w.f("- %s\n", checkLine(ck))
 	}
 	w.f("\n")
-	for _, ck := range cks {
-		if ck.Outcome != "pass" {
-			w.text("Output of "+ck.Check+" ("+ck.ID+")", ck.Output)
-		}
-	}
 }
 
 func (w *writer) usageRow(name string, u event.Usage) {

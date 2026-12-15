@@ -49,7 +49,7 @@ const commandList = `  berimbau init [--platform local|github] [--runner claude|
   berimbau status [--mine] [--done] [--closed] [--all] [--json]
   berimbau inbox [-i] [--all] [--json]
   berimbau card <card> [--json]
-  berimbau report <card>
+  berimbau report <card> [--pr-body]
   berimbau stats [--since <duration>] [--json]
   berimbau lessons [--since <duration>] [--json]
   berimbau flow --json
@@ -155,6 +155,7 @@ type call struct {
 	cardSet                 bool
 	interactive             bool
 	json                    bool
+	prBody                  bool // report: fit a pull request body
 	in                      io.Reader
 	out                     io.Writer // where update shows its diff and asks; stderr with --json
 }
@@ -320,7 +321,7 @@ var ownCommands = map[string]ownCommand{
 var ownSpecs = map[string]command{
 	"init":    {max: 0, flags: "runner platform test evidence evidence-paths repo repo-test auto-merge"},
 	"tick":    {max: 0, flags: "watch interval forever"},
-	"report":  {min: 1, max: 1},
+	"report":  {min: 1, max: 1, flags: "pr-body"},
 	"stats":   {max: 0, flags: "since"},
 	"lessons": {max: 0, flags: "since"},
 	"flow":    {},
@@ -598,7 +599,7 @@ func printReport(args []string, stdout, stderr io.Writer) int {
 		err = errors.New("report has no --json")
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "berimbau report: %v\nusage: berimbau report <card>\n", err)
+		fmt.Fprintf(stderr, "berimbau report: %v\nusage: berimbau report <card> [--pr-body]\n", err)
 		return exitInvalid
 	}
 	ctx := context.Background()
@@ -624,7 +625,14 @@ func printReport(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			return err
 		}
-		_, err = stdout.Write(report.Build(h).Markdown())
+		rep := report.Build(h)
+		var out []byte
+		if a.prBody {
+			out = rep.Fit(report.GitHubBodyMax)
+		} else {
+			out = rep.Markdown()
+		}
+		_, err = stdout.Write(out)
 		return err
 	}()
 	return exitCode(stderr, "report", err)
@@ -740,6 +748,7 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 	"yes":     func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.yes, "yes", false, "") },
 	"to":      func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.to, "to", "", "") },
 	"step":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.step, "step", false, "") },
+	"pr-body": func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.prBody, "pr-body", false, "") },
 	"mine":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.mine, "mine", false, "") },
 	"done":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.done, "done", false, "") },
 	"all":     func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.all, "all", false, "") },
