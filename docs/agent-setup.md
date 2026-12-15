@@ -56,7 +56,8 @@ gh auth status
 
 - `uname -s` is `Linux` or `Darwin` (WSL is Linux). `uname -m` is `x86_64` or
   `amd64`, or `aarch64` or `arm64`. Anything else is unsupported: stop and say
-  so.
+  so. On `Darwin`, tell the person macOS is experimental: CI installs it
+  there, but nobody has run a board on a Mac.
 - `git --version` must work. If the directory is not in a git repository, ask
   before you run `git init`. A repository with no commit yet needs a first one:
   ask the person to make it.
