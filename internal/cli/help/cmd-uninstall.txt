@@ -8,8 +8,8 @@ keeps, then asks once.
 
 It keeps the config directory (identity, store config, key files; delete it by
 hand, the listing names the path) and every project's .berimbau/. It lists each
-project in boards.toml. To remove one project, see the README, Uninstall:
-removing one project.
+project in boards.toml. To remove one project, run berimbau boards remove
+first and see the README, Remove one project from berimbau.
 
 It refuses, exits 1 and removes nothing (also with --yes) while work would be
 lost, and names every case at once, each with how to finish or save it:
