@@ -70,6 +70,7 @@ var Layers = []Layer{
 		{"internal/store/filestore/filestoretest", "Tampers with a file store, for tests."},
 		{"scripts", "The tests of the scripts in this directory."},
 		{"scripts/changed", "Tests the packages that differ from origin/main, and their importers."},
+		{"scripts/cli-surface", "Prints the command line of this checkout, for the compat folder freeze-release writes."},
 		{"scripts/release-next", "Says what the next release is, from the commits since the last release tag."},
 		{"scripts/run-times", "Says where the time of a board's agent runs went, from the files they left."},
 		{"scripts/test-value", "Measures which tests earn their place, by mutating one package."},

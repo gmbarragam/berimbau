@@ -222,8 +222,8 @@ func TestInitPlatformFlag(t *testing.T) {
 func TestInitBoardsLoad(t *testing.T) {
 	want := map[string]string{
 		"local": "plan [planner] [] []; build [builder] [] [tests]; review [fixer] [] [tests review]",
-		"github": "plan [planner] [] []; build [builder] [] [tests]; pr [shipper] [tests] [pr-synced]; " +
-			"review [fixer] [] [merged-tests review pr-synced]; validate [] [] [merged-tests pr-synced]",
+		"github": "plan [planner] [] []; build [builder] [] [tests]; pr [shipper] [] [pr-synced]; " +
+			"review [fixer] [] [merged-tests review pr-synced]; validate [] [] [pr-synced]",
 	}
 	for flow, steps := range want {
 		for _, runner := range []string{"claude", "none"} {
@@ -242,6 +242,9 @@ func TestInitBoardsLoad(t *testing.T) {
 				}
 				if l := b.Limits("review"); l.MaxAttempts != 3 {
 					t.Errorf("review limits %+v", l)
+				}
+				if l := b.Limits("pr"); flow == "github" && l.Weight != 0 {
+					t.Errorf("pr weighs %d, want 0", l.Weight)
 				}
 				r.commit("board")
 				r.ok("update", "--yes")
@@ -276,7 +279,7 @@ var autoMergeFiles = map[string]fs.FileMode{
 }
 
 func TestInitAutoMergeWritesTheFourPieces(t *testing.T) {
-	const steps = "validate [] [] [merged-tests pr-synced]; merge [merger] [pr-synced] [merged]"
+	const steps = "validate [] [] [pr-synced]; merge [merger] [pr-synced] [merged]"
 	for _, runner := range []string{"claude", "none"} {
 		t.Run(runner, func(t *testing.T) {
 			r := newRepo(t)

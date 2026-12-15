@@ -3,17 +3,40 @@ package cli
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
 
-const compatSurface = "../../testdata/compat/v0.2.0/cli.txt"
+// compatRoot holds one folder per release, testdata/compat/v<X.Y.Z>. The release pull request
+// writes the folder of the version it publishes (scripts/freeze-release); from the version's tag
+// on, the folder is never edited.
+const compatRoot = "../../testdata/compat"
+
+// compatDirs is the name of every directory under compatRoot.
+func compatDirs(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(compatRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	if len(names) == 0 {
+		t.Fatalf("%s holds no folder: the compat tests would run nothing", compatRoot)
+	}
+	return names
+}
 
 // valueFlags are the flags that take a value, with one each accepts.
 var valueFlags = map[string]string{
 	"--runner": "x", "--platform": "x", "--test": "x", "--evidence": "x", "--evidence-paths": "x",
-	"--to": "x", "--card": "x", "--format": "x", "--from": "x", "--interval": "1h", "--since": "1h",
+	"--to": "x", "--repo": "x", "--repo-test": "x", "--card": "x", "--format": "x", "--from": "x", "--interval": "1h", "--since": "1h",
 }
 
 // missingSurface is the lines the command line no longer takes and table does not list
@@ -101,17 +124,22 @@ func helpTakes(sub, flag string) bool {
 }
 
 func TestCompatSurfaceParses(t *testing.T) {
-	data, err := os.ReadFile(compatSurface)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) < 2 {
-		t.Fatalf("%s is empty", compatSurface)
-	}
-	if missing := missingSurface(lines, deprecations); len(missing) > 0 {
-		t.Errorf("v0.2.0 took these and this build does not: %q\n"+
-			"keep the name, or add a row to deprecations (deprecation.go)", missing)
+	for _, name := range compatDirs(t) {
+		t.Run(name, func(t *testing.T) {
+			surface := filepath.Join(compatRoot, name, "cli.txt")
+			data, err := os.ReadFile(surface)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+			if len(lines) < 2 {
+				t.Fatalf("%s is empty", surface)
+			}
+			if missing := missingSurface(lines, deprecations); len(missing) > 0 {
+				t.Errorf("%s took these and this build does not: %q\n"+
+					"keep the name, or add a row to deprecations (deprecation.go)", name, missing)
+			}
+		})
 	}
 }
 

@@ -1,0 +1,44 @@
+#!/bin/sh
+# Writes testdata/compat/v<X.Y.Z>: the board and command line of the release being made, which
+# every later engine must run. The release pull request runs it (.github/workflows/release-pr.yml),
+# and scripts/release-check checks the folder it left is current. A version with a tag is
+# published: its folder is never rewritten.
+#   scripts/freeze-release <X.Y.Z>             replaces testdata/compat/v<X.Y.Z>
+#   scripts/freeze-release --out <dir> <X.Y.Z> writes the folder to <dir> and touches nothing else
+# The work is in scripts/freeze-release.py; two runs on one commit write the same bytes.
+set -eu
+cd "$(dirname "$0")/.."
+usage="usage: scripts/freeze-release [--out <dir>] <X.Y.Z>"
+out=
+if [ "${1:-}" = --out ]; then
+  out=${2:?freeze-release: --out needs a directory; $usage}
+  shift 2
+fi
+[ $# -eq 1 ] || { echo "freeze-release: one version is needed; $usage" >&2; exit 2; }
+version=$1
+case $version in
+[0-9]*.[0-9]*.[0-9]*) ;;
+*) echo "freeze-release: \"$version\" is not X.Y.Z; $usage" >&2; exit 2 ;;
+esac
+case $version in
+*[!0-9.]* | *..* | .* | *. | *.*.*.*) echo "freeze-release: \"$version\" is not X.Y.Z; $usage" >&2; exit 2 ;;
+esac
+if [ -n "$(git tag --list "v$version")" ]; then
+  echo "freeze-release: v$version is tagged, so published: its folder is never rewritten" >&2
+  exit 1
+fi
+work=$(mktemp -d "${TMPDIR:-/tmp}/berimbau-freeze-release.XXXXXX")
+trap 'rm -rf "$work"' EXIT INT TERM
+sha=$(git rev-parse --short HEAD)
+go build -o "$work/berimbau" -ldflags "-X berimbau/internal/engine.Version=$version -X berimbau/internal/engine.Commit=$sha" ./cmd/berimbau
+go run ./scripts/cli-surface >"$work/cli.txt"
+python3 -I scripts/freeze-release.py "$version" "$work/berimbau" "$work/cli.txt" "$work/folder"
+if [ -n "$out" ]; then
+  rm -rf "$out"
+  mkdir -p "$(dirname "$out")"
+  mv "$work/folder" "$out"
+else
+  mkdir -p testdata/compat
+  rm -rf "testdata/compat/v$version"
+  mv "$work/folder" "testdata/compat/v$version"
+fi

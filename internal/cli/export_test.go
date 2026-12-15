@@ -11,6 +11,11 @@ import (
 	"berimbau/internal/engine"
 )
 
+// CompatRoot and CompatDirs are compat_surface_test.go's, for the external tests.
+const CompatRoot = compatRoot
+
+var CompatDirs = compatDirs
+
 // SetPause replaces the watch's sleep with f until restore is called.
 func SetPause(f func(context.Context, time.Duration)) (restore func()) {
 	old := pause

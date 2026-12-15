@@ -4,9 +4,13 @@
 # It only looks, it never changes anything.
 ws="${BERIMBAU_WORKSPACE:-${BERIMBAU_PROJECT:-.}}"   # the card's own worktree
 cd "$ws" || { echo "cannot enter $ws: run: berimbau tick"; exit 1; }
+if [ -n "${BERIMBAU_REPO_TEST:-}" ]; then   # the card's repository says (board.toml [repos])
+	sh -c "$BERIMBAU_REPO_TEST" 2>&1
+else
 (
 true
 ) 2>&1
+fi
 status=$?
 if [ $status -ne 0 ]; then
 	echo

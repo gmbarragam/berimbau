@@ -7,6 +7,18 @@ set -eu
 cd "$(dirname "$0")/.."
 gitleaks=github.com/zricethezav/gitleaks/v8@v8.30.1
 goreleaser=github.com/goreleaser/goreleaser/v2@v2.20.5
+# The release pull request freezes testdata/compat/v<VERSION> (scripts/freeze-release); it must be
+# current. A published version (one with a tag) is guarded by TestCompatFixtureIsFrozen instead.
+version=$(cat VERSION)
+if [ -z "$(git tag --list "v$version")" ]; then
+  frozen=$(mktemp -d "${TMPDIR:-/tmp}/berimbau-release-check.XXXXXX")
+  trap 'rm -rf "$frozen"' EXIT INT TERM
+  if ! sh scripts/freeze-release --out "$frozen/v$version" "$version" ||
+    ! diff -r "$frozen/v$version" "testdata/compat/v$version" >/dev/null 2>&1; then
+    echo "release-check: testdata/compat/v$version is missing or stale; run scripts/freeze-release $version and commit the folder" >&2
+    exit 1
+  fi
+fi
 go run "$gitleaks" git . --no-banner --redact --config .gitleaks.toml
 go run "$goreleaser" check
 go run "$goreleaser" release --snapshot --clean --skip=publish

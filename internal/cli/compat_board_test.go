@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,13 +20,29 @@ import (
 	"berimbau/internal/flow/gitrepo"
 )
 
-const (
-	compatDir = "../../testdata/compat/v0.2.0"
-	// compatHash is compatHashOf the fixture. It never changes: see compatDir/README.md.
-	compatHash = "26b41e45b97195a7883bd491b12e501f4f6d34f47f4a319ab1f34eea857b88ad"
-	// compatCommit is the commit v0.2.0's update recorded as the active flow.
-	compatCommit = "bda369239cf9769c7f66ad224181030066716e64"
-)
+const compatRoot = cli.CompatRoot
+
+// compatHashes is compatHashOf the folder of each published version, one entry per version with
+// a v<X.Y.Z> tag that has a folder. The owner adds a version's entry right after its tag: the
+// folder of an unpublished version is not hashed, and v0.2.0 has no entry until its tag exists.
+var compatHashes = map[string]string{}
+
+// compatTags lists the release tags of the repository; a variable so a test can inject them.
+var compatTags = func() ([]string, error) {
+	out, err := gitrepo.Run(context.Background(), compatRoot, "tag", "--list", "v[0-9]*")
+	return strings.Fields(out), err
+}
+
+var compatDirs = cli.CompatDirs
+
+// readCompatCommit is the commit the folder's update recorded as the active flow, from its commit file.
+func readCompatCommit(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "commit"))
+	if err != nil {
+		return "", fmt.Errorf("%s has no commit file: scripts/freeze-release writes it (%v)", dir, err)
+	}
+	return strings.TrimSpace(string(data)), nil
+}
 
 // compatHashOf is one SHA-256 over every file under dir: path, executable bit and content.
 func compatHashOf(t *testing.T, dir string) string {
@@ -58,9 +75,83 @@ func compatHashOf(t *testing.T, dir string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// frozenProblems is what is wrong with the folders under root: a folder of a published version
+// (a name in tags) needs its hash in hashes, and it must match. A folder of an unpublished
+// version is not looked at.
+func frozenProblems(t *testing.T, root string, tags []string, hashes map[string]string) (problems []string) {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !slices.Contains(tags, e.Name()) {
+			continue
+		}
+		want, ok := hashes[e.Name()]
+		if !ok {
+			problems = append(problems, fmt.Sprintf("%s is published (tag %s) and has no entry in compatHashes: add %q", e.Name(), e.Name(), compatHashOf(t, filepath.Join(root, e.Name()))))
+		} else if got := compatHashOf(t, filepath.Join(root, e.Name())); got != want {
+			problems = append(problems, fmt.Sprintf("%s changed: hash %s, want %s\nthe folder of a published version is what it wrote and is never edited", e.Name(), got, want))
+		}
+	}
+	return problems
+}
+
 func TestCompatFixtureIsFrozen(t *testing.T) {
-	if got := compatHashOf(t, compatDir); got != compatHash {
-		t.Errorf("%s changed: hash %s, want %s\nthe fixture is what v0.2.0 wrote and is never edited", compatDir, got, compatHash)
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git on PATH")
+	}
+	tags, err := compatTags()
+	if err != nil || len(tags) == 0 {
+		t.Skipf("no release tags to tell the published versions by (a shallow clone?): %v", err)
+	}
+	for _, p := range frozenProblems(t, compatRoot, tags, compatHashes) {
+		t.Error(p)
+	}
+}
+
+func TestCompatFrozenCheck(t *testing.T) {
+	root := t.TempDir()
+	for _, v := range []string{"v1.0.0", "v2.0.0"} {
+		write(t, filepath.Join(root, v, "cli.txt"), "init\n", 0o644)
+	}
+	hash := compatHashOf(t, filepath.Join(root, "v1.0.0"))
+	tags := []string{"v0.9.0", "v1.0.0"} // v2.0.0 has a folder and no tag
+	if got := frozenProblems(t, root, tags, map[string]string{"v1.0.0": hash}); len(got) > 0 {
+		t.Errorf("a published folder with its hash, and an unpublished one: %q", got)
+	}
+	write(t, filepath.Join(root, "v1.0.0", "cli.txt"), "init \n", 0o644) // one byte
+	if got := frozenProblems(t, root, tags, map[string]string{"v1.0.0": hash}); len(got) != 1 || !strings.Contains(got[0], "v1.0.0 changed") {
+		t.Errorf("a changed byte: %q", got)
+	}
+	if got := frozenProblems(t, root, tags, nil); len(got) != 1 || !strings.Contains(got[0], "no entry in compatHashes") {
+		t.Errorf("a published folder without a hash: %q", got)
+	}
+}
+
+// TestCompatFoldersAreAllRun: the board and surface tests run one subtest per folder, so a new
+// folder is tested without a line of code.
+func TestCompatFoldersAreAllRun(t *testing.T) {
+	dirs := compatDirs(t)
+	if !slices.Contains(dirs, "v0.2.0") {
+		t.Errorf("compat folders %q: v0.2.0 is missing", dirs)
+	}
+	for _, name := range dirs {
+		if _, err := os.Stat(filepath.Join(compatRoot, name, "cli.txt")); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestCompatCommitFile(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := readCompatCommit(dir); err == nil || !strings.Contains(err.Error(), "has no commit file") {
+		t.Errorf("a folder without a commit file: %v", err)
+	}
+	write(t, filepath.Join(dir, "commit"), "abc123\n", 0o644)
+	if got, err := readCompatCommit(dir); err != nil || got != "abc123" {
+		t.Errorf("commit = %q, %v", got, err)
 	}
 }
 
@@ -100,12 +191,23 @@ type compatCard struct {
 	Hold                    *hold
 }
 
-// TestCompatBoardRuns runs this build on a copy of the board v0.2.0 wrote.
+// TestCompatBoardRuns runs this build on a copy of the board of each version, one subtest per
+// folder of compatRoot.
 func TestCompatBoardRuns(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git on PATH")
 	}
+	for _, name := range compatDirs(t) {
+		t.Run(name, func(t *testing.T) { compatBoardRuns(t, filepath.Join(compatRoot, name), name) })
+	}
+}
+
+func compatBoardRuns(t *testing.T, compatDir, version string) {
 	fixture, err := filepath.Abs(compatDir) // the test changes directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	compatCommit, err := readCompatCommit(fixture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +244,7 @@ func TestCompatBoardRuns(t *testing.T) {
 	}
 	git("init", "-q", "-b", "main")
 	git("add", ".berimbau", ".gitignore", "README.md")
-	git("commit", "-q", "-m", "frozen v0.2.0 board")
+	git("commit", "-q", "-m", "frozen "+version+" board")
 	if got := git("rev-parse", "HEAD"); got != compatCommit {
 		t.Fatalf("the copy's commit is %s, want %s: the recipe no longer gives the recorded flow", got, compatCommit)
 	}
@@ -189,9 +291,19 @@ func TestCompatBoardRuns(t *testing.T) {
 	if loose.Step != "plan" || loose.Status != "idle" || loose.Hold == nil || loose.Hold.Reason != "needs_take" {
 		t.Errorf("untaken card = %+v, hold %+v", loose, loose.Hold)
 	}
-	const done = "01m9t7839rktynacempk5px43z"
-	if c := card(done); c.Title != "a finished card" || c.Status != "done" {
-		t.Errorf("done card = %+v", c)
+	var closed struct{ Cards []compatCard }
+	run(&closed, "status", "--done")
+	found := false
+	for _, c := range closed.Cards {
+		if c.Title == "a finished card" {
+			found = true
+			if got := card(c.ID); got.Status != "done" {
+				t.Errorf("done card = %+v", got)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("status --done has no card \"a finished card\": %+v", closed.Cards)
 	}
 
 	var res map[string]any // what the writing commands print

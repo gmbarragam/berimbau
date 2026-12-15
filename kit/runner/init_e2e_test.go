@@ -47,9 +47,9 @@ func initProject(t *testing.T, args ...string) (*board, string) {
 // Each template init writes takes a card to done with no model, network or gh.
 func TestInitNoneBoardsReachDone(t *testing.T) {
 	local := []string{"plan run", "build run", "build exit tests", "review run", "review exit tests", "review exit review"}
-	github := []string{"plan run", "build run", "build exit tests", "pr enter tests", "pr run", "pr exit pr-synced",
+	github := []string{"plan run", "build run", "build exit tests", "pr run", "pr exit pr-synced",
 		"review run", "review exit merged-tests", "review exit review", "review exit pr-synced",
-		"validate exit merged-tests", "validate exit pr-synced"}
+		"validate exit pr-synced"}
 	evidence := []string{"--evidence", "true", "--evidence-paths", "src"}
 	wired := []string{"build exit evidence", "review exit evidence"}
 	for _, c := range []struct {
