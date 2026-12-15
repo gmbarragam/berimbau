@@ -207,11 +207,31 @@ func TestQuickDiffersFromAllOnlyInRaceAndCount(t *testing.T) {
 
 // make quick hands its sub-make a TMPDIR in memory, and none when told not to.
 func TestQuickPutsTempDirsInMemory(t *testing.T) {
-	if quick := dryRun(t, "quick"); !strings.Contains(quick, `echo "TMPDIR=/dev/shm"`) {
-		t.Errorf("make -n quick sets no TMPDIR in memory:\n%s", quick)
+	if quick := dryRun(t, "quick"); !strings.Contains(quick, `quick-tmpdir "/dev/shm"`) {
+		t.Errorf("make -n quick asks for no TMPDIR in memory:\n%s", quick)
 	}
 	if off := dryRun(t, "quick", "QUICK_TMPDIR="); strings.Contains(off, "/dev/shm") {
 		t.Errorf("make -n quick QUICK_TMPDIR= still uses /dev/shm:\n%s", off)
+	}
+}
+
+// The temp dirs stay on disk when the directory is missing or too small for go test.
+func TestQuickTmpdirNeedsRoom(t *testing.T) {
+	dir := t.TempDir()
+	for want, args := range map[string][]string{
+		"TMPDIR=" + dir + "\n": {dir, "1"},
+		"":                     {dir, "999999999999"},
+	} {
+		out, err := exec.Command("sh", append([]string{"quick-tmpdir"}, args...)...).CombinedOutput()
+		if err != nil || string(out) != want {
+			t.Errorf("quick-tmpdir %q = %q, %v; want %q", args, out, err, want)
+		}
+	}
+	if out, err := exec.Command("sh", "quick-tmpdir", dir+"/absent").CombinedOutput(); err != nil || len(out) != 0 {
+		t.Errorf("quick-tmpdir on no directory = %q, %v; want nothing", out, err)
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("quick-tmpdir left %v in the directory, %v", left, err)
 	}
 }
 

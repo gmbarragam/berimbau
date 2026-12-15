@@ -1,0 +1,15 @@
+#!/bin/sh
+# Prints TMPDIR=<dir> for make quick when <dir> can hold its temp dirs, and nothing when not.
+# go test runs its binaries from there, so a file in it must run (not mounted noexec) and it
+# needs room for them (Docker gives /dev/shm 64 MB).
+#
+# usage: sh scripts/quick-tmpdir <dir> [<min free KB>]
+dir=$1
+min=${2:-2097152}
+[ -n "$dir" ] && [ -d "$dir" ] || exit 0
+probe=$(mktemp "$dir/quick.XXXXXX" 2>/dev/null) || exit 0
+trap 'rm -f "$probe"' EXIT
+printf '#!/bin/sh\n' >"$probe" && chmod +x "$probe" && "$probe" 2>/dev/null || exit 0
+free=$(df -Pk "$dir" | awk 'NR==2 {print $4}')
+[ "${free:-0}" -ge "$min" ] && echo "TMPDIR=$dir"
+exit 0
