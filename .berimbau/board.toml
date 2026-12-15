@@ -1,4 +1,5 @@
 # berimbau's own board; reference: berimbau help flow
+min_engine = "0.1.0-169-g9283197"    # weight = 0 (#94): an older engine refuses this board; upgrade before update
 runner = "claude"
 workspace = ".berimbau/workspace"   # one git worktree per card, so cards can run at once
 
