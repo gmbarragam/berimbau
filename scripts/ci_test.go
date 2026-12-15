@@ -45,8 +45,32 @@ func TestCIRunsTheWholeGate(t *testing.T) {
 			runs = append(runs, line)
 		}
 	}
-	if want := []string{"run: make all", "run: sh scripts/release-check", "run: sh scripts/install-check"}; !slices.Equal(runs, want) {
+	if want := []string{"run: make all", "run: sh scripts/release-check",
+		`run: sh scripts/template-trailer "origin/${{ github.base_ref }}" HEAD^2`,
+		"run: sh scripts/install-check"}; !slices.Equal(runs, want) {
 		t.Errorf("run lines %q, want %q", runs, want)
+	}
+}
+
+// The template trailer is judged on pull requests only (a push to main has no base), with
+// the whole history, which the merge base needs.
+func TestCIChecksTheTemplateTrailerOnPullRequestsOnly(t *testing.T) {
+	all := lines(t, workflow)
+	start := slices.Index(all, "  template-trailer:")
+	if start < 0 {
+		t.Fatal("the workflow has no template-trailer job")
+	}
+	var job []string
+	for _, line := range all[start+1:] {
+		if !strings.HasPrefix(line, "    ") {
+			break
+		}
+		job = append(job, strings.TrimSpace(line))
+	}
+	for _, want := range []string{"if: github.event_name == 'pull_request'", "fetch-depth: 0"} {
+		if !slices.Contains(job, want) {
+			t.Errorf("the template-trailer job has no %q: %q", want, job)
+		}
 	}
 }
 
