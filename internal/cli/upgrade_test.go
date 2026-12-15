@@ -53,6 +53,9 @@ func TestVersionDev(t *testing.T) {
 }
 
 func TestVersionFromLdflags(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	bin := goBuild(t, "-X berimbau/internal/engine.Version=1.2.3 -X berimbau/internal/engine.Commit=abc123")
 	out, err := exec.Command(bin, "version").Output()
 	if err != nil || string(out) != "berimbau 1.2.3 (commit abc123)\n" {
@@ -242,6 +245,9 @@ const watchLine = "keeps the old version until you restart it"
 // TestUpgradeOutputMentionsWatch runs a built binary's upgrade against a throwaway
 // checkout, installed over a copy of itself.
 func TestUpgradeOutputMentionsWatch(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	f := newUpgradeFixture(t)
 	code, out, errs := f.upgrade(t)
 	if code != exitOK {
@@ -263,6 +269,9 @@ func needsSystemd(t *testing.T) {
 }
 
 func TestUpgradeRestartsActiveService(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	needsSystemd(t)
 	f := newUpgradeFixture(t)
 	writeUnit(t, f.xdg)
@@ -283,6 +292,9 @@ func TestUpgradeRestartsActiveService(t *testing.T) {
 }
 
 func TestUpgradeLeavesInactiveService(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	needsSystemd(t)
 	for _, state := range []string{"inactive", "failed", "activating"} {
 		t.Run(state, func(t *testing.T) {
@@ -303,6 +315,9 @@ func TestUpgradeLeavesInactiveService(t *testing.T) {
 }
 
 func TestUpgradeWithoutService(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	f := newUpgradeFixture(t)
 	code, out, errs := f.upgrade(t, "FAKE_ACTIVE=active")
 	if code != exitOK || errs != "" || strings.Contains(out, "restarted") {
@@ -314,6 +329,9 @@ func TestUpgradeWithoutService(t *testing.T) {
 }
 
 func TestUpgradeFailedRestartExitsNonZero(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	needsSystemd(t)
 	f := newUpgradeFixture(t)
 	writeUnit(t, f.xdg)
@@ -335,6 +353,9 @@ func TestUpgradeFailedRestartExitsNonZero(t *testing.T) {
 }
 
 func TestUpgradeUnknownServiceState(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	needsSystemd(t)
 	f := newUpgradeFixture(t)
 	writeUnit(t, f.xdg)
@@ -351,6 +372,9 @@ func TestUpgradeUnknownServiceState(t *testing.T) {
 }
 
 func TestUpgradeFailureRestartsNothing(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	f := newUpgradeFixture(t)
 	writeUnit(t, f.xdg)
 	if err := os.WriteFile(filepath.Join(f.checkout, "untracked"), nil, 0o644); err != nil {

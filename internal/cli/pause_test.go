@@ -94,6 +94,9 @@ func twoAgentBoards(t *testing.T) (a, b *repo, aCard, bCard string) {
 // A test's temporary directories are removed only after what its boards launched has ended:
 // a supervisor still writing into one fails the removal.
 func TestRepoWaitsForWhatItLaunched(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	dir := t.TempDir()
 	for name, repoOf := range map[string]func(*testing.T) *repo{"newRepo": newRepo, "another": another} {
 		done := filepath.Join(dir, name)

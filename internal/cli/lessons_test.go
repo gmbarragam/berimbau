@@ -84,6 +84,9 @@ func TestLessonsNoBoards(t *testing.T) {
 }
 
 func TestLessonsJSONShape(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	r, ids := lessonsBoard(t)
 	s := lessonsOf(t, r, "--since", "72h")
 	if s.Since != "72h0m0s" || len(s.Boards) != 1 || s.Boards[0]["path"] != r.root {
@@ -106,6 +109,9 @@ func TestLessonsJSONShape(t *testing.T) {
 }
 
 func TestLessonsTextShowsNextCheck(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	r, ids := lessonsBoard(t)
 	out := r.ok("lessons", "--since", "72h")
 	first, last := ids[0], ids[1]
@@ -126,6 +132,9 @@ func TestLessonsTextShowsNextCheck(t *testing.T) {
 }
 
 func TestLessonsMarkdownCheckCatches(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	r, _ := lessonsBoard(t)
 	toml, err := os.ReadFile(filepath.Join(r.root, ".berimbau", "board.toml"))
 	if err != nil {
@@ -143,6 +152,9 @@ func TestLessonsMarkdownCheckCatches(t *testing.T) {
 }
 
 func TestLessonsBoardTomlDoesNotLoad(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	r, _ := lessonsBoard(t)
 	r.put(".berimbau/board.toml", "not toml")
 	out, _, code := r.run("lessons")
@@ -186,6 +198,9 @@ func TestLessonsBadSince(t *testing.T) {
 }
 
 func TestLessonsWritesNothing(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	r, _ := lessonsBoard(t)
 	cfg := os.Getenv("BERIMBAU_CONFIG")
 	before := [][]string{storeFiles(t, filepath.Dir(cfg)), storeFiles(t, r.root)}

@@ -102,6 +102,9 @@ type compatCard struct {
 
 // TestCompatBoardRuns runs this build on a copy of the board v0.2.0 wrote.
 func TestCompatBoardRuns(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git on PATH")
 	}

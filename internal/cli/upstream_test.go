@@ -47,6 +47,9 @@ func (p *project) served() (stderr string, code int) {
 }
 
 func TestServeFetchFailureDoesNotFailPass(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	p := newProject(t, gateOnly, nil)
 	p.run("update", "--yes")
 	p.fake.Fail("Fetch", errors.New("the remote is gone"))
@@ -64,6 +67,9 @@ func TestServeFetchFailureDoesNotFailPass(t *testing.T) {
 }
 
 func TestInteractiveInboxFlowBehindRow(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	p := newProject(t, gateOnly, nil)
 	p.run("update", "--yes")
 	p.fake.Push(gateOnly + "\n# changed\n")

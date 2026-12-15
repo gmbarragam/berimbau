@@ -55,6 +55,9 @@ func statsBoard(t *testing.T) *repo {
 }
 
 func TestStatsDefaultsToSevenDays(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	r := statsBoard(t)
 	if s := statsOf(t, r); s.Since != "168h0m0s" {
 		t.Fatalf("since %q", s.Since)
@@ -62,6 +65,9 @@ func TestStatsDefaultsToSevenDays(t *testing.T) {
 }
 
 func TestStatsSinceAcceptsDays(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	r := statsBoard(t)
 	for arg, want := range map[string]string{"7d": "168h0m0s", "72h": "72h0m0s", "1d": "24h0m0s"} {
 		if s := statsOf(t, r, "--since", arg); s.Since != want {

@@ -22,6 +22,9 @@ const gated = "[[step]]\nid = \"plan\"\nagents = [{ name = \"ok\" }]\nnext = \"r
 // TestTickWatchRunsToTheGateAndToDone: with real supervisors, a watch ends by itself
 // when the card parks at its gate, and again when it is done after the approval.
 func TestTickWatchRunsToTheGateAndToDone(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	p := newProject(t, gated, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	var c card
@@ -85,6 +88,9 @@ const (
 // TestTickWatchForeverTicksABackWhileIdle: the watch that went idle at the gate sees
 // a back and runs the card to the gate again.
 func TestTickWatchForeverTicksABackWhileIdle(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	p := newProject(t, gated, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	var c card
@@ -115,6 +121,9 @@ func TestTickWatchForeverTicksABackWhileIdle(t *testing.T) {
 }
 
 func TestTickWatchForeverSignalWhileIdleExitsZero(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	p := newProject(t, twoSteps, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	p.run("add", "--no-take", "not taken")
@@ -125,6 +134,9 @@ func TestTickWatchForeverSignalWhileIdleExitsZero(t *testing.T) {
 }
 
 func TestTickWatchForeverPicksUpANewlyTakenCard(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	p := newProject(t, gated, map[string]string{"agents/ok": "true"})
 	p.run("update", "--yes")
 	out, errOut, code := p.watchForever(func(n int, out, _ string) bool {
@@ -143,6 +155,9 @@ func TestTickWatchForeverPicksUpANewlyTakenCard(t *testing.T) {
 // TestTickWatchForeverKeepsTickingAHeldRun: a hold on a card whose run is still going
 // does not make the watch idle, since collect, timeout and kill act under a hold.
 func TestTickWatchForeverKeepsTickingAHeldRun(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	p := newProject(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"sleeper\" }]\n", map[string]string{"agents/sleeper": "exec sleep 30"})
 	p.run("update", "--yes")
 	var c card
@@ -231,6 +246,9 @@ func cutShortProject(t *testing.T) (*project, card) {
 // TestTickWatchCutShortIsQuiet: the watch goes on by itself, so it does not say that
 // the next tick will.
 func TestTickWatchCutShortIsQuiet(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	for _, format := range [][]string{nil, {"--json"}} {
 		p, c := cutShortProject(t)
 		out, errOut, code := p.run(append([]string{"tick", "--watch", "--interval", "1s"}, format...)...)
@@ -246,6 +264,9 @@ func TestTickWatchCutShortIsQuiet(t *testing.T) {
 }
 
 func TestTickOnceSaysCutShort(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	const warning = "stopped after 16 acts; the next tick goes on"
 	p, c := cutShortProject(t)
 	if out, errOut, code := p.run("tick"); code != 0 || !strings.Contains(out, c.ID+"  warning: "+warning) {
@@ -302,6 +323,9 @@ func idleWatch(t *testing.T) (p *project, out, errb *syncBuf, done chan int) {
 // prints a pass only when the whole pass ends, agent run included, so the bound is half the
 // interval: a loaded machine takes more than a second for that.
 func TestTickWatchForeverWakesOnTheWakeFile(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	p, out, errb, done := idleWatch(t)
 	if _, e, code := p.run("add", "x"); code != 0 {
 		t.Fatalf("new: exit %d\n%s", code, e)
@@ -319,6 +343,9 @@ func TestTickWatchForeverWakesOnTheWakeFile(t *testing.T) {
 
 // TestTickWatchForeverStopsOnSignalDuringWakeSleep: SIGTERM ends the wake-aware sleep.
 func TestTickWatchForeverStopsOnSignalDuringWakeSleep(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	_, _, errb, done := idleWatch(t)
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 		t.Fatal(err)
@@ -336,6 +363,9 @@ func TestTickWatchForeverStopsOnSignalDuringWakeSleep(t *testing.T) {
 // TestTickWatchSignalLeavesAgentsRunning: SIGTERM ends the watch with exit 0 while the
 // agent it launched goes on, and the tick lock is free while the watch sleeps.
 func TestTickWatchSignalLeavesAgentsRunning(t *testing.T) {
+	if !isolate(t) {
+		return
+	}
 	p := newProject(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"sleeper\" }]\n", map[string]string{"agents/sleeper": "exec sleep 30"})
 	p.run("update", "--yes")
 	var c card
