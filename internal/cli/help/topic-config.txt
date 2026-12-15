@@ -35,7 +35,10 @@ TOP-LEVEL KEYS
                again after the others, and otherwise free room goes, once a
                tick has collected everything that ended, to the oldest
                waiting card that fits in it, until an older card reserves
-               (reserve_after). Cards running in other checkouts do not
+               (reserve_after). A step of weight 0 is outside capacity: its
+               cards take no units, of this wip, max_wip or the machine's,
+               and never wait for room, though a pause still holds them
+               (berimbau help flow). Cards running in other checkouts do not
                count. In the machine's config.toml wip is the capacity of the
                whole machine, shared by every registered board: a board's
                launches fit in wip minus what the other boards use (a tick

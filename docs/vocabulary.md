@@ -210,7 +210,8 @@ several roles has one row that lists them in `kind`.
 | `timeout` | `board.toml` key, `config.toml` key | time limit of an agent run or of a notifier |
 | `check_timeout` | `board.toml` key | time limit of one check |
 | `on_exhausted` | `board.toml` key | what happens when attempts run out |
-| `weight` | `board.toml` key | units of `wip` a card of the step occupies |
+| `weight` | `board.toml` key | units of `wip` a card of the step occupies; 0 takes none |
+| `weightless` | JSON key of `status` | the cards running or checking here in a step of weight 0; left out when none |
 | `repos` | `board.toml` key, value of `--scenario` | the repositories cards work in, one board over several; the scenario runs a card in each of three |
 | `repo` | JSON key of `status` and of `card_created` | a card's repository, a name of `[repos]` |
 | `default` | `board.toml` key in `[repos]` | the repository of a card added with no `--repo` |

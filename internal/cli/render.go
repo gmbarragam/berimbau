@@ -240,6 +240,9 @@ func jsonOf(out any) any {
 		if v.Paused {
 			m["paused"] = true
 		}
+		if v.Weightless > 0 {
+			m["weightless"] = v.Weightless
+		}
 		if v.FlowBehind != nil {
 			m["flow_behind"] = v.FlowBehind
 		}

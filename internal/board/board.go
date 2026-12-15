@@ -152,7 +152,7 @@ type Limits struct {
 	Timeout      *Duration `toml:"timeout"`
 	CheckTimeout *Duration `toml:"check_timeout"`
 	OnExhausted  *string   `toml:"on_exhausted"` // awaiting_human | failed
-	Weight       *int      `toml:"weight"`       // units of a checkout's wip a card of the step occupies
+	Weight       *int      `toml:"weight"`       // units of a checkout's wip a card of the step occupies, 0 none
 }
 
 type AgentEntry struct {
@@ -184,15 +184,16 @@ type Resolved struct {
 	MaxAttempts, MaxResumes int
 	Timeout, CheckTimeout   time.Duration
 	OnExhausted             string
-	Weight                  int // 0 means unset and reads as 1: use Units
+	Weight                  int // units of wip, 0 or more
 }
 
-// Units is how much of a checkout's wip a card of the step occupies.
-func (r Resolved) Units() int { return max(r.Weight, 1) }
+// Units is how much of a checkout's wip a card of the step occupies. A card of 0 units
+// takes no part of it.
+func (r Resolved) Units() int { return r.Weight }
 
 var engineDefaults = Resolved{
 	MaxAttempts: 3, MaxResumes: 2, Timeout: 30 * time.Minute, CheckTimeout: 15 * time.Minute,
-	OnExhausted: "awaiting_human",
+	OnExhausted: "awaiting_human", Weight: 1,
 }
 
 var (
@@ -287,6 +288,10 @@ func (b *Board) validate() []error {
 			}
 		}
 		wrap(where, s.Limits.validate())
+		// A card of 0 units runs beside those that fill a wip of 1: each needs its own tree.
+		if b.Workspace == "" && b.Limits(s.ID).Units() == 0 {
+			add("%s: weight = 0 needs the workspace hook", where)
+		}
 		for _, a := range s.Agents {
 			wrap(where, b.agentErr(a.Name))
 			for _, c := range a.When {
@@ -320,8 +325,8 @@ func (l Limits) validate() error {
 	if l.OnExhausted != nil && *l.OnExhausted != "awaiting_human" && *l.OnExhausted != "failed" {
 		errs = append(errs, fmt.Errorf("on_exhausted %q must be awaiting_human or failed", *l.OnExhausted))
 	}
-	if l.Weight != nil && *l.Weight < 1 {
-		errs = append(errs, fmt.Errorf("weight must be at least 1"))
+	if l.Weight != nil && *l.Weight < 0 {
+		errs = append(errs, fmt.Errorf("weight must not be negative"))
 	}
 	return errors.Join(errs...)
 }
