@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -15,7 +16,7 @@ import (
 	"berimbau/internal/state"
 )
 
-const boardsUsage = "usage: berimbau boards [pause|resume <board>] [--json]"
+const boardsUsage = "usage: berimbau boards [pause|resume|remove <board>] [--json]"
 
 // pausedLine is what status and inbox say of a paused board.
 const pausedLine = "paused: no new runs start here; inside the project: berimbau boards resume ."
@@ -32,15 +33,25 @@ func inboxOf(ctx context.Context, e *engine.Engine) (any, error) {
 	return items, err
 }
 
-// boardsActions are the subcommands of boards, by whether each pauses the board.
-var boardsActions = map[string]bool{"pause": true, "resume": false}
+// boardsAction is what a subcommand of boards does to the board it names.
+type boardsAction int
 
-// boardsCmd is `boards`: list the machine's boards, or pause or resume one.
+const (
+	actPause boardsAction = iota
+	actResume
+	actRemove
+)
+
+// boardsActions are the subcommands of boards.
+var boardsActions = map[string]boardsAction{"pause": actPause, "resume": actResume, "remove": actRemove}
+
+// boardsCmd is `boards`: list the machine's boards, or pause, resume or remove one.
 func boardsCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	a, err := parse("boards", ownSpecs["boards"], args)
-	var pause, known bool
+	var act boardsAction
+	var known bool
 	if err == nil && len(a.pos) > 0 {
-		pause, known = boardsActions[a.pos[0]]
+		act, known = boardsActions[a.pos[0]]
 	}
 	switch {
 	case err != nil:
@@ -59,7 +70,133 @@ func boardsCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	if os.Getenv("BERIMBAU_CONTRACT") != "" {
 		return exitCode(stderr, "boards", errors.New("people commands cannot run inside an agent or a check"))
 	}
-	return exitCode(stderr, "boards", setPaused(stdout, a.pos[1], pause, a.json))
+	if act == actRemove {
+		return exitCode(stderr, "boards", removeBoard(stdout, newRepo, a.pos[1], a.json))
+	}
+	return exitCode(stderr, "boards", setPaused(stdout, a.pos[1], act == actPause, a.json))
+}
+
+// removeBoard is boards remove: it drops the board's table from boards.toml and nothing
+// else, no event and nothing in the project. A running card of the board stops it.
+func removeBoard(w io.Writer, newRepo NewRepo, arg string, asJSON bool) error {
+	file, err := boards.DefaultPath()
+	if err != nil {
+		return err
+	}
+	real, err := boards.LoadReal(file)
+	if err != nil {
+		return err
+	}
+	b, root, found, err := resolveBoard(real, arg, true)
+	if errors.Is(err, boards.ErrNoBoard) {
+		err, found, root = nil, false, arg
+	}
+	if err != nil {
+		return err
+	}
+	if !found {
+		name := arg
+		if arg == "." {
+			name = filepath.Base(root)
+		}
+		if asJSON {
+			return render(w, map[string]any{"name": name, "path": root, "removed": false}, true)
+		}
+		_, err = fmt.Fprintln(w, name+" is not registered")
+		return err
+	}
+	name := real.Name(b)
+	if err := refuseRunning(name, b, newRepo); err != nil {
+		return err
+	}
+	raw, err := boards.Load(file)
+	if err != nil {
+		return err
+	}
+	removed := raw.Remove(b.Path)
+	if removed {
+		if err := raw.Save(); err != nil {
+			return err
+		}
+		_ = machine.Wake() // a sleeping serve sees the change now
+	}
+	if asJSON {
+		return render(w, map[string]any{"name": name, "path": b.Path, "removed": removed}, true)
+	}
+	_, err = fmt.Fprintln(w, "removed "+name)
+	return err
+}
+
+// refuseRunning is an error naming every running card of b, or when b does not read. A
+// board without .berimbau/ has no cards.
+func refuseRunning(name string, b boards.Board, newRepo NewRepo) error {
+	if !hasBoard(b.Path) {
+		return nil
+	}
+	e, err := openChecked(b.Path, b.Config, newRepo, false)
+	var o engine.Overview
+	if err == nil {
+		o, err = e.Overview(context.Background(), false)
+	}
+	if err != nil {
+		return fmt.Errorf("cannot remove %s: cannot tell whether a card is running: %w", name, err)
+	}
+	var lines []string
+	for _, v := range o.Cards {
+		if v.Card.Status == state.Running {
+			lines = append(lines, fmt.Sprintf("cannot remove %s: card %s is running; stop it first: berimbau stop %s (inside %s)",
+				name, v.Card.ID, v.Card.ID, b.Path))
+		}
+	}
+	if len(lines) > 0 {
+		return errors.New(strings.Join(lines, "\n"))
+	}
+	return nil
+}
+
+// resolveBoard is the board arg names among the real paths, as the list names them. "." is
+// the project the working directory is in; its root comes back even when no board is
+// registered for it (found is false then, and so for a name or path that matches nothing).
+// An ambiguous name is an error.
+//
+// gone is for remove: a project whose .berimbau/ was deleted is still the project the
+// working directory is in (its git root, else the directory), so that remove can run twice.
+func resolveBoard(real *boards.Registry, arg string, gone bool) (b boards.Board, root string, found bool, err error) {
+	if arg == "." {
+		if root, err = projectRoot(); err != nil {
+			if !gone {
+				return b, "", false, err
+			}
+			if root, err = goneRoot(); err != nil {
+				return b, "", false, err
+			}
+		}
+		b, found = real.Find(root)
+		return b, root, found, nil
+	}
+	if b, err = real.Lookup(arg); err != nil {
+		return b, arg, false, err // boards.ErrNoBoard when nothing matches
+	}
+	return b, b.Path, true, nil
+}
+
+// goneRoot is the nearest directory with a .git at or above the working directory, else
+// the working directory.
+func goneRoot() (string, error) {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for d := wd; ; {
+		if _, err := os.Stat(filepath.Join(d, ".git")); err == nil {
+			return d, nil
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return wd, nil
+		}
+		d = parent
+	}
 }
 
 // setPaused is boards pause and boards resume. Only boards.toml is written: no event.
@@ -74,18 +211,12 @@ func setPaused(w io.Writer, arg string, paused, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	var b boards.Board
-	if arg == "." {
-		root, err := projectRoot()
-		if err != nil {
-			return err
-		}
-		var ok bool
-		if b, ok = real.Find(root); !ok {
-			return fmt.Errorf("%s is not a registered board: run `berimbau boards` for the list", root)
-		}
-	} else if b, err = real.Lookup(arg); err != nil {
+	b, root, found, err := resolveBoard(real, arg, false)
+	if err != nil {
 		return err
+	}
+	if !found {
+		return fmt.Errorf("%s is not a registered board: run `berimbau boards` for the list", root)
 	}
 	name := real.Name(b)
 	raw, err := boards.Load(file)

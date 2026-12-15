@@ -1,13 +1,18 @@
 package cli_test
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"berimbau/internal/boards"
+	"berimbau/internal/cli"
 )
 
 // registry is the boards.toml beside the test's config.
@@ -322,5 +327,200 @@ func TestHelpMentionsAll(t *testing.T) {
 	}
 	if out := r.ok("init", "--help"); !strings.Contains(out, "boards.toml") {
 		t.Error("init --help lacks boards.toml")
+	}
+}
+
+func TestBoardsRemoveByDotNameAndPath(t *testing.T) {
+	rs := two(t)
+	c := another(t)
+	c.ok("init", "--runner", "none")
+	// The working directory is c, which is registered last.
+	for _, step := range []struct {
+		arg  string
+		name string
+		left []string
+	}{
+		{".", filepath.Base(c.root), []string{rs[0].root, rs[1].root}},
+		{filepath.Base(rs[1].root), filepath.Base(rs[1].root), []string{rs[0].root}},
+		{rs[0].root, filepath.Base(rs[0].root), nil},
+	} {
+		if out := c.ok("boards", "remove", step.arg); out != "removed "+step.name+"\n" {
+			t.Fatalf("remove %s said %q", step.arg, out)
+		}
+		if got := paths(registry(t)); !reflect.DeepEqual(got, step.left) {
+			t.Fatalf("after remove %s: %v, want %v", step.arg, got, step.left)
+		}
+	}
+}
+
+func TestBoardsRemoveTwice(t *testing.T) {
+	rs := two(t)
+	name := filepath.Base(rs[1].root)
+	rs[1].ok("boards", "remove", name)
+	file := boardsFile(t)
+	if out, errOut, code := rs[1].run("boards", "remove", name); code != 0 || out != name+" is not registered\n" || errOut != "" {
+		t.Fatalf("second: exit %d, %q, %q", code, out, errOut)
+	}
+	if boardsFile(t) != file {
+		t.Fatalf("the file changed:\n%s", boardsFile(t))
+	}
+}
+
+func TestBoardsRemoveUnregisteredDot(t *testing.T) {
+	r := newRepo(t)
+	register(t, boards.Board{Path: filepath.Join(t.TempDir(), "other")})
+	file := boardsFile(t)
+	out, errOut, code := r.run("boards", "remove", ".")
+	if want := filepath.Base(r.root) + " is not registered\n"; code != 0 || out != want {
+		t.Fatalf("exit %d, %q, %q", code, out, errOut)
+	}
+	if boardsFile(t) != file {
+		t.Fatalf("the file changed:\n%s", boardsFile(t))
+	}
+}
+
+func TestBoardsRemoveAmbiguousName(t *testing.T) {
+	r := newRepo(t)
+	one, two := filepath.Join(t.TempDir(), "app"), filepath.Join(t.TempDir(), "app")
+	register(t, boards.Board{Path: one}, boards.Board{Path: two})
+	file := boardsFile(t)
+	_, errOut, code := r.run("boards", "remove", "app")
+	if code != 1 || !strings.Contains(errOut, one) || !strings.Contains(errOut, two) {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if boardsFile(t) != file {
+		t.Fatalf("the file changed:\n%s", boardsFile(t))
+	}
+}
+
+func TestBoardsRemoveRefusesRunningCard(t *testing.T) {
+	r := newRepo(t)
+	r.ok("init", "--runner", "none")
+	release := filepath.Join(t.TempDir(), "go")
+	_, id := agentBoard(t, r, "while [ ! -f '"+release+"' ]; do sleep 0.1; done")
+	t.Cleanup(func() { os.WriteFile(release, nil, 0o644) })
+	passUntil(t, r, id, "running")
+	file := boardsFile(t)
+	_, errOut, code := r.run("boards", "remove", ".")
+	if code != 1 || !strings.Contains(errOut, "card "+id+" is running") || !strings.Contains(errOut, "berimbau stop "+id) {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if boardsFile(t) != file {
+		t.Fatalf("the file changed:\n%s", boardsFile(t))
+	}
+	r.ok("stop", id)
+	if out := r.ok("boards", "remove", "."); out != "removed "+filepath.Base(r.root)+"\n" {
+		t.Fatalf("after stop: %q", out)
+	}
+}
+
+func TestBoardsRemoveMissingBoard(t *testing.T) {
+	r := newRepo(t)
+	gone := filepath.Join(t.TempDir(), "gone")
+	register(t, boards.Board{Path: gone}, boards.Board{Path: r.root})
+	if out, errOut, code := r.run("boards", "remove", "gone"); code != 0 || out != "removed gone\n" {
+		t.Fatalf("exit %d, %q, %q", code, out, errOut)
+	}
+	if got := paths(registry(t)); !reflect.DeepEqual(got, []string{r.root}) {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestBoardsRemoveUnreadableBoardRefuses(t *testing.T) {
+	r := activeBoard(t)
+	write(t, filepath.Join(r.root, ".berimbau", "board.toml"), "not toml [", 0o644)
+	file := boardsFile(t)
+	_, errOut, code := r.run("boards", "remove", ".")
+	if code != 1 || !strings.Contains(errOut, "cannot tell whether a card is running") {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if boardsFile(t) != file {
+		t.Fatalf("the file changed:\n%s", boardsFile(t))
+	}
+}
+
+func TestBoardsRemoveInsideContract(t *testing.T) {
+	r := activeBoard(t)
+	file := boardsFile(t)
+	t.Setenv("BERIMBAU_CONTRACT", "1")
+	_, errOut, code := r.run("boards", "remove", ".")
+	if code != 1 || !strings.Contains(errOut, "people commands cannot run inside an agent or a check") {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if boardsFile(t) != file {
+		t.Fatalf("the file changed:\n%s", boardsFile(t))
+	}
+}
+
+// The usage error is the one pause has: exit 1.
+func TestBoardsRemoveMissingArgument(t *testing.T) {
+	r := activeBoard(t)
+	_, errOut, code := r.run("boards", "remove")
+	if code != 1 || !strings.Contains(errOut, "missing <board>") || !strings.Contains(errOut, "usage: berimbau boards [pause|resume|remove <board>]") {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+}
+
+func TestBoardsRemoveJSON(t *testing.T) {
+	r := activeBoard(t)
+	for _, want := range []bool{true, false} {
+		var got struct {
+			Name, Path string
+			Removed    bool
+		}
+		if err := json.Unmarshal([]byte(r.ok("boards", "remove", ".", "--json")), &got); err != nil ||
+			got.Removed != want || got.Name != filepath.Base(r.root) {
+			t.Fatalf("want removed %v: %+v %v", want, got, err)
+		}
+		if want && got.Path != r.root {
+			t.Fatalf("path %q", got.Path)
+		}
+	}
+}
+
+func TestSurfaceListsBoardsActions(t *testing.T) {
+	got := map[string]bool{}
+	for _, l := range cli.Surface() {
+		got[l] = true
+	}
+	for _, want := range []string{"boards remove", "boards remove --json", "boards pause", "boards resume --json"} {
+		if !got[want] {
+			t.Errorf("the surface lacks %q", want)
+		}
+	}
+}
+
+// treeHash is a hash of every path and content under dir.
+func treeHash(t *testing.T, dir string) string {
+	t.Helper()
+	h := sha256.New()
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(h, p)
+		if d.Type().IsRegular() {
+			data, err := os.ReadFile(p)
+			h.Write(data)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+func TestBoardsRemoveLeavesProjectAlone(t *testing.T) {
+	r := activeBoard(t)
+	r.ok("add", "--no-take", "a card")
+	before := treeHash(t, r.root)
+	r.ok("boards", "remove", ".")
+	if after := treeHash(t, r.root); after != before {
+		t.Fatal("the project changed")
+	}
+	if got := paths(registry(t)); len(got) != 0 {
+		t.Fatalf("still registered: %v", got)
 	}
 }

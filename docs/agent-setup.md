@@ -363,28 +363,11 @@ To remove, delete only what the trial made:
 4. If `git branch --list "card/*"` shows `card/<id8>` of the trial card, delete
    that branch. If `git worktree list` shows a leftover worktree of it, remove
    it with `git worktree remove <path>`.
-5. In the `boards.toml` named in init's `registered` line, remove this
-   project's table with your file-editing tool (no `sed` to the end of the
-   file): delete the `[[board]]` line above this project's `path =` line and
-   every line after it up to, not including, the next `[[board]]` line, or the
-   end of the file if there is none. Leave every other table and the header. If
-   the line said `already registered`, leave it. With two boards, to remove
-   `/home/ana/trial`, this:
-
-   ```toml
-   [[board]]
-   path = "/home/ana/trial"
-
-   [[board]]
-   path = "/home/ana/other"
-   ```
-
-   becomes this:
-
-   ```toml
-   [[board]]
-   path = "/home/ana/other"
-   ```
+5. Run `berimbau boards remove <path>` for this project (its path, from
+   anywhere). It drops only this project's table from the `boards.toml` that
+   init's `registered` line named, and prints `removed <name>`. If that line
+   said `already registered`, the entry was not yours: leave it. Run again
+   after it is gone, it prints `<name> is not registered` and exits 0.
 
 6. If you made the branch `berimbau-trial`: `git switch <branch>` back, then
    `git branch -d berimbau-trial`.

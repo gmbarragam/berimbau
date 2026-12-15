@@ -278,6 +278,11 @@ scenarios:
   pause         two boards with a card each: boards pause one; serve --once
                 runs only the other; boards, boards --json, status and inbox
                 say which is paused; boards resume, and serve --once runs it.
+  board-remove  two boards, one with a card done: the README's steps to remove
+                berimbau from one project: boards remove ., then delete
+                .berimbau/, .gitignore and the card branches; serve --once and
+                boards no longer name it, git status is empty, a second
+                boards remove says it is not registered and exits 0.
   repos         one board over three local repositories with bare remotes: a card
                 in each reaches done, its commit and its test command's marker
                 are its own repository's, status shows the repository, and the
@@ -2353,8 +2358,7 @@ def agent_setup(w):
     if w.git("branch", "--list", f"card/{card[:8]}").stdout:
         w.git("branch", "-D", f"card/{card[:8]}")
     expect("git worktree list: worktrees", 1, len(w.git("worktree", "list").stdout.splitlines()))
-    boards_file = os.path.join(w.xdg, "berimbau", "boards.toml")
-    remove_board_table(boards_file, w.repo)
+    expect("boards remove", f"removed {os.path.basename(w.repo)}\n", w.berimbau("boards", "remove", w.repo).stdout)
     w.git("switch", "-q", "main")
     w.git("branch", "-d", "berimbau-trial")
 
@@ -2380,17 +2384,6 @@ def agent_setup(w):
 
     detects_unittest(w)
     cut_short(w)
-
-
-def remove_board_table(path, repo):
-    """The guide's rule: delete the [[board]] line above repo's `path =` line and every
-    line after it up to, not including, the next [[board]] line or the end."""
-    with open(path, encoding="utf-8") as f:
-        lines = f.readlines()
-    at = lines.index(f"path = {json.dumps(repo)}\n")
-    start = max(i for i in range(at) if lines[i] == "[[board]]\n")
-    end = next((i for i in range(at, len(lines)) if lines[i] == "[[board]]\n"), len(lines))
-    write(path, "".join(lines[:start] + lines[end:]))
 
 
 def detects_unittest(w):
@@ -3346,6 +3339,43 @@ def status_board(w):
     tick_until(running, "awaiting_human")  # no agent outlives the scenario
 
 
+def board_remove(w):
+    """The README's steps to remove berimbau from one project, then what serve and boards say."""
+    first_commit(w)
+    out = init(w, "local")
+    if "created .gitignore" not in out:
+        raise Failure("init", "'created .gitignore' (the file is deleted whole)", one_line(out))
+    commit_board(w)
+    card_to_done(w, "verify board-remove", "review")
+    second = another_repo(w, "second")
+    second.berimbau("init", "--runner", "none", "--platform", "local")
+    expect("boards: both listed", 2, len(w.berimbau("boards").stdout.splitlines()))
+
+    # The README: remove from boards.toml first, then delete by hand.
+    expect("boards remove .", "removed repo\n", w.berimbau("boards", "remove", ".").stdout)
+    w.git("reset", "-q", "HEAD~1")
+    shutil.rmtree(os.path.join(w.repo, ".berimbau"))
+    os.remove(os.path.join(w.repo, ".gitignore"))
+    for branch in w.git("branch", "--list", "card/*").stdout.split():
+        w.git("branch", "-D", branch)
+    for line in w.git("worktree", "list", "--porcelain").stdout.splitlines():
+        if line.startswith("worktree ") and line[len("worktree "):] != w.repo:
+            w.git("worktree", "remove", "--force", line[len("worktree "):])
+
+    served = w.berimbau("serve", "--once")
+    both = served.stdout + served.stderr
+    for bad in (w.repo, "missing"):
+        if bad in both:
+            raise Failure("serve --once", f"no {bad!r}", one_line(both))
+    listed = w.berimbau("boards").stdout
+    if w.repo in listed or second.repo not in listed:
+        raise Failure("boards", "the second board only", one_line(listed))
+    expect("git status after removal", "", w.git("status", "--porcelain", "--untracked-files=all").stdout)
+    expect("boards remove . again", "repo is not registered\n", w.berimbau("boards", "remove", ".").stdout)
+    expect("boards remove <path>", "removed second\n", w.berimbau("boards", "remove", second.repo).stdout)
+    expect("boards", "no boards registered (berimbau init registers one)\n", w.berimbau("boards").stdout)
+
+
 def pause(w):
     """boards pause stops new runs on one of two boards; serve --once runs the other; resume."""
     repos = [w.repo, os.path.join(w.dir, "repo2")]
@@ -4163,6 +4193,7 @@ SCENARIOS = {
     "merge-refused": merge_refused,
     "status-board": status_board,
     "pause": pause,
+    "board-remove": board_remove,
     "repos": repos,
     "plan-size": plan_size,
     "upgrade-from-v0.2.0": upgrade_from_v020,

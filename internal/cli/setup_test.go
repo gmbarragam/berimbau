@@ -326,8 +326,8 @@ func TestSetupGuideIdentityComesFirst(t *testing.T) {
 }
 
 func TestSetupGuideRemovesOneBoardTable(t *testing.T) {
-	guideSays(t, guideSection(t, 4), "up to, not including, the next `[[board]]` line, or the end of the file",
-		"Leave every other table and the header")
+	guideSays(t, guideSection(t, 4), "Run `berimbau boards remove <path>` for this project",
+		"drops only this project's table", "`already registered`, the entry was not yours: leave it", "exits 0")
 }
 
 func TestSetupGuideNamesTrialLeftovers(t *testing.T) {

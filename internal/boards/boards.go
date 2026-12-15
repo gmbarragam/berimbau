@@ -176,8 +176,11 @@ func (r *Registry) Lookup(arg string) (Board, error) {
 			return b, nil
 		}
 	}
-	return Board{}, fmt.Errorf("no board %q: run `berimbau boards` for the list", arg)
+	return Board{}, fmt.Errorf("%w %q: run `berimbau boards` for the list", ErrNoBoard, arg)
 }
+
+// ErrNoBoard is what Lookup wraps when no registered board matches.
+var ErrNoBoard = errors.New("no board")
 
 // SetPaused sets every entry of the project at root, so that symlink duplicates agree,
 // and reports whether one of them changed.
@@ -189,6 +192,24 @@ func (r *Registry) SetPaused(root string, paused bool) (changed bool) {
 		}
 	}
 	return changed
+}
+
+// Remove drops every entry of the project at root (symlink duplicates go together), keeps
+// the order of the others, and reports whether any went.
+func (r *Registry) Remove(root string) (removed bool) {
+	real := Real(root)
+	kept := r.Boards[:0:0]
+	for _, b := range r.Boards {
+		if Real(b.Path) == real {
+			removed = true
+			continue
+		}
+		kept = append(kept, b)
+	}
+	if removed {
+		r.Boards = kept
+	}
+	return removed
 }
 
 // Add registers root, keeping an existing entry (and its config, max_wip and paused). It
