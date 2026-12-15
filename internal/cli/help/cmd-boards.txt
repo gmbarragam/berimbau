@@ -1,9 +1,9 @@
-usage: berimbau boards [pause|resume <board>] [--json]
+usage: berimbau boards [pause|resume|remove <board>] [--json]
 
 Lists the boards registered on this machine (boards.toml, next to
-config.toml), and pauses or resumes one. A paused board starts nothing: no
-agent, resume, new check or workspace, and no auto-take. What is already
-running finishes and is recorded. It works from any directory.
+config.toml), and pauses, resumes or removes one. A paused board starts
+nothing: no agent, resume, new check or workspace, and no auto-take. What is
+already running finishes and is recorded. It works from any directory.
 
 forms:
   berimbau boards                  one line per board, in file order: name,
@@ -11,6 +11,7 @@ forms:
                                    for you and "wip <used>/<wip>"
   berimbau boards pause <board>    stop new runs on one board
   berimbau boards resume <board>   let the next tick start them again
+  berimbau boards remove <board>   forget one board on this machine
 
 states:
   active    the next tick may start runs
@@ -31,14 +32,25 @@ The pause is "paused = true" in boards.toml, on this machine only: it writes no
 event, changes nothing in the project and never reaches a teammate. pause and
 resume are a person's commands: inside an agent or a check they refuse.
 
+remove deletes the board's table from boards.toml, the inverse of the
+registration init makes. It deletes nothing in the project (.berimbau/,
+.gitignore, branches and worktrees stay: see the README section "Remove one
+project from berimbau"). It is safe to run twice: the second time says
+"<name> is not registered" and exits 0. It refuses, exit 1, while a card of the
+board runs, and names each such card and "berimbau stop <id>". Like pause and
+resume it is a person's command.
+
 flags:
   --json  list: {"boards": [{"name": n, "path": p, "state": s, "paused": b,
           "running": n, "waiting": n, "used": n, "wip": n, "error": text}]}
           (the counts are left out when the board is missing or does not
           read, "error" when it reads). pause and resume:
-          {"name": n, "path": p, "paused": b}
+          {"name": n, "path": p, "paused": b}. remove:
+          {"name": n, "path": p, "removed": b} (false when it was not
+          registered)
 
 example:
   berimbau boards
   berimbau boards pause shop
   berimbau boards resume .
+  berimbau boards remove .

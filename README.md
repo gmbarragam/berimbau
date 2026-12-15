@@ -17,7 +17,7 @@ under `.berimbau/`, as code.
 - Checks that stop a card and hand the reason back as feedback: `.berimbau/checks/`.
 - Gates and decisions: `berimbau ok`, `back`, `move`, `stop`, `cancel` and `inbox`.
 - One service per machine for every registered board, with a shared `wip`: `berimbau serve` and `berimbau service install` (Linux only).
-- `berimbau boards` lists the boards of this machine; `boards pause` / `resume` stops and restarts new runs on one.
+- `berimbau boards` lists the boards of this machine; `boards pause` / `resume` stops and restarts new runs on one, and `boards remove` forgets one.
 - Events as the record: `berimbau report`, `card`, `status`, `stats`, `lessons`, `flow --json` and `graph`.
 - A file store by default, an ai-memory store for a shared board (preview): `[store]` in `config.toml`.
 - Upgrades from a release: `upgrade` (see Install).
@@ -210,6 +210,27 @@ is known to be missing:
 - Claude Code itself sometimes refuses a command an agent is allowed to run;
   the agent then ends with `needs_human`, and `berimbau ok` or
   `berimbau back` moves it on (see `berimbau help cards`).
+
+## Remove one project from berimbau
+
+Inside the project, stop its running cards first (`berimbau stop <id>`), then:
+
+```sh
+berimbau boards remove .
+```
+
+That drops the project from this machine's `boards.toml`; `berimbau boards` and
+`serve` stop naming it. It deletes nothing in the project. Then delete by hand:
+
+- `.berimbau/` (`rm -rf .berimbau`);
+- the lines `init` added to `.gitignore` (its output names them; delete the
+  file if init created it);
+- the `card/*` branches (`git branch --list "card/*"`, then `git branch -D
+  <branch>`) and their worktrees (`git worktree list`, then
+  `git worktree remove <path>`).
+
+The order matters: remove the board from `boards.toml` first, so that `serve`
+never finds it missing.
 
 ## Uninstall
 

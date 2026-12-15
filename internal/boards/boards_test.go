@@ -95,6 +95,49 @@ func TestSetPausedCoversSymlinkDuplicates(t *testing.T) {
 	}
 }
 
+func TestRemoveDropsOneBoard(t *testing.T) {
+	p := writeFile(t, "[[board]]\npath = \"/a\"\n\n[[board]]\npath = \"/b\"\nconfig = \"/c.toml\"\nmax_wip = 2\npaused = true\n")
+	r, err := boards.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Remove("/a") {
+		t.Fatal("Remove of a registered board said false")
+	}
+	if err := r.Save(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := boards.Load(p)
+	want := []boards.Board{{Path: "/b", Config: "/c.toml", MaxWIP: 2, Paused: true}}
+	if err != nil || !reflect.DeepEqual(again.Boards, want) {
+		t.Fatalf("reloaded %+v, %v", again, err)
+	}
+}
+
+func TestRemoveUnknownIsNoop(t *testing.T) {
+	r := &boards.Registry{Boards: []boards.Board{{Path: "/a"}, {Path: "/b", Paused: true}}}
+	before := append([]boards.Board(nil), r.Boards...)
+	if r.Remove("/nope") || !reflect.DeepEqual(r.Boards, before) {
+		t.Fatalf("%+v", r.Boards)
+	}
+}
+
+func TestRemoveEmptyRegistry(t *testing.T) {
+	if (&boards.Registry{}).Remove("/a") {
+		t.Fatal("an empty registry removed something")
+	}
+}
+
+func TestRemoveDropsSymlinkDuplicates(t *testing.T) {
+	p, l := linked(t)
+	for _, by := range []string{p, l} {
+		r := &boards.Registry{Boards: []boards.Board{{Path: "/other"}, {Path: p}, {Path: l}}}
+		if !r.Remove(by) || len(r.Boards) != 1 || r.Boards[0].Path != "/other" {
+			t.Fatalf("by %s: %+v", by, r.Boards)
+		}
+	}
+}
+
 func TestNameAndLookup(t *testing.T) {
 	dir := boards.Real(t.TempDir())
 	mk := func(rel string) boards.Board {

@@ -45,6 +45,8 @@ several roles has one row that lists them in `kind`.
 | `boards` | command; JSON key of `boards`, `status --all` and `inbox --all` | lists the registered boards of this machine |
 | `pause` | `boards` subcommand | stops new runs on one board |
 | `resume` | `boards` subcommand | lets a paused board start runs again |
+| `remove` | `boards` subcommand | drops one board from boards.toml |
+| `removed` | JSON key of `boards remove` | whether the board was registered and is now dropped |
 | `paused` | TOML key of `boards.toml`; JSON key of `boards`, `status` and `inbox`; board state | the board starts no new run |
 | `active` | board state of `boards`; JSON key of a card | the board may start runs; on a card, its running run |
 | `state` | JSON key of `boards` | `active`, `paused` or `missing` |
