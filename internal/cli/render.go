@@ -68,6 +68,7 @@ type heldJSON struct {
 	Hold          *holdJSON       `json:"hold"`
 	Progress      json.RawMessage `json:"progress"`
 	ReservedSince string          `json:"reserved_since,omitempty"`
+	Repo          string          `json:"repo,omitempty"` // only on a board with more than one
 }
 
 type tookJSON struct {
@@ -162,6 +163,7 @@ func toHoldJSON(h *engine.Hold) *holdJSON {
 
 func toHeldJSON(v engine.View) heldJSON {
 	j := heldJSON{cardJSON: toJSON(v.Card), Hold: toHoldJSON(v.Hold), Progress: v.Progress}
+	j.Repo = v.Repo
 	if at := v.ReservedSince; at != nil {
 		j.ReservedSince = at.Format(time.RFC3339)
 	}
@@ -237,6 +239,9 @@ func jsonOf(out any) any {
 		m := map[string]any{"cards": cards, "used": v.Used, "wip": v.WIP}
 		if v.Paused {
 			m["paused"] = true
+		}
+		if v.Weightless > 0 {
+			m["weightless"] = v.Weightless
 		}
 		if v.FlowBehind != nil {
 			m["flow_behind"] = v.FlowBehind

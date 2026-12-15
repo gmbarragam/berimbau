@@ -23,7 +23,7 @@ LIMITS (in [defaults] and in each step; step beats [defaults] beats engine)
   on_exhausted   awaiting_human | failed   where a card goes when attempts run
                  out (engine default awaiting_human)
   weight         engine default 1   units of a checkout's wip a card of the
-                 step takes while it runs (at least 1)
+                 step takes while it runs (0 or more; 0 takes none)
 
 WEIGHT AND CAPACITY
   A checkout starts a card only while the weights of the cards it runs plus
@@ -35,6 +35,12 @@ WEIGHT AND CAPACITY
   above 1, which needs the `workspace` hook. A card takes its step's weight
   also while only its checks run (enter, when, or a checks-only step's),
   until one says 75. Resuming an interrupted run ignores capacity.
+  A step of weight 0 takes no part of wip, max_wip or the machine's wip: its
+  cards never wait for room and never reserve it. A pause still holds them. It
+  needs the `workspace` hook. There is no limit on how many of them run at
+  once, so use it only for short, cheap steps (push and open a PR, merge),
+  not builds or anything that loads the machine. A check that says 75 already
+  frees its room, so a checks-only step that waits on CI does not need it.
 
 STEPS: [[step]] tables, in order. The first is where `add` puts a card.
   id        lowercase letters, digits, - and _ (the name events carry)
@@ -138,6 +144,12 @@ WORKSPACES
   directory, with BERIMBAU_WORKSPACE set to it; BERIMBAU_PROJECT, the card,
   run and job files stay in the project root. The directory is remembered
   in .berimbau/runs/<card>/workspace, per checkout.
+
+  A board may cover several repositories, each card in one of them: add a
+  [repos] table (berimbau help config), or start with
+  `berimbau init --repo <name>=<remote> --repo-test <name>=<command>`. The hook
+  and the jobs then get BERIMBAU_REPO and BERIMBAU_REPO_REMOTE, and the jobs
+  BERIMBAU_REPO_TEST too.
 
 FLOW VERSIONS AND UPDATE
   The flow version is the git tree hash of .berimbau/ at HEAD. The board keeps

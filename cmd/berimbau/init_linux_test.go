@@ -106,6 +106,7 @@ const (
 	askRunner   = "Runner claude|none"
 	askTest     = "Test command"
 	askCommit   = "Commit these?"
+	askRepos    = "Another repository"
 	askPush     = "Push to "
 	askService  = "Install the service"
 	askTrial    = "Run a trial card"
@@ -120,7 +121,7 @@ func enter(prompts ...string) []exchange {
 	return all
 }
 
-var allDefaults = []string{askPlatform, askRunner, askTest, askCommit, askService, askTrial}
+var allDefaults = []string{askPlatform, askRunner, askTest, askRepos, askCommit, askService, askTrial}
 
 // terminal is `berimbau init` with no argument on a pseudo-terminal: it types each
 // exchange's keys when its prompt shows and returns the screen and the exit code.
@@ -368,7 +369,7 @@ func TestGuidedInitAnswers(t *testing.T) {
 	w := newInitWorld(t, build(t))
 	out, code := w.terminal([]exchange{
 		{askPlatform, "gitlab\n"}, {askPlatform, "\n"}, {askRunner, "\n"},
-		{askTest, "make check\n"}, {askCommit, "n\n"},
+		{askTest, "make check\n"}, {askRepos, "\n"}, {askCommit, "n\n"},
 	})
 	if code != 0 {
 		t.Fatalf("exit %d", code)
@@ -383,7 +384,7 @@ func TestGuidedInitDeclines(t *testing.T) {
 	bin := build(t)
 	t.Run("the commit", func(t *testing.T) {
 		w := newInitWorld(t, bin)
-		out, code := w.terminal(append(enter(askPlatform, askRunner, askTest), exchange{askCommit, "n\n"}))
+		out, code := w.terminal(append(enter(askPlatform, askRunner, askTest, askRepos), exchange{askCommit, "n\n"}))
 		if code != 0 {
 			t.Errorf("exit %d", code)
 		}
@@ -395,7 +396,7 @@ func TestGuidedInitDeclines(t *testing.T) {
 	})
 	t.Run("the service and the trial", func(t *testing.T) {
 		w := newInitWorld(t, bin)
-		out, code := w.terminal(append(enter(askPlatform, askRunner, askTest, askCommit),
+		out, code := w.terminal(append(enter(askPlatform, askRunner, askTest, askRepos, askCommit),
 			exchange{askService, "n\n"}, exchange{askTrial, "n\n"}))
 		if code != 0 {
 			t.Errorf("exit %d", code)
@@ -417,7 +418,7 @@ func TestGuidedInitKeepsStagedFiles(t *testing.T) {
 	w := newInitWorld(t, build(t))
 	write(t, filepath.Join(w.repo, "other.txt"), "mine\n")
 	w.sh("git add other.txt")
-	_, code := w.terminal(append(enter(askPlatform, askRunner, askTest, askCommit), noServiceNoTrial...))
+	_, code := w.terminal(append(enter(askPlatform, askRunner, askTest, askRepos, askCommit), noServiceNoTrial...))
 	if code != 0 {
 		t.Fatalf("exit %d", code)
 	}
@@ -433,7 +434,7 @@ func TestGuidedInitDirtyGitignore(t *testing.T) {
 	write(t, filepath.Join(w.repo, ".gitignore"), "bin/\n")
 	w.sh("git add .gitignore && git commit -qm ignore")
 	write(t, filepath.Join(w.repo, ".gitignore"), "bin/\nout/\n")
-	out, _ := w.terminal(append(enter(askPlatform, askRunner, askTest), exchange{askCommit, "n\n"}))
+	out, _ := w.terminal(append(enter(askPlatform, askRunner, askTest, askRepos), exchange{askCommit, "n\n"}))
 	before, _, ok := strings.Cut(out, askCommit)
 	if !ok || !strings.Contains(before, ".gitignore had uncommitted changes before init: they are included.") {
 		t.Errorf("not announced before the question:\n%s", out)
@@ -451,7 +452,7 @@ func TestGuidedInitUpstream(t *testing.T) {
 	remoteHead := func(w *initWorld) string { return w.sh("git -C ../remote.git log -1 --format=%s main") }
 	t.Run("push", func(t *testing.T) {
 		w := tracked(t)
-		out, code := w.terminal(append(enter(askPlatform, askRunner, askTest, askCommit, askPush), noServiceNoTrial...))
+		out, code := w.terminal(append(enter(askPlatform, askRunner, askTest, askRepos, askCommit, askPush), noServiceNoTrial...))
 		if code != 0 {
 			t.Fatalf("exit %d", code)
 		}
@@ -462,7 +463,7 @@ func TestGuidedInitUpstream(t *testing.T) {
 	})
 	t.Run("declined", func(t *testing.T) {
 		w := tracked(t)
-		out, code := w.terminal(append(enter(askPlatform, askRunner, askTest, askCommit),
+		out, code := w.terminal(append(enter(askPlatform, askRunner, askTest, askRepos, askCommit),
 			exchange{askPush, "n\n"}, exchange{askService, "n\n"}))
 		if code != 0 {
 			t.Fatalf("exit %d", code)
@@ -479,7 +480,7 @@ func TestGuidedInitCommitFails(t *testing.T) {
 	t.Parallel()
 	w := newInitWorld(t, build(t))
 	w.sh("printf '#!/bin/sh\\necho the hook says no >&2\\nexit 1\\n' >.git/hooks/pre-commit && chmod +x .git/hooks/pre-commit")
-	out, code := w.terminal(enter(askPlatform, askRunner, askTest, askCommit))
+	out, code := w.terminal(enter(askPlatform, askRunner, askTest, askRepos, askCommit))
 	if code != 1 {
 		t.Errorf("exit %d", code)
 	}
@@ -496,7 +497,7 @@ func TestGuidedInitServiceActive(t *testing.T) {
 	write(t, w.unit, "[Service]\n")
 	write(t, w.state, "active\n")
 	write(t, w.lin, "yes\n")
-	out, code := w.terminal(append(enter(askPlatform, askRunner, askTest, askCommit), exchange{askTrial, "n\n"}))
+	out, code := w.terminal(append(enter(askPlatform, askRunner, askTest, askRepos, askCommit), exchange{askTrial, "n\n"}))
 	if code != 0 {
 		t.Fatalf("exit %d", code)
 	}

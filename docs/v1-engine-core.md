@@ -95,7 +95,14 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
   (`TestMachineCountDoesNotFillNeighbourIdentity`); an unreadable other board means no room, never more
   (`TestElsewhereErrorMeansNoRoom`); likewise a machine config that exists but does not load: the capacity is
   unknown, so the tick launches and writes nothing (`TestTickWithMachineErrLaunchesNothing`). Waiting and the card's workspace are also facts about a checkout: local files,
-  not events. A recorded workspace that is not a directory is treated as none (row W), and the next job prepares it again, except for an ended card, which keeps it so row 2 releases once (`TestMovedWorkspaceIsPreparedAgain`, `TestEndedCardWithGoneWorkspaceStillReleases`). `wake` is a hint to `serve` and `tick --watch`, never read as state (`TestWakeTouchedByEveryWrite`). A command that writes touches it again after it frees the project lock, because a tick woken while the lock was held was turned away (`TestReleasedCalledWithTheLockFree`); a tick never does, or a watch would wake itself forever.
+  not events.
+- **A step of weight 0 is outside capacity.** Its cards are not counted, here or by another board, and never wait for
+  room or reserve it, whatever the cap, the reservation or an unreadable neighbour; "an unreadable other board means no
+  room" holds for every card that takes units. A pause still holds them, and a machine config that does not load still
+  launches nothing at all (`TestWeightZeroIgnoresRoom`, `TestWeightZeroStartsBesideAFullCheckout`,
+  `TestWeightZeroIgnoresReservationAndNeverReserves`, `TestWeightZeroStartsWithUnreadableNeighbour`,
+  `TestWeightZeroTakesNoRoomFromOtherBoards`). It needs the `workspace` hook (`TestWeightZeroNeedsWorkspace`).
+- A recorded workspace that is not a directory is treated as none (row W), and the next job prepares it again, except for an ended card, which keeps it so row 2 releases once (`TestMovedWorkspaceIsPreparedAgain`, `TestEndedCardWithGoneWorkspaceStillReleases`). `wake` is a hint to `serve` and `tick --watch`, never read as state (`TestWakeTouchedByEveryWrite`). A command that writes touches it again after it frees the project lock, because a tick woken while the lock was held was turned away (`TestReleasedCalledWithTheLockFree`); a tick never does, or a watch would wake itself forever.
 - A tick counts a card's units from before the act that takes them (claim or check job), so a start that fails still
   holds them; only a stale claim gives them back.
 - A tick lists its board once and decides from that snapshot. It reads a card again before it writes for it, after it
@@ -180,6 +187,13 @@ moves none.
 The lock covers one checkout, so another may write while `update` runs. Its `taken` carries `renew`, and the fold
 ignores it when the card is by then stopped, no longer consented to by this checkout, on another visit, or owned by
 someone else.
+
+### A card's repository
+
+On a board with `[repos]`, a card's repository is fixed at `card_created` (`repo`, an additive field). A card whose
+repository the board does not have runs no job: it parks, and never falls back to the default. Clone paths are facts
+of a machine, which only the workspace hook knows: no board and no event stores one. A board with `[repos]` is refused
+by an engine that does not know the key, so no old engine reads `repo` as nothing on such a board.
 
 ## 8. Auth
 

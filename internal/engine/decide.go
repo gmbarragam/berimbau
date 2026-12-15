@@ -26,6 +26,9 @@ type Facts struct {
 	// checkout, "" when none was. A recorded directory that is not there counts as
 	// none (the fact reader checks), except for an ended card, which keeps it to release.
 	Workspace string
+	// RepoGone is why the card's repository is not on this checkout's board, "" when it
+	// is. Such a card starts no job.
+	RepoGone string
 }
 
 // RunFacts describe one run or check-job directory. A directory that does not exist
@@ -45,6 +48,12 @@ type RunFacts struct {
 func (env Env) fits(units int) bool {
 	return env.SlotsTaken+units <= env.WIP &&
 		(env.MachineWIP == 0 || env.SlotsTaken+env.Elsewhere+units <= env.MachineWIP)
+}
+
+// mayStart reports whether a card of units may start something now. A card of 0 units
+// takes no room, so neither a cap, even one already passed, nor a reservation holds it.
+func (env Env) mayStart(units int) bool {
+	return units == 0 || !env.Reserved && env.fits(units)
 }
 
 // Env is the tick around the card.
@@ -263,6 +272,14 @@ const backstopAfter = 60 * time.Second
 // in the same commit.
 func Decide(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Action {
 	a := decide(c, st, lim, f, env)
+	// A card whose repository the board lacks parks instead of starting a job, even
+	// with a workspace recorded: it never falls back to the default repository.
+	switch a.(type) {
+	case RunCheck, Launch:
+		if f.RepoGone != "" {
+			return Park{Status: state.AwaitingHuman, Reason: ReasonWorkspaceFailed, Detail: f.RepoGone}
+		}
+	}
 	if !env.Workspaces {
 		return a
 	}
@@ -623,11 +640,9 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 			}
 			return NoRoom{} // not Short: the card keeps its waiting age and writes nothing
 		}
-		if !env.fits(lim.Units()) {
-			return NoRoom{Short: true}
-		}
-		if env.Reserved {
-			return NoRoom{}
+		if !env.mayStart(lim.Units()) {
+			// Short of room, or else it fits and a reservation holds it.
+			return NoRoom{Short: !env.fits(lim.Units())}
 		}
 	}
 	return a

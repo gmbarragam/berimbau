@@ -27,7 +27,9 @@ that ended, to the oldest waiting card that fits in it, even over the next
 step or retry of a newer card that just freed it, until an older card
 reserves: one that has waited reserve_after (config) for room holds newer
 cards back until it fits. Cards running in other checkouts do not count. Only
-one tick runs at a time: a second prints "tick already running".
+one tick runs at a time: a second prints "tick already running". A step of
+weight 0 is outside capacity and reservation: its cards never wait for room,
+and auto_take takes them with none free (berimbau help flow).
 
 With auto_take = true in config.toml, tick also takes your free cards, in the
 same order by age, when their step fits in the room free now (berimbau help

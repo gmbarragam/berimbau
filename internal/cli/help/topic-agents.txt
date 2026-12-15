@@ -23,8 +23,12 @@ BERIMBAU_ variables below and the names config.toml lists under [env] for
   BERIMBAU_CONTRACT   1
   BERIMBAU_PROJECT    the project root, which holds .berimbau/
   BERIMBAU_WORKSPACE  the card's own directory, when there is a workspace hook
+                      (`berimbau report` run in it reads the project's board)
   BERIMBAU_CONFIG     path of the machine's config.toml
   BERIMBAU_CARD_ID    the card id
+  BERIMBAU_REPO       the card's repository, with [repos] (help config)
+  BERIMBAU_REPO_REMOTE  its git address; absent for the hub
+  BERIMBAU_REPO_TEST  its test command, when the entry has one
   BERIMBAU_CARD       file with the card's text
   BERIMBAU_STEP       the step id
   BERIMBAU_RUN_ID     the run id; for a check, the agent's last run here

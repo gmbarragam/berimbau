@@ -100,6 +100,9 @@ func uncarried(c state.Card, b *board.Board, tree string) string {
 	if !ok {
 		return fmt.Sprintf("step %s is not on flow %s: %s", c.Step, flow.Short(tree), move)
 	}
+	if why := repoGone(c, b); why != "" {
+		return why + ": restore its entry and run `berimbau update`"
+	}
 	var r *state.Run // the run the card still needs an agent for
 	switch {
 	case c.Active != nil && (c.Phase == state.Claimed || c.Phase == state.Agent):

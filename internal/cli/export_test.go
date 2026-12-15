@@ -45,6 +45,18 @@ func GuideService(in io.Reader, out io.Writer) error {
 	return guide{in: bufio.NewReader(in), out: out}.service(context.Background())
 }
 
+// GuideBoard is the guide's questions on any reader and writer, then the board init
+// writes for the answers.
+func GuideBoard(in *bufio.Reader, out io.Writer, dir string) error {
+	o, err := guide{in: in, out: out}.questions(dir, "", initOptions{runner: "claude"})
+	if err != nil {
+		return err
+	}
+	o.base = "main"
+	_, _, err = writeBoard(dir, "", o, out)
+	return err
+}
+
 // TrialSkip is why the guided init runs no trial card with the config at path.
 func TrialSkip(path string) string { return trialSkip(path) }
 

@@ -190,7 +190,7 @@ type ticker struct {
 // slot is what a card takes of this checkout's WIP: its step's weight, and how.
 type slot struct {
 	kind  slotKind
-	units int // 0 for noSlot
+	units int // 0 for noSlot, and for a card of weight 0
 }
 
 type slotKind int
@@ -315,7 +315,7 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 				return turnEnd{waits: true}
 			// A card that does not fit keeps its hold and writes nothing: nobody took it,
 			// so it neither waits nor reserves.
-			case p == giveRoom && !env.Reserved && env.fits(t.e.weight(c.Step)):
+			case p == giveRoom && env.mayStart(t.e.weight(c.Step)):
 				if stale {
 					delete(t.seen, id)
 					continue
@@ -347,8 +347,9 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 			// Decide reruns only a 75 this tick did not start.
 			if ex := f.Jobs[a.Job].Exit; p == giveRoom && c.Status == state.Idle && ex != nil && ex.Class() == contract.ClassNotYet {
 				// A card that has come to reserve does so before the others' turns, or
-				// they take the room before it asks.
-				if since, ok := waitingSince(t.runs, id); ok {
+				// they take the room before it asks. A card of weight 0 asks for none, though
+				// a weighted step before may have left it a waiting-since.
+				if since, ok := waitingSince(t.runs, id); ok && t.e.weight(c.Step) > 0 {
 					t.reserve(id, since)
 				}
 				end.yielded75 = true
@@ -566,6 +567,7 @@ func (t *ticker) observe(c state.Card) (Facts, error) {
 		return Facts{}, err
 	}
 	f.Jobs = jobs
+	f.RepoGone = repoGone(c, t.e.d.Board)
 	f.Workspace, err = readWorkspace(t.runs, c.ID)
 	switch c.Status {
 	case state.Done, state.Failed, state.Cancelled:

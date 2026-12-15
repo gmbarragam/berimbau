@@ -112,8 +112,9 @@ func renderStatus(w io.Writer, o engine.Overview, opts statusOpts) error {
 		fmt.Fprintf(&b, "fetch of %s fails; %s\n", f.Upstream, worked)
 	}
 
-	var wShort, wStep, wAge int
+	var wShort, wStep, wAge, wRepo int
 	for _, v := range listed {
+		wRepo = max(wRepo, utf8.RuneCountInString(v.Repo))
 		wShort = max(wShort, utf8.RuneCountInString(v.Short))
 		wStep = max(wStep, utf8.RuneCountInString(clipLine(v.Card.Step, maxAgentLine)))
 		wAge = max(wAge, len(ageText(stateAge(o.Now, v.Card.Since.At))))
@@ -123,6 +124,9 @@ func renderStatus(w io.Writer, o engine.Overview, opts statusOpts) error {
 	if opts.width > 0 {
 		// Two spaces before each of the four columns.
 		titleRoom = max(opts.width-wShort-wStep-wAge-8, minCut)
+		if wRepo > 0 {
+			titleRoom = max(opts.width-wShort-wStep-wAge-wRepo-10, minCut)
+		}
 		underRoom = max(opts.width-len(underCard), minCut)
 	}
 	paint := func(color, line string) {
@@ -156,7 +160,11 @@ func renderStatus(w io.Writer, o engine.Overview, opts statusOpts) error {
 				paint(header, g.header)
 			}
 			row := "  " + pad(v.Short, wShort) + "  " + pad(clipLine(c.Step, maxAgentLine), wStep) + "  " +
-				pad(ageText(stateAge(o.Now, c.Since.At)), wAge) + "  " + clipLine(firstLine(c.Title), titleRoom)
+				pad(ageText(stateAge(o.Now, c.Since.At)), wAge) + "  "
+			if wRepo > 0 {
+				row += pad(v.Repo, wRepo) + "  "
+			}
+			row += clipLine(firstLine(c.Title), titleRoom)
 			paint(color, strings.TrimRight(row, " "))
 			for _, line := range underLines(v) {
 				b.WriteString(underCard + clipLine(line, underRoom) + "\n")
@@ -207,7 +215,11 @@ func summaryLine(o engine.Overview, count map[state.Status]int) string {
 	if len(o.Cards) == 0 {
 		parts = append(parts, "no cards")
 	}
-	return fmt.Sprintf("%s (wip %d/%d)", strings.Join(parts, " · "), o.Used, o.WIP)
+	wip := fmt.Sprintf("wip %d/%d", o.Used, o.WIP)
+	if o.Weightless > 0 {
+		wip += fmt.Sprintf(", %d at weight 0", o.Weightless)
+	}
+	return fmt.Sprintf("%s (%s)", strings.Join(parts, " · "), wip)
 }
 
 // finishedCounts is "N done<between>M cancelled", either alone when the other is zero.

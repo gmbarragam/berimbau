@@ -19,7 +19,7 @@ import (
 )
 
 // TestWIPProperty drives two boards that share one machine through seeded random
-// sequences of new cards (weight 1 or 2), ticks of either board and runs ending, and
+// sequences of new cards (weight 0, 1 or 2), ticks of either board and runs ending, and
 // checks the capacity rules after every tick against a small model.
 
 var wipSeed = flag.Int64("wipseed", 0, "run TestWIPProperty with this seed only")
@@ -44,7 +44,7 @@ var wipOpNames = [wipOpKinds]string{"newCard", "tick", "end"}
 type wipOp struct {
 	kind   wipOpKind
 	board  int // 0 or 1
-	weight int // 1 or 2, newCard only
+	weight int // 0 to 2, newCard only
 	pick   int // end only: which running card of the board, modulo their number
 }
 
@@ -73,7 +73,7 @@ func wipSequence(seed int64) []wipOp {
 		default:
 			o.kind = opEnd
 		}
-		o.weight, o.pick = 1+r.Intn(2), r.Intn(8)
+		o.weight, o.pick = r.Intn(3), r.Intn(8)
 		if o.kind != opNewCard {
 			o.weight = 0
 		}
@@ -82,8 +82,8 @@ func wipSequence(seed int64) []wipOp {
 		}
 		ops[i] = o
 	}
-	ops[0] = wipOp{kind: opNewCard, board: 0, weight: 1 + r.Intn(2)}
-	ops[1] = wipOp{kind: opNewCard, board: 1, weight: 1 + r.Intn(2)}
+	ops[0] = wipOp{kind: opNewCard, board: 0, weight: r.Intn(3)}
+	ops[1] = wipOp{kind: opNewCard, board: 1, weight: r.Intn(3)}
 	return ops
 }
 
@@ -124,7 +124,8 @@ func wipConfigOf(seed int64) wipConfig {
 	return c
 }
 
-const wipBoard = "[defaults]\ntimeout = \"48h\"\n" +
+const wipBoard = "workspace = \".berimbau/ws\"\n[defaults]\ntimeout = \"48h\"\n" +
+	"[[step]]\nid = \"w0\"\nweight = 0\nagents = [{ name = \"wait\" }]\n" +
 	"[[step]]\nid = \"w1\"\nweight = 1\nagents = [{ name = \"wait\" }]\n" +
 	"[[step]]\nid = \"w2\"\nweight = 2\nagents = [{ name = \"wait\" }]\n"
 
@@ -153,7 +154,7 @@ func newWIPWorld(t *testing.T, seed int64, ops []wipOp) *wipWorld {
 	w.bound = newCards(ops)
 	lock := filepath.Join(t.TempDir(), "launch.lock")
 	for i := range w.benches {
-		b := newBench(t, wipBoard, map[string]string{"agents/wait": oneByOne})
+		b := newBench(t, wipBoard, map[string]string{"agents/wait": oneByOne, "ws": "FAIL=\n" + wsHook})
 		release(t, b)
 		after := w.cfg.reserve
 		b.deps.Clock, b.deps.IDs = w.clk, &inOrder{gen: ids.NewGen(w.clk, crand.Reader)}
@@ -272,17 +273,17 @@ func (w *wipWorld) room(s [2]wipSnap, i int) int {
 }
 
 // stuck is the idle cards of board i that fit the free room and that no older
-// reserver holds back.
+// reserver holds back, and every idle card of weight 0, whatever the room.
 func (w *wipWorld) stuck(s [2]wipSnap, i int) []string {
 	var out []string
 	room := w.room(s, i)
 	for _, v := range s[i].o.Cards {
 		id := v.Card.ID
 		wt := w.cards[id].weight
-		if v.Card.Status != state.Idle || v.Hold != nil || wt > w.cfg.capacity[i] || wt > room {
+		if v.Card.Status != state.Idle || v.Hold != nil || wt > 0 && (wt > w.cfg.capacity[i] || wt > room) {
 			continue
 		}
-		if r := s[i].resv; r != "" && r < id {
+		if r := s[i].resv; wt > 0 && r != "" && r < id {
 			continue
 		}
 		out = append(out, id)
@@ -320,7 +321,7 @@ func (w *wipWorld) check(i int, pre, post [2]wipSnap, room int) {
 	}
 	if post[i].status[r] == state.Idle {
 		for _, id := range post[i].ids {
-			if id > r && pre[i].status[id] == state.Idle && post[i].status[id] == state.Running {
+			if id > r && w.cards[id].weight > 0 && pre[i].status[id] == state.Idle && post[i].status[id] == state.Running {
 				w.failf("card %s launched past the reserver %s of board %d", id, r, i)
 			}
 		}
@@ -431,7 +432,7 @@ func TestWIPSequencesCoverEveryOp(t *testing.T) {
 			missing = append(missing, fmt.Sprintf("board %d (seen %v, ticked after a card %v)", n, boards[n], tickedAfterCard[n]))
 		}
 	}
-	for _, n := range []int{1, 2} {
+	for _, n := range []int{0, 1, 2} {
 		if !weights[n] {
 			missing = append(missing, fmt.Sprintf("weight %d", n))
 		}

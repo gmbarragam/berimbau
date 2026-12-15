@@ -83,6 +83,11 @@ github):
 
   git add .berimbau .gitignore && git commit -m "add berimbau board"
 
+A project with parts in other repositories runs from one board: run init in the
+main one, with --repo <name>=<remote> and --repo-test <name>=<command> for each
+of the others, or answer the question init asks (berimbau help config, [repos]).
+Then `berimbau add --repo <name> <words>` makes a card there.
+
 Start with --runner none to see a card move, then edit the agents. Neither
 template has a human gate.
 
