@@ -5,6 +5,9 @@
 # no other workflow, so the owner closes and reopens it to run the checks. The repository
 # setting that lets GitHub Actions create pull requests must be on. With no release tag
 # yet it does nothing: run release.yml by hand for the first release.
+# The branch is rebuilt from main on every push, and it also holds testdata/compat/v<VERSION>,
+# written by scripts/freeze-release from main's commit: the folder follows main until the release
+# merges, and once v<VERSION> is tagged it is never edited. fetch-depth 0 gives it the tags.
 name: release-pr
 
 on:
@@ -51,9 +54,11 @@ jobs:
             # The branch starts again from main on every run.
             git checkout -B release/next
             go run ./scripts/release-next --write
+            scripts/freeze-release "$(cat VERSION)"
+            git add -A testdata/compat
             git -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit -m "$title" VERSION
+              commit -m "$title" VERSION testdata/compat
             git push --force origin release/next
             tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
             {

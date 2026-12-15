@@ -12,7 +12,7 @@ Stored wall-clock stamps are `stamp.Wall`; never order or compare them: use even
 | Tests see no `BERIMBAU_*` variable they did not set: every directory with tests has a `testenv_test.go` importing `internal/testenv` | `TestEveryTestDirectoryImportsTestenv` |
 | No killing by process name or pattern: only by a pid you started | `TestNoKillByPattern` |
 | No test names the default ai-memory address or data dir, or execs the real `claude` | `TestTestsStayAwayFromRealServices` |
-| A v0.2.0 board still works, and every v0.2.0 command and flag parses or is in the deprecation table (`internal/cli/deprecation.go`); `testdata/compat/` is never edited | `TestCompatBoardRuns`, `TestCompatSurfaceParses`, `TestCompatFixtureIsFrozen`, `scripts/verify --scenario upgrade-from-v0.2.0` |
+| A v0.2.0 board still works, and every v0.2.0 command and flag parses or is in the deprecation table (`internal/cli/deprecation.go`); the folder of a published version under `testdata/compat/` is never edited; only the release pull request writes the folder of the version it publishes | `TestCompatBoardRuns`, `TestCompatSurfaceParses`, `TestCompatFixtureIsFrozen`, `scripts/verify --scenario upgrade-from-v0.2.0`, `scripts/release-check` |
 | `berimbau flow --help` names every edge the engine can emit | `TestFlowHelpNamesEveryEdge` |
 | Every package is in the layer map, `internal/archtest/layers.go` | `TestEveryPackageIsInTheMap` |
 | A package imports only packages of its own layer or below | `TestImportsOnlyGoDown` |
