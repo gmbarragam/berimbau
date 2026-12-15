@@ -31,7 +31,11 @@ With no --scenario every scenario below runs, in the order listed; --scenario
 picks fewer (repeat it for more).
 
 scenarios:
-  flow-behind   a board on a branch that tracks a local bare remote, with a
+  update-leaves an open card whose step the next flow renames: update --yes
+                lists it ("would stay on its flow") before it says the flow is
+                active.
+
+  flow-behind  a board on a branch that tracks a local bare remote, with a
                 notifier. A second clone pushes a commit outside .berimbau/:
                 after serve --once status says nothing. It pushes one inside:
                 status, inbox and the notifier say the flow is behind, once
@@ -3439,6 +3443,21 @@ def flow_behind(w):
         raise Failure("status with no remote", "the fetch line", one_line(out))
 
 
+def update_leaves(w):
+    """update lists the cards the new flow leaves behind before it says the flow is active."""
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "left behind", "--json").get("id")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), '[[step]]\nid = "renamed"\nexit = [{ check = "tests" }]\n')
+    w.git("commit", "-q", "-am", "rename the step")
+    out = w.berimbau("update", "--yes").stdout
+    would, active = out.find(f"card {card} would stay on its flow: step "), out.find(" is active (")
+    if would < 0 or active < 0 or would > active:
+        raise Failure("update --yes", "the card left behind listed before 'is active'", one_line(out))
+
+
 def upgrade_from_v020(w):
     """This build runs the board v0.2.0 wrote, as it is: it never runs update."""
     fixture = os.path.join(CHECKOUT, "testdata", "compat", "v0.2.0")
@@ -3695,6 +3714,7 @@ def changed(w):
 
 
 SCENARIOS = {
+    "update-leaves": update_leaves,
     "flow-behind": flow_behind,
     "first-run": first_run,
     "init-config": init_config,
