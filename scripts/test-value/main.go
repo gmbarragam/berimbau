@@ -160,6 +160,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "test-value: %v\n", err)
 		return 1
 	}
+	if len(failed) == 0 && all == nil && (r.run != "" || r.skip != "") {
+		fmt.Fprintf(stderr, "test-value: no test ran: check --run %q and --skip %q\n", r.run, r.skip)
+		return 1
+	}
 	if len(failed) > 0 || all == nil {
 		fmt.Fprintf(stderr, "test-value: the baseline is red; failing tests: %s\n", strings.Join(failed, " "))
 		return 1

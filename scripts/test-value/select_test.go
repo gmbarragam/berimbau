@@ -19,6 +19,14 @@ func TestRunAndSkipSelectTests(t *testing.T) {
 	}
 }
 
+func TestRunMatchingNoTestSaysSo(t *testing.T) {
+	skipShort(t)
+	code, _, errOut := runTool(t, "--run", "^TestNoSuch$", tinyPkg)
+	if code != 1 || !strings.Contains(errOut, "no test ran") {
+		t.Errorf("exit %d, stderr %q, want exit 1 saying no test ran", code, errOut)
+	}
+}
+
 func TestIDsSelectsMutants(t *testing.T) {
 	skipShort(t)
 	code, out, errOut := runTool(t, "--ids", "2,1,2", tinyPkg)
