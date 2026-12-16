@@ -363,7 +363,7 @@ func TestHelpSearchAllPrintsEveryMatch(t *testing.T) {
 	for _, q := range rehearsalQuestions {
 		var want []string
 		for _, p := range helpPages() {
-			if len(wordsIn(p.text, strings.Fields(q))) > 0 {
+			if len(wordsIn(p.text, scoringWords(queryWords([]string{q})))) > 0 {
 				want = append(want, p.open)
 			}
 		}
@@ -386,6 +386,58 @@ func TestHelpSearchAllPrintsEveryMatch(t *testing.T) {
 		if after := searchText(t, q, "--all"); after != out {
 			t.Errorf("%q: --all after the words differs from --all before them", q)
 		}
+	}
+}
+
+func TestHelpSearchScoringWords(t *testing.T) {
+	for _, c := range []struct{ words, want []string }{
+		{[]string{"use", "with", "a", "team"}, []string{"team"}},
+		{[]string{"how", "much", "does", "it", "cost", "tokens"}, []string{"cost", "tokens"}},
+		{[]string{"a", "an", "the", "is", "it", "do", "does", "how", "much", "with", "use", "x"}, []string{"x"}},
+		{[]string{"how", "does", "it"}, []string{"how", "does", "it"}},
+		{[]string{"the"}, []string{"the"}},
+		{[]string{"within", "--with", ".*"}, []string{"within", "--with", ".*"}},
+		{[]string{"what", "waits", "for", "me"}, []string{"what", "waits", "for", "me"}},
+		{[]string{}, nil},
+		{queryWords([]string{"The THE team"}), []string{"team"}},
+	} {
+		if got := scoringWords(c.words); !slices.Equal(got, c.want) {
+			t.Errorf("scoringWords(%q) = %q, want %q", c.words, got, c.want)
+		}
+	}
+}
+
+func TestHelpSearchAnswersSentences(t *testing.T) {
+	for _, c := range []struct{ query, first string }{
+		{"use with a team", "config"},
+		{"team", "config"},
+		{"how much does it cost tokens", "setup"},
+	} {
+		apart := strings.Fields(c.query)
+		for _, args := range [][]string{apart, {c.query}} {
+			got := searchJSON(t, args...)
+			if len(got) == 0 || got[0].Page != c.first {
+				t.Errorf("%q: pages %q, want %s first", args, pageNames(got), c.first)
+			}
+			for _, m := range got {
+				if slices.ContainsFunc(m.Words, func(w string) bool { return slices.Contains(commonWords, w) }) {
+					t.Errorf("%q: page %s has a common word in words %q", args, m.Page, m.Words)
+				}
+			}
+		}
+		if separate, quoted := searchText(t, apart...), searchText(t, c.query); separate != quoted {
+			t.Errorf("%q as one argument differs from separate arguments", c.query)
+		}
+	}
+}
+
+func TestHelpSearchCommonWordsAlone(t *testing.T) {
+	got := searchJSON(t, "the")
+	if len(got) == 0 || !slices.Equal(got[0].Words, []string{"the"}) {
+		t.Errorf("the is not searched for when alone: %+v", got)
+	}
+	if after, team := searchText(t, "--", "with", "a", "team"), searchText(t, "team"); after != team {
+		t.Errorf("-- with a team: %q, want the output of team %q", after, team)
 	}
 }
 

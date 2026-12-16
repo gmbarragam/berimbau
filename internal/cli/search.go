@@ -65,6 +65,25 @@ func queryWords(args []string) []string {
 	return words
 }
 
+// commonWords do not decide which page answers a question; `berimbau help help` lists
+// them.
+var commonWords = []string{"a", "an", "the", "is", "it", "do", "does", "how", "much", "with", "use"}
+
+// scoringWords returns words, as queryWords returns them, without the common ones, or
+// all of them when every one is common.
+func scoringWords(words []string) []string {
+	var kept []string
+	for _, w := range words {
+		if !slices.Contains(commonWords, w) {
+			kept = append(kept, w)
+		}
+	}
+	if len(kept) == 0 {
+		return words
+	}
+	return kept
+}
+
 // wordsIn are the words that text, in any case, holds.
 func wordsIn(text string, words []string) []string {
 	text = strings.ToLower(text)
@@ -249,7 +268,7 @@ func helpSearch(args []string, stdout, stderr io.Writer) int {
 		}
 		given = append(given, a)
 	}
-	words := queryWords(given)
+	words := scoringWords(queryWords(given))
 	if len(words) == 0 {
 		fmt.Fprintln(stderr, searchUsage)
 		return exitInvalid
