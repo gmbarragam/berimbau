@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"berimbau/internal/event"
 	"berimbau/internal/ids"
@@ -45,6 +46,64 @@ type History struct {
 	Card    string
 	Records []Record
 	Skipped []Skip
+	of      *memoCard // the Memo entry this copy was taken from, for Derived
+}
+
+// clone is h with slices of its own, so a caller does not write into a Memo.
+func (h History) clone() History {
+	h.Records, h.Skipped = slices.Clone(h.Records), slices.Clone(h.Skipped)
+	return h
+}
+
+// Memo keeps the histories read from one Pages value, so the next read decodes only
+// the pages whose row in List is new or changed. A page's record is a function of its
+// row on a store.Cached: Latest answers from the first version it kept, and marks it
+// when the row's UpdatedAt moved or the page is gone.
+type Memo struct {
+	mu    sync.Mutex
+	cards map[string]*memoCard // by card, "" the board
+	// The rows of the last List, with the stamp the store gave before it, when the
+	// store vouched for one (store.Stamper): the same stamp now means the same rows.
+	rows    []store.Summary
+	stamp   string
+	stamped bool
+	snap    *Snapshot // what Snapshot made of rows
+}
+
+type memoCard struct {
+	rows    []store.Summary
+	pages   map[string]memoPage // by path
+	h       History
+	derived any // what Derived's make returned for h
+}
+
+type memoPage struct {
+	row  store.Summary
+	rec  Record
+	skip string // why the page was skipped, "" when rec counts
+}
+
+func sameRow(a, b store.Summary) bool {
+	return a.Path == b.Path && a.Gone == b.Gone && a.UpdatedAt.Equal(b.UpdatedAt)
+}
+
+// Derived returns what make returned the last time for this same history, and calls
+// make only for a history read anew. The result is shared between callers: it must
+// not be changed in place.
+func (m *Memo) Derived(h History, make func() any) any {
+	if m == nil {
+		return make()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	mc := m.cards[h.Card]
+	if mc == nil || h.of != mc {
+		return make()
+	}
+	if mc.derived == nil {
+		mc.derived = make()
+	}
+	return mc.derived
 }
 
 // Log writes events stamped with its base Actor, Engine and Flow.
@@ -55,6 +114,9 @@ type Log struct {
 	Actor  event.Actor
 	Engine string
 	Flow   string
+	// Memo, when set, is what earlier reads of the same Pages value decoded. It is nil
+	// for a command that reads once.
+	Memo *Memo
 }
 
 // NewEvent builds an event whose id is greater than after. A card_created event is
@@ -153,15 +215,15 @@ func canonical(e event.Event) ([]byte, error) {
 
 // Load reads one card's history.
 func (l *Log) Load(ctx context.Context, card string) (History, error) {
-	rows, err := l.Pages.List(ctx)
+	rows, err := l.list(ctx)
 	if err != nil {
 		return History{}, err
 	}
 	prefix := "cards/" + card + "/"
-	var paths []string
+	var paths []store.Summary
 	for _, r := range rows {
 		if strings.HasPrefix(r.Path, prefix) {
-			paths = append(paths, r.Path)
+			paths = append(paths, r)
 		}
 	}
 	return l.history(ctx, card, paths)
@@ -173,7 +235,7 @@ func (l *Log) Resolve(ctx context.Context, ref string) (string, error) {
 	if ref == "" {
 		return "", fmt.Errorf("no card given")
 	}
-	rows, err := l.Pages.List(ctx)
+	rows, err := l.list(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -198,7 +260,7 @@ func (l *Log) Resolve(ctx context.Context, ref string) (string, error) {
 // id only, since its name is a slot. It reads no bodies, and leaves out what is not an
 // id: a foreign page must not stop the board.
 func (l *Log) Newest(ctx context.Context) (string, error) {
-	rows, err := l.Pages.List(ctx)
+	rows, err := l.list(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -222,7 +284,7 @@ func (l *Log) Newest(ctx context.Context) (string, error) {
 
 // LoadBoard reads the board's own events, board/events/, as a History with Card "".
 func (l *Log) LoadBoard(ctx context.Context) (History, error) {
-	rows, err := l.Pages.List(ctx)
+	rows, err := l.list(ctx)
 	if err != nil {
 		return History{}, err
 	}
@@ -230,10 +292,10 @@ func (l *Log) LoadBoard(ctx context.Context) (History, error) {
 }
 
 func (l *Log) board(ctx context.Context, rows []store.Summary) (History, error) {
-	var paths []string
+	var paths []store.Summary
 	for _, r := range rows {
 		if strings.HasPrefix(r.Path, "board/") {
-			paths = append(paths, r.Path)
+			paths = append(paths, r)
 		}
 	}
 	return l.history(ctx, "", paths)
@@ -241,7 +303,7 @@ func (l *Log) board(ctx context.Context, rows []store.Summary) (History, error) 
 
 // LoadAll reads every card's history with one List, ordered by card id.
 func (l *Log) LoadAll(ctx context.Context) ([]History, error) {
-	rows, err := l.Pages.List(ctx)
+	rows, err := l.list(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -257,9 +319,18 @@ type Snapshot struct {
 
 // Snapshot is LoadBoard and LoadAll with one List between them.
 func (l *Log) Snapshot(ctx context.Context) (Snapshot, error) {
-	rows, err := l.Pages.List(ctx)
+	rows, err := l.list(ctx)
 	if err != nil {
 		return Snapshot{}, err
+	}
+	same := func(m *Memo) bool { return len(rows) > 0 && len(m.rows) == len(rows) && &m.rows[0] == &rows[0] }
+	if m := l.Memo; m != nil {
+		m.mu.Lock()
+		snap, ok := m.snap, m.snap != nil && same(m)
+		m.mu.Unlock()
+		if ok {
+			return snap.clone(), nil
+		}
 	}
 	board, err := l.board(ctx, rows)
 	if err != nil {
@@ -269,11 +340,54 @@ func (l *Log) Snapshot(ctx context.Context) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{Board: board, Cards: cards}, nil
+	snap := Snapshot{Board: board, Cards: cards}
+	if m := l.Memo; m != nil {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if same(m) {
+			m.snap = &snap
+			return snap.clone(), nil
+		}
+	}
+	return snap, nil
+}
+
+func (s Snapshot) clone() Snapshot {
+	out := Snapshot{Board: s.Board.clone(), Cards: make([]History, len(s.Cards))}
+	for i, h := range s.Cards {
+		out.Cards[i] = h.clone()
+	}
+	return out
+}
+
+// list is Pages.List. With a Memo on a store that stamps its lists, it is the rows of
+// the last List while the store's stamp is the one read before that List. A Stamp that
+// fails vouches for nothing.
+func (l *Log) list(ctx context.Context) ([]store.Summary, error) {
+	m := l.Memo
+	if m == nil {
+		return l.Pages.List(ctx)
+	}
+	stamp, ok, err := store.StampOf(ctx, l.Pages) // before the List it vouches for
+	ok = ok && err == nil
+	m.mu.Lock()
+	if ok && m.stamped && stamp == m.stamp {
+		defer m.mu.Unlock()
+		return m.rows, nil
+	}
+	m.mu.Unlock()
+	rows, err := l.Pages.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	m.rows, m.stamp, m.stamped, m.snap = slices.Clip(slices.Clone(rows)), stamp, ok, nil
+	m.mu.Unlock()
+	return rows, nil
 }
 
 func (l *Log) cards(ctx context.Context, rows []store.Summary) ([]History, error) {
-	byCard := map[string][]string{}
+	byCard := map[string][]store.Summary{}
 	for _, r := range rows {
 		rest, ok := strings.CutPrefix(r.Path, "cards/")
 		if !ok {
@@ -281,7 +395,7 @@ func (l *Log) cards(ctx context.Context, rows []store.Summary) ([]History, error
 		}
 		card, _, ok := strings.Cut(rest, "/")
 		if ok && card != "" {
-			byCard[card] = append(byCard[card], r.Path)
+			byCard[card] = append(byCard[card], r)
 		}
 	}
 	cards := make([]string, 0, len(byCard))
@@ -300,34 +414,74 @@ func (l *Log) cards(ctx context.Context, rows []store.Summary) ([]History, error
 	return hs, nil
 }
 
-func (l *Log) history(ctx context.Context, card string, paths []string) (History, error) {
+// history reads the pages of rows, one card's or the board's. With a Memo, a card whose
+// rows are the ones of the last read gets that read's history, and in any other only
+// the pages with a new row are fetched and decoded. A read that fails keeps nothing.
+func (l *Log) history(ctx context.Context, card string, rows []store.Summary) (History, error) {
+	var mc *memoCard
+	if l.Memo != nil {
+		l.Memo.mu.Lock()
+		defer l.Memo.mu.Unlock()
+		if mc = l.Memo.cards[card]; mc != nil && slices.EqualFunc(mc.rows, rows, sameRow) {
+			return mc.h.clone(), nil
+		}
+	}
 	h := History{Card: card}
-	for _, path := range paths {
-		if c, _, _, ok := page.ParsePath(path); !ok || c != card {
-			h.Skipped = append(h.Skipped, Skip{path, UnknownLayout})
+	pages := make(map[string]memoPage, len(rows))
+	for _, row := range rows {
+		p, ok := memoPage{}, false
+		if mc != nil {
+			p, ok = mc.pages[row.Path]
+			ok = ok && sameRow(p.row, row)
+		}
+		if !ok {
+			var err error
+			if p, err = l.page(ctx, card, row); err != nil {
+				return History{}, err
+			}
+		}
+		pages[row.Path] = p
+		if p.skip != "" {
+			h.Skipped = append(h.Skipped, Skip{row.Path, p.skip})
 			continue
 		}
-		v, tampered, err := l.version(ctx, path)
-		if errors.Is(err, store.ErrUnrecoverable) {
-			h.Skipped = append(h.Skipped, Skip{path, TamperedUnrecoverable})
-			continue
-		}
-		if err != nil {
-			return History{}, err
-		}
-		e, err := page.Decode(path, v.Body)
-		switch {
-		case errors.Is(err, page.ErrPathMismatch):
-			h.Skipped = append(h.Skipped, Skip{path, PathMismatch})
-			continue
-		case err != nil || !ids.Valid(e.ID):
-			h.Skipped = append(h.Skipped, Skip{path, Undecodable})
-			continue
-		}
-		h.Records = append(h.Records, Record{Event: e, Path: path, Author: v.Author, Tampered: tampered, StoredAt: stamp.Of(v.CreatedAt)})
+		h.Records = append(h.Records, p.rec)
 	}
 	slices.SortStableFunc(h.Records, func(a, b Record) int { return strings.Compare(a.ID, b.ID) })
-	return h, nil
+	if l.Memo == nil {
+		return h, nil
+	}
+	if l.Memo.cards == nil {
+		l.Memo.cards = map[string]*memoCard{}
+	}
+	mc = &memoCard{rows: slices.Clone(rows), pages: pages}
+	h.of = mc
+	mc.h = h
+	l.Memo.cards[card] = mc
+	return h.clone(), nil
+}
+
+// page reads and decodes one page of card.
+func (l *Log) page(ctx context.Context, card string, row store.Summary) (memoPage, error) {
+	path := row.Path
+	if c, _, _, ok := page.ParsePath(path); !ok || c != card {
+		return memoPage{row: row, skip: UnknownLayout}, nil
+	}
+	v, tampered, err := l.version(ctx, path)
+	if errors.Is(err, store.ErrUnrecoverable) {
+		return memoPage{row: row, skip: TamperedUnrecoverable}, nil
+	}
+	if err != nil {
+		return memoPage{}, err
+	}
+	e, err := page.Decode(path, v.Body)
+	switch {
+	case errors.Is(err, page.ErrPathMismatch):
+		return memoPage{row: row, skip: PathMismatch}, nil
+	case err != nil || !ids.Valid(e.ID):
+		return memoPage{row: row, skip: Undecodable}, nil
+	}
+	return memoPage{row: row, rec: Record{Event: e, Path: path, Author: v.Author, Tampered: tampered, StoredAt: stamp.Of(v.CreatedAt)}}, nil
 }
 
 // version returns the version of path that counts, the first one, and whether the

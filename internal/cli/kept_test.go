@@ -1,0 +1,72 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"berimbau/internal/config"
+	"berimbau/internal/eventlog"
+	"berimbau/internal/machine"
+	"berimbau/internal/store"
+	"berimbau/internal/store/filestore"
+)
+
+// CountReads makes every store kept from now on go through wrap, keeping its Stamp.
+func CountReads(wrap func(store.Pages) store.Pages) (restore func()) {
+	old := underKept
+	underKept = func(p store.Pages) store.Pages { return store.Forward(wrap(p), p) }
+	return func() { underKept = old }
+}
+
+type unstamped struct{ store.Pages }
+
+type failingStamp struct{ store.Pages }
+
+func (failingStamp) Stamp(context.Context) (string, bool, error) {
+	return "", false, errors.New("disk gone")
+}
+
+// TestKeptStoreFollowsTheConfig: the same config keeps one store; another root, project
+// or identity gets its own.
+func TestKeptStoreFollowsTheConfig(t *testing.T) {
+	root := t.TempDir()
+	open := func(identity string, s config.Store) *eventlog.Memo {
+		return cachedPages(root, &config.Config{Identity: identity, Store: s}, unstamped{}).memo
+	}
+	file := config.Store{Kind: "file", Root: "/a"}
+	remote := config.Store{Kind: "ai-memory", URL: "http://store.invalid", Workspace: "w", Project: "p"}
+	moved, project := file, remote
+	moved.Root, project.Project = "/b", "q"
+	first := open("github:ana", file)
+	if open("github:ana", file) != first {
+		t.Error("the same config opened a second store")
+	}
+	for name, got := range map[string]*eventlog.Memo{"root": open("github:ana", moved), "identity": open("github:bob", file)} {
+		if got == first {
+			t.Errorf("another %s got the earlier store", name)
+		}
+	}
+	if open("github:ana", project) == open("github:ana", remote) {
+		t.Error("another project got the earlier store")
+	}
+}
+
+func TestWrappersForwardStampOnlyWhenPresent(t *testing.T) {
+	for name, wrap := range map[string]func(store.Pages) store.Pages{
+		"Cached":      func(p store.Pages) store.Pages { return store.Cached(p, t.TempDir()) },
+		"Waking":      machine.Wakes,
+		"unavailable": asUnavailable,
+	} {
+		if _, ok := wrap(unstamped{}).(store.Stamper); ok {
+			t.Errorf("%s claims a Stamp over a store without one", name)
+		}
+		if _, ok := wrap(&filestore.Store{Root: t.TempDir()}).(store.Stamper); !ok {
+			t.Errorf("%s hides the store's Stamp", name)
+		}
+	}
+	_, _, err := asUnavailable(failingStamp{}).(store.Stamper).Stamp(context.Background())
+	if !errors.Is(err, store.ErrUnavailable) {
+		t.Errorf("a failed Stamp = %v, want ErrUnavailable", err)
+	}
+}

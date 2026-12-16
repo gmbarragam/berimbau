@@ -31,7 +31,10 @@ const deleted = "deleted"
 // includes delete), and create_only then succeeds on that path with one version. A
 // machine that never saw the original cannot tell.
 func Cached(inner Pages, dir string) Pages {
-	return &cached{inner: inner, dir: dir, listed: map[string]listing{}, fetched: map[string]Version{}}
+	c := &cached{inner: inner, dir: dir, listed: map[string]listing{}, fetched: map[string]Version{}, firsts: map[string]Version{}}
+	// inner's stamp covers the rows List adds too: a page gone from the store was in it
+	// once, and leaving it changed the stamp.
+	return Forward(c, inner)
 }
 
 type cached struct {
@@ -41,6 +44,7 @@ type cached struct {
 	mu      sync.Mutex
 	listed  map[string]listing // from the last List
 	fetched map[string]Version // the store's latest version, as last fetched
+	firsts  map[string]Version // the files of dir this value has read: they are written once
 }
 
 type listing struct {
@@ -81,7 +85,7 @@ func (c *cached) List(ctx context.Context) ([]Summary, error) {
 			return err
 		}
 		listed[path] = listing{updatedAt: v.UpdatedAt, gone: true}
-		rows = append(rows, Summary{Path: path, Title: v.Title, Kind: v.Kind, Tier: v.Tier, UpdatedAt: v.UpdatedAt})
+		rows = append(rows, Summary{Path: path, Title: v.Title, Kind: v.Kind, Tier: v.Tier, UpdatedAt: v.UpdatedAt, Gone: true})
 		return nil
 	})
 	if err != nil {
@@ -169,7 +173,12 @@ func (c *cached) file(path string) (string, error) {
 }
 
 func (c *cached) read(path string) (Version, error) {
-	var v Version
+	c.mu.Lock()
+	v, ok := c.firsts[path]
+	c.mu.Unlock()
+	if ok {
+		return v, nil
+	}
 	file, err := c.file(path)
 	if err != nil {
 		return v, err
@@ -178,7 +187,13 @@ func (c *cached) read(path string) (Version, error) {
 	if err != nil {
 		return v, err
 	}
-	return v, json.Unmarshal(data, &v)
+	if err := json.Unmarshal(data, &v); err != nil {
+		return v, err
+	}
+	c.mu.Lock()
+	c.firsts[path] = v
+	c.mu.Unlock()
+	return v, nil
 }
 
 // keep caches v as path's first version unless another process cached one first,

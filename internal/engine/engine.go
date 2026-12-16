@@ -60,6 +60,8 @@ type Deps struct {
 	MaxWIP     int           // the board's cap from boards.toml; 0 means none
 	Released   func()        // called when a command frees the project lock; nil: nothing
 	Paused     bool          // boards.toml pauses this board: it starts nothing new
+	// Memo is what this process read of Pages before; nil: every read is whole.
+	Memo *eventlog.Memo
 }
 
 // Machine is what a board shares with the others on this machine. WIP is the capacity
@@ -522,7 +524,7 @@ func (e *Engine) fold(ctx context.Context, l *eventlog.Log, card string) (state.
 }
 
 func (e *Engine) log() *eventlog.Log {
-	return &eventlog.Log{Pages: e.d.Pages, IDs: e.d.IDs, Clock: e.d.Clock, Actor: e.d.Actor, Engine: Version}
+	return &eventlog.Log{Pages: e.d.Pages, IDs: e.d.IDs, Clock: e.d.Clock, Actor: e.d.Actor, Engine: Version, Memo: e.d.Memo}
 }
 
 // writer is the log commands write with. Its envelope flow is this checkout's tree;

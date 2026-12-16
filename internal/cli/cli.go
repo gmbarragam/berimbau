@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -892,12 +893,14 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 	if err != nil {
 		return nil, nil, err
 	}
+	cached := cachedPages(root, cfg, pages)
 	return engine.Open(engine.Deps{
 		Machine:    mach,
 		MaxWIP:     maxWIP,
 		Paused:     entry.Paused,
 		Released:   func() { _ = machine.Wake() }, // a tick woken under the lock was turned away
-		Pages:      store.Cached(machine.Waking{Pages: pages}, filepath.Join(root, ".berimbau", "runs", "cache", cfg.Store.ID())),
+		Pages:      cached.pages,
+		Memo:       cached.memo,
 		IDs:        ids.New(),
 		Clock:      ids.System(),
 		Repo:       newRepo(root),
@@ -954,7 +957,43 @@ func openStore(root, configPath string, fill bool) (*config.Config, store.Pages,
 		}
 		return cfg, &aimemory.Store{URL: cfg.Store.URL, Workspace: cfg.Store.Workspace, Project: cfg.Store.Project, Key: key}, nil
 	}
-	return cfg, unavailable{&filestore.Store{Root: cfg.Store.Root, Author: cfg.Identity}}, nil
+	return cfg, asUnavailable(&filestore.Store{Root: cfg.Store.Root, Author: cfg.Identity}), nil
+}
+
+// kept are the cached page stores this process has opened. serve opens a board on every
+// tick, and what a store remembers between two reads is only good on the same value.
+var kept = struct {
+	sync.Mutex
+	stores map[string]keptStore
+}{stores: map[string]keptStore{}}
+
+// keptStore is a cached store and what this process decoded from it.
+type keptStore struct {
+	pages store.Pages
+	memo  *eventlog.Memo
+}
+
+// underKept sees each store before it is kept: a test counts its reads there.
+var underKept = func(p store.Pages) store.Pages { return p }
+
+// cachedPages is pages, the store cfg names, with the wake file and this checkout's cache
+// in front: the same value for the same store, cache, writer and key. An edited config
+// gets a store of its own.
+func cachedPages(root string, cfg *config.Config, pages store.Pages) keptStore {
+	dir := filepath.Join(root, ".berimbau", "runs", "cache", cfg.Store.ID()) // ID names the store
+	key := ""
+	if s, ok := pages.(*aimemory.Store); ok {
+		key = s.Key
+	}
+	id := strings.Join([]string{dir, cfg.Identity, key}, "\x00")
+	kept.Lock()
+	defer kept.Unlock()
+	if k, ok := kept.stores[id]; ok {
+		return k
+	}
+	k := keptStore{store.Cached(machine.Wakes(underKept(pages)), dir), &eventlog.Memo{}}
+	kept.stores[id] = k
+	return k
 }
 
 func findProject(dir string) (string, error) {
@@ -973,6 +1012,24 @@ func findProject(dir string) (string, error) {
 // unavailable reports the file store's I/O failures as store.ErrUnavailable, as the
 // ai-memory store reports an unreachable server.
 type unavailable struct{ store.Pages }
+
+// asUnavailable is p behind unavailable, keeping p's Stamp when it has one.
+func asUnavailable(p store.Pages) store.Pages {
+	if s, ok := p.(store.Stamper); ok {
+		return stampedUnavailable{unavailable{p}, s}
+	}
+	return unavailable{p}
+}
+
+type stampedUnavailable struct {
+	unavailable
+	stamper store.Stamper
+}
+
+func (u stampedUnavailable) Stamp(ctx context.Context) (string, bool, error) {
+	stamp, ok, err := u.stamper.Stamp(ctx)
+	return stamp, ok, storeErr(err)
+}
 
 func (u unavailable) Create(ctx context.Context, p store.NewPage) error {
 	return storeErr(u.Pages.Create(ctx, p))
