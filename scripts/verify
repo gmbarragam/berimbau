@@ -31,6 +31,11 @@ With no --scenario every scenario below runs, in the order listed; --scenario
 picks fewer (repeat it for more).
 
 scenarios:
+  plugin-seams  what a plugin leans on, on the v0.2.0 board with its human gate:
+                add --key twice makes one card; back and ok --answered-by
+                stranger; the JSON has the key, the actor and the outside name,
+                card and report show both names, and status and inbox say "v": 1.
+
   update-leaves an open card whose step the next flow renames: update --yes
                 lists it ("would stay on its flow") before it says the flow is
                 active.
@@ -4178,7 +4183,78 @@ def pr_body(w):
     expect("report --pr-body twice: the same bytes", True, report("--pr-body") == fit)
 
 
+def plugin_seams(w):
+    """What a plugin leans on: add --key, --answered-by and the "v" of the JSON."""
+    fixture = os.path.join(CHECKOUT, "testdata", "compat", "v0.2.0")  # a board with a gate
+    shutil.copytree(os.path.join(fixture, "project"), w.repo, dirs_exist_ok=True)
+    shutil.copy(os.path.join(fixture, "config.toml"), w.config)
+    os.rename(os.path.join(w.repo, "gitignore"), os.path.join(w.repo, ".gitignore"))
+    first_commit(w)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+
+    first = w.json("add", "from the tracker", "--key", "myplugin:12", "--json")
+    again = w.json("add", "other words", "--key", "myplugin:12", "--json")
+    expect("add --key again: id and title", (first["id"], "from the tracker"), (again["id"], again["title"]))
+    expect("add --key: the key", "myplugin:12", again.get("key"))
+    expect("cards on the board", 1, len(w.cards()))
+    card = first["id"]
+
+    at_gate(w, card)
+    w.berimbau("back", card, "say more", "--answered-by", "stranger")
+    sent = w.json("card", card, "--json").get("sent_back") or {}
+    expect("card --json: sent_back", ("github:verify", "stranger"), (sent.get("by"), sent.get("answered_by")))
+    at_gate(w, card)
+    w.berimbau("ok", card, "--answered-by", "stranger")
+    view = w.json("card", card, "--json")
+    expect("card --json: key", "myplugin:12", view.get("key"))
+    expect("card --json: actor and outside name", [("github:verify", "stranger")],
+           [(a["by"], a.get("answered_by")) for a in view["approvals"]])
+    for command, line in (("card", "approved: step plan by github:verify, answered by stranger (claimed)"),
+                          ("report", "by github:verify, answered by `stranger` (claimed)")):
+        out = w.berimbau(command, card).stdout
+        if line not in out:
+            raise Failure(command, repr(line), one_line(out))
+
+    for args in (("status",), ("inbox",), ("status", "--all"), ("inbox", "--all")):
+        expect(f"{' '.join(args)} --json: v", 1, w.json(*args, "--json").get("v"))
+    refused = w.berimbau("add", "no key", "--key", "", want=1)
+    if "key is blank" not in refused.stderr:
+        raise Failure('add --key ""', "'key is blank'", one_line(refused.stderr))
+    w.berimbau("ok", card, "--answered-by", "x", want=1)  # no gate left: refused as without it
+
+    if shutil.which("ai-memory", path=w.env().get("PATH")) is None:
+        say(f"[{w.name}] ai-memory skipped: ai-memory is not on PATH")
+        return
+    two_adds_on_ai_memory(w)
+
+
+def two_adds_on_ai_memory(w):
+    """Two checkouts, each with its own lock, over one throwaway ai-memory server."""
+    second = os.path.join(w.dir, "second")
+    w.git("clone", "-q", w.repo, second)
+    with ai_memory(w, "verify") as (url, key):
+        write(os.path.join(os.path.dirname(w.config), "ai-memory.key"), key + "\n", 0o600)
+        write(w.config, 'identity = "github:verify"\nmachine = "verify"\n\n'
+                        f'[store]\nkind = "ai-memory"\nurl = "{url}"\nkey_file = "ai-memory.key"\nproject = "verify"\n')
+        w.berimbau("update", "--yes")
+        for n in range(3):
+            argv = [w.binary, "add", "--no-take", "--json", "--key", f"github:owner/repo#{n}", "a card"]
+            say(f"[{w.name}] $ {shlex.join(argv[1:])}   (in two checkouts at once)")
+            both = [subprocess.Popen(argv, cwd=d, env=w.env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, text=True) for d in (w.repo, second)]
+            ids = []
+            for p in both:
+                out, err = p.communicate(timeout=COMMAND_TIMEOUT)
+                expect(f"concurrent add on ai-memory: exit ({one_line(err)})", 0, p.returncode)
+                ids.append(json.loads(out)["id"])
+            say(f"[{w.name}] ids: {ids}")
+            expect("concurrent add --key on ai-memory: one card", ids[0], ids[1])
+        expect("cards on ai-memory", 3, len(w.cards()))
+
+
 SCENARIOS = {
+    "plugin-seams": plugin_seams,
     "update-leaves": update_leaves,
     "flow-behind": flow_behind,
     "first-run": first_run,

@@ -121,10 +121,51 @@ func (l *Log) create(ctx context.Context, e event.Event) (page.Page, error) {
 	if err != nil {
 		return p, err
 	}
-	err = l.Pages.Create(ctx, store.NewPage{
+	return p, l.put(ctx, p)
+}
+
+func (l *Log) put(ctx context.Context, p page.Page) error {
+	return l.Pages.Create(ctx, store.NewPage{
 		Path: p.Path, Body: p.Body, Kind: p.Kind, Abstract: p.Abstract, Tier: p.Tier, Tags: p.Tags, Pinned: p.Pinned,
 	})
-	return p, err
+}
+
+// Reserve creates the reservation of e's key. created == false means the key is taken:
+// Reserved reads by whom.
+func (l *Log) Reserve(ctx context.Context, e event.Event) (created bool, err error) {
+	p, err := page.EncodeKey(e)
+	if err != nil {
+		return false, err
+	}
+	err = l.put(ctx, p)
+	if errors.Is(err, store.ErrExists) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Reserved is the card_created event that holds key. A reservation that was rewritten,
+// cannot be read or holds another key is an error: no card may be made under it.
+func (l *Log) Reserved(ctx context.Context, key string) (e event.Event, found bool, err error) {
+	path := page.KeyPath(key)
+	v, tampered, err := l.version(ctx, path)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return event.Event{}, false, nil
+	case err != nil:
+		return event.Event{}, false, fmt.Errorf("eventlog: key %q: %s: %w", key, path, err)
+	case tampered:
+		return event.Event{}, false, fmt.Errorf("eventlog: key %q: %s was rewritten: no card is made under it", key, path)
+	}
+	e, err = page.DecodeKey(v.Body)
+	if err != nil {
+		return event.Event{}, false, fmt.Errorf("eventlog: key %q: %s: %w", key, path, err)
+	}
+	var d event.CardCreatedData
+	if json.Unmarshal(e.Data, &d) != nil || d.Key != key || !ids.Valid(e.ID) {
+		return event.Event{}, false, fmt.Errorf("eventlog: key %q: %s holds another card", key, path)
+	}
+	return e, true, nil
 }
 
 func sameEnvelope(a, b event.Event) bool {

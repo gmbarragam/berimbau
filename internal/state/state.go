@@ -64,6 +64,8 @@ type Card struct {
 	ID, Title, Body string
 	Repo            string // the repository card_created named, "" without [repos]
 	Creator         string // the actor of the card_created; unlike Owner it decides nothing
+	Key             string // the caller's key, "" without one
+	SentBack        *SentBack
 	Step            string
 	Visited         []string // every step this card entered, oldest first; a step entered again repeats
 	Status          Status
@@ -121,6 +123,12 @@ type Approval struct {
 	At                     stamp.Wall
 	Run                    *string
 	FingerprintHex         string
+	AnsweredBy             string // who the caller said answered; decides nothing
+}
+
+// SentBack is the last accepted rejected. By is as Approval's.
+type SentBack struct {
+	Event, From, To, By, AnsweredBy string
 }
 
 // Place is a card's status and phase with why it is there.
@@ -303,7 +311,7 @@ func cardCreated(c *Card, r eventlog.Record, d any) string {
 	}
 	data := d.(*event.CardCreatedData)
 	c.Title, c.Body = r.Text["title"], r.Text["body"]
-	c.Repo = data.Repo
+	c.Repo, c.Key = data.Repo, data.Key
 	c.Creator = r.Actor.ID
 	c.enterStep(r, data.Step, data.StepOwner, false)
 	return ""
@@ -617,7 +625,7 @@ func approved(c *Card, r eventlog.Record, d any) string {
 	// has one, still waits after the exit checks.
 	gate := c.AtGate()
 	c.Approvals = append(c.Approvals, Approval{Event: r.ID, Step: c.Step, By: r.Actor.ID, Epoch: data.Epoch, At: r.TS,
-		Run: data.Run, FingerprintHex: data.FingerprintHex})
+		Run: data.Run, FingerprintHex: data.FingerprintHex, AnsweredBy: data.AnsweredBy})
 	c.GateApproved = c.GateApproved || gate
 	c.set(Running, Exit)
 	return ""
@@ -637,6 +645,7 @@ func rejected(c *Card, r eventlog.Record, d any) string {
 		return "no reason"
 	}
 	c.enterStep(r, data.To, data.StepOwner, true)
+	c.SentBack = &SentBack{Event: r.ID, From: data.From, To: data.To, By: r.Actor.ID, AnsweredBy: data.AnsweredBy}
 	c.Feedback = &Feedback{From: r.ID, Source: "reject", Text: reason}
 	return ""
 }

@@ -1,0 +1,27 @@
+A plugin is an ordinary program of yours that runs berimbau. There is no plugin
+API: these are the seams.
+
+  commands   any command with --json, such as status, inbox and card
+  notifiers  [[notifier]] in config.toml runs your program on each event about
+             you (berimbau help config)
+  add --key <key>
+             run add again after a crash without making a second card
+  ok --answered-by <name>, back --answered-by <name>
+             record that the answer came from someone outside
+
+VERSION. `berimbau version --json` says which binary runs. status --json and
+inbox --json have "v": 1 at the top, with --all too. "v" changes when a field is
+removed or re-typed, not when one is added: ignore fields you do not know.
+
+KEY. A key names one card on the whole board, so put your plugin's name in it:
+myplugin:<their id>. See: berimbau add --help
+
+OUTSIDE AUTHOR. --answered-by is a claim by the caller. berimbau does not verify
+it and it grants no permission: whether the command may pass the gate depends
+on the identity in config.toml alone. Both names are shown.
+
+WARNINGS
+  A plugin has your full access: your files, your logins, your board. Read it
+  before you run it.
+  A plugin that bridges a chat answers as you. It must keep its own list of who
+  may approve; berimbau keeps none.

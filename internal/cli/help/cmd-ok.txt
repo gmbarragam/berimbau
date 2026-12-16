@@ -1,4 +1,4 @@
-usage: berimbau ok [<card>] [<note>] [--json]
+usage: berimbau ok [<card>] [<note>] [--answered-by <name>] [--json]
 
 Passes the human gate a card waits at. The card must be awaiting_human with
 reason gate; the next tick then moves it to the step's `next`, or marks it
@@ -30,6 +30,10 @@ cards).
 A person's command: refused inside an agent or a check.
 
 flags:
+  --answered-by <name>  who the caller says answered, such as a chat user: a
+          claim by the caller. berimbau does not verify it and it grants
+          nothing: the check above sees your identity alone. card, report,
+          --json and notifiers show both. One line, at most 200 bytes.
   --json  print the card as JSON
 
 example:
