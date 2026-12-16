@@ -185,6 +185,7 @@ several roles has one row that lists them in `kind`.
 | `--auto-merge` | flag | `init` writes the merge step, its door script and its policy, off |
 | `init-auto-merge` | value of `--scenario` | a card goes through the board `init --auto-merge` wrote, off and then on |
 | `init-guided` | value of `--scenario` | a bare `init` on a terminal, Enter on every question, ends with a committed board, an active flow and a trial card done |
+| `init-picker` | value of `--scenario` | a bare `init` on a terminal with `TERM` set picks the platform, the runner and the commit from lists |
 | `two-way-door` | file, entry of `initfiles/auto-merge/` | the script that says whether a change is cheap to revert: `scripts/two-way-door` here, `.berimbau/two-way-door` in a board `init` wrote |
 | `merge` | step id | merges the pull request of a two-way door while auto-merge is on |
 | `merger` | agent | the script agent of the `merge` step |

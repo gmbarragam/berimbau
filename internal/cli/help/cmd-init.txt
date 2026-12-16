@@ -13,9 +13,16 @@ GUIDED, WITH NO ARGUMENT
 
 berimbau init alone, with stdin and stdout on a terminal and outside an agent
 or a check, asks and takes the project to a running board. Enter takes the
-default it shows, an answer it does not know is asked again, and end of input
-(Ctrl-D) stops with exit 1. With any flag, or with no terminal, it asks nothing
-and only writes the board, as described above.
+default it shows, and end of input (Ctrl-D) stops with exit 1. With any flag,
+or with no terminal, it asks nothing and only writes the board, as described
+above.
+
+The choices (platform, runner and the yes or no questions) are lists: the
+arrows or j and k move, the first letter of a choice moves to it, and Enter
+picks; Esc, Ctrl-C and Ctrl-D stop with exit 1. The platform and runner lists
+say under them why the default is the default. When TERM is unset or dumb they
+are typed prompts instead, where an unknown answer is asked again. Free-text
+questions (test command and repositories) are always typed.
 
   platform    local or github; the default is the one it would pick
   runner      claude or none; claude when claude and python3 are on PATH, else

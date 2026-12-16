@@ -1,7 +1,9 @@
 package main_test
 
 import (
+	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -356,6 +358,90 @@ func TestGuidedInitEOF(t *testing.T) {
 	}
 	if got := w.read(filepath.Join(w.repo, ".gitignore")); got != "bin/\n" {
 		t.Errorf(".gitignore = %q", got)
+	}
+}
+
+// boardFiles is what init wrote: the name, mode and content of every file under
+// .berimbau/, and .gitignore.
+func (w *initWorld) boardFiles() string {
+	w.t.Helper()
+	var all strings.Builder
+	add := func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		name, err := filepath.Rel(w.repo, path)
+		fmt.Fprintf(&all, "== %s %v\n%s", name, info.Mode(), w.read(path))
+		return err
+	}
+	for _, root := range []string{".berimbau", ".gitignore"} {
+		if err := filepath.WalkDir(filepath.Join(w.repo, root), add); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	return all.String()
+}
+
+func TestGuidedInitPickerSameBoardAsTyped(t *testing.T) {
+	bin := build(t)
+	const askMerge = "auto-merge"
+	typed := newInitWorld(t, bin)
+	_, code := typed.terminal([]exchange{{askPlatform, "github\n"}, {askRunner, "\n"}, {askTest, "\n"},
+		{askRepos, "\n"}, {askMerge, "\n"}, {askCommit, "n\n"}})
+	if code != 0 {
+		t.Fatalf("typed: exit %d", code)
+	}
+	picked := newInitWorld(t, bin)
+	picked.env = append(picked.env, "TERM=xterm")
+	out, code := picked.terminal([]exchange{{askPlatform, "\x1b[B\r"}, {askRunner, "\r"}, {askTest, "\n"},
+		{askRepos, "\n"}, {askMerge, "\r"}, {askCommit, "n\r"}})
+	if code != 0 {
+		t.Fatalf("picked: exit %d", code)
+	}
+	says(t, out, "Platform local|github: github", "> local   no pull requests (default)")
+	if got, want := picked.boardFiles(), typed.boardFiles(); got != want {
+		t.Errorf("picked board:\n%s\ntyped board:\n%s", got, want)
+	}
+}
+
+func TestGuidedInitPickerNoAtCommit(t *testing.T) {
+	w := newInitWorld(t, build(t))
+	w.env = append(w.env, "TERM=xterm")
+	out, code := w.terminal([]exchange{{askPlatform, "\r"}, {askRunner, "\r"}, {askTest, "\n"},
+		{askRepos, "\n"}, {askCommit, "n\r"}})
+	if code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	says(t, out, "Commit these?: no", "\nnext:\n", `git commit -m "add berimbau board"`)
+	silent(t, out, " is active", askService)
+	if got := w.sh("git rev-list --count HEAD"); got != "1" {
+		t.Errorf("%s commits", got)
+	}
+}
+
+func TestGuidedInitPickerCancel(t *testing.T) {
+	bin := build(t)
+	for name, keys := range map[string]string{"esc": "\x1b", "ctrl-c": "\x03"} {
+		t.Run(name, func(t *testing.T) {
+			w := newInitWorld(t, bin)
+			w.env = append(w.env, "TERM=xterm")
+			write(t, filepath.Join(w.repo, ".gitignore"), "bin/\n")
+			out, code := w.terminal([]exchange{{askPlatform, keys}})
+			if code != 1 {
+				t.Errorf("exit %d", code)
+			}
+			says(t, out, "> local", "no answer (end of input)")
+			if _, err := os.Stat(filepath.Join(w.repo, ".berimbau")); !os.IsNotExist(err) {
+				t.Errorf(".berimbau/: %v", err)
+			}
+			if got := w.read(filepath.Join(w.repo, ".gitignore")); got != "bin/\n" {
+				t.Errorf(".gitignore = %q", got)
+			}
+		})
 	}
 }
 
