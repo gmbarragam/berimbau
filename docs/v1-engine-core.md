@@ -130,6 +130,9 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
 
 ## 5. Holds and parks
 
+- **A check's exit 77 ends the card with `card_done`, never a new kind.** It is for work that is already delivered,
+  so no gate, pause or WIP holds it. A card parked for a person runs no checks, so a merge alone does not move it:
+  `berimbau move` it to a step whose first check can see the merge.
 - A **park** is in the log: the card waits for a person, and leaving it takes another event. It comes from a
   `parked` event (the reasons in `decide.go`) or from the fold reading a result that asks for a person or an
   unreadable page (package `state`).

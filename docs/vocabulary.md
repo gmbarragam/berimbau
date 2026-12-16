@@ -40,6 +40,8 @@ several roles has one row that lists them in `kind`.
 | `same_head` | field of `run_ended` | the run finished with the HEAD it started with |
 | `not_yet_repeated` | card reason | the agent said `not_yet` 3 times in a row with no new commit |
 | `not-yet-stall` | value of `--scenario` | an agent that always says 75 runs 3 times, then its card parks |
+| `landed` | exit class (77), check outcome, flow edge, JSON key of `card_done` | the card's work is already delivered, so the card is done |
+| `merged-pr-lands` | value of `--scenario` | a card whose pull request a person merged ends done |
 | `flow-behind` | file | in `.berimbau/runs/notify/`: the upstream tree the notifiers were told about |
 | `service` | command | puts `serve` under `systemctl --user` |
 | `boards` | command; JSON key of `boards`, `status --all` and `inbox --all` | lists the registered boards of this machine |

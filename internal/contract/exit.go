@@ -13,6 +13,7 @@ const (
 	CodeDone       = 0
 	CodeNotYet     = 75
 	CodeNeedsHuman = 76
+	CodeLanded     = 77 // from an enter or exit check: the card's work is already delivered
 	CodeExecFailed = 127
 )
 
@@ -26,6 +27,7 @@ const (
 	ClassNotYet     Class = "not_yet"
 	ClassNeedsHuman Class = "needs_human"
 	ClassFailed     Class = "failed"
+	ClassLanded     Class = "landed"
 )
 
 // Class classifies the exit: a stop or a timeout first, then the code.
@@ -43,6 +45,8 @@ func (e Exit) Class() Class {
 		return ClassNotYet
 	case CodeNeedsHuman:
 		return ClassNeedsHuman
+	case CodeLanded:
+		return ClassLanded
 	}
 	return ClassFailed
 }

@@ -710,6 +710,8 @@ func describe(a Action) string {
 		return "enter step " + a.To
 	case Done:
 		return "done"
+	case Land:
+		return "landed: " + a.Result.Check
 	case Park:
 		return fmt.Sprintf("park: %s (%s)", a.Status, a.Reason)
 	case Launch:

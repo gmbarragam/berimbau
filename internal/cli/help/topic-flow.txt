@@ -83,6 +83,12 @@ WHAT TICK DOES IN A STEP
      step, and the loop is capped by max_attempts.
   6. All passed: with gate = "human" the card parks at its gate (reason gate)
      until a person approves; then it goes to `next`, or becomes done.
+Exit 77 from an enter or exit check means landed: the card's work is already
+delivered (a person merged its pull request, say). The card is done at that
+tick (the `landed` edge), skipping the steps, checks and gate that are left,
+on a paused or full board too. From a `when` check or an agent, 77 is an
+ordinary failure. A parked card runs no checks: `move` it to a step whose
+first check can see the merge.
 A step with no agents runs enter and exit checks only. A failing exit check
 there parks the card at once (attempts_exhausted), since nothing could fix it.
 

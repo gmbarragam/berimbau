@@ -118,6 +118,12 @@ scenarios:
                 a step of weight 1 waits for room; after update gives that step
                 weight = 0 it starts, and status shows (wip 1/1, 1 at weight 0).
 
+  merged-pr-lands  a few seconds. A board with init's real merged-tests and
+                pr-synced checks and a fake gh: a card waits at review, its
+                pull request is marked merged and the next tick ends it done.
+                A second card parks, gets an unpushed commit, its pull request
+                is merged, and after `move` to merge a tick ends it done.
+
   neighbour     under a second of sleeps. Two boards, the second
                 registered with a config that has no identity, and a fake gh that logs
                 its calls. tick and status --all in the first: the second shows as an
@@ -998,6 +1004,81 @@ def weight_zero(w):
             raise Failure("tick", f"both cards done within {DONE_TIMEOUT}s", one_line(w.cards(), 300))
         w.berimbau("tick")
         time.sleep(0.2)
+
+
+def merged_pr_lands(w):
+    """A person merges a card's pull request and its next check ends it done."""
+    remote = os.path.join(w.dir, "remote.git")
+    w.git("init", "-q", "--bare", "-b", "main", remote, cwd=w.dir)
+    first_commit(w)
+    write(os.path.join(w.repo, ".gitignore"), ".berimbau/runs/\n")
+    w.git("remote", "add", "origin", remote)
+    pr = os.path.join(w.dir, "pr")  # what the fake gh says: "STATE oid"
+    write(os.path.join(w.bin, "gh"),
+          f'#!/bin/sh\ncase "$*" in *body*) echo "# Report" ;; *) cat {shlex.quote(pr)} ;; esac\n', 0o755)
+    templates = os.path.join(CHECKOUT, "internal", "cli", "initfiles", "github", "claude", "checks")
+    checks = os.path.join(w.repo, ".berimbau", "checks")
+    os.makedirs(checks, exist_ok=True)
+    for name in ("merged-tests", "pr-synced"):  # the checks init writes for the github board
+        with open(os.path.join(templates, name), encoding="utf-8") as f:
+            write(os.path.join(checks, name), f.read().replace("@BASE_SH@", "'main'"), 0o755)
+    ci = os.path.join(w.dir, "ci-running")
+    write(os.path.join(checks, "ci"), f"#!/bin/sh\n[ ! -f {shlex.quote(ci)} ] || exit 75\n", 0o755)
+    write(os.path.join(checks, "tests"), "#!/bin/sh\nexit 0\n", 0o755)
+    agents = os.path.join(w.repo, ".berimbau", "agents")
+    os.makedirs(agents, exist_ok=True)
+    write(os.path.join(agents, "merger"), "#!/bin/sh\nexit 1\n", 0o755)
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "review"\nexit = [{ check = "ci" }, { check = "merged-tests" }, { check = "pr-synced" }]\n'
+          'next = "merge"\n\n[[step]]\nid = "merge"\nenter = [{ check = "merged-tests" }]\n'
+          'agents = [{ name = "merger" }]\n')
+    commit_board(w)
+    w.git("push", "-q", "-u", "origin", "main")
+    w.git("switch", "-q", "-c", "card/x")
+    w.berimbau("update", "--yes")
+
+    def head():
+        return w.git("rev-parse", "HEAD").stdout.strip()
+
+    def card(card_id):
+        return next(c for c in w.cards() if c.get("id") == card_id)
+
+    def tick_until(card_id, status):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while card(card_id).get("status") != status:
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"card {status} within {DONE_TIMEOUT}s", one_line(card(card_id), 300))
+            w.berimbau("tick")
+
+    def landed(card_id, check, line):
+        shown = w.berimbau("card", card_id).stdout
+        want = f"ended by a landed check: check {check} saw the work already delivered: {line}"
+        if want not in shown:
+            raise Failure("card", repr(want), one_line(shown, 600))
+        say(f"[{w.name}] {want}")
+
+    write(pr, f"OPEN {head()}\n")
+    write(ci, "")
+    waiting = w.json("add", "merged while ci runs", "--json")["id"]
+    w.berimbau("tick")
+    expect("an open pull request and a running ci", ("idle", "review"),
+           (card(waiting).get("status"), card(waiting).get("step")))
+    write(pr, f"MERGED {head()}\n")
+    os.remove(ci)
+    tick_until(waiting, "done")
+    landed(waiting, "merged-tests", f"PR is MERGED at {head()}; commits of this branch the merge does not contain: 0")
+
+    write(pr, f"CLOSED {head()}\n")
+    parked = w.json("add", "merged after it parked", "--json")["id"]
+    tick_until(parked, "awaiting_human")
+    merged = head()
+    w.git("commit", "-q", "--allow-empty", "-m", "a commit the agent never pushed")
+    write(pr, f"MERGED {merged}\n")
+    w.berimbau("move", parked, "merge")
+    tick_until(parked, "done")
+    landed(parked, "merged-tests", f"PR is MERGED at {merged}; commits of this branch the merge does not contain: 1")
+    expect("the branch still holds the unpushed commit", "a commit the agent never pushed",
+           w.git("log", "-1", "--format=%s", "card/x").stdout.strip())
 
 
 def plan_size(w):
@@ -4193,6 +4274,7 @@ SCENARIOS = {
     "serve": serve,
     "capacity": capacity,
     "weight-zero": weight_zero,
+    "merged-pr-lands": merged_pr_lands,
     "neighbour": neighbour,
     "idle-cost": idle_cost,
     "boards-symlink": boards_symlink,

@@ -36,6 +36,7 @@ type Report struct {
 	Skipped             []eventlog.Skip
 	Warnings            []string // the fold's
 	AsOf                string   // the last record id
+	Landed              *Landing // nil unless a landed check ended the card
 }
 
 // Visit is one stay in a step, opened by an accepted card_created, step_entered,
@@ -106,6 +107,7 @@ func Build(h eventlog.History) Report {
 	if b.round != nil && b.round.End == "" {
 		b.round.End = "open"
 	}
+	rep.Landed = LandingOf(recs, c.Status)
 	for _, t := range b.totals {
 		rep.Totals = append(rep.Totals, *t)
 	}
@@ -113,6 +115,41 @@ func Build(h eventlog.History) Report {
 		return cmp.Or(strings.Compare(x.Model, y.Model), strings.Compare(x.Role, y.Role))
 	})
 	return rep
+}
+
+// Landing is the check that ended a card because its work was already delivered, and
+// the line it printed, "" when it printed none.
+type Landing struct{ Check, Line string }
+
+// String is the landing as one line.
+func (l Landing) String() string {
+	s := "check " + l.Check + " saw the work already delivered"
+	if l.Line != "" {
+		s += ": " + l.Line
+	}
+	return s
+}
+
+// LandingOf is how a done card with these records, in id order, ended; nil when it is
+// not done or passed its last step. The first card_done since the card was last
+// reopened is the one the fold applied.
+func LandingOf(recs []eventlog.Record, status state.Status) *Landing {
+	var done *eventlog.Record
+	for i, r := range recs {
+		switch r.Kind {
+		case event.CardDone:
+			if done == nil {
+				done = &recs[i]
+			}
+		case event.Moved, event.Rejected, event.StepEntered:
+			done = nil
+		}
+	}
+	var d event.CardDoneData
+	if status != state.Done || done == nil || json.Unmarshal(done.Data, &d) != nil || d.Landed == nil {
+		return nil
+	}
+	return &Landing{Check: d.Landed.Check, Line: done.Text["output"]}
 }
 
 type builder struct {
@@ -213,6 +250,14 @@ func (b *builder) add(r eventlog.Record) {
 		}
 	case event.CheckResult:
 		b.check(r)
+	case event.CardDone:
+		var d event.CardDoneData
+		_ = json.Unmarshal(r.Data, &d)
+		if d.Landed != nil {
+			for _, u := range d.Landed.Models {
+				b.count(u)
+			}
+		}
 	case event.Parked:
 		var d event.ParkedData
 		_ = json.Unmarshal(r.Data, &d)

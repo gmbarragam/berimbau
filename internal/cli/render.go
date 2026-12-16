@@ -13,6 +13,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/flow"
 	"berimbau/internal/graph"
+	"berimbau/internal/report"
 	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
@@ -442,6 +443,9 @@ func cardText(w io.Writer, v engine.View) error {
 		fmt.Fprintln(tw)
 	}
 	tw.Flush()
+	if l := report.LandingOf(v.Records, c.Status); l != nil {
+		fmt.Fprintf(&b, "\nended by a landed check: %s\n", l)
+	}
 	if len(v.Skipped) > 0 {
 		b.WriteString("\nskipped pages:\n")
 		for _, s := range v.Skipped {

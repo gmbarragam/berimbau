@@ -26,6 +26,9 @@ func (r Report) render(c cut) *writer {
 	}
 	w.f("# Report · card %s\n\n", cmp.Or(r.Card, none))
 	w.f("- status: %s\n- step: %s\n- owner: %s\n\n", cmp.Or(r.Status, none), cmp.Or(r.Step, none), cmp.Or(r.Owner, none))
+	if l := r.Landed; l != nil {
+		w.f("- ended by a landed check: %s\n\n", l)
+	}
 	w.header = w.Len()
 
 	w.f("## 1. Request\n\n")

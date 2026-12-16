@@ -52,6 +52,9 @@ Exit codes, from an agent and from a check:
        check: not yet (CI pending, say), ask again next tick
   76   needs a human: the card parks awaiting_human. From an agent, the first
        line of meta.json's text.summary is its question (below)
+  77   enter and exit checks only: landed, the card's work is already
+       delivered, so the card is done (help flow). The first line of stdout
+       is kept as the reason. From an agent or a `when` check it is a failure
   any other code, or a timeout: failed. An agent uses one attempt. A check's
        stdout and stderr become BERIMBAU_FEEDBACK for the next agent run
 
