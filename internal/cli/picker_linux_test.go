@@ -139,6 +139,13 @@ func TestPickerOnlyOnATerminal(t *testing.T) {
 			var stdin io.Reader = strings.NewReader("github\n")
 			if c.stdinTTY {
 				stdin = slave
+				// An echo is written when the tty gets to it: it could land in the
+				// middle of what the guide prints.
+				quiet := termios(t, slave)
+				quiet.Lflag &^= unix.ECHO
+				if err := unix.IoctlSetTermios(int(slave.Fd()), unix.TCSETS, &quiet); err != nil {
+					t.Fatal(err)
+				}
 				if _, err := master.WriteString("github\n"); err != nil {
 					t.Fatal(err)
 				}
@@ -149,13 +156,7 @@ func TestPickerOnlyOnATerminal(t *testing.T) {
 			if c.outTerm {
 				stdout = slave
 				go func() {
-					var all []byte
-					for chunk := make([]byte, 256); !bytes.Contains(all, []byte("]: ")); {
-						n, err := master.Read(chunk)
-						if all = append(all, chunk[:n]...); err != nil {
-							break
-						}
-					}
+					all, _ := io.ReadAll(master) // ends when the slave is closed
 					screen <- string(all)
 				}()
 			}
@@ -165,6 +166,7 @@ func TestPickerOnlyOnATerminal(t *testing.T) {
 			}
 			shown := buf.String()
 			if c.outTerm {
+				slave.Close()
 				shown = strings.ReplaceAll(<-screen, "\r", "")
 			}
 			if want := "why\nPlatform local|github [local]: "; !strings.HasSuffix(shown, want) || strings.Contains(shown, "\x1b") {
