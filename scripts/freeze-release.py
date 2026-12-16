@@ -63,8 +63,7 @@ checkout being released and drives it through the steps below. Until `v{version}
 folder follows main. From the tag on, **never edit anything here**: these files are what
 berimbau v{version} wrote, and every later engine must run them. A test that fails on them is a
 change that breaks a person who upgrades: fix the change. A renamed command or flag gets a row in
-`internal/cli/deprecation.go`. The owner adds this folder's hash to `compatHashes`
-(`internal/cli/compat_board_test.go`) right after the tag.
+`internal/cli/deprecation.go`.
 
 ## Source
 
