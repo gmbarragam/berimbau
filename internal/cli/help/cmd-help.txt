@@ -14,10 +14,12 @@ berimbau flow --help prints the command's help.
 
 search finds the help pages that hold the words, offline: every topic and
 every command. A word is a plain piece of text, found in any case, also inside
-a longer word. Pages whose name, usage or summary (their first two
-paragraphs) hold more of the words as whole words (a trailing s allowed) come
-first, then pages that hold more of the words anywhere, then pages with more
-matching lines. The 5 best pages are printed, followed by how many more
+a longer word. Very common words (a, an, the, is, it, do, does, how, much,
+with, use) are left out of the search, its results, words and the bold, unless
+the query has no other word. Pages whose name, usage or summary (their first
+two paragraphs) hold more of the words as whole words (a trailing s allowed)
+come first, then pages that hold more of the words anywhere, then pages with
+more matching lines. The 5 best pages are printed, followed by how many more
 matched. Each page shows the command that opens it and up to 3 of its matching
 lines, with the words in bold when the output is a terminal.
   --all   every matching page

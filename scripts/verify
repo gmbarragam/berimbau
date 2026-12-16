@@ -58,10 +58,10 @@ scenarios:
                 with both words first, as text and --json, lists the topics when
                 no page matches, and bolds the words only on a terminal. It puts
                 the page that answers a question first (inbox among the first 3
-                for what waits for me, back first for sending a card back), prints
-                the top 5 pages with a count of the rest, and every page with
-                --all. The
-                guide's trial with no
+                for what waits for me, back first for sending a card back, config
+                and setup first for questions with very common words), prints the
+                top 5 pages with a count of the rest, and every page with --all.
+                The guide's trial with no
                 tokens (init --runner none --platform local, update, add,
                 tick --watch to done) runs on a branch that tracks a remote, with
                 no config and no gh login: the guide's update line, run by sh,
@@ -2109,6 +2109,13 @@ def help_search(w):
     every = w.berimbau("help", "search", *question, "--all").stdout
     if len(headers(every)) <= 5 or "--all shows" in every:
         raise Failure("help search --all", "more than 5 pages and no closing line", one_line(every))
+
+    # Very common words do not decide the order. All three run before any is judged.
+    asked = [(q, page, w.berimbau("help", "search", *q.split()).stdout) for q, page in (
+        ("use with a team", "config"), ("team", "config"), ("how much does it cost tokens", "setup"))]
+    for q, page, out in asked:
+        if not out.startswith(f"{page}  berimbau help {page}\n"):
+            raise Failure(f"help search {q}", f"the {page} page first", one_line(out))
 
     first = w.berimbau("help", "search", "Mermaid", "graphviz").stdout
     if not first.startswith("graph  berimbau help graph\n    "):

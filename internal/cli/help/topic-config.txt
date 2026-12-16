@@ -6,6 +6,7 @@ $BERIMBAU_CONFIG if set, else $XDG_CONFIG_HOME/berimbau/config.toml, else
 fails because identity is not set (unless gh gives it, see identity). An
 unknown key or a bad value is an error, and every problem is reported at once.
 Durations are strings such as "10s".
+[store] says where the cards live: on this machine, or shared with a team.
 
 TOP-LEVEL KEYS
   identity     "github:<login>" or "local:<user>": who you are. It is the actor
