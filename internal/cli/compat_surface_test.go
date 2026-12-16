@@ -36,7 +36,7 @@ func compatDirs(t *testing.T) []string {
 // valueFlags are the flags that take a value, with one each accepts.
 var valueFlags = map[string]string{
 	"--runner": "x", "--platform": "x", "--test": "x", "--evidence": "x", "--evidence-paths": "x",
-	"--to": "x", "--repo": "x", "--repo-test": "x", "--card": "x", "--format": "x", "--from": "x", "--interval": "1h", "--since": "1h",
+	"--to": "x", "--repo": "x", "--repo-test": "x", "--card": "x", "--format": "x", "--from": "x", "--interval": "1h", "--since": "1h", "--depth": "1",
 }
 
 // missingSurface is the lines the command line no longer takes and table does not list
@@ -93,6 +93,8 @@ func takes(words []string, table []deprecation) bool {
 	if sub != "" {
 		_, isBoards := boardsActions[sub]
 		switch {
+		case name == "boards" && sub == "scan":
+			spec = scanSpec // its own parser, after the word
 		case name == "service" && serviceActions[sub] != nil:
 			args = []string{sub}
 		case name == "boards" && isBoards:

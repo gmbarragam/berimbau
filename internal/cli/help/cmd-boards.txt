@@ -1,9 +1,11 @@
-usage: berimbau boards [pause|resume|remove <board>] [--json]
+usage: berimbau boards [pause|resume|remove <board>] [add [<path>]] [--json]
+       berimbau boards scan [<dir>] [--depth <n>] [-i|--interactive] [--json]
 
 Lists the boards registered on this machine (boards.toml, next to
-config.toml), and pauses, resumes or removes one. A paused board starts
-nothing: no agent, resume, new check or workspace, and no auto-take. What is
-already running finishes and is recorded. It works from any directory.
+config.toml), and pauses, resumes, removes or adds one; scan finds the
+repositories under a directory. A paused board starts nothing: no agent,
+resume, new check or workspace, and no auto-take. What is already running
+finishes and is recorded. It works from any directory.
 
 forms:
   berimbau boards                  one line per board, in file order: name,
@@ -12,6 +14,10 @@ forms:
   berimbau boards pause <board>    stop new runs on one board
   berimbau boards resume <board>   let the next tick start them again
   berimbau boards remove <board>   forget one board on this machine
+  berimbau boards add [<path>]     register a project that has a board,
+                                   without running init
+  berimbau boards scan [<dir>]     the repositories under <dir> ("."), by
+                                   what this machine knows of them
 
 states:
   active    the next tick may start runs
@@ -40,17 +46,56 @@ project from berimbau"). It is safe to run twice: the second time says
 board runs, and names each such card and "berimbau stop <id>". Like pause and
 resume it is a person's command.
 
+add registers the project of <path> ("."): the nearest directory at or above it
+with a .berimbau/, which must hold board.toml; else it refuses, exit 1, and
+"berimbau init" is what sets a project up. A registered project says "already
+registered <name>", exits 0 and keeps its entry as it is (config, max_wip,
+paused). It is a person's command.
+
+scan reads only: it opens no store and writes nothing. It prints three groups,
+each sorted by path, an empty one as "none":
+  registered    the registered boards at or inside a repository, with their
+                state
+  unregistered  no registered board, and .berimbau/board.toml committed at HEAD
+  no board      every other repository; "board.toml not committed" marks one
+                whose file is only on disk
+A repository is a directory with a .git entry. The walk goes on inside one, at
+most --depth directories below <dir> (<dir> is 0). Below <dir> it never enters
+node_modules, vendor, a directory whose name starts with "." (so .git), or
+berimbau's trees (the trees/ of its state directory and $BERIMBAU_TREES).
+Symlinked directories are followed and each real directory is read once. A
+directory it cannot read is a warning; the rest is scanned.
+
+scan -i needs a terminal on stdin and stdout and refuses inside an agent or a
+check. After the groups it asks per repository; Enter is skip:
+  unregistered  run (register it), paused (register it paused) or skip
+  no board      setup (the guided init, as `berimbau init`) or skip
+Registered boards are not asked about, nor is a repository with an uncommitted
+board.toml: init would refuse it, so the `boards add` command is printed. A pick
+that fails prints its error, the next is still asked and the exit code is 1. The
+end of the input stops at once; picks already made stay.
+
 flags:
-  --json  list: {"boards": [{"name": n, "path": p, "state": s, "paused": b,
-          "running": n, "waiting": n, "used": n, "wip": n, "error": text}]}
-          (the counts are left out when the board is missing or does not
-          read, "error" when it reads). pause and resume:
-          {"name": n, "path": p, "paused": b}. remove:
-          {"name": n, "path": p, "removed": b} (false when it was not
-          registered)
+  --depth <n>        how many directories below <dir> scan walks (3)
+  --interactive, -i  scan only: ask what to do with each repository
+  --json             list: {"boards": [{"name": n, "path": p, "state": s,
+                     "paused": b, "running": n, "waiting": n, "used": n,
+                     "wip": n, "error": text}]} (the counts are left out when
+                     the board is missing or does not read, "error" when it
+                     reads). pause and resume:
+                     {"name": n, "path": p, "paused": b}. remove:
+                     {"name": n, "path": p, "removed": b} (false when it was
+                     not registered). add: {"name": n, "path": p, "added": b}.
+                     scan: {"root": dir, "depth": n,
+                     "registered": [{"name": n, "path": p, "state": s}],
+                     "unregistered": [{"path": p}],
+                     "no_board": [{"path": p, "uncommitted": b}]}; -i has no
+                     --json
 
 example:
   berimbau boards
+  berimbau boards scan --depth 2
+  berimbau boards add .
   berimbau boards pause shop
   berimbau boards resume .
   berimbau boards remove .

@@ -171,7 +171,8 @@ func (g guide) questions(dir, originURL string, o initOptions) (initOptions, err
 }
 
 // initGuide is `berimbau init` asking.
-func initGuide(ctx context.Context, dir string, o initOptions, stdin io.Reader, stdout io.Writer, newRepo NewRepo) error {
+func initGuide(ctx context.Context, dir string, o initOptions, g guide, newRepo NewRepo) error {
+	stdout := g.out
 	origin, err := initPreflight(ctx, dir, newRepo)
 	if err != nil {
 		return err
@@ -186,7 +187,6 @@ func initGuide(ctx context.Context, dir string, o initOptions, stdin io.Reader, 
 	if err != nil {
 		return err
 	}
-	g := guide{in: bufio.NewReader(stdin), out: stdout}
 	if o, err = g.questions(dir, origin.URL, o); err != nil {
 		return err
 	}

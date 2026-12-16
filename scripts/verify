@@ -283,6 +283,9 @@ scenarios:
                 .berimbau/, .gitignore and the card branches; serve --once and
                 boards no longer name it, git status is empty, a second
                 boards remove says it is not registered and exits 0.
+  boards-scan   three projects under one directory: boards scan and scan --json
+                group them, scan -i on a pseudo-terminal registers one paused
+                and skips one, boards add and boards remove undo each other.
   repos         one board over three local repositories with bare remotes: a card
                 in each reaches done, its commit and its test command's marker
                 are its own repository's, status shows the repository, and the
@@ -3534,6 +3537,42 @@ def on_terminal(w, argv, answers, env):
     return text
 
 
+def boards_scan(w):
+    """boards scan groups three projects, scan -i registers the one picked, add and remove undo each other."""
+    root = os.path.realpath(os.path.join(w.dir, "projects"))
+    alpha, beta, gamma = (os.path.join(root, name) for name in ("alpha", "beta", "gamma"))
+
+    def at(cwd, *argv):
+        return run(w.name, list(argv), cwd, w.env())
+
+    for repo in (alpha, beta, gamma):
+        os.makedirs(repo)
+        at(repo, "git", "init", "-q", "-b", "main")
+        at(repo, "git", "commit", "-q", "--allow-empty", "-m", "first commit")
+    for repo in (alpha, beta):
+        at(repo, w.binary, "init", "--runner", "none", "--platform", "local")
+        at(repo, "git", "add", ".berimbau", ".gitignore")
+        at(repo, "git", "commit", "-q", "-m", "board")
+    at(root, w.binary, "boards", "remove", "beta")
+
+    text = at(root, w.binary, "boards", "scan").stdout
+    expect("boards scan", f"registered:\n  alpha  {alpha}  active\nunregistered:\n  {beta}\nno board:\n  {gamma}\n", text)
+    got = w.json("boards", "scan", root, "--json")
+    expect("boards scan --json", {"root": root, "depth": 3,
+                                  "registered": [{"name": "alpha", "path": alpha, "state": "active"}],
+                                  "unregistered": [{"path": beta}],
+                                  "no_board": [{"path": gamma, "uncommitted": False}]}, got)
+    on_terminal(w, [w.binary, "boards", "scan", "-i", root],
+                [(f"{beta} has a board:", "paused\n"), (f"{gamma} has no board:", "\n")], w.env())
+    expect("the pick", {"beta": "paused", "alpha": "active"},
+           {b["name"]: b["state"] for b in w.json("boards", "--json")["boards"]})
+    expect("skip leaves gamma alone", [".git"], os.listdir(gamma))
+    expect("add twice", "already registered beta\n", at(beta, w.binary, "boards", "add").stdout)
+    at(root, w.binary, "boards", "remove", "beta")
+    expect("add", {"name": "beta", "path": beta, "added": True}, w.json("boards", "add", beta, "--json"))
+    expect("the tree after remove and add", "", at(beta, "git", "status", "--porcelain").stdout)
+
+
 def init_guided(w):
     """A bare init on a terminal, Enter on every question, ends with a committed board and an active flow."""
     first_commit(w)
@@ -4228,6 +4267,7 @@ SCENARIOS = {
     "status-board": status_board,
     "pause": pause,
     "board-remove": board_remove,
+    "boards-scan": boards_scan,
     "repos": repos,
     "plan-size": plan_size,
     "upgrade-from-v0.2.0": upgrade_from_v020,

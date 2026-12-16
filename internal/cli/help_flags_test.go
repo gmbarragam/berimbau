@@ -45,8 +45,12 @@ func parserFlags(name string) []string {
 	if !ok {
 		spec = ownSpecs[name]
 	}
+	flags := strings.Fields(spec.flags)
+	if name == "boards" {
+		flags = append(flags, strings.Fields(scanSpec.flags)...) // `boards scan` parses its own
+	}
 	var out []string
-	for _, f := range append(strings.Fields(spec.flags), "json") {
+	for _, f := range append(flags, "json") {
 		if f == "interactive" {
 			out = append(out, "interactive", "i")
 			continue
