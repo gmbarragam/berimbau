@@ -87,6 +87,17 @@ func TestBoardsScanInteractiveBoardGone(t *testing.T) {
 	}
 }
 
+// The command printed for an uncommitted board can be pasted whatever the path holds.
+func TestBoardsScanInteractiveQuotesPath(t *testing.T) {
+	w := newScanWorld(t)
+	repo := w.repo("my project")
+	writeBoardFile(t, repo)
+	screen, errOut, code := w.interact("")
+	if code != 0 || !strings.Contains(screen, "berimbau boards add '"+repo+"'\n") {
+		t.Errorf("exit %d\n%s%s", code, screen, errOut)
+	}
+}
+
 func TestBoardsScanInteractiveSetup(t *testing.T) {
 	w := newScanWorld(t)
 	repo := w.repo("a")

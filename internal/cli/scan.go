@@ -293,7 +293,7 @@ func pickBoards(res scanResult, g guide, stderr io.Writer, newRepo NewRepo) int 
 	}
 	for _, r := range res.NoBoard {
 		if r.Uncommitted {
-			fmt.Fprintf(g.out, "\n%s has a board.toml that is not committed: commit it, then: berimbau boards add %s\n", r.Path, r.Path)
+			fmt.Fprintf(g.out, "\n%s has a board.toml that is not committed: commit it, then: berimbau boards add %s\n", r.Path, shQuote(r.Path))
 			continue
 		}
 		pick, err := g.choose("\n"+r.Path+" has no board:", "skip", "setup", "skip")
