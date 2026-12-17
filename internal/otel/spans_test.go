@@ -165,6 +165,12 @@ func TestRunEndedAfterItsVisit(t *testing.T) {
 			t.Errorf("%s: run %q, task %v, parent %s, want the build visit %s", name, got.Name,
 				got.Attrs["cicd.pipeline.task.name"], got.ParentID, visit.SpanID)
 		}
+		if r := got.Attrs["cicd.pipeline.task.run.result"]; r != resultCancellation {
+			t.Errorf("%s: result %v, want cancellation", name, r)
+		}
+		if w := Remote([]Span{got})[0].Attrs["berimbau.outcome"]; w != tc.outcome {
+			t.Errorf("%s: remote outcome %v", name, w)
+		}
 	}
 }
 

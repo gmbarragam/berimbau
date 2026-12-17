@@ -21,7 +21,7 @@ var remoteWords = map[string][]string{
 	"berimbau.outcome": {
 		string(contract.ClassStopped), string(contract.ClassTimeout), string(contract.ClassDone),
 		string(contract.ClassNotYet), string(contract.ClassNeedsHuman), string(contract.ClassFailed),
-		string(contract.ClassLanded), "pass", "fail",
+		string(contract.ClassLanded), "pass", "fail", "cancelled", "superseded",
 		string(event.StepEntered), string(event.Moved), string(event.Rejected), string(event.CardDone), string(event.Cancelled),
 	},
 	"cicd.pipeline.task.run.result": results,

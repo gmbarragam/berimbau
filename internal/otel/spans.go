@@ -221,7 +221,7 @@ func result(outcome string) string {
 		return resultSkip
 	case contract.ClassTimeout:
 		return resultTimeout
-	case contract.ClassStopped:
+	case contract.ClassStopped, "cancelled", "superseded": // the last two: a run the engine closed
 		return resultCancellation
 	}
 	return resultError
