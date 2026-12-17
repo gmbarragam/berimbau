@@ -5578,8 +5578,9 @@ def otel_export(w):
         os.makedirs(os.path.join(berimbau, d))
     write(os.path.join(berimbau, "board.toml"),
           '[[step]]\nid = "fix"\nagents = [{ name = "work" }]\nexit = [{ check = "ready" }]\n')
+    slow = os.path.join(w.dir, "slow")  # while it exists the agent stays running
     write(os.path.join(berimbau, "agents", "work"),
-          "#!/bin/sh\ndd if=/dev/zero bs=1M count=50 2>/dev/null | cksum\n", 0o755)
+          f"#!/bin/sh\n[ -f '{slow}' ] && exec sleep 60\ndd if=/dev/zero bs=1M count=50 2>/dev/null | cksum\n", 0o755)
     write(os.path.join(berimbau, "checks", "ready"), "#!/bin/sh\ntrue\n", 0o755)
     write(os.path.join(w.repo, ".gitignore"), ".berimbau/runs/\n")
     commit_board(w)
@@ -5624,6 +5625,31 @@ def otel_export(w):
         if key not in worked:
             raise Failure("the run's span", key, one_line(worked))
     w.berimbau("report", card)
+    # A cancel during a run comes before its run_ended: the run stays under its visit.
+    write(slow, "")
+    second = w.json("add", "cancelled while it runs", "--json").get("id")
+    w.berimbau("tick")
+    w.berimbau("cancel", second)
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while True:
+        w.berimbau("tick")
+        with otlp_server() as (local, got):
+            run(w.name, [exporter, "replay", "--card", second, "--endpoint", local], w.repo, w.env())
+            cancelled = {s["name"]: s for s in spans_of(got).values()}
+        if "run fix" in cancelled:
+            break
+        if time.monotonic() > deadline:
+            raise Failure("cancel", "the cancelled run's span", one_line(list(cancelled)))
+        time.sleep(0.2)
+    ran = cancelled["run fix"]
+    expect("the cancelled run's parent", cancelled["fix"]["spanId"], ran["parentSpanId"])
+    say(f"[{w.name}] cancelled during the run: span 'run fix' under span 'fix', "
+        f"{json.dumps({k: ran['attributes'][k] for k in ('berimbau.outcome', 'cicd.pipeline.task.run.result')})}")
+    # A viewer that is down fails the delivery, never the command that ran the pass.
+    os.remove(slow)
+    w.berimbau("add", "with no viewer listening", "--json")
+    w.berimbau("tick")  # the notifier's endpoint is closed by now
+    say(f"[{w.name}] tick succeeded with nothing listening on the notifier's endpoint")
     with otlp_server() as (local, _):
         # One replay of one card stands for one event: it loads the same history and posts once.
         p = subprocess.Popen([exporter, "replay", "--card", card, "--endpoint", local], cwd=w.repo, env=w.env(),

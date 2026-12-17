@@ -134,6 +134,40 @@ func TestTraceOfCard(t *testing.T) {
 	}
 }
 
+// A move or a cancel during a run comes before its run_ended: the run stays in the
+// visit that claimed it.
+func TestRunEndedAfterItsVisit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		kind    event.Kind
+		data    any
+		outcome string
+	}{
+		"moved":     {event.Moved, event.MovedData{From: "build", To: "review"}, "superseded"},
+		"cancelled": {event.Cancelled, event.CancelledData{}, "cancelled"},
+	} {
+		c := &card{}
+		c.add(event.CardCreated, "build", nil, event.CardCreatedData{Step: "build"})
+		run := "r1"
+		c.add(event.Claimed, "build", &run, event.ClaimedData{Slot: c.h.Card + "-1", Agent: "coder", Attempt: 1})
+		c.add(tc.kind, "build", nil, tc.data)
+		c.add(event.RunEnded, "build", &run, event.RunEndedData{Outcome: tc.outcome, Agent: "coder", Attempt: 1})
+		warnings(t, c.h)
+		var visit, got Span
+		for _, s := range (Source{}).Spans(c.h) {
+			switch {
+			case s.Kind == KindRun:
+				got = s
+			case s.Kind == KindStep && s.Name == "build":
+				visit = s
+			}
+		}
+		if got.Name != "run build" || got.Attrs["cicd.pipeline.task.name"] != "build" || got.ParentID != visit.SpanID {
+			t.Errorf("%s: run %q, task %v, parent %s, want the build visit %s", name, got.Name,
+				got.Attrs["cicd.pipeline.task.name"], got.ParentID, visit.SpanID)
+		}
+	}
+}
+
 func TestSpanIDsAreStable(t *testing.T) {
 	c := sample()
 	c.add(event.Cancelled, "review", nil, event.CancelledData{})

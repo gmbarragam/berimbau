@@ -91,6 +91,9 @@ type visit struct {
 func (src Source) Spans(h eventlog.History) []Span {
 	var out []Span
 	var v visit
+	// runs is the visit each run was claimed in: a move or a cancel can end the visit
+	// before the run's run_ended arrives.
+	runs := map[string]visit{}
 	var created time.Time
 	var createdID string
 	emit := func(s Span, r eventlog.Record) {
@@ -118,9 +121,10 @@ func (src Source) Spans(h eventlog.History) []Span {
 		case event.RunEnded:
 			if d, ok := decode[event.RunEndedData](r); ok && r.Run != nil {
 				s := src.run(h.Card, *r.Run, d)
-				s.SpanID, s.ParentID = spanID(KindRun, r.ID, 0), parent()
-				s.Name = "run " + v.step
-				s.Attrs["cicd.pipeline.task.name"] = v.step
+				of := runs[*r.Run]
+				s.SpanID, s.ParentID = spanID(KindRun, r.ID, 0), spanID(KindStep, of.epoch, 0)
+				s.Name = "run " + of.step
+				s.Attrs["cicd.pipeline.task.name"] = of.step
 				s.Attrs["cicd.pipeline.task.run.id"] = *r.Run
 				emit(s, r)
 			}
@@ -131,6 +135,9 @@ func (src Source) Spans(h eventlog.History) []Span {
 				emit(s, r)
 			}
 		case event.Claimed:
+			if r.Run != nil {
+				runs[*r.Run] = v
+			}
 			if d, ok := decode[event.ClaimedData](r); ok {
 				for _, l := range []struct {
 					phase string
