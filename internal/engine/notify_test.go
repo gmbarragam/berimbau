@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"berimbau/internal/boards"
 	"berimbau/internal/config"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
@@ -31,6 +32,7 @@ type delivered struct {
 	Event    event.Event
 	Author   string
 	Text     map[string]string
+	Board    string
 }
 
 // notifier is a notifier that appends what it reads to OUT/<name>, one line per
@@ -304,8 +306,105 @@ func TestNotifierDeliversAnEventFromASlowClock(t *testing.T) {
 	}
 }
 
-// TestNotifierEnvironment: the notifier sees PATH, HOME, BERIMBAU_NOTIFIER and the
-// names it lists, and nothing else of berimbau's environment.
+// boardRecorder is a notifier that appends three lines to out per event: its stdin,
+// $BERIMBAU_PROJECT and its working directory.
+func (b *bench) boardRecorder(out string) config.Notifier {
+	b.t.Helper()
+	n := b.script("board", fmt.Sprintf("cat >> '%s'\necho >> '%[1]s'\necho \"$BERIMBAU_PROJECT\" >> '%[1]s'\npwd -P >> '%[1]s'", out), event.CardCreated, event.FlowBehind)
+	n.Self = true
+	return n
+}
+
+// told is one record of boardRecorder.
+type told struct {
+	delivered
+	variable, dir string
+}
+
+func records(t *testing.T, out string) []told {
+	t.Helper()
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines)%3 != 0 {
+		t.Fatalf("%s holds %d lines, not three per record: %q", out, len(lines), data)
+	}
+	var got []told
+	for r := range slices.Chunk(lines, 3) {
+		rec := told{variable: r[1], dir: r[2]}
+		if err := json.Unmarshal([]byte(r[0]), &rec.delivered); err != nil {
+			t.Fatalf("the notifier read %q: %v", r[0], err)
+		}
+		got = append(got, rec)
+	}
+	return got
+}
+
+// toldItsBoard fails unless the payload, the variable and the directory of r are all root.
+func toldItsBoard(t *testing.T, r told, root string) {
+	t.Helper()
+	if r.Board != root || r.variable != root || r.dir != root {
+		t.Errorf("board %q, BERIMBAU_PROJECT %q, directory %q; want all %q", r.Board, r.variable, r.dir, root)
+	}
+}
+
+// TestNotifierIsToldItsBoard: one notifier serving two boards learns which board each
+// event came from, and runs in it.
+func TestNotifierIsToldItsBoard(t *testing.T) {
+	t.Parallel()
+	benches := []*bench{flowBench(t), flowBench(t)}
+	out := filepath.Join(t.TempDir(), "told")
+	n := benches[0].boardRecorder(out)
+	var cards []string
+	for _, b := range benches {
+		b.deps.Config.Notifiers = []config.Notifier{n}
+		b.pass(b.deps)
+		cards = append(cards, b.untaken().ID)
+		if w := b.pass(b.deps); len(w) > 0 {
+			t.Fatalf("warnings: %v", w)
+		}
+	}
+	got := records(t, out)
+	if len(got) != 2 {
+		t.Fatalf("got %d records, want one per board: %+v", len(got), got)
+	}
+	for i, r := range got {
+		toldItsBoard(t, r, boards.Real(benches[i].root))
+		if r.Card == nil || r.Card.ID != cards[i] {
+			t.Errorf("record %d is about %+v, want card %s", i, r.Card, cards[i])
+		}
+	}
+	if got[0].Board == got[1].Board {
+		t.Errorf("both records name the board %q", got[0].Board)
+	}
+}
+
+// TestNotifierBoardThroughASymlink: a root reached through a link is named by its
+// real path.
+func TestNotifierBoardThroughASymlink(t *testing.T) {
+	t.Parallel()
+	b := flowBench(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(b.root, link); err != nil {
+		t.Fatal(err)
+	}
+	b.deps.Root = link
+	out := filepath.Join(b.out, "told")
+	b.deps.Config.Notifiers = []config.Notifier{b.boardRecorder(out)}
+	b.pass(b.deps)
+	b.untaken()
+	b.pass(b.deps)
+	got := records(t, out)
+	if len(got) != 1 {
+		t.Fatalf("got %d records, want 1: %+v", len(got), got)
+	}
+	toldItsBoard(t, got[0], boards.Real(b.root))
+}
+
+// TestNotifierEnvironment: the notifier sees PATH, HOME, BERIMBAU_NOTIFIER,
+// BERIMBAU_PROJECT and the names it lists, and nothing else of berimbau's environment.
 func TestNotifierEnvironment(t *testing.T) {
 	if _, err := os.Stat("/proc/self/environ"); err != nil {
 		t.Skip("no /proc to read a process's initial environment from")
@@ -321,7 +420,7 @@ func TestNotifierEnvironment(t *testing.T) {
 	b.pass(b.deps)
 	got := strings.Split(strings.TrimSpace(b.read("env")), "\n")
 	slices.Sort(got)
-	want := []string{"BERIMBAU_NOTIFIER=env", "DISPLAY=:9", "HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH")}
+	want := []string{"BERIMBAU_NOTIFIER=env", "BERIMBAU_PROJECT=" + boards.Real(b.root), "DISPLAY=:9", "HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH")}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the notifier's environment is %q, want %q", got, want)
 	}

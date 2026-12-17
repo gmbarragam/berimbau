@@ -107,9 +107,14 @@ your environment when set. PATH, HOME and BERIMBAU_* cannot be listed.
 stdin per event, in a pass after tick and after every command that writes.
 Each event is delivered once. A failing notifier is a warning; it never fails
 a command.
+The object's "board" is the project root the event came from: absolute, symlinks
+resolved, as in boards.toml. The program runs in that directory and gets it as
+BERIMBAU_PROJECT. "notify" stays 1: it changes when a field is removed or
+re-typed, not when one is added, so ignore fields you do not know.
   name      required, unique. Names its log: runs/notify/<name>.log
   argv      required. The command and its arguments; the program is an
-            absolute path or a name found in PATH.
+            absolute path or a name found in PATH. A relative path in an
+            argument is relative to the project.
   kinds     event kinds it wants; empty means all. One or more of:
             card_created step_entered moved claimed run_started resumed
             run_ended check_result interrupted parked card_done stopped
@@ -122,8 +127,8 @@ a command.
   about    "me" (default): events about you; "all": every event
   self      true: also deliver the events you wrote yourself (default false)
   timeout   default "5s". Per delivery.
-  env       variable names it may see, besides PATH, HOME and
-            BERIMBAU_NOTIFIER (its name)
+  env       variable names it may see, besides PATH, HOME, BERIMBAU_NOTIFIER
+            (its name) and BERIMBAU_PROJECT (the board's project root)
 
   The payload's "card" (null for a board event) has id, title, step, status,
   reason, effective_owner and detail: the card as it is now, detail being the

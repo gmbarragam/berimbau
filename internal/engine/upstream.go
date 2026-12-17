@@ -19,7 +19,6 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/ids"
-	"berimbau/internal/notify"
 	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
@@ -246,7 +245,7 @@ func (e *Engine) NotifyFlowBehind(ctx context.Context) (warnings []string, err e
 		return nil, err
 	}
 	for _, s := range wanting {
-		if err := notify.Run(s.n, d.payload(s)); err != nil {
+		if err := e.send(d, s); err != nil {
 			warnings = append(warnings, e.notifyFailed(dir, s.n.Name, id, err))
 		}
 	}
