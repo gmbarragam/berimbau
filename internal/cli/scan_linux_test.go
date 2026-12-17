@@ -70,6 +70,23 @@ func TestBoardsScanInteractive(t *testing.T) {
 	}
 }
 
+// A board deleted from disk but not from HEAD never registers the project above it.
+func TestBoardsScanInteractiveBoardGone(t *testing.T) {
+	w := newScanWorld(t)
+	writeBoardFile(t, w.base)
+	repo := w.boardRepo("a")
+	if err := os.RemoveAll(filepath.Join(repo, ".berimbau")); err != nil {
+		t.Fatal(err)
+	}
+	screen, errOut, code := w.interact("run\n")
+	if code == 0 || !strings.Contains(errOut, "not on disk") {
+		t.Errorf("exit %d\n%s%s", code, screen, errOut)
+	}
+	if _, ok := registered(t, w.base); ok {
+		t.Error("the parent project was registered")
+	}
+}
+
 func TestBoardsScanInteractiveSetup(t *testing.T) {
 	w := newScanWorld(t)
 	repo := w.repo("a")

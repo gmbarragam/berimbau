@@ -275,6 +275,11 @@ func pickBoards(res scanResult, g guide, stderr io.Writer, newRepo NewRepo) int 
 	}
 	for _, r := range res.Unregistered {
 		pick, err := g.choose("\n"+r.Path+" has a board:", "skip", "run", "paused", "skip")
+		// addBoard walks up: without this check a repository whose .berimbau/ is gone from
+		// disk would register a project above it.
+		if err == nil && pick != "skip" && !hasBoard(r.Path) {
+			err = errors.New("its .berimbau/ is not on disk: restore it, then run scan again")
+		}
 		if err == nil && pick != "skip" {
 			var name string
 			var added bool
