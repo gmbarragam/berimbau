@@ -1281,12 +1281,14 @@ def agent(md: str) -> int:
         feeder, shown = None, [0.0]
 
         def report(phase):
-            write_json(run.path("progress.json"), dict(progress(fold, phase), **steer_key))
+            reading = feeder is None or feeder.pipe is not None  # else no message is read any more
+            write_json(run.path("progress.json"), dict(progress(fold, phase), **(steer_key if reading else {})))
 
         def tick():
             reader.poll()
+            was_open = feeder.pipe is not None
             feeder.tick()
-            if time.monotonic() - shown[0] >= 1:
+            if time.monotonic() - shown[0] >= 1 or was_open and feeder.pipe is None:
                 shown[0] = time.monotonic()
                 report("running")
 
@@ -1324,6 +1326,7 @@ def agent(md: str) -> int:
             run.clean()
         reader.poll()
         feeder.deliver()  # the last turn may have ended just before the exit
+        report("running")  # the scribe may take a while, and it reads no message
 
         limited = h.limited(fold)
         if limited and steer_dir:  # a refused turn took nothing: the next harness or run gets them

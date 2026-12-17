@@ -83,7 +83,8 @@ Optional files in $BERIMBAU_RUN_DIR, which the engine stores and never runs:
                  `berimbau inbox` (cut in the plain inbox, whole with --json).
                  Without a summary there is no question to show.
   progress.json  updated live; `berimbau status` shows it. Its "steer" key,
-                 after_tool or after_turn, says when a message is read
+                 after_tool or after_turn, says when a message is read;
+                 leave it out once no more messages are read
 
 CHECKS
   Where they run: enter (before an agent starts), exit (after it is done) and

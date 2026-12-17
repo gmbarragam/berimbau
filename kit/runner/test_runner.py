@@ -1795,7 +1795,7 @@ class Steer(Kit):
         for g in got:
             self.assertNotIn("result", g["after"])
         self.assertEqual(listed(r.run_dir, "delivered"), ["0001.txt", "0002.txt"])
-        self.assertEqual(json.loads(read(os.path.join(r.run_dir, "progress.json")))["steer"], "after_tool")
+        self.assertNotIn("steer", json.loads(read(os.path.join(r.run_dir, "progress.json"))), "the agent has ended")
         # Two turns: the session's cost and tokens are counted once (900 and 0.002 are the scribe's).
         usage = json.loads(read(os.path.join(r.run_dir, "meta.json")))["usage"]
         self.assertEqual((usage["tokens_in"], usage["cost"]), (100 + 30 + 900, 0.052))
@@ -1859,7 +1859,7 @@ class PiSteer(PiKit):
         self.assertEqual(listed(run_dir, "delivered"), ["0001.txt"])
         log = os.path.join(self.tmp, os.path.basename(run_dir) + ".pi.log")
         self.assertEqual([g["line"] for g in steer_lines(log)], [{"type": "steer", "message": "first"}])
-        self.assertEqual(json.loads(read(os.path.join(run_dir, "progress.json")))["steer"], "after_tool")
+        self.assertNotIn("steer", json.loads(read(os.path.join(run_dir, "progress.json"))), "the agent has ended")
 
 
 @only_own
