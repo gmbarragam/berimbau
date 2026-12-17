@@ -54,7 +54,7 @@ M a few days.
 | R3 | Does a pushed branch hand over? | The workspace hook never fetches the card's branch: with `remote=yes` it fetches only the base branch, with `remote=no` (local platform) nothing. B who has not fetched builds from `main`, and B's push is rejected. After `git fetch` by hand, B's branch holds A's commit. | `shared-board-branches`, `pushed-handoff` (`remote=yes`) | lost work | in `prepare`, whenever there is an `origin`, fetch the base branch and the card's branch, under either rendering (`internal/cli/initfiles/shared/all/workspace`, `internal/cli/init.go`, `.berimbau/workspace`) | S |
 | R4 | Where is a finished card's work? | A card is `done` while its commits exist only on the machine that ran it. | `shared-board-branches`, `merge` | lost work | push in the builder, or an exit check that the branch is on `origin` (init's local template) | S |
 | R5 | Who may take a card? | B takes a card A has consented to, while it is idle, with no warning. The only warning is about gates, when the card has an owner. | `shared-board`, `take-across` | wrong agent or double spend | note, or refuse without a flag, when consent is another person's (`internal/engine/take.go`) | S |
-| R6 | What does one person's `update` do to the others? | Every card on a checkout that has not pulled is held `flow_outdated` until that person runs `update`. `serve` never pulls. | `shared-board`, `flow-versions` | board stops | show it louder (`inbox`, service status); an opt-in fast-forward would change the rule in `docs/v1-engine-core.md` §7 | S to M |
+| R6 | What does one person's `update` do to the others? | Every card on a checkout that has not pulled is held `flow_outdated` until that person runs `update`. `serve` never pulls. | `shared-board`, `flow-versions` | board stops | show it louder (`inbox`, service status); an opt-in fast-forward would change the rule that only a person's `update` moves the board (the `engine` package, update) | S to M |
 | R7 | Can a second person run the board? | A fresh clone is not registered. `init` refuses it and no other command registers, so `serve` and the service do nothing there. | `shared-board`, `join` | board stops | register on `update`, or add `boards add` (`internal/cli/boards.go`, `internal/cli/cli.go`) | S |
 | R8 | What if a person pulls with `git`? | `update` then says `flow up to date` and re-pins nothing: each card is held `flow_changed` until `take`. The `flow_outdated` hint itself suggests "merge in" a branch. | `shared-board`, `flow-versions` | board stops | let `update` re-pin this checkout's consents when already up to date (`internal/engine`, update) | S |
 | R9 | Is `wip` shared? | No. With `wip = 1` on each, two machines run two cards at once. N people give N times `wip`; the reservation is per checkout too. | `shared-board`, `wip` | cost | document it; a board-wide cap needs counting from the log (M) | S (docs) |
@@ -68,7 +68,7 @@ M a few days.
 - **Claims.** Both machines cannot run one card. Consent is one per card: the later `take` moves it. The create-only
   claim page decides between ticks that do race.
 - **The project lock** (`.berimbau/runs/.lock`) is a `flock` in one checkout. It protects that checkout's ticks and
-  commands and nothing across machines. This was read from the code (`internal/engine/lock.go`, invariants §3);
+  commands and nothing across machines. This was read from the code (`internal/engine/lock.go`);
   the races above are consistent with it.
 - **`wip`, reservation, pause** are per machine or checkout.
 - **Flow versions.** The active flow is board-wide.
@@ -205,7 +205,7 @@ found, so it is not listed as a break. If it repeats, it shows as a timeout at t
 **A server another machine reaches** was not run. It needs ai-memory bound beyond loopback and, since `url` accepts
 `http://host:port` for any host, TLS in front of it (`https://`) or a private network: with plain HTTP the keys
 cross the network in clear. Spell the URL the same way on a machine for its whole life: another spelling starts an
-empty page cache that has witnessed nothing (invariants §2).
+empty page cache that has witnessed nothing (`store.Cached`).
 
 ## 5. Load
 
@@ -254,8 +254,8 @@ this sum.
 | L9 one identity, two checkouts | refuted: one run per card, consent stayed | `same-identity` |
 
 **Forgery witness** (a page deleted and recreated with a person's key, read by a machine that never saw the
-original): **not tested**, it needs an ai-memory delete the scenarios do not make. Invariants §2 already states
-that such a machine cannot tell. On a shared board this means any key holder can rewrite history for a newly
+original): **not tested**, it needs an ai-memory delete the scenarios do not make. A page cache detects a rewrite only of pages it has seen
+(`store.Cached`), so such a machine cannot tell. On a shared board this means any key holder can rewrite history for a newly
 joined machine.
 
 ## Prototypes
