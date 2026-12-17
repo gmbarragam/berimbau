@@ -2108,6 +2108,8 @@ def harness_chain(w):
     case("limit then pi", "limit", "done", "done", "pi", 1, 1)
     case("work failure stays", "error", "done", "awaiting_human", "claude", 2, 0)
     case("no claude", None, "done", "done", "pi", 0, 1)
+
+
 def steer(w):
     """`berimbau steer` reaches a running claude on its stdin without ending the run, and an
     idle card's message is in the next run's feedback (kit runner, fake claude)."""
