@@ -14,7 +14,10 @@ The first takes about four minutes, most of it the two boards of the load step; 
 
 Both scenarios pass while the behaviour is as written here, and print `breaks: R<n>` at each break. The card that
 fixes a break flips the assertion beside that line. The agents are shell scripts; no real Claude, `gh` or owner
-config is used. All runs were on one host, over loopback, without TLS.
+config is used. The agent of `shared-board-branches` copies the shipped builder's branch name (R2) and its lack of
+a push (R4): the scenario fails if the shipped `builder.md` changes either, and the script is then updated by hand.
+An R4 fix made as an exit check also needs the scenario's `board.toml` updated by hand. Both scenarios set
+`remote=yes` in the hook, as `init` renders it for a repository with a GitHub `origin`. All runs were on one host, over loopback, without TLS.
 
 ## Verdict
 
@@ -48,7 +51,7 @@ M a few days.
 |---|---|---|---|---|---|---|
 | R1 | Can another person take the next step? | B's branch starts from `main`; A's unpushed commit is not in it. The card still reaches `done`. | `shared-board-branches`, `unpushed-handoff` | lost work | record the branch tip when a run ends and refuse, or warn, on `take` where the commit is missing (`internal/engine/take.go`, `internal/state`) | M |
 | R2 | Do branch names collide? | The shipped builder uses `card/<id8>`. Two cards added within about a second share it: the second one's commits go on top of the first's branch. | `shared-board-branches`, `branch-names` | lost work (mixed work) | use the full id (`internal/cli/initfiles/shared/claude/agents/builder.md`, the `init` messages, `internal/lessons`) | S |
-| R3 | Does a pushed branch hand over? | The workspace hook fetches only `main`. B who has not fetched builds from `main`, and B's push is rejected. After `git fetch` by hand, B's branch holds A's commit. | `shared-board-branches`, `pushed-handoff` | lost work | fetch the card's branch in `prepare` (`internal/cli/initfiles/shared/all/workspace`, `.berimbau/workspace`) | S |
+| R3 | Does a pushed branch hand over? | The workspace hook never fetches the card's branch: with `remote=yes` it fetches only the base branch, with `remote=no` (local platform) nothing. B who has not fetched builds from `main`, and B's push is rejected. After `git fetch` by hand, B's branch holds A's commit. | `shared-board-branches`, `pushed-handoff` (`remote=yes`) | lost work | in `prepare`, whenever there is an `origin`, fetch the base branch and the card's branch, under either rendering (`internal/cli/initfiles/shared/all/workspace`, `internal/cli/init.go`, `.berimbau/workspace`) | S |
 | R4 | Where is a finished card's work? | A card is `done` while its commits exist only on the machine that ran it. | `shared-board-branches`, `merge` | lost work | push in the builder, or an exit check that the branch is on `origin` (init's local template) | S |
 | R5 | Who may take a card? | B takes a card A has consented to, while it is idle, with no warning. The only warning is about gates, when the card has an owner. | `shared-board`, `take-across` | wrong agent or double spend | note, or refuse without a flag, when consent is another person's (`internal/engine/take.go`) | S |
 | R6 | What does one person's `update` do to the others? | Every card on a checkout that has not pulled is held `flow_outdated` until that person runs `update`. `serve` never pulls. | `shared-board`, `flow-versions` | board stops | show it louder (`inbox`, service status); an opt-in fast-forward would change the rule in `docs/v1-engine-core.md` §7 | S to M |
@@ -105,7 +108,14 @@ was not tried. While the card is held, a run that ends is recorded and the card 
 ## 2. Branches, worktrees and merging
 
 Each person's workspace hook makes worktrees under their own `$HOME`, so worktrees never collide. Branch names do
-(R2). The shipped templates say `card/<id8>`; this repository's own builder says `card/{{card_id}}`, which the
+(R2).
+
+What the hook fetches depends on how `init` rendered it. With `remote=yes` (GitHub platform) it fetches only the
+base branch. With `remote=no` (local platform, which `init` picks when there is no `origin` yet) it fetches nothing
+and starts from the local `main`, even if an `origin` is added later: a second person's `main` is then never
+refreshed by berimbau. That second part was read from the hook, not run.
+
+The shipped templates say `card/<id8>`; this repository's own builder says `card/{{card_id}}`, which the
 runner fills with the full id, so this board is not affected by R2.
 
 Anyone who can push to `origin` can merge a card's branch: B merged A's and pushed `main` with plain git. berimbau
@@ -142,7 +152,10 @@ add berimbau board
 .berimbau/store/
 ```
 
-Card branches carry only what their agents commit.
+Card branches carry only what their agents commit. In `shared-board-branches` that is one commit per step, set by
+the scenario's script. In this repository, the ten most recent card pull requests merged in the week below held 19
+non-merge commits between them, from 1 to 5 each (`git rev-list --count --no-merges M^1..M^2` per merge `M`). This
+is a sample: that week had 88 such merges, and the others were not counted.
 
 This repository, `origin/main`, `git log --since=2026-12-07T00:00:00Z --until=2026-12-14T00:00:00Z -- .berimbau`:
 33 commits, 28 of them not merges. The card's figure of 39 in those 7 days was **not reproduced** with these
@@ -212,6 +225,12 @@ about 200 pages. Per hour is at the default 15s interval. Times are one run on o
 |---|---|---|---|
 | 10 cards | 12 requests, 16.7 KiB | 15 requests, 4 writes, 36.3 KiB | 6 requests, 10.7 KiB |
 | 200 cards | 202 requests, 306.6 KiB | 15 requests, 4 writes, 340.1 KiB | 6 requests, 54.1 KiB |
+
+A busy hour was **not measured**: it depends on how many runs start and end. Only the launching tick was counted.
+To estimate one with N serves, start from the idle hour and add, per launch, the busy tick minus one idle tick on
+the launching machine and the next tick minus one idle tick on each of the N - 1 others. At 10 cards that is 14
+requests and 33.8 KiB, plus 5 requests and 8.2 KiB per other machine. The tick that collects the run is not in
+this sum.
 
 - The list is one `GET pages`, not paged, and it was complete at 200 cards.
 - An idle warm tick is one request whatever the size, and about 235 bytes per page. A real card writes several

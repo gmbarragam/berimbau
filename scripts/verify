@@ -3997,6 +3997,13 @@ def seed_origin(w, board, agent):
     w.berimbau("init", "--runner", "none")
     write(os.path.join(w.repo, ".berimbau", "board.toml"), board)
     write(os.path.join(w.repo, ".berimbau", "agents", "ok"), agent, 0o755)
+    # init saw no origin yet and rendered a hook that fetches nothing; a team's board has
+    # one, and its hook fetches the base branch.
+    hook = os.path.join(w.repo, ".berimbau", "workspace")
+    with open(hook, encoding="utf-8") as f:
+        text = f.read()
+    expect("the hook init rendered with no origin", 1, len(re.findall(r"(?m)^remote=no ", text)))
+    write(hook, re.sub(r"(?m)^remote=no ", "remote=yes", text), 0o755)
     commit_board(w)
     w.git("clone", "-q", "--bare", w.repo, os.path.join(w.dir, "origin.git"), cwd=w.dir)
 
@@ -4224,7 +4231,8 @@ def shared_board_on(w, proxy, keys):
     ana.do("tick")
     proxy.down = True
     time.sleep(3)
-    ana.do("tick", show=True, want=None)
+    out = ana.do("tick", show=True, want=None)
+    expect("the tick during the outage says the store is unreachable", True, "unreachable" in out)
     proxy.down = False
     ana.tick_until(card, "done")
     expect("runs across an outage", 1, ana.ran().count(card))
@@ -4263,7 +4271,7 @@ def shared_board_on(w, proxy, keys):
     breaks(w, 6, "one person's update holds every card on every checkout that has not pulled: flow_outdated")
     head = bob.git("rev-parse", "HEAD")
     bob.do("update", "--yes", show=True, want=None)
-    say(f"[{w.name}] bob's update moved bob's HEAD: {head != bob.git('rev-parse', 'HEAD')}")
+    expect("bob's update, not fetched before, moves bob's HEAD", True, head != bob.git("rev-parse", "HEAD"))
     probe = ana.add("still on v2")
     ana.do("take", probe)  # take refuses a checkout whose flow is not the board's
     expect("bob's cards after bob's own update", (None, None), (bob.hold(idle), bob.hold(flying)))
@@ -4291,10 +4299,12 @@ def shared_board_on(w, proxy, keys):
     step("join")  # the last board of one card; load has boards of its own
     cid = Person(w, "cid", "cid", store("cid"), register=False)
     cid.write_config("", store("cid"))
-    cid.do("status", show=True, want=None)
+    out = cid.do("status", show=True, want=None)
+    expect("status with no identity", True, "identity is not set" in out)
     cid.write_config('identity = "github:cid"\n', store("cid"))
     write(os.path.join(w.dir, "cid.key"), "", 0o600)
-    cid.do("status", show=True, want=1)
+    out = cid.do("status", show=True, want=1)
+    expect("an empty key file", True, "not a personal aim_ key" in out)
     with open(os.path.join(w.dir, "aimemory", "data", "auth-tokens", "default"), encoding="utf-8") as f:
         write(os.path.join(w.dir, "cid.key"), f.read(), 0o600)
     out = cid.do("status", show=True, want=1)
@@ -4352,6 +4362,13 @@ def shared_board_branches(w):
     """Two machines, one bare origin and a shared file store: where each card's commits are."""
     board = ('workspace = ".berimbau/workspace"\n\n[[step]]\nid = "build"\nagents = [{ name = "ok" }]\n'
              'next = "polish"\n\n[[step]]\nid = "polish"\nagents = [{ name = "ok" }]\n')
+    # BRANCH_AGENT copies the shipped builder: card/<id8> (R2) and no push (R4). A builder
+    # that changes either fails here: change the agent and the assertions with it.
+    with open(os.path.join(CHECKOUT, "internal", "cli", "initfiles", "shared", "claude", "agents", "builder.md"),
+              encoding="utf-8") as f:
+        builder = f.read()
+    expect("the shipped builder's branch name, and whether it pushes", (True, False),
+           ("git switch -c card/<id8>" in builder, "git push" in builder))
     seed_origin(w, board, BRANCH_AGENT)
     root = json.dumps(os.path.join(w.dir, "store"))
     ana, bob = (Person(w, n, n, f'[store]\nkind = "file"\nroot = {root}\n') for n in ("ana", "bob"))
@@ -4370,7 +4387,7 @@ def shared_board_branches(w):
     used = set()
 
     def fresh(title):
-        """A card whose branch name no earlier card of this scenario has (that is R3's step)."""
+        """A card whose branch name no earlier card of this scenario has (that is R2's step)."""
         while True:
             card = ana.add(title)
             if branch(card) not in used:
@@ -4415,7 +4432,7 @@ def shared_board_branches(w):
         err = f.read()
     say(shown(w, err))
     expect("bob's push is rejected", True, "rejected" in err)
-    breaks(w, 3, "ana pushed, but the workspace hook fetches only main: bob's branch diverges and its push is rejected")
+    breaks(w, 3, "ana pushed, but the workspace hook fetches only the base branch: bob's branch diverges and its push is rejected")
     card, got = handoff(push=True, fetch=True)
     expect("bob's branch after a fetch by hand", ["polish by bob", "build by ana"], got)
 
