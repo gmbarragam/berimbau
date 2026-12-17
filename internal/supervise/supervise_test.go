@@ -418,6 +418,67 @@ func TestRunOutlivesItsLauncher(t *testing.T) {
 	}
 }
 
+func TestLaunchWaitsForASlowSupervisor(t *testing.T) {
+	t.Parallel()
+	dir, s := newRun(t, sh("exit 0")...)
+	nothingLeft(t, dir)
+	// The 6 s is the behaviour under test: a supervisor slower than any short clock.
+	// sh passes fd 3 on to the real one.
+	p, err := supervise.Launch([]string{"/bin/sh", "-c", `sleep 6; exec "$@"`, "sh", self[0]}, dir, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Supervisor.PID == 0 {
+		t.Fatalf("proc = %+v, want a supervisor", p)
+	}
+	if e := waitExit(t, dir); e.Code != 0 {
+		t.Fatalf("exit = %+v", e)
+	}
+}
+
+func TestLaunchFailsWhenTheSupervisorDies(t *testing.T) {
+	t.Parallel()
+	dir, s := newRun(t, sh("exit 0")...)
+	_, err := supervise.Launch([]string{"/bin/sh", "-c", "exit 1", "sh"}, dir, s)
+	if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), contract.SupervisorLog) {
+		t.Fatalf("Launch = %v, want a missing proc.json and a pointer to %s", err, contract.SupervisorLog)
+	}
+	if _, err := os.Stat(filepath.Join(dir, contract.ProcFile)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("proc.json of a dead supervisor: %v", err)
+	}
+}
+
+// The agent must not hold the ready fd, or Launch would wait for the run.
+func TestLaunchReturnsWhileTheAgentRuns(t *testing.T) {
+	t.Parallel()
+	dir, s := newRun(t, sh("while [ ! -e release ]; do sleep 0.01; done")...)
+	nothingLeft(t, dir)
+	release := func() {
+		if err := os.WriteFile(filepath.Join(s.Dir, "release"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launched := make(chan error, 1)
+	go func() {
+		_, err := supervise.Launch(self, dir, s)
+		launched <- err
+	}()
+	select {
+	case err := <-launched:
+		release()
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		release()
+		<-launched
+		t.Fatal("Launch was still waiting while the agent ran")
+	}
+	if e := waitExit(t, dir); e.Code != 0 {
+		t.Fatalf("exit = %+v", e)
+	}
+}
+
 // refused is a launch that must start nothing.
 func refused(t *testing.T, dir string, s contract.Spec) {
 	t.Helper()
