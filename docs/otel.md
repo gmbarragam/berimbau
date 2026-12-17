@@ -1,0 +1,114 @@
+# Traces: where a board's time and machine go
+
+`berimbau-otel` is a separate program that sends each card as an OpenTelemetry trace to a
+viewer on your machine. berimbau runs it as a `[[notifier]]`. Without the config lines
+below nothing is sent. It is not in the releases and `berimbau upgrade` does not install it.
+
+## Install
+
+From a checkout of berimbau:
+
+    go build -o ~/.local/bin/berimbau-otel ./cmd/berimbau-otel
+
+Add to config.toml:
+
+    [[notifier]]
+    name = "otel"
+    argv = ["berimbau-otel", "notify"]
+    about = "all"
+    self = true
+    kinds = ["claimed", "run_ended", "check_result", "step_entered", "moved", "rejected", "parked", "interrupted", "card_done", "cancelled"]
+
+Add `env = ["BERIMBAU_CONFIG"]` if you set it.
+
+A notifier's first pass delivers nothing and a failed delivery is not retried. `replay`
+posts every closed span of the board in `BERIMBAU_PROJECT`, or the current directory, and
+writes nothing:
+
+    berimbau-otel replay
+    berimbau-otel replay --card <id>
+
+`--endpoint` is `http://127.0.0.1:4318` by default. Only this machine is accepted
+(`127.0.0.1`, `::1`, `localhost`), and a redirect is not followed.
+
+## Viewer
+
+Any collector or viewer that takes OTLP/HTTP **JSON** on port 4318. One to try is Jaeger:
+
+    docker run --rm -p 127.0.0.1:16686:16686 -p 127.0.0.1:4318:4318 jaegertracing/all-in-one
+
+**Not measured or tried yet:** its memory and CPU, idle and loaded; that it takes this
+exporter's JSON; how it shows a span whose parent has not arrived (an open visit or card).
+
+## Spans
+
+One card is one trace: `trace_id` is the first 16 bytes of sha256(card id), `span_id` the
+first 8 of sha256(span kind, the id of the event that opens or records it, check index).
+
+| span | parent | start, end | posted on | question |
+|---|---|---|---|---|
+| card | none | created to done or cancelled | the closing event | where did the time go |
+| step visit | card | the event that opens it (`card_created`, `step_entered`, `moved`, `rejected`) to the next one or the card's end | the closing event | which step takes the time |
+| run | visit | `run_ended` started_at to ended_at | `run_ended` | where CPU goes, why it timed out |
+| check | visit | ended_at of the kept exit record (else the event's time) less its duration | `check_result`, `claimed`, a landing `card_done` | did a change lower the load |
+| parked, interrupted | visit | zero length | that event | why is the card stuck |
+
+An open visit or card has no span yet. A card done and then moved again gets its card span
+again, under the same id, with the later end.
+
+## Attributes
+
+The questions come from a search of the session transcripts of 2026-12-07 to 2026-12-14
+for the owner's questions and for load and timeouts. It was not a full reading: the release
+decision log, the CI failures of PRs #56 to #71, the card events, the `exit.json` files and
+the load samples were not mined. A value that is not known has no attribute.
+
+| attribute | question |
+|---|---|
+| `cicd.pipeline.name` (the project directory's name) | which board |
+| `cicd.pipeline.run.id` (card id) | which card |
+| `cicd.pipeline.task.name` (step or check) | which step or check takes the time |
+| `cicd.pipeline.task.run.id` | which run of it, to find it in `berimbau log` |
+| `cicd.pipeline.task.run.result`, `cicd.pipeline.result` | what failed |
+| `berimbau.outcome` | how it ended, in berimbau's words |
+| `berimbau.attempt` | how much of the time was retries |
+| `berimbau.agent` | which agent costs most (why did the agy card's build time out) |
+| `berimbau.flow` | before or after a change to a check |
+| `berimbau.park.reason` | why is the card stuck |
+| `berimbau.run.timed_out`, `berimbau.run.timeout_s` | why did it time out |
+| `berimbau.run.cpu.user_s`, `.cpu.system_s` | where does CPU go |
+| `berimbau.run.memory.peak_bytes`, `.io.read_bytes`, `.io.write_bytes` | what else does the machine run out of |
+| `berimbau.machine.load1_start`, `.load1_end` | can I raise wip |
+| `host.name` | which machine |
+
+Tokens and cost are not sent: no question found in the search needs them in a trace.
+
+## Where the conventions do not fit
+
+The `cicd.*` names are those of the OpenTelemetry semantic conventions as remembered when
+this was written; **they were not checked against the current document**.
+
+- A card lives for days and waits on people; a pipeline run usually does not.
+- A step visit is neither a pipeline run nor a task run. It carries the task attributes.
+- There is no result for `not_yet` (sent as `failure`) or `needs_human` (sent as `skip`).
+  A step left by `moved` or `rejected` is `failure`. `berimbau.outcome` keeps the raw word.
+
+## What the numbers do not say
+
+- They are the kernel's rusage for the agent and the descendants that were waited for.
+  Orphans, detached processes and those the final group kill takes are not counted, so a
+  run that timed out can undercount.
+- Peak memory is the largest single process, not the tree.
+- I/O is disk blocks times 512, not the bytes passed to read and write: what the page cache
+  served is not there. It was not compared with `/proc/<pid>/io`.
+- macOS has no load average here.
+- Runs from before this was built have no resource numbers.
+- Calls inside a run are not spans; `scripts/run-times` reads those.
+- A landing check, and a check without its kept record, ends at the event's time.
+
+## Cost
+
+Recording is one `getrusage` result the reaping already returns, two reads of
+`/proc/loadavg` a run, and one small file kept per check in `.berimbau/runs/<card>/checks/`.
+The exporter runs only when configured, once per event of the kinds above. Its binary size,
+memory and CPU per event **have not been measured**.

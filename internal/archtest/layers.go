@@ -54,12 +54,14 @@ var Layers = []Layer{
 		{"internal/report", "Rebuilds a card's merge-decision record from its history alone."},
 		{"internal/stats", "Counts what happened on a board in a time window."},
 		{"internal/lessons", "Collects and groups the reasons people gave on a board."},
+		{"internal/otel", "Turns a card's history into OpenTelemetry spans and posts them."},
 	}},
 	{"cli", "The command line.", []Package{
 		{"internal/cli", "Parses arguments, wires the engine to the project and writes text or JSON."},
 	}},
 	{"cmd", "The binary.", []Package{
 		{"cmd/berimbau", "The berimbau command, which runs a board of cards moved by events."},
+		{"cmd/berimbau-otel", "The trace exporter, a notifier that posts a card's spans to a viewer."},
 	}},
 	{"tooling", "Test support and repository tools; nothing below may import it.", []Package{
 		{"internal/archtest", "The rules about the repository as a whole, and this map."},

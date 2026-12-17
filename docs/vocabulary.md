@@ -151,6 +151,13 @@ several roles has one row that lists them in `kind`.
 | `waiting for room` | `status` line under a card | an idle card with no hold that this checkout has no capacity for |
 | `setup` | help topic | `berimbau help setup`: the guide a coding agent follows to install and set up berimbau, `docs/agent-setup.md` |
 | `boards.toml` | file | next to `config.toml`: the registry of the boards on this machine |
+| `berimbau-otel` | program | the notifier that sends cards as OpenTelemetry traces, `docs/otel.md` |
+| `notify` | `berimbau-otel` subcommand | posts the spans the event on stdin closes |
+| `replay` | `berimbau-otel` subcommand | posts every closed span of the board |
+| `--endpoint` | flag of `berimbau-otel` | the viewer on this machine |
+| `resources` | key of `exit.json` | what the kernel counted for a run or check |
+| `checks/` | directory of `.berimbau/runs/<card>/` | the kept `exit.json` of each check |
+| `otel-export` | value of `--scenario` | the exporter's scenario of `scripts/verify` |
 | `[[board]]` | TOML table | one registered board in `boards.toml` |
 | `path` | TOML key of `boards.toml`; JSON key of `stats`, `lessons` and `boards` | the absolute project root of a registered board |
 | `config` | TOML key of `boards.toml`; JSON key of `copy-store` | optional absolute path of the `config.toml` this board runs with, for `serve` and `--all`; default the machine's. In `copy-store`, the destination config |

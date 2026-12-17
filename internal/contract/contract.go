@@ -90,6 +90,26 @@ type Exit struct {
 	// that EndedAt cannot: the wall clock can step backwards. It is zero in an
 	// exit.json written before the field existed.
 	EndedMono proc.Instant `json:"ended_mono,omitzero"`
+	// Resources is what the kernel counted for the run. It is nil when nothing was
+	// executed and in an exit.json written before the field existed.
+	Resources *Resources `json:"resources,omitempty"`
+}
+
+// Resources is the rusage of the agent and the descendants that were waited for,
+// and the machine's load around the run. It stays in the run files, never in an event.
+type Resources struct {
+	UserMs       int64    `json:"user_ms"`
+	SysMs        int64    `json:"sys_ms"`
+	PeakRSSBytes int64    `json:"peak_rss_bytes"` // the largest single process, not the tree
+	ReadBytes    int64    `json:"read_bytes"`     // disk blocks read, not bytes passed to read
+	WriteBytes   int64    `json:"write_bytes"`
+	Load1Start   *float64 `json:"load1_start,omitempty"` // nil when not readable
+	Load1End     *float64 `json:"load1_end,omitempty"`
+}
+
+// KeptCheck is where a check's exit.json is kept once its job directory is gone.
+func KeptCheck(runs, card, eventID, phase string, index int) string {
+	return filepath.Join(runs, card, "checks", fmt.Sprintf("%s-%s-%d.json", eventID, phase, index))
 }
 
 // Ms is how long the run took: DurationMs, or without it the wall-clock time from
@@ -179,6 +199,9 @@ func WriteExit(dir string, e Exit) error {
 func ReadSpec(dir string) (Spec, error) { return readJSON[Spec](filepath.Join(dir, SpecFile)) }
 func ReadProc(dir string) (Proc, error) { return readJSON[Proc](filepath.Join(dir, ProcFile)) }
 func ReadExit(dir string) (Exit, error) { return readJSON[Exit](filepath.Join(dir, ExitFile)) }
+
+// ReadKept reads a check's kept exit.json, at a KeptCheck path.
+func ReadKept(path string) (Exit, error) { return readJSON[Exit](path) }
 
 // ReadMeta reads the agent's meta.json. A missing file is an empty Meta; a file over
 // MaxMeta or not shaped like Meta is an error.

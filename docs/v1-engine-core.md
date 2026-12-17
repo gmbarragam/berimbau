@@ -80,6 +80,9 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
   boards and rebuilds its slots. A command waits at most one non-waiting phase of a tick.
 - Each run and check job has one supervisor, in its own session, and the agent leads its own process group, so a
   group signal never reaches the supervisor and `exit.json` gets written.
+- A run's `exit.json` carries the kernel's resource numbers, and a check's is kept in
+  `runs/<card>/checks/<event id>-<phase>-<index>.json` once its job directory goes. Both are local and never in
+  an event: an older engine on a shared store refuses event data it does not know.
 - `supervisor.lock`, created exclusively, makes a second supervisor on the same directory start nothing.
 - **Liveness** is pid and start token (`proc.Alive`), never pid alone. A group is signalled only under
   `proc.KillGroup`'s guard against pid reuse. Liveness is read before `exit.json`, so "dead with no `exit.json`" is

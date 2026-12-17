@@ -81,7 +81,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 	case WaitCheck:
 		return t.waitCheck(ctx, c, a)
 	case RecordCheck:
-		return t.recordCheck(ctx, c, a)
+		return t.recordCheck(ctx, c, a, ct)
 	case Advance:
 		st, _ := t.e.d.Board.Step(a.To)
 		d := event.StepEnteredData{From: c.Step, Cause: c.Head, StepOwner: st.Owner, Role: st.Role}
@@ -89,7 +89,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 	case Done:
 		return t.append(ctx, t.event(c, event.CardDone, nil, event.CardDoneData{}, nil))
 	case Land:
-		return t.land(ctx, c, a)
+		return t.land(ctx, c, a, ct)
 	case Park:
 		d := event.ParkedData{Status: string(a.Status), Reason: a.Reason}
 		return t.append(ctx, t.event(c, event.Parked, nil, d, textOf("detail", a.Detail)))
@@ -135,6 +135,7 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch, ct *CardTic
 		t.slots[c.ID] = prev
 		return errStaleClaim
 	}
+	t.keepClaimChecks(c.ID, claim, a.Slot, a.Enter, a.When, ct)
 	if err := os.RemoveAll(t.jobsDir(c.ID, a.Slot)); err != nil {
 		return err
 	}
@@ -529,7 +530,7 @@ func (t *ticker) pollCheck(ctx context.Context, c state.Card, a WaitCheck) error
 // the stored copy is redacted by the server and would lose the very lines about a
 // secret. Stderr never reaches the store, since it can carry an email or home paths
 // that the server's sanitizer leaves alone (brief §3).
-func (t *ticker) recordCheck(ctx context.Context, c state.Card, a RecordCheck) error {
+func (t *ticker) recordCheck(ctx context.Context, c state.Card, a RecordCheck, ct *CardTick) error {
 	dir := t.jobDir(c.ID, a.Job)
 	failed := a.Result.Outcome != outcomePass
 	var text map[string]string
@@ -561,13 +562,14 @@ func (t *ticker) recordCheck(ctx context.Context, c state.Card, a RecordCheck) e
 		return err
 	}
 	t.at("after check_result")
+	t.keepCheck(c.ID, ev.ID, a.Job.Phase, a.Job.Index, dir, ct)
 	return removeJob(dir)
 }
 
 // land ends the card with the job's result and the first line it printed, then drops
 // the job. As in recordCheck, stderr never reaches the store. A crash before the event
 // reads exit.json again; after it, row 0 drops the job.
-func (t *ticker) land(ctx context.Context, c state.Card, a Land) error {
+func (t *ticker) land(ctx context.Context, c state.Card, a Land, ct *CardTick) error {
 	dir := t.jobDir(c.ID, a.Job)
 	stdout, err := readLog(filepath.Join(dir, stdoutLog))
 	if err != nil {
@@ -575,10 +577,12 @@ func (t *ticker) land(ctx context.Context, c state.Card, a Land) error {
 	}
 	line, _, _ := strings.Cut(string(stdout), "\n")
 	d := event.CardDoneData{Landed: &a.Result}
-	if err := t.append(ctx, t.event(c, event.CardDone, a.ForRun, d, textOf("output", tail(line, maxOutput)))); err != nil {
+	ev := t.event(c, event.CardDone, a.ForRun, d, textOf("output", tail(line, maxOutput)))
+	if err := t.append(ctx, ev); err != nil {
 		return err
 	}
 	t.at("after card_done")
+	t.keepCheck(c.ID, ev.ID, a.Job.Phase, a.Job.Index, dir, ct)
 	return removeJob(dir)
 }
 
