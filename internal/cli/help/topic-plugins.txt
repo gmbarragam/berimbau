@@ -15,6 +15,10 @@ from, also named by "board" in the payload and by BERIMBAU_PROJECT, so a plain
 ok and back need the same config as the command that sent the event: if this
 machine sets BERIMBAU_CONFIG or XDG_CONFIG_HOME, list it in the notifier's env.
 
+TRACES. berimbau-otel is a notifier that shows each card as an OpenTelemetry
+trace in a viewer on this machine. It is built separately and sends nothing
+until you configure it: docs/otel.md in the berimbau repository.
+
 VERSION. `berimbau version --json` says which binary runs. status --json and
 inbox --json have "v": 1 at the top, with --all too. "v" changes when a field is
 removed or re-typed, not when one is added: ignore fields you do not know.

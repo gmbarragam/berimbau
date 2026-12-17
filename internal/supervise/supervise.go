@@ -237,6 +237,7 @@ func lookPath(name string, env []string) (string, error) {
 // sends KILL to the group once more for anything the agent left behind.
 func wait(cmd *exec.Cmd, s contract.Spec, stop <-chan os.Signal) contract.Exit {
 	pgid := cmd.Process.Pid
+	loadStart := load1()
 	done := make(chan struct{})
 	go func() {
 		cmd.Wait()
@@ -271,7 +272,27 @@ func wait(cmd *exec.Cmd, s contract.Spec, stop <-chan os.Signal) contract.Exit {
 	syscall.Kill(-pgid, syscall.SIGKILL)
 	ex := contract.ExitOf(cmd.ProcessState.Sys().(syscall.WaitStatus))
 	ex.TimedOut, ex.Stopped, ex.Killed = timedOut, stopped, killed
+	ex.Resources = resources(cmd.ProcessState, loadStart)
 	return ex
+}
+
+// resources reads the rusage that reaping the agent returned: the agent and the
+// descendants that were waited for. Orphans, detached processes and those the group
+// kill takes are not in it.
+func resources(ps *os.ProcessState, loadStart *float64) *contract.Resources {
+	ru, ok := ps.SysUsage().(*syscall.Rusage)
+	if !ok {
+		return nil
+	}
+	return &contract.Resources{
+		UserMs:       ps.UserTime().Milliseconds(),
+		SysMs:        ps.SystemTime().Milliseconds(),
+		PeakRSSBytes: int64(ru.Maxrss) * maxRSSUnit,
+		ReadBytes:    int64(ru.Inblock) * 512,
+		WriteBytes:   int64(ru.Oublock) * 512,
+		Load1Start:   loadStart,
+		Load1End:     load1(),
+	}
 }
 
 // Signal stops a run. A live supervisor gets TERM and is waited for, up to the

@@ -205,6 +205,7 @@ berimbau <command> --help
 The names of commands, flags and TOML keys are in
 [`docs/vocabulary.md`](docs/vocabulary.md). To work on the code, see
 [CONTRIBUTING.md](CONTRIBUTING.md).
+To see where a board's time and machine go as traces, see [docs/otel.md](docs/otel.md).
 
 ## Limits today
 

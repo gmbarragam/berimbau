@@ -28,6 +28,7 @@ var wallClockUses = map[string]string{
 	"internal/supervise/supervise.go:Main":     "launch_by fallback for a spec.json without launch_by_mono",
 	"internal/engine/reserve.go:recordWaiting": "reserve_after is a wall-clock wait across ticks",
 	"internal/engine/reserve.go:reserves":      "reserve_after is a wall-clock wait across ticks",
+	"internal/otel/spans.go:at":                "the start and end of a span, shown by a trace viewer and never ordered by berimbau",
 	"internal/stats/stats.go:Window.Has":       "window membership: the one use that compares a stored stamp to the clock",
 }
 

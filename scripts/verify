@@ -412,6 +412,14 @@ scenarios:
                 to the first commit) exits 1 naming the commit, PR mode exits 0,
                 and with the trailer in the commit --release exits 0.
 
+  otel-export
+                builds berimbau-otel and adds it as a [[notifier]] of a board with
+                an agent and a check, pointed at a fake OTLP server on 127.0.0.1.
+                A card goes to done; then replay of the card posts its spans again.
+                It checks the span names, that notify posted the same span ids as
+                replay, that the run carries CPU and peak memory, and prints report.
+                replay --remote to a second fake server sends no title or name.
+
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
 HOME, where the harness keeps its login, and moves only berimbau's own files to
@@ -5523,6 +5531,137 @@ def two_adds_on_ai_memory(w):
         expect("cards on ai-memory", 3, len(w.cards()))
 
 
+@contextlib.contextmanager
+def otlp_server():
+    """A fake local OTLP/HTTP server: it keeps each request's path and body."""
+    requests = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            requests.append((self.path, body.decode()))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}", requests
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def spans_of(requests):
+    """The spans of the requests, by id: a later one of an id replaces the earlier."""
+    spans = {}
+    for path, body in requests:
+        expect("the request's path", "/v1/traces", path)
+        for resource in json.loads(body)["resourceSpans"]:
+            for scope in resource["scopeSpans"]:
+                for span in scope["spans"]:
+                    values = {a["key"]: next(iter(a["value"].values())) for a in span["attributes"]}
+                    spans[span["spanId"]] = dict(span, attributes=values)
+    return spans
+
+
+def otel_export(w):
+    """A board with the exporter as a notifier runs a card with a check against a fake
+    local OTLP server, then replay posts the same spans."""
+    exporter = go_build(w.name, os.path.join(w.dir, "exporter", "berimbau-otel"), "./cmd/berimbau-otel")
+    first_commit(w)
+    berimbau = os.path.join(w.repo, ".berimbau")
+    for d in ("agents", "checks"):
+        os.makedirs(os.path.join(berimbau, d))
+    write(os.path.join(berimbau, "board.toml"),
+          '[[step]]\nid = "fix"\nagents = [{ name = "work" }]\nexit = [{ check = "ready" }]\n')
+    slow = os.path.join(w.dir, "slow")  # while it exists the agent stays running
+    write(os.path.join(berimbau, "agents", "work"),
+          f"#!/bin/sh\n[ -f '{slow}' ] && exec sleep 60\ndd if=/dev/zero bs=1M count=50 2>/dev/null | cksum\n", 0o755)
+    write(os.path.join(berimbau, "checks", "ready"), "#!/bin/sh\ntrue\n", 0o755)
+    write(os.path.join(w.repo, ".gitignore"), ".berimbau/runs/\n")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    with otlp_server() as (local, received):
+        kinds = ["claimed", "run_ended", "check_result", "step_entered", "moved", "rejected", "parked",
+                 "interrupted", "card_done", "cancelled"]
+        with open(w.config, "a", encoding="utf-8") as f:
+            f.write(f'\n[[notifier]]\nname = "otel"\nargv = {json.dumps([exporter, "notify", "--endpoint", local])}\n'
+                    f'about = "all"\nself = true\nkinds = {json.dumps(kinds)}\nenv = ["BERIMBAU_CONFIG"]\n')
+        w.berimbau("tick")  # the first pass in a checkout delivers nothing
+        card = w.json("add", "a title that is traced", "--json").get("id")
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while [c.get("status") for c in w.cards() if c.get("id") == card] not in ([], ["done"]):
+            if time.monotonic() > deadline:
+                raise Failure("tick", "the card done", one_line(w.cards()))
+            w.berimbau("tick")
+            time.sleep(0.2)
+        w.berimbau("tick")  # delivers what the last tick wrote
+        live = spans_of(received)
+        sent = len(received)
+        run(w.name, [exporter, "replay", "--card", card, "--endpoint", local], w.repo, w.env())
+        replayed = spans_of(received[sent:])
+        with otlp_server() as (far, shared):
+            run(w.name, [exporter, "replay", "--card", card, "--endpoint", local, "--remote", far], w.repo, w.env())
+            remote = spans_of(shared)
+    expect("the remote's span ids", sorted(replayed), sorted(remote))
+    expect("the remote's span names", ["card", "check", "run", "step"], sorted(s["name"] for s in remote.values()))
+    for text in ("a title that is traced", "work", "ready", "verify", w.repo):
+        if any(text in body for _, body in shared):
+            raise Failure("the remote payload", "no " + text, one_line([body for _, body in shared]))
+    say(f"[{w.name}] remote payload: {shared[0][1]}")
+    for span in sorted(replayed.values(), key=lambda s: int(s["startTimeUnixNano"])):
+        ms = (int(span["endTimeUnixNano"]) - int(span["startTimeUnixNano"])) / 1e6
+        shown = {k: v for k, v in span["attributes"].items()
+                 if k.startswith(("berimbau.", "cicd.pipeline.task.run.result")) and k != "berimbau.flow"}
+        say(f"[{w.name}] span {span['name']!r} {ms:.0f} ms {json.dumps(shown)}")
+    expect("replay's span names", ["card", "fix", "ready", "run fix"], sorted(s["name"] for s in replayed.values()))
+    expect("the spans notify posted and replay's", sorted(live), sorted(replayed))
+    worked = next(s for s in replayed.values() if s["name"] == "run fix")["attributes"]
+    for key in ("berimbau.run.cpu.user_s", "berimbau.run.memory.peak_bytes"):
+        if key not in worked:
+            raise Failure("the run's span", key, one_line(worked))
+    w.berimbau("report", card)
+    # A cancel during a run comes before its run_ended: the run stays under its visit.
+    write(slow, "")
+    second = w.json("add", "cancelled while it runs", "--json").get("id")
+    w.berimbau("tick")
+    w.berimbau("cancel", second)
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while True:
+        w.berimbau("tick")
+        with otlp_server() as (local, got):
+            run(w.name, [exporter, "replay", "--card", second, "--endpoint", local], w.repo, w.env())
+            cancelled = {s["name"]: s for s in spans_of(got).values()}
+        if "run fix" in cancelled:
+            break
+        if time.monotonic() > deadline:
+            raise Failure("cancel", "the cancelled run's span", one_line(list(cancelled)))
+        time.sleep(0.2)
+    ran = cancelled["run fix"]
+    expect("the cancelled run's parent", cancelled["fix"]["spanId"], ran["parentSpanId"])
+    say(f"[{w.name}] cancelled during the run: span 'run fix' under span 'fix', "
+        f"{json.dumps({k: ran['attributes'][k] for k in ('berimbau.outcome', 'cicd.pipeline.task.run.result')})}")
+    # A viewer that is down fails the delivery, never the command that ran the pass.
+    os.remove(slow)
+    w.berimbau("add", "with no viewer listening", "--json")
+    w.berimbau("tick")  # the notifier's endpoint is closed by now
+    say(f"[{w.name}] tick succeeded with nothing listening on the notifier's endpoint")
+    with otlp_server() as (local, _):
+        # One replay of one card stands for one event: it loads the same history and posts once.
+        p = subprocess.Popen([exporter, "replay", "--card", card, "--endpoint", local], cwd=w.repo, env=w.env(),
+                             stdout=subprocess.DEVNULL)
+        _, status, used = os.wait4(p.pid, 0)
+        p.returncode = os.waitstatus_to_exitcode(status)
+    expect("the measured replay's exit", 0, p.returncode)
+    rss = used.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+    say(f"[{w.name}] exporter: binary {os.path.getsize(exporter)} B, one card "
+        f"{(used.ru_utime + used.ru_stime) * 1000:.0f} ms CPU, peak at most {rss} B")
+
+
 SCENARIOS = {
     "plugin-seams": plugin_seams,
     "update-leaves": update_leaves,
@@ -5587,6 +5726,7 @@ SCENARIOS = {
     "changed": changed,
     "help-examples": help_examples,
     "template-trailer": template_trailer,
+    "otel-export": otel_export,
 }
 
 
