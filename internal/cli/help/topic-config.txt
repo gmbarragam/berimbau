@@ -125,10 +125,35 @@ a command.
   env       variable names it may see, besides PATH, HOME and
             BERIMBAU_NOTIFIER (its name)
 
+  The payload's "card" (null for a board event) has id, title, step, status,
+  reason, effective_owner and detail: the card as it is now, detail being the
+  text `inbox --json` gives for it.
+
+  A desktop notification when a card waits for you. init writes this, or prints
+  it, when notify-send (Linux) or osascript (macOS) is on PATH; argv[0] is the
+  path of berimbau when PATH does not find this one (berimbau help
+  notify-desktop):
+
   [[notifier]]
   name = "desktop"
-  argv = ["notify-send", "berimbau"]
-  kinds = ["parked", "run_ended"]
+  argv = ["berimbau", "notify-desktop"]
+  kinds = ["parked", "run_ended", "assigned", "flow_behind"]
+  env = ["DBUS_SESSION_BUS_ADDRESS", "DISPLAY", "WAYLAND_DISPLAY",
+         "XDG_RUNTIME_DIR"]
+
+  Without kinds a notifier still gets every kind. These four are in:
+    parked       a gate, a hold or a failure: a person must act
+    run_ended    an agent that ends with needs_human writes no parked;
+                 notify-desktop drops every other outcome
+    assigned     an inbox item someone must take
+    flow_behind  only a person runs update
+  The others are out: card_created, step_entered, moved, claimed, run_started,
+  resumed, check_result and interrupted (the engine carries on, or a parked
+  follows); card_done and cancelled (nothing to answer); stopped, taken,
+  approved, rejected and flow_version_set (a person's own act, or a record of a
+  decision already made). A check that holds a card (a failed enter check, or a
+  check that exits 76) records only check_result, so it sends no notification:
+  `berimbau inbox` lists the card.
 
 [repos] in board.toml: ONE BOARD OVER SEVERAL REPOSITORIES
   Unlike the rest of this topic, this is in the project's .berimbau/board.toml.

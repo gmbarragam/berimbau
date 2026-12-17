@@ -134,9 +134,17 @@ spends tokens; auto_take = false turns that off. With --runner none it has
 auto_take = false: those agents only echo. identity comes from a logged-in gh
 on first use; when gh gives no login, init writes identity = "local:<user>"
 from your OS user name, and you change it by editing the line. init says which.
-In an existing config.toml that line, put first, is the only change init makes,
-and only when the file has no identity; init also says whether auto-take is on
-there (berimbau help config).
+In an existing config.toml init adds that line, put first, only when the file
+has no identity, and the notifier below only after you say yes; init also says
+whether auto-take is on there (berimbau help config).
+
+When notify-send (Linux) or osascript (macOS) is on PATH and config.toml has no
+notifier key, init offers the [[notifier]] of a desktop notification for the
+cards that wait for you (berimbau help notify-desktop). The guided init asks
+(yes by default), for a new or an existing file, and writes it on yes. Plain
+init writes it in a config.toml it has just made; for an existing one it changes
+nothing and prints the block to paste. With no such program, or with a notifier
+key already there, nothing is written or printed.
 
 example:
   cd <project> && berimbau init      asks, and ends with a running board

@@ -10,6 +10,7 @@ import (
 
 	"berimbau/internal/boards"
 	"berimbau/internal/engine"
+	"berimbau/internal/notify"
 )
 
 // CompatRoot and CompatDirs are compat_surface_test.go's, for the external tests.
@@ -63,12 +64,13 @@ func GuideService(in io.Reader, out io.Writer) error {
 // GuideBoard is the guide's questions on any reader and writer, then the board init
 // writes for the answers.
 func GuideBoard(in *bufio.Reader, out io.Writer, dir string) error {
-	o, err := guide{in: in, out: out}.questions(dir, "", initOptions{runner: "claude"})
+	g := guide{in: in, out: out}
+	o, err := g.questions(dir, "", initOptions{runner: "claude"})
 	if err != nil {
 		return err
 	}
 	o.base = "main"
-	_, _, err = writeBoard(dir, "", o, out)
+	_, _, err = writeBoard(dir, "", o, out, g.notifier)
 	return err
 }
 
@@ -156,6 +158,22 @@ func (g Guide) Confirm(question string, def bool) (bool, error) { return g.g.con
 
 // ErrNoAnswer is the error of a question nobody answered.
 var ErrNoAnswer = errNoAnswer
+
+// No test of this package finds a program that shows notifications, unless it asks to
+// (SetDesktop): none may show a real one.
+func init() { desktop = func(string) (string, bool) { return "", false } }
+
+// GuidedConfig is the guided init's part in config.toml, its questions answered by stdin.
+func GuidedConfig(project string, stdin io.Reader, stdout io.Writer) (string, error) {
+	return initConfig(project, "none", newGuide(stdin, stdout).notifier)
+}
+
+// SetDesktop finds the desktop programs as the binary does, on the test's PATH.
+func SetDesktop() (restore func()) {
+	old := desktop
+	desktop = notify.Desktop
+	return func() { desktop = old }
+}
 
 // Keys decodes everything in r into names.
 func Keys(r io.Reader) []string {

@@ -71,6 +71,9 @@ several roles has one row that lists them in `kind`.
 | `help` | command | explains the topics and the commands |
 | `search` | argument of `help` | `berimbau help search <words>`: searches every help page for words |
 | `init` | command | writes a new board |
+| `notify-desktop` | command | shows one desktop notification for a notifier payload read on stdin |
+| `detail` | notifier payload key, JSON key of `inbox` | what the card asks or why it waits |
+| `desktop-notify` | value of `--scenario` | a parked card notifies the desktop once |
 | `tick` | command, concept | one pass over the board that starts, collects and checks runs |
 | `report` | command | a card's merge-decision record, from its events |
 | `flow` | command, concept | the active `.berimbau/` definition; the command prints it as data |

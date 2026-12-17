@@ -42,6 +42,7 @@ const commandList = `start and keep a board:
   berimbau copy-store <config.toml> [--json]
   berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>]
                 [--evidence <cmd> --evidence-paths <paths>] [--auto-merge]
+  berimbau notify-desktop
   berimbau serve [--interval <duration>] [--once]
   berimbau service install|uninstall|status [--json]
   berimbau uninstall [--yes]
@@ -324,9 +325,10 @@ func removedName(name string) string {
 // ownCommands are the commands that do not run on an opened engine as commands do:
 // each reads its own arguments.
 var ownCommands = map[string]ownCommand{
-	"help": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int { return help(args, stdout, stderr) }),
-	"init": initCmd,
-	"tick": noStdin(tick),
+	"help":           noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int { return help(args, stdout, stderr) }),
+	"init":           initCmd,
+	"notify-desktop": notifyDesktop,
+	"tick":           noStdin(tick),
 	"report": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printReport(args, stdout, stderr)
 	}),
@@ -346,19 +348,20 @@ var ownCommands = map[string]ownCommand{
 
 // ownSpecs is what each of ownCommands takes, for parse; help reads its own arguments.
 var ownSpecs = map[string]command{
-	"init":      {max: 0, flags: "runner platform test evidence evidence-paths repo repo-test auto-merge"},
-	"tick":      {max: 0, flags: "watch interval forever"},
-	"report":    {min: 1, max: 1, flags: "pr-body"},
-	"stats":     {max: 0, flags: "since"},
-	"lessons":   {max: 0, flags: "since"},
-	"flow":      {},
-	"version":   {max: 0},
-	"upgrade":   {max: 0, flags: "from"},
-	"uninstall": {max: 0, flags: "yes"},
-	"serve":     {max: 0, flags: "interval once"},
-	"service":   {min: 1, max: 1},
-	"graph":     {flags: "card format"},
-	"boards":    {max: 2},
+	"init":           {max: 0, flags: "runner platform test evidence evidence-paths repo repo-test auto-merge"},
+	"notify-desktop": {max: 0},
+	"tick":           {max: 0, flags: "watch interval forever"},
+	"report":         {min: 1, max: 1, flags: "pr-body"},
+	"stats":          {max: 0, flags: "since"},
+	"lessons":        {max: 0, flags: "since"},
+	"flow":           {},
+	"version":        {max: 0},
+	"upgrade":        {max: 0, flags: "from"},
+	"uninstall":      {max: 0, flags: "yes"},
+	"serve":          {max: 0, flags: "interval once"},
+	"service":        {min: 1, max: 1},
+	"graph":          {flags: "card format"},
+	"boards":         {max: 2},
 }
 
 type ownCommand func(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int
