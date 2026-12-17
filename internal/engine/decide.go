@@ -70,7 +70,11 @@ type Env struct {
 	// MachineWIP the machine's capacity; 0 means no machine limit.
 	Elsewhere  int
 	MachineWIP int
-	Reserved   bool           // an older card reserves the room, so this one may not start anything
+	// Reserved: an older card reserves the room, so this one may not start anything.
+	// Without it, a stream of light cards that fit would keep a heavy one out for
+	// ever. Work already under way is never held: a checking card held back would
+	// keep its units, and the reserver would never fit.
+	Reserved   bool
 	Launched   map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
 	Workspaces bool           // the board has a workspace hook: each card's jobs run in a directory of its own
 	InlineLeft time.Duration  // what this tick may still spend waiting for checks

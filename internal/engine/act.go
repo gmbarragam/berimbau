@@ -529,7 +529,7 @@ func (t *ticker) pollCheck(ctx context.Context, c state.Card, a WaitCheck) error
 // The next agent gets the local file, so it sees the check's full, unredacted output:
 // the stored copy is redacted by the server and would lose the very lines about a
 // secret. Stderr never reaches the store, since it can carry an email or home paths
-// that the server's sanitizer leaves alone (brief §3).
+// that the server's sanitizer leaves alone.
 func (t *ticker) recordCheck(ctx context.Context, c state.Card, a RecordCheck, ct *CardTick) error {
 	dir := t.jobDir(c.ID, a.Job)
 	failed := a.Result.Outcome != outcomePass

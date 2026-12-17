@@ -22,8 +22,8 @@ func TestTwoWayDoorSortsTheMergedPullRequests(t *testing.T) {
 				"internal/state/state.go", "internal/store/cached.go"}},
 		{"#38", []string{".berimbau/checks/tests"}, []string{".berimbau/checks/tests"}},
 		{"#40", []string{".github/workflows/ci.yml", "scripts/ci_test.go"}, []string{".github/workflows/ci.yml"}},
-		{"#45", []string{"docs/v1-brief.md", "kit/runner/runner", "internal/engine/act.go"},
-			[]string{"docs/v1-brief.md", "kit/runner/runner"}},
+		{"#45", []string{"AGENTS.md", "kit/runner/runner", "internal/engine/act.go"},
+			[]string{"AGENTS.md", "kit/runner/runner"}},
 		{"kit", []string{"kit/runner/embed.go", "kit/runner/runner", "kit/runner/kit_test.go", "kit/runner/testdata/bin/claude"},
 			[]string{"kit/runner/embed.go", "kit/runner/runner"}},
 		{"#44", []string{"CLAUDE.md", "internal/archtest/scan_test.go"}, []string{"CLAUDE.md", "internal/archtest/scan_test.go"}},
@@ -44,7 +44,7 @@ func TestTwoWayDoorSortsTheMergedPullRequests(t *testing.T) {
 		{"init copy", []string{"embed.go", "internal/cli/init.go"}, []string{"embed.go"}},
 		{"#36", []string{"README.md", "scripts/verify", "docs/vocabulary.md"}, nil},
 		{"#49", []string{"internal/state/fuzz_test.go", "internal/state/testdata/fuzz/FuzzFoldModel/consent-root-claim"}, nil},
-		{"#51", []string{"internal/engine/act.go", "internal/engine/tick.go", "docs/v1-engine-core.md"}, nil},
+		{"#51", []string{"internal/engine/act.go", "internal/engine/tick.go", "README.md"}, nil},
 	}
 	for _, c := range cases {
 		cmd := exec.Command("sh", "two-way-door", "-")

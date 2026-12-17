@@ -103,13 +103,13 @@ gives before and after.
 `scripts/two-way-door` says whether a change is cheap to revert. It prints each
 path a person should see before merge: stored records, `.berimbau/`, `.github/`,
 the files `init` copies into projects (and `embed.go`, which says what some of them
-are), the brief, `AGENTS.md` and the `CLAUDE.md`
+are), `AGENTS.md` and the `CLAUDE.md`
 that points to it, the gate itself (this script, the `Makefile`, the release and
 install checks and the template-trailer check CI runs, and their tests) and the rule tests `AGENTS.md` names plus `scripts/rules_test.go`.
 It exits 0 when there is none, and 1 when there is one.
 
 The board's `merge` step merges a two-way door as `.berimbau/auto-merge` on main
-allows (`docs/v1-brief.md` §3); it reads that file and the script from main, so a
+allows; it reads that file and the script from main, so a
 pull request cannot change the verdict on itself. The file has three keys:
 `enabled`; `review_by` (after it every PR parks until a new date is set); and
 `stop_on_revert` (a revert of an auto-merge on main stops merging for as long as

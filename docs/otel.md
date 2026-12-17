@@ -154,6 +154,9 @@ this was written; **they were not checked against the current document**.
 
 Recording is one `getrusage` result the reaping already returns, two reads of
 `/proc/loadavg` a run, and one small file kept per check in `.berimbau/runs/<card>/checks/`.
+The numbers are in a run's `exit.json`, and a check's `exit.json` is kept there as
+`<event id>-<phase>-<index>.json` once its job directory goes. Both are local and never in an
+event: an older engine on a shared store refuses event data it does not know.
 The exporter runs only when configured, once per event of the kinds above. One measurement
 (`scripts/verify --scenario otel-export`, linux/amd64, a card of 4 spans): binary 14 MB,
 8 to 12 ms of CPU to load the card and post it, peak memory at most 41 to 51 MB over two runs (an upper
