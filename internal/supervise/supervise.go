@@ -27,10 +27,10 @@ import (
 // proc.json exists.
 const readyEnv = "BERIMBAU_READY_FD"
 
-const handshake = 5 * time.Second
-
 // Launch writes spec.json and starts `self... dir` as a supervisor in its own
 // session, then returns the supervisor's proc.json. It does not wait for the run.
+// It returns once the supervisor closes the ready fd (proc.json exists) or dies. No
+// clock bounds that wait; a supervisor past LaunchByMono refuses to start and exits.
 func Launch(self []string, dir string, s contract.Spec) (contract.Proc, error) {
 	if len(self) == 0 {
 		return contract.Proc{}, errors.New("supervise: empty supervisor command")
@@ -61,7 +61,6 @@ func Launch(self []string, dir string, s contract.Spec) (contract.Proc, error) {
 	}
 	go cmd.Wait()
 
-	r.SetReadDeadline(time.Now().Add(handshake))
 	io.Copy(io.Discard, r)
 	p, err := contract.ReadProc(dir)
 	if err != nil {
