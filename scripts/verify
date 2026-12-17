@@ -237,12 +237,14 @@ scenarios:
                 Each card's status and the harness in its runs' meta.json are printed.
 
   agy-harness   the kit runner and the fake agy and claude of kit/runner/testdata/bin, an
-                agent with `harness: agy, claude`, four cards through `add`, `tick`
+                agent with `harness: agy, claude`, five cards through `add`, `tick`
                 and `card`: done on agy; a command denied by the guard hook, then done on
                 agy; agy signed out, so never called with -p, and done on claude; two
                 read_file calls, one in the work tree allowed and /etc/hostname denied,
-                then done on agy. Each agy agent call's --settings allows the agent's
-                tools and the scribe passes none. No .agents/hooks.json is left.
+                then done on agy; agy with an MCP server configured, so never called
+                with -p, and done on claude with the reason in the summary. Each agy
+                agent call's --settings allows the agent's tools and the scribe passes
+                none. No .agents/hooks.json is left.
 
   sandbox       the kit runner and the fake claude, ai-jail and bwrap, an agent with
                 `sandbox: ai-jail`: one card is done and the ai-jail argv of each call
@@ -2109,18 +2111,19 @@ AGY_AGENT = ("---\nharness: agy, claude\nmodel: {agy: gemini-3-pro, claude: sonn
 def agy_harness(w):
     """An agent with `harness: agy, claude` runs on agy, goes on after a denied command,
     falls back to claude when agy is signed out, and reads with read_file inside the work
-    tree only; agy's --settings allows the agent call its tools and the scribe nothing
+    tree only; agy's --settings allows the agent call its tools and the scribe nothing;
+    an agy with an MCP server of its own is never called with -p, and claude runs
     (kit runner, fake agy and claude)."""
     fakes = os.path.join(CHECKOUT, "kit", "runner", "testdata", "bin")
     path = w.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
     logs = {n: os.path.join(w.dir, f"{n}.log") for n in ("agy", "claude")}
 
-    def fake(name, scenario):
+    def fake(name, scenario, mcp=""):
         var = f"FAKE_{name.upper()}"
         if os.path.lexists(logs[name]):
             os.remove(logs[name])
-        write(os.path.join(w.bin, name), f"#!/bin/sh\nexport {var}_SCENARIO={scenario} {var}_LOG={shlex.quote(logs[name])}\n"
-              f"exec {shlex.quote(os.path.join(fakes, name))} \"$@\"\n", 0o755)
+        write(os.path.join(w.bin, name), f"#!/bin/sh\nexport {var}_SCENARIO={scenario} {var}_LOG={shlex.quote(logs[name])} "
+              f"{var}_MCP={mcp}\nexec {shlex.quote(os.path.join(fakes, name))} \"$@\"\n", 0o755)
 
     def fake_log(name):
         if not os.path.exists(logs[name]):
@@ -2165,8 +2168,8 @@ def agy_harness(w):
     say(f"[{w.name}] $ berimbau update --yes  (output not shown)")
     quiet("update", "--yes")
 
-    def case(label, scenario, harness, agy_calls, claude_calls, summary):
-        fake("agy", scenario)
+    def case(label, scenario, harness, agy_calls, claude_calls, summary, mcp=""):
+        fake("agy", scenario, mcp)
         fake("claude", "done")
         expect(f"{label}: agy on PATH is the fake's wrapper", os.path.join(w.bin, "agy"), shutil.which("agy", path=path))
         card = json.loads(quiet("add", label, "--json", show=True)).get("id")
@@ -2203,9 +2206,15 @@ def agy_harness(w):
                               for e in map(json.loads, f)]
         say(f"[{w.name}] {label}: guard.log {decisions}")
         # the allowed path is in the card's work tree, whose name changes from run to run
+        if mcp:
+            argvs = [e["argv"][1:] for e in fake_log("agy")]
+            say(f"[{w.name}] {label}: agy was called with {argvs}")
+            expect(f"{label}: agy mcp list ran", True, ["mcp", "list"] in argvs)
+            expect(f"{label}: no agy -p, scribe included", [], [a for a in argvs if "-p" in a])
         expect(f"{label}: guard.log", {"done": ["allow git status"], "denied": ["deny curl http://example.invalid/x"],
                                        "signed_out": [],
-                                       "read": ["allow read_file README.md", "deny read_file /etc/hostname"]}[scenario],
+                                       "read": ["allow read_file README.md", "deny read_file /etc/hostname"]}
+               ["signed_out" if mcp else scenario],  # a run agy refused has no guard.log
                [re.sub(r"^(allow read_file ).*/(README\.md)$", r"\1\2", d) for d in decisions])
         expect(f"{label}: hooks.json left", [],
                glob.glob(os.path.join(w.repo, "**", ".agents", "hooks.json"), recursive=True))
@@ -2214,6 +2223,8 @@ def agy_harness(w):
     case("agy denied then done", "denied", "agy", 1, 0, "Ran it.")
     case("agy signed out", "signed_out", "claude", 0, 1, "agy skipped: agy is not signed in: run agy login --no-browser")
     case("agy reads", "read", "agy", 1, 0, "Ran it.")
+    case("agy with an MCP server", "done", "claude", 0, 1,
+         "agy skipped: agy has MCP servers of its own, which the board did not allow", mcp="server")
 
 
 SANDBOX_AGENT = ("---\nharness: claude\nmodel: sonnet\ntools: Read\nmax_budget_usd: 0.5\nsandbox: ai-jail\n---\n"

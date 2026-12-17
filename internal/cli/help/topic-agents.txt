@@ -86,7 +86,8 @@ CHECKS
 THE CLAUDE KIT (kit/runner in the berimbau repository)
   kit/runner/runner is one Python file (stdlib only, python3 3.9+). It runs an
   agent .md with `claude -p` in a headless, isolated session: only project
-  and local settings, only the MCP servers in .berimbau/mcp.json, only the
+  and local settings, only the MCP servers in .berimbau/mcp.json (none when
+  the file is absent), only the
   plugins named in the agent file (.berimbau/plugins/<name>), no permission
   prompts (anything outside allow is denied), auto memory off, and a spend
   cap. It records usage and git heads and, after the run, a cheap model writes
@@ -102,7 +103,8 @@ THE CLAUDE KIT (kit/runner in the berimbau repository)
 
   An agent with `harness: pi` runs on pi (`pi -p --mode json`) instead, with
   .berimbau/pi as its agent dir: pi reads no ~/.pi, no extensions, skills or
-  MCP servers of its own, and no project .pi files. Put models.json there for
+  MCP servers of its own, and no project .pi files. pi has no MCP at all
+  (--no-mcp), so .berimbau/mcp.json is not used. Put models.json there for
   a local model; a run without .berimbau/pi is refused. pi has no permission
   system, so the runner loads its own extension, guard.js, which blocks a
   tool or command outside allow, an edit outside the work tree, and stops the
@@ -117,6 +119,11 @@ THE CLAUDE KIT (kit/runner in the berimbau repository)
   with the person's own login (`agy login --no-browser`); a signed-out agy is
   refused and never asked for a prompt. The runner sets no HOME or config dir
   for agy and reads nothing under ~/.gemini, so isolated_home refuses the run.
+  agy gets MCP servers from no list: .berimbau/mcp.json is not used, and MCP
+  tools are denied. No flag or setting keeps `agy -p` from loading the
+  person's own servers, so a run is refused unless `agy mcp list` says there
+  is none. A disabled server refuses it too, because agy starts it: remove
+  each with `agy mcp remove <name>`.
   Plugins and resume do not work: a new run starts fresh with the full prompt,
   which must fit in one argument (128 KiB). agy denies in -p every tool its
   settings do not allow, so agent and check calls pass --settings with a
@@ -145,7 +152,10 @@ THE CLAUDE KIT (kit/runner in the berimbau repository)
   --print-timeout (from the step's timeout, 30 minutes when there is none)
   bounds agy. Usage is recorded with cost 0. meta.json has agy_version (agy
   updates itself).
-  read_file and its Path argument were seen on agy 1.5.30. Not yet verified on
+  read_file and its Path argument were seen on agy 1.5.30. Seen on agy
+  1.5.32: `agy mcp list` prints `No MCP servers configured.` when there is no
+  server and starts none; `agy -p`, signed out, starts the person's servers,
+  disabled ones too, and no server file in the work tree. Not yet verified on
   a real agy: the names of its tools other than run_command and read_file, of
   their other arguments and of the stream's fields, and whether it can write
   task.md outside the work tree. Where a name differs the call is
@@ -181,7 +191,8 @@ THE AGENT FILE (read by the runner, not by the engine)
                      by default. Only with sandbox; no item starts with -
   A harness list runs the agent on its first harness that this machine has.
   The runner moves on to the next only when a harness's preflight refuses
-  (not on PATH, no .berimbau/pi, agy signed out) or a usage limit (none is
+  (not on PATH, no .berimbau/pi, agy signed out or with an MCP server of its
+  own) or a usage limit (none is
   known for agy) refuses the run; a failed
   run, not_yet, needs_human and a spend cap end the run on the harness that
   ran. The run's meta.json says which harness and model ran. A resume stays

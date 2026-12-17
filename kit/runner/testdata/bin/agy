@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A fake agy for the kit's tests. It never calls a model and never opens a socket.
 
-It handles --version, `login --status` and -p with stream-json or json output, with an
+It handles --version, `login --status`, `mcp list` and -p with stream-json or json output, with an
 optional --settings, and fails on any other flag, a repeated one or a missing one. It logs
 one JSON line per call (argv, env var names, cwd, stdin, the prompt, the hooks file) to
 $FAKE_AGY_LOG and replays testdata/streams/agy_<scenario>.jsonl. In json output it prints
@@ -19,6 +19,10 @@ prints nothing lets the call run.
 Scenario: $FAKE_AGY_SCENARIO, else `done`. signed_out fails `login --status`;
 guard_crash makes the hook crash; skip_hook never calls it, nor does skip_hook_read,
 which replays the `read` stream; {"fake":"sleep","s":N} in a stream sleeps.
+
+`mcp list`: $FAKE_AGY_MCP, unset for no server, else `server` or `disabled` (the tables of
+a real agy 1.5.32), `fail` (exit 1), `garbage`, `empty`, `warning` (no server, but text on
+stderr) or `hang`.
 """
 
 import json
@@ -67,6 +71,21 @@ def hook_decision(command, name, info, scenario):
         return "allow"
 
 
+def mcp_list(case):
+    table = "NAME  TYPE   STATUS   COMMAND/URL\nfake  stdio  %-8s /opt/fake-mcp/server.sh\n"
+    if case == "hang":
+        time.sleep(30)
+    if case == "fail":
+        sys.stderr.write("Error: cannot read /opt/fake-mcp/config\n")
+        return 1
+    if case == "warning":
+        sys.stderr.write("warning: /opt/fake-mcp/config\n")
+    sys.stdout.write({"none": "No MCP servers configured.\n", "warning": "No MCP servers configured.\n",
+                      "server": table % "enabled", "disabled": table % "disabled",
+                      "garbage": "something else at /opt/fake-mcp\n", "empty": ""}[case])
+    return 0
+
+
 def main(argv):
     scenario = os.environ.get("FAKE_AGY_SCENARIO") or "done"
     entry = {"argv": sys.argv[:1] + argv, "env": sorted(os.environ), "cwd": os.getcwd()}
@@ -77,6 +96,9 @@ def main(argv):
     if argv == ["login", "--status"]:
         log(entry)
         return 1 if scenario == "signed_out" else 0
+    if argv == ["mcp", "list"]:
+        log(entry)
+        return mcp_list(os.environ.get("FAKE_AGY_MCP") or "none")
     opts = dict(zip(argv[::2], argv[1::2]))
     if len(argv) != 2 * len(opts) or set(opts) - {"--settings"} != set(VALUED):
         die("unexpected arguments %r" % argv[2:])

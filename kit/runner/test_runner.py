@@ -15,6 +15,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import types
 import unittest
 
 KIT = os.path.dirname(os.path.abspath(__file__))
@@ -1412,7 +1413,67 @@ class AgyKit(unittest.TestCase):
         p.wait(timeout=60)
         r = Result(p.returncode, run_dir, env["FAKE_CLAUDE_LOG"])
         r.agy, r.agy_scribes = self.calls(log)
+        r.agy_argv = [json.loads(l)["argv"][1:] for l in read(log).splitlines()] if os.path.exists(log) else []
         return r
+
+    def mcp_refused(self, case):
+        r = self.run_agent(extra={"FAKE_AGY_MCP": case})
+        self.assertEqual(r.code, 76, r.summary)
+        self.assertEqual(r.agy + r.agy_scribes, [])
+        self.assertNotIn("/opt/fake-mcp", r.summary)
+        return r
+
+    def test_mcp_server_refused(self):
+        r = self.mcp_refused("server")
+        self.assertIn("agy has MCP servers of its own, which the board did not allow", r.summary)
+        self.assertIn("agy mcp remove <name>", r.summary)
+
+    def test_mcp_disabled_server_refused(self):
+        # agy 1.5.32 starts a server marked disabled too
+        self.assertIn("agy mcp remove <name>", self.mcp_refused("disabled").summary)
+
+    def test_mcp_server_moves_down_the_chain(self):
+        self.write_agent("chain.md", AGY_AGENT % ("agy, claude", "{agy: m, claude: sonnet}", ""))
+        r = self.run_agent(agent="chain.md", extra={"FAKE_AGY_MCP": "server"})
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(r.meta["harness"], "claude")
+        self.assertEqual((len(r.calls), r.agy, r.agy_scribes), (1, [], []))
+        self.assertIn("agy skipped: agy has MCP servers of its own", r.summary)
+
+    def test_mcp_list_failure_refused(self):
+        self.assertIn("agy mcp list failed: exit 1", self.mcp_refused("fail").summary)
+
+    def test_mcp_list_unknown_output_refused(self):
+        for case in ("garbage", "empty", "warning"):
+            with self.subTest(case):
+                self.assertIn("agy mcp remove <name>", self.mcp_refused(case).summary)
+
+    def test_mcp_list_timeout_refused(self):
+        mod = load_runner()
+        mod.AGY_MCP_WAIT = 0.5
+        run = types.SimpleNamespace(project=self.project, env={"PATH": PATH, "FAKE_AGY_MCP": "hang"})
+        with self.assertRaisesRegex(mod.Refusal, "agy mcp list did not end"):
+            mod.agy_mcp(FAKE_AGY, run)
+
+    def test_mcp_checked_for_check(self):
+        md = self.write_agent("check.md", AGY_AGENT % ("agy", "m", ""))
+        job = self.new_run_dir()
+        log = os.path.join(job, "agy.log")
+        env = self.env(job, extra={"FAKE_AGY_SCENARIO": "check_pass", "FAKE_AGY_LOG": log, "BERIMBAU_JOB_DIR": job,
+                                   "FAKE_AGY_MCP": "server"})
+        p = subprocess.run([RUNNER, "check", os.path.join(self.board, "agents", md)], cwd=self.project, env=env,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        self.assertEqual(p.returncode, 76, p.stderr)
+        self.assertIn(b"agy mcp remove <name>", p.stdout + p.stderr)
+        self.assertEqual(self.calls(log), ([], []))
+
+    def test_board_mcp_json_does_not_reach_agy(self):
+        with open(os.path.join(self.board, "mcp.json"), "w") as f:
+            f.write('{"mcpServers":{"board-server":{"command":"board-mcp-command"}}}\n')
+        r = self.run_agent()
+        self.assertEqual(r.code, 0, r.summary)
+        for call in r.agy + r.agy_scribes:
+            self.assertNotRegex(" ".join(call["argv"]), "board-|mcp")
 
     def guard_log(self, r):
         return [json.loads(l) for l in read(os.path.join(r.run_dir, "guard.log")).splitlines()]
@@ -1470,6 +1531,8 @@ class AgyKit(unittest.TestCase):
                          (FAKE_AGY, "-p", ["--output-format", "stream-json", "--print-timeout"],
                           ["--model", "gemini-3-pro", "--settings"]))
         self.assertEqual(len(argv), 11)
+        order = [a[0] for a in r.agy_argv]
+        self.assertLess(r.agy_argv.index(["mcp", "list"]), order.index("-p"), order)
         self.assertEqual(self.allowed(call), ["view_file", "read_file", "run_command"])
         self.assertNotIn("--dangerously-skip-permissions", argv)
         self.assertNotIn("--settings", r.agy_scribes[0]["argv"])
