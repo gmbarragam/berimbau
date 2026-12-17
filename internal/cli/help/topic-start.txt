@@ -41,7 +41,7 @@ commit, and every machine runs the version the board has made active.
     agents/       <name>, an executable, or <name>.md, run by the runner
     checks/       <name> or <name>.md, the same
     runners/      <name>, the executable that runs .md agents and checks
-    mcp.json      optional, used by the Claude runner kit (MCP servers)
+    mcp.json      optional, MCP servers for claude agents; pi and agy ignore it
     plugins/      optional, used by the Claude runner kit (board skills)
     store/        the events, with the default file store
     runs/         what machines run: run directories, lock, cache, logs

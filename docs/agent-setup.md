@@ -430,6 +430,9 @@ The agents run `claude`, as written. For agy:
   tools, plugins and spend in `berimbau help agents`.
 - The person does any login (`agy login --no-browser`). Never read anything
   under `~/.gemini`.
+- An MCP server configured in agy, even a disabled one, refuses every agy run.
+  `agy mcp list` must say `No MCP servers configured.`; removing a server is the
+  person's choice (`agy mcp remove <name>`).
 
 For pi:
 

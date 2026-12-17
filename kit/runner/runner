@@ -1865,6 +1865,10 @@ AGY_TOKENS_PER_USD = 1000000
 AGY_DEFAULT_TIMEOUT_S, AGY_MIN_TIMEOUT_S = 1800, 60
 AGY_VERSION_WAIT, AGY_LOGIN_WAIT, AGY_PROBE_WAIT = 10, 30, 10
 AGY_SIGNED_OUT = "agy is not signed in: run agy login --no-browser"
+# `agy -p` loads every server of the person's own agy config and no flag or setting stops
+# it (agy 1.5.32), a disabled one included. So agy runs only when `agy mcp list` answers this.
+AGY_MCP_NONE = b"No MCP servers configured.\n"
+AGY_MCP_WAIT = 30
 # 2>&1, >/dev/null, 2>/dev/null, &>/dev/null, </dev/null: the only redirections allowed (as on pi).
 HARMLESS_RE = re.compile(
     r"(^|[^<>&|\w])(?:\d*>&\d+|(?:\d*|&)>>?[ \t]*/dev/null|<[ \t]*/dev/null)(?=$|[\s;&|)])", re.A)
@@ -2062,6 +2066,22 @@ def only_our_hooks(path: str) -> bool:
     return isinstance(hooks, dict) and list(hooks) == [AGY_HOOK]
 
 
+def agy_mcp(agy: str, run: Run) -> None:
+    """Refuses while agy has any MCP server. The reason goes to the card: no agy output in it."""
+    try:
+        p = subprocess.run([agy, "mcp", "list"], cwd=run.project, env=run.env, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=AGY_MCP_WAIT)
+    except subprocess.TimeoutExpired:
+        raise Refusal("agy mcp list did not end in %ds" % AGY_MCP_WAIT)
+    except OSError as e:
+        raise Refusal("agy mcp list cannot start: %s" % e)
+    if p.returncode != 0:
+        raise Refusal("agy mcp list failed: exit %d" % p.returncode)
+    if p.stdout != AGY_MCP_NONE or p.stderr:
+        raise Refusal("agy has MCP servers of its own, which the board did not allow (agy mcp list does not say "
+                      "just that there is none): remove each with agy mcp remove <name>")
+
+
 def agy_preflight(spec: Spec, run: Run) -> str:
     agy = shutil.which("agy", path=run.env.get("PATH", ""))
     if not agy:
@@ -2091,6 +2111,7 @@ def agy_preflight(spec: Spec, run: Run) -> str:
         raise Refusal(AGY_SIGNED_OUT)
     if p.returncode != 0:
         raise Refusal("agy login --status failed: exit %d" % p.returncode)
+    agy_mcp(agy, run)
     return agy
 
 
