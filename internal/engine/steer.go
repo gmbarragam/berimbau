@@ -118,12 +118,27 @@ func writeSteer(dir, id, text string) error {
 	return os.Rename(tmp, filepath.Join(dir, id+steerExt))
 }
 
-func steerIDs(c state.Card) []string {
-	var ids []string
-	for _, s := range c.Steers {
-		ids = append(ids, s.ID)
+// maxFed bounds the messages of one BERIMBAU_FEEDBACK: a runner keeps only the tail of a
+// long one, so a message cut off it would be dropped unread by the run's answer.
+const maxFed = 40 << 10
+
+// fed is the oldest pending messages that fit in one feedback; the rest wait for a later run.
+func fed(pending []state.Steer) []state.Steer {
+	size := 0
+	for i, s := range pending {
+		if size += len(s.Text) + 2; size > maxFed {
+			return pending[:i]
+		}
 	}
-	return ids
+	return pending
+}
+
+func steerIDs(steers []state.Steer) []string {
+	var out []string
+	for _, s := range steers {
+		out = append(out, s.ID)
+	}
+	return out
 }
 
 // delivered fills d.SteerDelivered from the messages the runner of run moved to delivered/,
@@ -141,7 +156,7 @@ func (t *ticker) delivered(ctx context.Context, c state.Card, run string, d *eve
 	if err != nil {
 		return c, err
 	}
-	for _, id := range steerIDs(now) {
+	for _, id := range steerIDs(now.Steers) {
 		if slices.ContainsFunc(entries, func(f fs.DirEntry) bool { return f.Name() == id+steerExt }) {
 			d.SteerDelivered = append(d.SteerDelivered, id)
 		}

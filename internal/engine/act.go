@@ -117,7 +117,7 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch, ct *CardTic
 	}
 	run := t.log.IDs.New(c.Head)
 	claim := t.event(c, event.Claimed, &run, event.ClaimedData{Slot: a.Slot, Agent: a.Agent.Name, Entry: a.Entry,
-		Attempt: a.Attempt, ResumeOf: a.ResumeOf, Enter: a.Enter, When: a.When, Steers: steerIDs(c)}, nil)
+		Attempt: a.Attempt, ResumeOf: a.ResumeOf, Enter: a.Enter, When: a.When, Steers: steerIDs(fed(c.Steers))}, nil)
 	t.at("before claimed")
 	// Counted before the claim, so a launch that fails from here on keeps its units: the
 	// claim may be in the log. Only a stale claim gives them back.
@@ -222,7 +222,7 @@ func (t *ticker) feedback(c state.Card, limit time.Duration) ([]byte, bool) {
 			out = append(bytes.TrimRight(out, "\n"), "\n\n"...)
 		}
 		out = append(out, "A person sent these messages about this card:\n"...)
-		for _, s := range c.Steers {
+		for _, s := range fed(c.Steers) {
 			out = fmt.Appendf(out, "\n%s\n", strings.TrimSpace(s.Text))
 		}
 	}

@@ -14,7 +14,8 @@ What steer prints says when the message is read:
 
 A message stays pending, and `berimbau card` shows it, until the runner
 reports it delivered or a run that had it in its feedback ends with an answer.
-A refusal or a usage limit of the kit runner is not an answer.
+A refusal or a usage limit of the kit runner is not an answer. One run's
+feedback takes the oldest 40 KiB of messages; the rest wait for a later run.
 The kit runner's delivery is untested against a real claude, agy or pi: it
 follows their documented input formats and was run against fakes.
 

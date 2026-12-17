@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -119,6 +120,25 @@ func TestUndeliveredSteerReachesNextRun(t *testing.T) {
 	}
 	if len(c.Steers) != 0 {
 		t.Errorf("still pending after an answer: %+v", c.Steers)
+	}
+}
+
+// A runner keeps the last 64 KiB of the feedback: a run is given only what fits.
+func TestSteersPastTheFeedbackBoundWait(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, noteBoard, map[string]string{"agents/work": counted + keepFeedback})
+	id := b.newCard("").ID
+	for i := range 6 {
+		m := fmt.Sprintf("message %d ", i)
+		b.steer(id, m+strings.Repeat("x", engine.MaxSteer-len(m)))
+	}
+	c := b.until(id, "done", is(state.Done))
+	got := b.read("feedback1")
+	if len(got) > 48<<10 || !strings.Contains(got, "message 3 ") || strings.Contains(got, "message 4 ") {
+		t.Errorf("feedback of %d bytes", len(got))
+	}
+	if len(c.Steers) != 2 {
+		t.Errorf("pending %d messages, want the 2 that were not given", len(c.Steers))
 	}
 }
 

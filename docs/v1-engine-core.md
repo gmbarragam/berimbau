@@ -195,7 +195,8 @@ keeps it, and so does every step change (`TestSteeredStaysPendingAcrossSteps`,
 So a runner must give the agent `BERIMBAU_FEEDBACK` on a resumed run too, as the kit runner does: the engine cannot
 tell whether it was read. A runner that knows no agent read it writes `"feedback_unread": true` in `meta.json`, and the
 messages in it stay pending even when the run ends `needs_human`, as the kit runner does on a refusal and on a usage
-limit (`TestUnreadFeedbackKeepsItsSteers`). An older berimbau that reads a card with `steered` reports it as written by
+limit (`TestUnreadFeedbackKeepsItsSteers`). One feedback takes only the oldest 40 KiB of messages, since a runner
+keeps the tail of a long one (`TestSteersPastTheFeedbackBoundWait`). An older berimbau that reads a card with `steered` reports it as written by
 a newer berimbau and holds the card.
 
 ## 6. Why WIP has a reservation
