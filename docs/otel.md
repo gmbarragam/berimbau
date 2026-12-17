@@ -106,7 +106,11 @@ this was written; **they were not checked against the current document**.
 - A card lives for days and waits on people; a pipeline run usually does not.
 - A step visit is neither a pipeline run nor a task run. It carries the task attributes.
 - There is no result for `not_yet` (sent as `failure`) or `needs_human` (sent as `skip`).
-  A step left by `moved` or `rejected` is `failure`. `berimbau.outcome` keeps the raw word.
+  A step left by `rejected` is `failure`; one left by `moved`, which a person or a route uses
+  in either direction, is `skip`. A run closed by a cancel or a move (`cancelled`,
+  `superseded`) is `cancellation`. `berimbau.outcome` keeps the raw word.
+- A run whose card was moved or cancelled while it ran stays under the visit that claimed it,
+  and can end after that visit's span does.
 
 ## What the numbers do not say
 

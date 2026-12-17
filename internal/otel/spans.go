@@ -206,8 +206,11 @@ func visitEnd(k event.Kind) (outcome, result string) {
 		return string(k), resultSuccess
 	case event.Cancelled:
 		return string(k), resultCancellation
+	case event.Moved:
+		// A person's move goes either way, and the history alone does not say which.
+		return string(k), resultSkip
 	}
-	return string(k), resultFailure // sent back: moved or rejected
+	return string(k), resultFailure // rejected: sent back
 }
 
 // result maps a run's or a check's outcome to the nearest result of the conventions.

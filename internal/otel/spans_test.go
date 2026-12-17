@@ -114,7 +114,7 @@ func TestTraceOfCard(t *testing.T) {
 		"check|tests|step|success|10:05:58|10:06:00",
 		"step|build|card|success|10:01:00|10:07:00",
 		"parked|parked|step||10:08:00|10:08:00",
-		"step|review|card|failure|10:07:00|10:09:00",
+		"step|review|card|skip|10:07:00|10:09:00",
 		"step|ship|card|success|10:09:00|10:10:00",
 		"card|card||success|10:01:00|10:10:00",
 	}, "\n")
