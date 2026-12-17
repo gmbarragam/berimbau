@@ -7,8 +7,8 @@ Usage: scripts/verify [--scenario NAME]... [--keep]
 import sys
 
 try:
-    import argparse, contextlib, copy, fcntl, glob, json, os, pty, re, select, shlex, shutil, signal, socket, struct
-    import subprocess, tempfile, termios, time, urllib.request
+    import argparse, contextlib, copy, fcntl, glob, http.client, http.server, json, os, pty, re, select, shlex, shutil
+    import signal, socket, struct, subprocess, tempfile, termios, threading, time, urllib.request
 except ImportError as e:
     sys.exit(f"verify: FAIL setup: python modules: expected the standard library, got {e}")
 
@@ -309,6 +309,22 @@ scenarios:
                 of the other's card, and each one's tick takes only their own.
                 Then ana adds a card and assigns it to bob: ana's tick leaves
                 it and bob's takes it.
+
+  shared-board  needs ai-memory on PATH, else it says it skipped. Two or three
+                people, each with their own HOME, key, config and checkout, on one
+                ai-memory project behind a counting proxy: visibility, takes and
+                claim races, two serve loops, one identity on two checkouts, wip
+                and pause, wake, a killed serve, an outage, flow versions, joining
+                and requests per tick at 10 and 200 cards. It passes on today's
+                behaviour and prints a "breaks: R<n>" line for each break of
+                docs/shared-board.md.
+
+  shared-board-branches
+                two people, each with a clone of one bare origin, on a shared file
+                store: a card handed to the other machine with and without a push,
+                two cards that share a branch name, who merges, and that no card
+                adds a commit under .berimbau/. Passes on today's behaviour and
+                prints its "breaks: R<n>" lines.
 
   copy-store    needs ai-memory on PATH, else it says it skipped. A board on
                 the file store with a card done and one idle: boards pause, then
@@ -3857,6 +3873,598 @@ def copy_store(w):
             raise Failure("copy-store with the right key", "every page copied", one_line(finished))
 
 
+# The shared-board scenarios: several people on one board (docs/shared-board.md). They
+# assert today's behaviour; a card that fixes a break flips the assertion beside it.
+
+# Both agents wait while their machine has the file `hold` (2 minutes at most), so a run
+# stays in flight for as long as a step needs it, however loaded the host is.
+HOLD = 'i=0\nwhile [ -f "$HOME/hold" ] && [ $i -lt 1200 ]; do sleep 0.1; i=$((i+1)); done\n'
+# The agent of shared-board: notes on its machine what it ran, after `sleep` seconds if set.
+SHARED_AGENT = ('#!/bin/sh\n' + HOLD + '[ -f "$HOME/sleep" ] && sleep "$(cat "$HOME/sleep")"\n'
+                'echo "$BERIMBAU_CARD_ID" >> "$HOME/ran"\n')
+# The agent of shared-board-branches: the shipped builder's two branch commands, one
+# commit per step, and a push when its machine has the file `push`.
+BRANCH_AGENT = ('#!/bin/sh\nset -e\n' + HOLD +
+                'cd "$BERIMBAU_WORKSPACE"\nb=card/$(printf %.8s "$BERIMBAU_CARD_ID")\n'
+                'git switch -q "$b" 2>/dev/null || git switch -q -c "$b"\n'
+                'echo "$BERIMBAU_CARD_ID" > "$BERIMBAU_STEP-$(basename "$HOME").txt"\ngit add .\n'
+                'git commit -qm "$BERIMBAU_STEP by $(basename "$HOME")"\n'
+                'if [ -f "$HOME/push" ]; then git push -q origin "$b" 2>"$HOME/push.err" || true; fi\n')
+
+
+def breaks(w, n, line):
+    say(f"[{w.name}] breaks: R{n} {line}")
+
+
+def shown(w, text):
+    return text.replace(w.dir, "<tmp>").rstrip("\n")
+
+
+def until(step, ready, within=DONE_TIMEOUT):
+    deadline = time.monotonic() + within
+    while not ready():
+        if time.monotonic() > deadline:
+            raise Failure(step, f"it within {within}s", "a timeout")
+        time.sleep(0.2)
+
+
+class Person:
+    """One person's machine: its own HOME, config, state and checkout of the bare origin."""
+
+    def __init__(self, w, dir_name, login, store, auto_take=False, wip=None, register=True):
+        self.w, self.name = w, dir_name
+        self.home = os.path.join(w.dir, dir_name)
+        self.repo = os.path.join(self.home, "checkout")
+        self.config = os.path.join(self.home, ".config", "berimbau", "config.toml")
+        self.env = w.env()
+        self.env.update(HOME=self.home, XDG_CONFIG_HOME=os.path.join(self.home, ".config"),
+                        XDG_STATE_HOME=os.path.join(self.home, "state"), BERIMBAU_CONFIG=self.config)
+        os.makedirs(os.path.dirname(self.config))
+        shutil.copy(os.path.join(w.home, ".gitconfig"), self.home)
+        self.write_config(f'identity = "github:{login}"\n', store, auto_take, wip)
+        subprocess.run(["git", "clone", "-q", os.path.join(w.dir, "origin.git"), self.repo], env=self.env,
+                       check=True, capture_output=True, timeout=COMMAND_TIMEOUT)
+        if register:  # by hand: only init registers, and it refuses a cloned board (R7)
+            write(os.path.join(os.path.dirname(self.config), "boards.toml"),
+                  f"[[board]]\npath = {json.dumps(self.repo)}\n")
+
+    def write_config(self, identity, store, auto_take=False, wip=None):
+        write(self.config, identity + f'machine = "{self.name}-pc"\n'
+              + ("auto_take = true\n" if auto_take else "") + (f"wip = {wip}\n" if wip else "") + "\n" + store)
+
+    def start(self, *args):
+        return subprocess.Popen([self.w.binary, *args], cwd=self.repo, env=self.env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def run(self, argv, show=False, want=0):
+        done = subprocess.run(argv, cwd=self.repo, env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, errors="replace", timeout=COMMAND_TIMEOUT)
+        line = shlex.join([os.path.basename(argv[0])] + argv[1:])
+        if show or (want is not None and done.returncode != want):
+            say(shown(self.w, f"[{self.name}] $ {line}\n{done.stdout}{done.stderr}"))
+        if want is not None and done.returncode != want:
+            raise Failure(f"{self.name}: {line}", f"exit {want}", f"exit {done.returncode}")
+        return done
+
+    def do(self, *args, **kw):
+        done = self.run([self.w.binary, *args], **kw)
+        return done.stdout + done.stderr
+
+    def git(self, *args, **kw):
+        return self.run(["git", *args], **kw).stdout
+
+    def add(self, title):
+        return json.loads(self.do("add", "--no-take", title, "--json"))["id"]
+
+    def card(self, card):
+        return json.loads(self.do("card", card, "--json"))
+
+    def cards(self):
+        return json.loads(self.do("status", "--done", "--json"))["cards"]  # open and done ones
+
+    def hold(self, card):
+        return (self.card(card).get("hold") or {}).get("reason")
+
+    def ran(self):
+        try:
+            with open(os.path.join(self.home, "ran"), encoding="utf-8") as f:
+                return f.read().split()
+        except FileNotFoundError:
+            return []
+
+    def set(self, name, value=""):
+        write(os.path.join(self.home, name), str(value))
+
+    def unset(self, name):
+        os.remove(os.path.join(self.home, name))
+
+    def tick_until(self, card, status):
+        def ready():
+            self.do("tick")
+            return self.card(card)["status"] == status
+        try:
+            until(f"{self.name}: card {card} {status}", ready)
+        except Failure:
+            say(shown(self.w, self.do("card", card)))
+            raise
+
+
+def seed_origin(w, board, agent):
+    """A repository with a committed board, pushed to a bare origin."""
+    for name in ("gh", "claude"):  # first on PATH: the real ones are never run
+        write(os.path.join(w.bin, name), "#!/bin/sh\nexit 1\n", 0o755)
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), board)
+    write(os.path.join(w.repo, ".berimbau", "agents", "ok"), agent, 0o755)
+    commit_board(w)
+    w.git("clone", "-q", "--bare", w.repo, os.path.join(w.dir, "origin.git"), cwd=w.dir)
+
+
+class Counter:
+    """A loopback proxy in front of ai-memory that counts requests and bytes, and can
+    drop every connection, as a server that is down does."""
+
+    def __init__(self, url):
+        self.seen, self.down = [], False
+        counter, target = self, url.split("//", 1)[1]
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def forward(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if counter.down:
+                    self.close_connection = True
+                    return
+                conn = http.client.HTTPConnection(target, timeout=30)
+                try:
+                    conn.request(self.command, self.path, body or None,
+                                 {k: v for k, v in self.headers.items() if k.lower() != "host"})
+                    answer = conn.getresponse()
+                    data = answer.read()
+                finally:
+                    conn.close()
+                counter.seen.append((self.command, self.path, len(body) + len(data)))
+                with contextlib.suppress(ConnectionError):  # the client was a serve this scenario killed
+                    self.reply(answer, data)
+
+            def reply(self, answer, data):
+                self.send_response(answer.status)
+                for k, v in answer.getheaders():
+                    if k.lower() not in ("content-length", "transfer-encoding", "connection", "date", "server"):
+                        self.send_header(k, v)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_GET = do_POST = do_DELETE = forward
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def measure(self, act):
+        """Run act and sum up its requests: (all, page lists, writes, KiB)."""
+        start = len(self.seen)
+        act()
+        got = self.seen[start:]
+        return (len(got), sum(1 for m, p, _ in got if m == "GET" and p.split("?")[0].endswith("/pages")),
+                sum(1 for m, _, _ in got if m == "POST"), round(sum(n for _, _, n in got) / 1024, 1))
+
+
+def together(*procs):
+    """Wait for processes started together. Returns each one's output."""
+    out = []
+    for p in procs:
+        try:
+            out.append("".join(p.communicate(timeout=COMMAND_TIMEOUT)))
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            raise Failure("concurrent commands", f"an end within {COMMAND_TIMEOUT}s", "a timeout")
+    return out
+
+
+def shared_board(w):
+    """Several people, each with their own machine and key, on one ai-memory board."""
+    if shutil.which("ai-memory", path=w.env().get("PATH")) is None:
+        say(f"[{w.name}] skipped: ai-memory is not on PATH")
+        return
+    board = '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\n'
+    seed_origin(w, board, SHARED_AGENT)
+    with ai_memory(w, "ana", "bob", "cid") as (url, *keys):
+        proxy = Counter(url)
+        try:
+            shared_board_on(w, proxy, dict(zip(("ana", "bob", "cid"), keys)))
+        finally:
+            proxy.close()
+
+
+def shared_board_on(w, proxy, keys):
+    def step(label):
+        say(f"[{w.name}] step: {label}")
+
+    def store(login, project="team"):
+        path = os.path.join(w.dir, f"{login}.key")
+        write(path, keys[login] + "\n", 0o600)
+        return f'[store]\nkind = "ai-memory"\nurl = "{proxy.url}"\nkey_file = "{path}"\nproject = "{project}"\n'
+
+    def person(dir_name, login, project="team", **kw):
+        p = Person(w, dir_name, login, store(login, project), **kw)
+        p.do("update", "--yes")
+        return p
+
+    ana, bob = person("ana", "ana"), person("bob", "bob")
+
+    step("visibility")
+    card = ana.add("seen by both")
+    expect("bob sees ana's card", True, card in [c["id"] for c in bob.cards()])
+    bob.do("status", show=True)
+    pages = len(proxy.seen)
+    bob.do("card", "01m0000000000000000000000z", show=True, want=1)
+    expect("an unknown card writes nothing", 0, sum(1 for m, _, _ in proxy.seen[pages:] if m == "POST"))
+
+    step("take-across")
+    ana.do("take", card)
+    out = bob.do("take", card, show=True)
+    expect("no warning when bob takes ana's idle card", False, "warning" in out)
+    expect("ana's hold after it", "taken_elsewhere", ana.hold(card))
+    breaks(w, 5, "bob takes a card ana consented to while it is idle, with no warning")
+    bob.set("hold")
+    bob.do("tick")
+    out = ana.do("take", card, show=True, want=1)
+    expect("taking a running card names the other machine", True, "on bob-pc: stop it there first" in out)
+    bob.unset("hold")
+    bob.tick_until(card, "done")
+
+    step("claim-race")
+    for i in range(3):
+        card = ana.add(f"race {i}")
+        together(ana.start("take", card), bob.start("take", card))
+        together(ana.start("tick"), bob.start("tick"))
+        until("the race's card is done", lambda: (together(ana.start("tick"), bob.start("tick")),
+                                                  ana.card(card)["status"] == "done")[1])
+        expect(f"runs of race card {i}", 1, (ana.ran() + bob.ran()).count(card))
+    say(f"[{w.name}] 3 races of take and tick on two machines: one run each")
+
+    step("two-serves")
+    for p, login in ((ana, "ana"), (bob, "bob")):
+        p.write_config(f'identity = "github:{login}"\n', store(login), auto_take=True)
+    mine = {p: [p.add(f"{p.name} card {i}") for i in range(3)] for p in (ana, bob)}
+
+    def both_serve():
+        together(ana.start("serve", "--once"), bob.start("serve", "--once"))
+        status = {c["id"]: c["status"] for c in ana.cards()}
+        return all(status[c] == "done" for ids in mine.values() for c in ids)
+
+    until("six cards done under two serves", both_serve)
+    for p, ids in mine.items():
+        for c in ids:
+            expect(f"who ran {p.name}'s card", (1, 1), (p.ran().count(c), (ana.ran() + bob.ran()).count(c)))
+    say(f"[{w.name}] two serve loops, 6 cards: each ran once, on its creator's machine")
+
+    step("same-identity")
+    ana2 = person("ana2", "ana", auto_take=True)
+    ana.set("sleep", 1)
+    ana2.set("sleep", 1)
+    cards = [ana.add(f"one identity {i}") for i in range(3)]
+    for c in cards:
+        together(ana.start("tick"), ana2.start("tick"))
+    consents = []
+    for _ in range(4):
+        together(ana.start("tick"), ana2.start("tick"))
+        consents.append([(ana.card(c).get("consent") or {}).get("checkout") for c in cards])
+        time.sleep(0.6)
+    until("the cards of one identity are done", lambda: (together(ana.start("tick"), ana2.start("tick")),
+          all(ana.card(c)["status"] == "done" for c in cards))[1])
+    for i, c in enumerate(cards):
+        expect(f"runs of one-identity card {i}", 1, (ana.ran() + ana2.ran()).count(c))
+        expect(f"card {i}: consent settles on one checkout", 1, len({row[i] for row in consents if row[i]}))
+    say(f"[{w.name}] one identity, two checkouts, auto_take: one run each, consent did not move back and forth")
+    ana.unset("sleep")
+
+    step("wip")
+    for p, login in ((ana, "ana"), (bob, "bob")):
+        p.write_config(f'identity = "github:{login}"\n', store(login), wip=1)
+        p.set("hold")
+    one, two = ana.add("wip one"), bob.add("wip two")
+    ana.do("take", one)
+    bob.do("take", two)
+    ana.do("tick")
+    bob.do("tick")
+    expect("runs at once with wip = 1", ["ana-pc", "bob-pc"],
+           [ana.card(c)["active"]["machine"] for c in (one, two)])
+    breaks(w, 9, "wip = 1 and two machines run two cards at once")
+    ana.unset("hold")
+    bob.unset("hold")
+    ana.tick_until(one, "done")
+    bob.tick_until(two, "done")
+    ana.do("boards", "pause", ".", show=True)
+    three = bob.add("after ana's pause")
+    bob.do("take", three)
+    expect("bob's tick launches while ana is paused", True, "launch" in bob.do("tick", show=True))
+    breaks(w, 10, "ana's pause stops nobody else")
+    ana.do("boards", "resume", ".")
+    bob.tick_until(three, "done")
+
+    step("wake")
+    wake = os.path.join(bob.home, "state", "berimbau", "wake")
+    before = os.stat(wake).st_mtime_ns
+    ana.add("no wake")
+    expect("bob's wake file after ana's add", before, os.stat(wake).st_mtime_ns)
+    breaks(w, 12, "another machine's write wakes no serve here: it waits for the next interval")
+
+    step("killed-serve")
+    card = ana.add("killed serve")
+    ana.do("take", card)
+    ana.set("hold")
+    serving = ana.start("serve", "--interval", "1s")
+    try:
+        until("ana's serve has a run in flight", lambda: ana.card(card).get("active"))
+    finally:
+        serving.kill()  # by its pid: the supervisor is in its own session
+        serving.communicate()
+    bob.do("tick")
+    expect("bob leaves ana's run", "taken_elsewhere", bob.hold(card))
+    ana.unset("hold")
+    ana.tick_until(card, "done")
+    expect("runs of the card whose serve was killed", (1, 0), (ana.ran().count(card), bob.ran().count(card)))
+    say(f"[{w.name}] serve killed with a run in flight: the other machine left it, a tick collected it once")
+
+    step("store-down")
+    card = ana.add("store down")
+    ana.do("take", card)
+    ana.set("sleep", 2)
+    ana.do("tick")
+    proxy.down = True
+    time.sleep(3)
+    ana.do("tick", show=True, want=None)
+    proxy.down = False
+    ana.tick_until(card, "done")
+    expect("runs across an outage", 1, ana.ran().count(card))
+    ana.unset("sleep")
+
+    step("duplicates")
+    ids = [json.loads(o)["id"] for o in together(*(p.start("add", "--no-take", "same title", "--json")
+                                                   for p in (ana, bob)))]
+    expect("two adds with one title", 2, len(set(ids) & {c["id"] for c in ana.cards()}))
+    say(f"[{w.name}] same title added at once: two cards, ids {ids}")
+
+    step("flow-versions")
+    idle, flying = bob.add("idle on bob"), bob.add("in flight on bob")
+    bob.do("take", idle)
+    bob.do("take", flying)
+    bob.set("hold")
+    bob.write_config('identity = "github:bob"\n', store("bob"), wip=1)
+    bob.do("tick")
+    running = [c for c in (idle, flying) if bob.card(c).get("active")]
+    expect("one of bob's cards runs", 1, len(running))
+    flying, idle = running[0], idle if running[0] == flying else flying
+    bob.do("boards", "pause", ".")  # the other one stays idle
+    write(os.path.join(ana.repo, ".berimbau", "board.toml"), "# v2\n" + '[[step]]\nid = "work"\n'
+          'agents = [{ name = "ok" }]\n')
+    ana.git("commit", "-qam", "flow v2")
+    ana.git("push", "-q", "origin", "main")
+    ana.do("update", "--yes", show=True)
+    bob.unset("hold")
+    until("bob's run in flight is collected", lambda: (bob.do("tick"), not bob.card(flying).get("active"))[1])
+    bob.do("tick", show=True)
+    view = bob.card(flying)
+    expect("bob's run in flight is collected, and the card does not move on", (1, None, "running"),
+           (bob.ran().count(flying), view.get("active"), view["status"]))
+    expect("bob's idle card", "flow_outdated", bob.hold(idle))
+    bob.do("card", idle, show=True)
+    breaks(w, 6, "one person's update holds every card on every checkout that has not pulled: flow_outdated")
+    head = bob.git("rev-parse", "HEAD")
+    bob.do("update", "--yes", show=True, want=None)
+    say(f"[{w.name}] bob's update moved bob's HEAD: {head != bob.git('rev-parse', 'HEAD')}")
+    probe = ana.add("still on v2")
+    ana.do("take", probe)  # take refuses a checkout whose flow is not the board's
+    expect("bob's cards after bob's own update", (None, None), (bob.hold(idle), bob.hold(flying)))
+    bob.do("boards", "resume", ".")
+    bob.tick_until(idle, "done")
+    bob.tick_until(flying, "done")
+
+    pulled = bob.add("pulled by hand")
+    bob.do("take", pulled)
+    bob.do("boards", "pause", ".")
+    with open(os.path.join(ana.repo, ".berimbau", "board.toml"), "a", encoding="utf-8") as f:
+        f.write("# v3\n")
+    ana.git("commit", "-qam", "flow v3")
+    ana.git("push", "-q", "origin", "main")
+    ana.do("update", "--yes")
+    bob.git("pull", "-q", "--ff-only", "origin", "main")
+    bob.do("update", "--yes", show=True)
+    expect("the card after git pull, then update", "flow_changed", bob.hold(pulled))
+    bob.do("card", pulled, show=True)
+    breaks(w, 8, "a machine that pulls with git before `update` keeps its cards held flow_changed until a take")
+    bob.do("boards", "resume", ".")
+    bob.do("take", pulled)
+    bob.tick_until(pulled, "done")
+
+    step("join")  # the last board of one card; load has boards of its own
+    cid = Person(w, "cid", "cid", store("cid"), register=False)
+    cid.write_config("", store("cid"))
+    cid.do("status", show=True, want=None)
+    cid.write_config('identity = "github:cid"\n', store("cid"))
+    write(os.path.join(w.dir, "cid.key"), "", 0o600)
+    cid.do("status", show=True, want=1)
+    with open(os.path.join(w.dir, "aimemory", "data", "auth-tokens", "default"), encoding="utf-8") as f:
+        write(os.path.join(w.dir, "cid.key"), f.read(), 0o600)
+    out = cid.do("status", show=True, want=1)
+    expect("the root token is refused", True, "not a personal aim_ key" in out)
+    write(os.path.join(w.dir, "cid.key"), keys["cid"] + "\n", 0o600)
+    cid.do("status", show=True)
+    cid.do("update", "--yes", show=True)
+    expect("there is no doctor command", True, 'unknown command "doctor"' in cid.do("doctor", want=None))
+    say(f'[{w.name}] berimbau doctor: unknown command "doctor"')
+    cid.do("boards", show=True)
+    cid.do("serve", "--once", show=True, want=None)
+    out = cid.do("init", "--runner", "none", show=True, want=1)
+    expect("init refuses the cloned board", True, ".berimbau" in out)
+    expect("the clone stays unregistered", True, "no boards registered" in cid.do("boards"))
+    breaks(w, 7, "a clone of a board cannot be registered by any command, so serve never runs it")
+
+    step("load")
+    idle_bytes = {}
+    for size in (10, 200):
+        project = f"load{size}"
+        people = [person(f"{n}-{size}", n, project) for n in ("ana", "bob", "cid")]
+        for i in range(size):
+            people[0].add(f"card {i}")
+
+        def forget(p):
+            shutil.rmtree(os.path.join(p.repo, ".berimbau", "runs", "cache"), ignore_errors=True)
+
+        listed = len(people[1].cards())
+        expect(f"{size} cards are all listed", size, listed)
+        forget(people[1])
+        cold = proxy.measure(lambda: people[1].do("tick"))
+        for p in people:
+            p.do("tick")
+        for n in (1, 2, 3):
+            started = time.monotonic()
+            warm = proxy.measure(lambda: [p.do("tick") for p in people[:n]])
+            took = time.monotonic() - started
+            expect(f"one list per idle warm tick, {n} serves", (n, 0), (warm[1], warm[2]))
+            if n == 1:
+                idle_bytes[size] = warm[3]
+            say(f"[{w.name}] load: {size} cards, {n} idle warm tick(s): {warm[0]} requests, {warm[3]} KiB, "
+                f"{took:.2f}s; per hour at 15s: {warm[0] * 240} requests, {warm[3] * 240 / 1024:.1f} MiB")
+        say(f"[{w.name}] load: {size} cards, 1 cold tick: {cold[0]} requests, {cold[3]} KiB")
+        first = people[1].cards()[0]["id"]
+        people[1].do("take", first)
+        busy = proxy.measure(lambda: people[1].do("tick"))
+        other = proxy.measure(lambda: people[0].do("tick"))
+        say(f"[{w.name}] load: {size} cards, one busy tick: {busy[0]} requests ({busy[2]} writes, {busy[3]} KiB); "
+            f"each other machine's next tick: {other[0]} requests ({other[3]} KiB)")
+    expect("an idle tick's bytes grow with the board", True, idle_bytes[200] > 10 * idle_bytes[10])
+    breaks(w, 11, "every idle tick of every machine downloads the whole page list, so its cost grows with the board")
+
+
+def shared_board_branches(w):
+    """Two machines, one bare origin and a shared file store: where each card's commits are."""
+    board = ('workspace = ".berimbau/workspace"\n\n[[step]]\nid = "build"\nagents = [{ name = "ok" }]\n'
+             'next = "polish"\n\n[[step]]\nid = "polish"\nagents = [{ name = "ok" }]\n')
+    seed_origin(w, board, BRANCH_AGENT)
+    root = json.dumps(os.path.join(w.dir, "store"))
+    ana, bob = (Person(w, n, n, f'[store]\nkind = "file"\nroot = {root}\n') for n in ("ana", "bob"))
+    for p in (ana, bob):
+        p.do("update", "--yes")
+
+    def step(label):
+        say(f"[{w.name}] step: {label}")
+
+    def branch(card):
+        return f"card/{card[:8]}"
+
+    def subjects(p, ref):
+        return p.git("log", "--format=%s", f"main..{ref}", want=None).splitlines()
+
+    used = set()
+
+    def fresh(title):
+        """A card whose branch name no earlier card of this scenario has (that is R3's step)."""
+        while True:
+            card = ana.add(title)
+            if branch(card) not in used:
+                used.add(branch(card))
+                return card
+            time.sleep(0.3)
+
+    def handoff(push, fetch):
+        card = fresh(f"handoff push={push} fetch={fetch}")
+        if push:
+            ana.set("push")
+        ana.do("take", card)
+        ana.set("hold")  # a build that ended before the pause would start polish here
+        ana.do("tick")
+        ana.do("boards", "pause", ".")
+        ana.unset("hold")
+        ana.tick_until(card, "idle")
+        until("ana's build is collected", lambda: (ana.do("tick"), ana.card(card)["step"] == "polish")[1])
+        if push:
+            ana.unset("push")
+        if fetch:
+            bob.git("fetch", "-q", "origin")
+        bob.set("push")
+        bob.do("take", card, show=True)
+        bob.tick_until(card, "done")
+        bob.unset("push")
+        ana.do("boards", "resume", ".")
+        got = subjects(bob, branch(card))
+        say(f"[{w.name}] push={push} fetch={fetch}: bob's {branch(card)} holds {got}; "
+            f"card status {bob.card(card)['status']}")
+        return card, got
+
+    step("unpushed-handoff")
+    card, got = handoff(push=False, fetch=False)
+    expect("bob's branch without ana's push", ["polish by bob"], got)
+    breaks(w, 1, "bob takes the next step and it starts from main: ana's unpushed commit is not in the branch")
+
+    step("pushed-handoff")
+    card, got = handoff(push=True, fetch=False)
+    expect("bob's branch when bob has not fetched", ["polish by bob"], got)
+    with open(os.path.join(bob.home, "push.err"), encoding="utf-8") as f:
+        err = f.read()
+    say(shown(w, err))
+    expect("bob's push is rejected", True, "rejected" in err)
+    breaks(w, 3, "ana pushed, but the workspace hook fetches only main: bob's branch diverges and its push is rejected")
+    card, got = handoff(push=True, fetch=True)
+    expect("bob's branch after a fetch by hand", ["polish by bob", "build by ana"], got)
+
+    step("branch-names")
+    for attempt in range(8):
+        a, b = ana.add("same second on ana"), bob.add("same second on bob")
+        if a[:8] == b[:8] and branch(a) not in used:
+            used.add(branch(a))
+            break
+        time.sleep(0.3)
+    expect("two cards of one second share a branch name", branch(a), branch(b))
+    say(f"[{w.name}] cards {a} and {b} both use {branch(a)}")
+    ana.set("push")
+    ana.do("take", a)
+    ana.tick_until(a, "done")
+    bob.git("fetch", "-q", "origin")
+    bob.set("push")
+    bob.do("take", b)
+    bob.tick_until(b, "done")
+    got = subjects(bob, branch(b))
+    say(f"[{w.name}] bob's {branch(b)} holds {got}")
+    expect("bob's card went onto ana's card's branch", ["polish by bob", "build by bob", "polish by ana",
+                                                        "build by ana"], got)
+    breaks(w, 2, "two cards added within about a second share card/<id8>: the second is built on the first's branch")
+    bob.unset("push")
+
+    step("merge")
+    ana.unset("push")
+    kept = fresh("never pushed")
+    ana.do("take", kept)
+    ana.tick_until(kept, "done")
+    bob.git("fetch", "-q", "origin")
+    bob.git("rev-parse", "--verify", "origin/" + branch(kept), show=True, want=128)
+    breaks(w, 4, "a card is done while its commits are only on the machine that ran it")
+    bob.git("merge", "-q", "--no-ff", "--no-edit", "origin/" + branch(card))
+    bob.git("push", "-q", "origin", "main")
+    expect("the merged card's status is what it was", "done", ana.card(card)["status"])
+    say(f"[{w.name}] bob merged ana's and bob's {branch(card)} with plain git and pushed main; the card was done before")
+
+    step("git-traffic")
+    ana.git("fetch", "-q", "origin")
+    board_log = ana.git("log", "--all", "--since=2020-01-01", "--until=2099-01-01", "--format=%s", "--",
+                        ".berimbau", show=True).splitlines()
+    expect("commits under .berimbau/ after all those cards", ["add berimbau board"], board_log)
+    tracked = ana.git("ls-files", ".berimbau", ".gitignore", show=True).split()
+    expect("no per-card file is tracked", [], [f for f in tracked if "/runs/" in f or "/cards/" in f])
+    ana.run(["cat", ".gitignore"], show=True)
+
+
 def help_groups(w):
     """The command list of help and of the usage error: five groups, each one alphabetical."""
     want = [("start and keep a board", ["boards", "copy-store", "init", "serve", "service", "uninstall", "update", "upgrade", "version"]),
@@ -4226,6 +4834,8 @@ SCENARIOS = {
     "upgrade-from-v0.2.0": upgrade_from_v020,
     "uninstall": uninstall,
     "two-people": two_people,
+    "shared-board": shared_board,
+    "shared-board-branches": shared_board_branches,
     "copy-store": copy_store,
     "help-groups": help_groups,
     "changed": changed,
