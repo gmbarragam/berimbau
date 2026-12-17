@@ -1,4 +1,4 @@
-usage: berimbau back [<card>] <reason> [--to <step>] [--json]
+usage: berimbau back [<card>] <why> [--to <step>] [--answered-by <who>] [--json]
 
 Sends a card back and reruns a step, with the reason as the agent's feedback.
 The agent reads it from the file in BERIMBAU_FEEDBACK. Attempts and the
@@ -22,6 +22,9 @@ after it, back refuses. Otherwise every word is the reason.
 flags:
   --to <step>  the step to rerun; by default the card's own step, or for a
                done card the last visited step with an agent
+  --answered-by <who>
+               who the caller says answered: a claim by the caller. berimbau
+               does not verify it and it grants nothing
   --json       print the card as JSON
 
 Only the card's decider may send it back (the same rule as ok).

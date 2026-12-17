@@ -113,8 +113,8 @@ by hand or from a timer, to see them through.
 exit codes: 0 ok, 1 usage or validation error (for tick: a card failed), 3 store
 unavailable
 
-berimbau help explains the topics (setup, start, flow, cards, agents, config) and
-every command; berimbau <command> --help shows one command.
+berimbau help explains the topics (setup, start, flow, cards, agents, config,
+plugins) and every command; berimbau <command> --help shows one command.
 `
 
 const (
@@ -147,9 +147,11 @@ type call struct {
 	evidencePaths           string
 	autoMerge               bool
 	noTake, yes, step, mine bool
-	all                     bool // every registered board (status, inbox)
-	done                    bool // status: the cards finished in the last day too
-	closed                  bool // status: every done and cancelled card too
+	key, answeredBy         string // add's --key; ok's and back's --answered-by
+	keySet, answeredBySet   bool   // an empty value given is an error, not no value
+	all                     bool   // every registered board (status, inbox)
+	done                    bool   // status: the cards finished in the last day too
+	closed                  bool   // status: every done and cancelled card too
 	watch, forever          bool
 	once                    bool          // serve's: one pass, then exit
 	from                    string        // upgrade's
@@ -167,7 +169,7 @@ type call struct {
 }
 
 var commands = map[string]command{
-	"add": {"<words>", 1, -1, "no-take repo", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"add": {"<words> [--key <key>]", 1, -1, "no-take repo key", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		title, body, _ := strings.Cut(strings.Join(a.pos, " "), "\n")
 		title, body = strings.TrimSpace(title), strings.TrimSpace(body)
 		if title == "" {
@@ -182,36 +184,52 @@ var commands = map[string]command{
 		if len(a.repos) > 1 {
 			return nil, errors.New("a card has one repository: give --repo once")
 		}
-		c, err := e.NewIn(ctx, title, body, strings.Join(a.repos, ""))
+		var (
+			c       state.Card
+			existed bool
+			err     error
+		)
+		if a.keySet {
+			c, existed, err = e.NewKeyed(ctx, title, body, strings.Join(a.repos, ""), a.key)
+		} else {
+			c, err = e.NewIn(ctx, title, body, strings.Join(a.repos, ""))
+		}
 		if err != nil {
 			return c, err
 		}
-		if !a.noTake {
+		// A card that was there is shown as it is: taking it is the first call's.
+		if !a.noTake && !existed {
 			return takeNew(ctx, e, c)
 		}
 		// The card is created either way, so a failed look only loses the note.
-		if v, err := e.Card(ctx, c.ID); err == nil && v.AutoTakeable {
+		if v, err := e.Card(ctx, c.ID); !existed && err == nil && v.AutoTakeable {
 			return engine.Took{Card: c, Notes: []string{"auto-take is on here: the next tick takes it"}}, nil
 		}
 		return c, nil
 	}},
-	"ok": {"[<card>] [<note>]", 0, -1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"ok": {"[<card>] [<note>] [--answered-by <name>]", 0, -1, "answered-by", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		if err := a.checkAnsweredBy(); err != nil {
+			return nil, err
+		}
 		if len(a.pos) > 0 {
-			return e.Approve(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
+			return e.ApproveAnswered(ctx, a.pos[0], strings.Join(a.pos[1:], " "), a.answeredBy)
 		}
 		id, err := theOneWaiting(ctx, e)
 		if err != nil {
 			return nil, err
 		}
-		return e.Approve(ctx, id, "")
+		return e.ApproveAnswered(ctx, id, "", a.answeredBy)
 	}},
 	"take": {"<card>", 1, 1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Take(ctx, a.pos[0])
 	}},
-	"back": {"[<card>] <reason> [--to <step>]", 1, -1, "to", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+	"back": {"[<card>] <why> [--to <step>] [--answered-by <who>]", 1, -1, "to answered-by", true, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		if err := a.checkAnsweredBy(); err != nil {
+			return nil, err
+		}
 		// The first word is the card only when it names one and a reason follows.
 		if len(a.pos) >= 2 && e.IsCard(ctx, a.pos[0]) {
-			return e.Back(ctx, a.pos[0], strings.Join(a.pos[1:], " "), a.to)
+			return e.BackAnswered(ctx, a.pos[0], strings.Join(a.pos[1:], " "), a.to, a.answeredBy)
 		}
 		// A card alone is not a reason for the one that waits.
 		if len(a.pos) == 1 && e.IsCard(ctx, a.pos[0]) {
@@ -221,7 +239,7 @@ var commands = map[string]command{
 		if err != nil {
 			return nil, err
 		}
-		return e.Back(ctx, id, strings.Join(a.pos, " "), a.to)
+		return e.BackAnswered(ctx, id, strings.Join(a.pos, " "), a.to, a.answeredBy)
 	}},
 	"assign": {"<card> <github:login|none> [--step]", 2, 2, "step", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Assign(ctx, a.pos[0], a.pos[1], a.step)
@@ -756,6 +774,21 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 	"yes":     func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.yes, "yes", false, "") },
 	"to":      func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.to, "to", "", "") },
 	"step":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.step, "step", false, "") },
+	"key": func(fs *flag.FlagSet, a *call) {
+		fs.Func("key", "", func(v string) error {
+			if a.keySet {
+				return errors.New("a card has one key: give --key once")
+			}
+			a.key, a.keySet = v, true
+			return nil
+		})
+	},
+	"answered-by": func(fs *flag.FlagSet, a *call) {
+		fs.Func("answered-by", "", func(v string) error {
+			a.answeredBy, a.answeredBySet = v, true
+			return nil
+		})
+	},
 	"pr-body": func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.prBody, "pr-body", false, "") },
 	"mine":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.mine, "mine", false, "") },
 	"done":    func(fs *flag.FlagSet, a *call) { fs.BoolVar(&a.done, "done", false, "") },
@@ -802,6 +835,14 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 	},
 	"from":   func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.from, "from", "", "") },
 	"format": func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.format, "format", "mermaid", "") },
+}
+
+// checkAnsweredBy refuses `--answered-by ""`: the engine reads "" as no outside name.
+func (a call) checkAnsweredBy() error {
+	if a.answeredBySet && a.answeredBy == "" {
+		return errors.New("answered-by is blank")
+	}
+	return nil
 }
 
 // parse reads flags anywhere among the positional arguments; "--" ends the flags.

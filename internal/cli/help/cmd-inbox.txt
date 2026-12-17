@@ -34,9 +34,11 @@ flags:
                      "<path>: error: <text>", and neither hides the others.
                      Exit 0 when every board read or is missing, 1 on an
                      error, 3 when a store is unavailable. No --interactive.
-  --json             print the items as JSON; with --all,
-                     {"boards": [{"path": p, "items": [...]}, ...]} in file
-                     order, with "missing": true or "error": text instead
+  --json             print {"v": 1, "items": [...]}; with --all,
+                     {"v": 1, "boards": [{"path": p, "items": [...]}, ...]}
+                     in file order, with "missing": true or "error": text
+                     instead. "v" changes when a field is removed or re-typed,
+                     not when one is added
 
 INTERACTIVE
 It needs a terminal on stdin and stdout, has no --json, and refuses to run

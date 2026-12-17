@@ -1,10 +1,13 @@
 package page
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"berimbau/internal/event"
 	"berimbau/internal/stamp"
@@ -128,8 +131,43 @@ func lintValue(v reflect.Value, at, key string) error {
 			}
 			return nil
 		}
+		if s != "" && callerFields[key] {
+			return CallerText(at, key, s)
+		}
 		if s != "" && !event.SafeID(s) {
 			return fmt.Errorf("page: lint: %s = %q must match ^[a-z0-9][a-z0-9_.:-]{0,63}$", at, s)
+		}
+	}
+	return nil
+}
+
+// callerFields are the data keys that hold a caller's own words, not an identifier.
+var callerFields = map[string]bool{"key": true, "answered_by": true}
+
+// maxCallerText is the most bytes of one.
+const maxCallerText = 200
+
+// CallerText checks a short string a caller names something with, stored in data under
+// field; what names it in the error. It refuses rather than rewrites, so what is stored
+// is what was said.
+func CallerText(what, field, s string) error {
+	switch {
+	case !utf8.ValidString(s):
+		return fmt.Errorf("%s is not valid UTF-8", what)
+	case strings.TrimSpace(s) == "":
+		return fmt.Errorf("%s is blank", what)
+	case strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' }):
+		return fmt.Errorf("%s holds a control character or a newline", what)
+	case len(s) > maxCallerText:
+		return fmt.Errorf("%s is %d bytes; at most %d", what, len(s), maxCallerText)
+	}
+	pair, err := json.Marshal(map[string]string{field: s})
+	if err != nil {
+		return err
+	}
+	for _, v := range []string{s, string(pair)} {
+		if Scrub(v) != v {
+			return fmt.Errorf("%s would be rewritten by ai-memory's sanitizer (%s)", what, firstRewrite(v))
 		}
 	}
 	return nil

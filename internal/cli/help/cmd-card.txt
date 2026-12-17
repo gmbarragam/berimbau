@@ -10,7 +10,9 @@ warnings (an event the engine ignored and why).
 long prefix, so type enough characters.
 
 flags:
-  --json  print the card and its events as JSON
+  --json  print the card and its events as JSON. "key" is add's --key. An
+          approval given with --answered-by has "answered_by" beside "by", and
+          a last send-back given so is "sent_back" (the name is a claim)
 
 example:
   berimbau card 01m95ybxn

@@ -4,6 +4,8 @@ package page
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +45,50 @@ var (
 	pathRE      = regexp.MustCompile(`^cards/([^/]+)/(events|claims)/([^/]+)\.md$`)
 	boardPathRE = regexp.MustCompile(`^board/events/([^/]+)\.md$`)
 )
+
+// KeyPath is the reservation page of a card key. ParsePath does not know it, so no load
+// reads it.
+func KeyPath(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return "keys/" + hex.EncodeToString(sum[:]) + ".md"
+}
+
+// keyOf is the key of a card_created event, "" when it has none or is not one.
+func keyOf(e event.Event) string {
+	var d event.CardCreatedData
+	if e.Kind != event.CardCreated || json.Unmarshal(e.Data, &d) != nil {
+		return ""
+	}
+	return d.Key
+}
+
+// EncodeKey is the reservation of a keyed card_created event: Encode's page, with its
+// lint and self-check, at KeyPath. It holds the whole event, so any caller can finish it.
+func EncodeKey(e event.Event) (Page, error) {
+	key := keyOf(e)
+	if key == "" {
+		return Page{}, fmt.Errorf("page: %s %s has no key", e.Kind, e.ID)
+	}
+	p, err := Encode(e)
+	if err != nil {
+		return Page{}, err
+	}
+	p.Path, p.Kind, p.Tags = KeyPath(key), "berimbau.key", []string{"berimbau", "key"}
+	return p, nil
+}
+
+// DecodeKey reads a reservation's body back into its event, tolerant as Decode is.
+func DecodeKey(body string) (event.Event, error) {
+	e, lines, err := envelope("a key reservation", body)
+	if err != nil {
+		return event.Event{}, err
+	}
+	if keyOf(e) == "" || e.Card != e.ID {
+		return event.Event{}, fmt.Errorf("%w: a key reservation holds no keyed card_created", ErrUndecodable)
+	}
+	e.Text = decodeText(lines)
+	return e, nil
+}
 
 // ParsePath splits an event path (name = event id) or a claim path (name = slot). A
 // board event path has card "" and name = event id; a card path never has card "".
@@ -205,24 +251,9 @@ func Decode(path, body string) (event.Event, error) {
 	if !ok {
 		return event.Event{}, fmt.Errorf("%w: %s", ErrUnknownLayout, path)
 	}
-	lines := strings.Split(body, "\n")
-	open := -1
-	for i, l := range lines {
-		if l == envelopeOpen {
-			open = i
-			break
-		}
-	}
-	if open < 0 {
-		return event.Event{}, fmt.Errorf("%w: %s has no %s block", ErrUndecodable, path, envelopeOpen)
-	}
-	end := open + 1
-	for end < len(lines) && lines[end] != envelopeEnd {
-		end++
-	}
-	var e event.Event
-	if err := json.Unmarshal([]byte(strings.Join(lines[open+1:end], "\n")), &e); err != nil {
-		return event.Event{}, fmt.Errorf("%w: %s: %v", ErrUndecodable, path, err)
+	e, rest, err := envelope(path, body)
+	if err != nil {
+		return event.Event{}, err
 	}
 	if e.Card != card {
 		return event.Event{}, fmt.Errorf("%w: %s holds card %q", ErrPathMismatch, path, e.Card)
@@ -235,8 +266,32 @@ func Decode(path, body string) (event.Event, error) {
 	} else if e.ID != name {
 		return event.Event{}, fmt.Errorf("%w: %s holds id %q", ErrPathMismatch, path, e.ID)
 	}
-	e.Text = decodeText(lines[min(end+1, len(lines)):])
+	e.Text = decodeText(rest)
 	return e, nil
+}
+
+// envelope reads the envelope block of a body and returns the lines after it.
+func envelope(path, body string) (event.Event, []string, error) {
+	lines := strings.Split(body, "\n")
+	open := -1
+	for i, l := range lines {
+		if l == envelopeOpen {
+			open = i
+			break
+		}
+	}
+	if open < 0 {
+		return event.Event{}, nil, fmt.Errorf("%w: %s has no %s block", ErrUndecodable, path, envelopeOpen)
+	}
+	end := open + 1
+	for end < len(lines) && lines[end] != envelopeEnd {
+		end++
+	}
+	var e event.Event
+	if err := json.Unmarshal([]byte(strings.Join(lines[open+1:end], "\n")), &e); err != nil {
+		return event.Event{}, nil, fmt.Errorf("%w: %s: %v", ErrUndecodable, path, err)
+	}
+	return e, lines[min(end+1, len(lines)):], nil
 }
 
 var openFence = regexp.MustCompile("^(`{3,})text$")

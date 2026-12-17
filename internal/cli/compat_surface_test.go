@@ -37,6 +37,7 @@ func compatDirs(t *testing.T) []string {
 var valueFlags = map[string]string{
 	"--runner": "x", "--platform": "x", "--test": "x", "--evidence": "x", "--evidence-paths": "x",
 	"--to": "x", "--repo": "x", "--repo-test": "x", "--card": "x", "--format": "x", "--from": "x", "--interval": "1h", "--since": "1h",
+	"--key": "x", "--answered-by": "x",
 }
 
 // missingSurface is the lines the command line no longer takes and table does not list

@@ -20,7 +20,7 @@ import (
 var purePackages = map[string][]string{
 	"event": {"bytes", "encoding/hex", "encoding/json", "fmt", "regexp", "slices",
 		"berimbau/internal/ids", "berimbau/internal/stamp"},
-	"page": {"cmp", "encoding/json", "errors", "fmt", "reflect", "regexp", "strconv", "strings", "time",
+	"page": {"cmp", "crypto/sha256", "encoding/hex", "encoding/json", "errors", "fmt", "reflect", "regexp", "strconv", "strings", "time",
 		"unicode", "unicode/utf8", "berimbau/internal/event", "berimbau/internal/stamp"},
 	"state": {"cmp", "encoding/json", "fmt", "slices", "strings",
 		"berimbau/internal/event", "berimbau/internal/eventlog", "berimbau/internal/stamp"},

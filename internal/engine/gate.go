@@ -13,6 +13,7 @@ import (
 	"berimbau/internal/board"
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
+	"berimbau/internal/page"
 	"berimbau/internal/state"
 )
 
@@ -21,6 +22,16 @@ import (
 // (the step's own gate still applies after them). It reads no board: the consenting checkout's tick makes the move,
 // under its holds.
 func (e *Engine) Approve(ctx context.Context, ref, note string) (state.Card, error) {
+	return e.ApproveAnswered(ctx, ref, note, "")
+}
+
+// ApproveAnswered is Approve recording who the caller says answered, "" for nobody
+// else. The name is shown beside the actor and enters no check: mayDecide sees the
+// actor alone.
+func (e *Engine) ApproveAnswered(ctx context.Context, ref, note, answeredBy string) (state.Card, error) {
+	if err := checkAnsweredBy(answeredBy); err != nil {
+		return state.Card{}, err
+	}
 	return e.change(ctx, ref, func(l *eventlog.Log, c state.Card) (event.Event, error) {
 		if !c.AtGate() && !c.AgentNeedsHuman() {
 			return event.Event{}, fmt.Errorf("card %s is %s: there is no gate to approve", c.ID, statusText(c))
@@ -28,7 +39,7 @@ func (e *Engine) Approve(ctx context.Context, ref, note string) (state.Card, err
 		if err := e.mayDecide(c); err != nil {
 			return event.Event{}, err
 		}
-		d := event.ApprovedData{Epoch: c.Epoch}
+		d := event.ApprovedData{Epoch: c.Epoch, AnsweredBy: answeredBy}
 		if r := c.LastRun; r != nil {
 			id := r.ID
 			d.Run = &id
@@ -76,6 +87,14 @@ func (e *Engine) IsCard(ctx context.Context, ref string) bool {
 // step. The feedback file is written before the event, as a failing check's is
 // (recordCheck): a crash between them leaves an unused file.
 func (e *Engine) Back(ctx context.Context, ref, reason, to string) (state.Card, error) {
+	return e.BackAnswered(ctx, ref, reason, to, "")
+}
+
+// BackAnswered is Back recording who the caller says answered, as ApproveAnswered does.
+func (e *Engine) BackAnswered(ctx context.Context, ref, reason, to, answeredBy string) (state.Card, error) {
+	if err := checkAnsweredBy(answeredBy); err != nil {
+		return state.Card{}, err
+	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return state.Card{}, errors.New("a reason is required")
@@ -100,7 +119,7 @@ func (e *Engine) Back(ctx context.Context, ref, reason, to string) (state.Card, 
 		case len(st.Agents) == 0:
 			return event.Event{}, fmt.Errorf("step %s has no agent to redo the work: use --to <step>", to)
 		}
-		d := event.RejectedData{Epoch: c.Epoch, From: c.Step, To: to, StepOwner: st.Owner, Role: st.Role}
+		d := event.RejectedData{Epoch: c.Epoch, From: c.Step, To: to, StepOwner: st.Owner, Role: st.Role, AnsweredBy: answeredBy}
 		ev := l.NewEvent(c.ID, c.Head, event.Rejected, to, nil, d, map[string]string{"reason": reason})
 		path := feedbackFile(runsDir(e.d.Root), c.ID, ev.ID)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -112,6 +131,13 @@ func (e *Engine) Back(ctx context.Context, ref, reason, to string) (state.Card, 
 		e.at("before rejected")
 		return ev, nil
 	})
+}
+
+func checkAnsweredBy(name string) error {
+	if name == "" {
+		return nil
+	}
+	return page.CallerText("answered-by", "answered_by", name)
 }
 
 // lastAgentStep is the latest step the card visited that has an agent, or its own step.

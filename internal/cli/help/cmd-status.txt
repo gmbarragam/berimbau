@@ -86,7 +86,9 @@ flags:
           Exit 0 when every board read or is missing, 1 when one has an error,
           3 when one's store is unavailable (3 wins). It works from any
           directory and has no interactive form.
-  --json  print {"cards": [...], "used": n, "wip": n}, every card whatever
+  --json  print {"v": 1, "cards": [...], "used": n, "wip": n} ("v" changes
+          when a field is removed or re-typed, not when one is added),
+          every card whatever
           --done says; the reserving card also has "reserved_since" (RFC3339),
           which the others omit. A paused board has "paused": true. A board
           with cards running or checking at weight 0 has "weightless": n, left
@@ -94,7 +96,8 @@ flags:
           apply it has "flow_behind": {"upstream": s, "tree": s, "commits": n}
           and "fetch_failed": {"upstream": s, "worked": RFC3339} ("worked"
           only when a fetch has). With --all:
-          {"boards": [{"path": p, "cards": [...], "used": n, "wip": n}, ...],
+          {"v": 1, "boards": [{"path": p, "cards": [...], "used": n,
+          "wip": n}, ...],
           "machine": {"used": n, "wip": n, "error": s}} ("error" only when the
           machine config does not load, then wip is 0) with one object per
           board in file

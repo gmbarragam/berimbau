@@ -203,6 +203,12 @@ repository the board does not have runs no job: it parks, and never falls back t
 of a machine, which only the workspace hook knows: no board and no event stores one. A board with `[repos]` is refused
 by an engine that does not know the key, so no old engine reads `repo` as nothing on such a board.
 
+A card key names at most one card. `add --key` first creates `keys/<sha256 of the key>.md`, create-only, holding the
+whole `card_created` event, and only then appends the event: the project lock does not cover a shared store. Any later
+caller appends that same event, so it finishes a first caller that died. No load reads `keys/`; a card that has the key
+and no reservation, as after `copy-store`, is still found. A reservation that cannot be read, or was rewritten, stops
+the add.
+
 ## 8. Auth
 
 - **ai-memory keys.** Each person writes with their own `aim_` key. `aimemory.ReadKey` refuses the root token, whose
@@ -222,6 +228,8 @@ by an engine that does not know the key, so no old engine reads `repo` as nothin
   unchanged (`TestFoldAutoTakenUnownedByNonCreator`).
 - **Approvals.** A gate is decided only by its effective owner, when it has one. An approval records the run and
   fingerprint it saw, and a check compares them with the current state.
+- **The outside author never enters an authorization check.** `answered_by` on `approved` and `rejected` is what the
+  caller said (`--answered-by`). It is shown beside the actor; the gate and the fold see the actor alone.
 - **People commands refuse inside an agent or check** (`BERIMBAU_CONTRACT`). This stops accidents only: an agent
   can read the config the person's identity comes from.
 - **Agent auth.** A run gets a clean environment (`contract.Env`): `PATH`, `HOME`, the contract variables and what
@@ -231,6 +239,11 @@ by an engine that does not know the key, so no old engine reads `repo` as nothin
   tools.
 
 ## 9. Compatibility
+
+Limits of a board that mixes engines with and without `key` and `answered_by` (v0.2.0 has neither): the older one
+ignores `answered_by` and shows only the actor; its `copy-store` leaves `keys/` pages behind and may drop the tags and
+abstract of pages with the new fields. On any engine, a card finished late by a retried `add --key` keeps its first id,
+so a notifier whose cursor has moved past it may not deliver it.
 
 A board written by v0.2.0 loads and runs on every later engine: its `board.toml`, its `config.toml` and its store.
 A command, subcommand or flag is renamed or removed only through the deprecation table

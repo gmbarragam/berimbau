@@ -81,6 +81,9 @@ type Decision struct {
 	What  string // the kind's facts, one line
 	Label string // the name of Text
 	Text  string
+	// AnsweredBy is who the caller said answered an approval or a rejection, beside
+	// Who and never instead of it.
+	AnsweredBy string
 }
 
 // Build reads h in id order. It never looks at a clock or the board.
@@ -336,8 +339,10 @@ func decision(r eventlog.Record) Decision {
 		}
 	case *event.ApprovedData:
 		d.What, d.Label = "run "+cmp.Or(deref(v.Run), "(none)"), "note"
+		d.AnsweredBy = v.AnsweredBy
 	case *event.RejectedData:
 		d.What, d.Label = "from "+v.From+" to "+v.To, "reason"
+		d.AnsweredBy = v.AnsweredBy
 	case *event.MovedData:
 		d.What, d.Label = "from "+v.From+" to "+v.To, "reason"
 	case *event.AssignedData:

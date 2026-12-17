@@ -81,6 +81,7 @@ type CardCreatedData struct {
 	StepOwner string `json:"step_owner"`
 	Role      string `json:"role"`
 	Repo      string `json:"repo,omitempty"` // a name of the board's [repos], never a path
+	Key       string `json:"key,omitempty"`  // the caller's name for the card; one key names one card
 }
 
 type StepEnteredData struct {
@@ -214,6 +215,8 @@ type ApprovedData struct {
 	Epoch          string  `json:"epoch"`
 	Run            *string `json:"run"`             // the last run judged; null in a checks-only step
 	FingerprintHex string  `json:"fingerprint_hex"` // that run's run_ended fingerprint_hex
+	// AnsweredBy is who the caller says answered. A claim: no check reads it.
+	AnsweredBy string `json:"answered_by,omitempty"`
 }
 
 // RejectedData sends the card from From back into To. Its text is `reason`.
@@ -223,6 +226,8 @@ type RejectedData struct {
 	To        string `json:"to"`
 	StepOwner string `json:"step_owner"`
 	Role      string `json:"role"`
+	// AnsweredBy is as ApprovedData's.
+	AnsweredBy string `json:"answered_by,omitempty"`
 }
 
 // AssignedData sets the card owner (scope card) or this visit's assignee (scope step).

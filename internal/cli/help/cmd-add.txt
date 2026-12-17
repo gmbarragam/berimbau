@@ -1,4 +1,4 @@
-usage: berimbau add <words> [--repo <name>] [--no-take] [--json]
+usage: berimbau add <words> [--key <key>] [--repo <name>] [--no-take] [--json]
 
 Creates a card in the board's first step and takes it in this checkout, as
 `berimbau take` does. The words are joined with spaces, so quoting is optional.
@@ -15,6 +15,15 @@ it and tick runs it. With auto_take = true in config.toml the next tick takes it
 by itself if it is yours (berimbau help config), and add says so when it is and
 its step fits in wip.
 
+With --key <key> one key names one card, so a program that does not know
+whether its add landed runs it again. When a card has the key, add prints it
+and exits 0: it creates nothing and takes nothing, whatever the card's status,
+and reads neither the words nor --repo. That holds across checkouts of one
+store. The take belongs to the first call: when that one died before taking
+the card, the card stays untaken until auto_take or `berimbau take`.
+A key is kept as given (case and spaces count): at most 200 bytes, one line,
+not blank, and nothing ai-memory's sanitizer would rewrite, such as a token.
+
 A person's command: refused inside an agent or a check. Only `add --no-take`
 runs there, since it takes nothing. A board that does not load makes it fail.
 
@@ -22,6 +31,7 @@ flags:
   --repo     the card's repository, on a board with [repos] (help config); the
              default entry without it. A name the board lacks creates nothing.
   --no-take create the card without taking it
+  --key      the caller's name for the card, such as myplugin:42
   --json     print the card as JSON
 
 example:
