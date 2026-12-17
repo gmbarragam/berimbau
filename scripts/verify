@@ -3861,7 +3861,10 @@ def pause(w):
     repos = [w.repo, os.path.join(w.dir, "repo2")]
     os.makedirs(repos[1])
     env = w.env()
-    write(w.config, 'identity = "github:verify"\nmachine = "verify"\n')  # no [store]: each board has its own
+    # No [store]: each board has its own. inline_wait 0: serve --once must not spend inline_wait
+    # (20s) of its COMMAND_TIMEOUT on the slow check below; the wait for that check's
+    # proc.json is the event this scenario needs.
+    write(w.config, 'identity = "github:verify"\nmachine = "verify"\ninline_wait = "0s"\n')
 
     def at(repo, *args):
         return run(w.name, [w.binary, *args], repo, env)
