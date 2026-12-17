@@ -418,6 +418,7 @@ scenarios:
                 A card goes to done; then replay of the card posts its spans again.
                 It checks the span names, that notify posted the same span ids as
                 replay, that the run carries CPU and peak memory, and prints report.
+                replay --remote to a second fake server sends no title or name.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -5602,6 +5603,15 @@ def otel_export(w):
         sent = len(received)
         run(w.name, [exporter, "replay", "--card", card, "--endpoint", local], w.repo, w.env())
         replayed = spans_of(received[sent:])
+        with otlp_server() as (far, shared):
+            run(w.name, [exporter, "replay", "--card", card, "--endpoint", local, "--remote", far], w.repo, w.env())
+            remote = spans_of(shared)
+    expect("the remote's span ids", sorted(replayed), sorted(remote))
+    expect("the remote's span names", ["card", "check", "run", "step"], sorted(s["name"] for s in remote.values()))
+    for text in ("a title that is traced", "work", "ready", "verify", w.repo):
+        if any(text in body for _, body in shared):
+            raise Failure("the remote payload", "no " + text, one_line([body for _, body in shared]))
+    say(f"[{w.name}] remote payload: {shared[0][1]}")
     for span in sorted(replayed.values(), key=lambda s: int(s["startTimeUnixNano"])):
         ms = (int(span["endTimeUnixNano"]) - int(span["startTimeUnixNano"])) / 1e6
         shown = {k: v for k, v in span["attributes"].items()

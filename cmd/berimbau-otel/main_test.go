@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"berimbau/internal/otel"
 )
 
 // project is an empty board with a file store, as BERIMBAU_CONFIG.
@@ -34,6 +36,18 @@ func server(t *testing.T) (url string, requests *int) {
 	s := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { *n++ }))
 	t.Cleanup(s.Close)
 	return s.URL, n
+}
+
+func TestNoRemoteWithoutFlag(t *testing.T) {
+	url, local := server(t)
+	other, remote := server(t)
+	spans := []otel.Span{{Kind: otel.KindCard}}
+	if err := send(context.Background(), destinations{endpoint: url}, spans); err != nil || *local != 1 || *remote != 0 {
+		t.Errorf("without --remote: err %v, %d local, %d remote", err, *local, *remote)
+	}
+	if err := send(context.Background(), destinations{endpoint: url, remote: other}, spans); err != nil || *local != 2 || *remote != 1 {
+		t.Errorf("with --remote: err %v, %d local, %d remote", err, *local, *remote)
+	}
 }
 
 func TestBoardEventPostsNothing(t *testing.T) {

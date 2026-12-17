@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -17,13 +18,14 @@ import (
 	"berimbau/internal/otel"
 )
 
-const usage = `usage: berimbau-otel notify [--endpoint URL]
-       berimbau-otel replay [--card ID] [--endpoint URL]
+const usage = `usage: berimbau-otel notify [--endpoint URL] [--remote URL]
+       berimbau-otel replay [--card ID] [--endpoint URL] [--remote URL]
 
 notify  reads a notifier payload on stdin and posts the spans its event closes
 replay  posts every closed span of the board in BERIMBAU_PROJECT or the current
         directory; it writes nothing
 --endpoint  a viewer on this machine, default ` + otel.DefaultEndpoint + `
+--remote    also send here, without any name or text; off without it
 See docs/otel.md.
 `
 
@@ -34,7 +36,7 @@ func main() {
 	}
 }
 
-type destinations struct{ endpoint string }
+type destinations struct{ endpoint, remote string }
 
 func run(ctx context.Context, args []string, stdin io.Reader) error {
 	if len(args) == 0 || args[0] != "notify" && args[0] != "replay" {
@@ -43,6 +45,7 @@ func run(ctx context.Context, args []string, stdin io.Reader) error {
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	var to destinations
 	fs.StringVar(&to.endpoint, "endpoint", otel.DefaultEndpoint, "a viewer on this machine")
+	fs.StringVar(&to.remote, "remote", "", "also send the allowlisted spans to this URL")
 	var card string
 	if args[0] == "replay" {
 		fs.StringVar(&card, "card", "", "one card, by id or a prefix of one")
@@ -55,6 +58,9 @@ func run(ctx context.Context, args []string, stdin io.Reader) error {
 	}
 	if err := otel.Loopback(to.endpoint); err != nil {
 		return err
+	}
+	if u, err := url.Parse(to.remote); to.remote != "" && (err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "") {
+		return fmt.Errorf("--remote %q is not an http URL", to.remote)
 	}
 	if args[0] == "notify" {
 		return notify(ctx, to, stdin)
@@ -153,5 +159,9 @@ func source(root string) otel.Source {
 }
 
 func send(ctx context.Context, to destinations, spans []otel.Span) error {
-	return otel.Send(ctx, to.endpoint, spans, true)
+	err := otel.Send(ctx, to.endpoint, spans, true)
+	if to.remote != "" {
+		err = errors.Join(err, otel.Send(ctx, to.remote, otel.Remote(spans), false))
+	}
+	return err
 }

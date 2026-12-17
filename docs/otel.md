@@ -31,6 +31,21 @@ writes nothing:
 `--endpoint` is `http://127.0.0.1:4318` by default. Only this machine is accepted
 (`127.0.0.1`, `::1`, `localhost`), and a redirect is not followed.
 
+## Sending elsewhere
+
+Off unless `--remote URL` is given to `notify` or `replay`. There is no default URL. The
+spans still go to `--endpoint`, and a second payload goes to `URL` (`/v1/traces`), built
+from this allowlist (`internal/otel/remote.go`) and nothing else:
+
+- span times, hashed trace, span and parent ids;
+- `berimbau.span.kind` (also the span's name) and `berimbau.event.kind`;
+- `berimbau.outcome`, `cicd.pipeline.task.run.result`, `cicd.pipeline.result`, each only
+  when its value is one of berimbau's own words;
+- `berimbau.attempt`, and the `berimbau.run.cpu.*`, `.memory.*`, `.io.*` and
+  `berimbau.machine.load1_*` numbers.
+
+No card title or text, path, host, board, step, check or agent name.
+
 ## Viewer
 
 Any collector or viewer that takes OTLP/HTTP **JSON** on port 4318. One to try is Jaeger:
