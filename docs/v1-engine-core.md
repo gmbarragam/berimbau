@@ -105,9 +105,27 @@ The server's behaviour shapes these; `store/storetest` runs them on both stores.
 - A recorded workspace that is not a directory is treated as none (row W), and the next job prepares it again, except for an ended card, which keeps it so row 2 releases once (`TestMovedWorkspaceIsPreparedAgain`, `TestEndedCardWithGoneWorkspaceStillReleases`). `wake` is a hint to `serve` and `tick --watch`, never read as state (`TestWakeTouchedByEveryWrite`). A command that writes touches it again after it frees the project lock, because a tick woken while the lock was held was turned away (`TestReleasedCalledWithTheLockFree`); a tick never does, or a watch would wake itself forever.
 - A tick counts a card's units from before the act that takes them (claim or check job), so a start that fails still
   holds them; only a stale claim gives them back.
-- A tick lists its board once and decides from that snapshot. It reads a card again before it writes for it, after it
-  writes, and after it has dropped its locks, so what a pass reads does not grow with cards × pages
-  (`TestTickListsTheBoardOnceForAnyNumberOfCards`).
+- A tick lists its board once and decides from that snapshot, which may be the one kept from an earlier tick while
+  the store's stamp stands. It reads a card again before it writes for it, after it writes, and after it has dropped
+  its locks, and those reads see that write, so what a pass reads does not grow with cards × pages
+  (`TestTickListsTheBoardOnceForAnyNumberOfCards`, `TestOwnWriteIsSeenInTheSameTick`).
+- A store may say "nothing changed" (`store.Stamper`, optional). The stamp is read before the listing it vouches for,
+  and a long-lived process then reuses that listing and snapshot, for its own board and the neighbours it counts
+  (`TestQuietTickReadsNoPages`, `TestNeighbourCountUsesKeptStore`). A store without one is listed every time, and only
+  pages whose row changed are decoded again (`TestStoreWithoutStampIsListedEveryTick`). A failed read is not kept
+  (`TestFailedReadIsNotKept`), and an edited config never gets the earlier store (`TestKeptStoreFollowsTheConfig`).
+  Only store pages are reused: `board.toml`, the config, `boards.toml` and `.berimbau/runs/` are read each time.
+  - The stamp never hides a finished write (`TestStampNeverHidesAFinishedWrite`).
+  - The file store's stamp is the mtimes of its `tmp` directory and of the page directories that hold directories,
+    trusted once 2 s old; an mtime ahead of now is not trusted (`TestStampIsNotTrustedWhileFresh`,
+    `TestStampFutureMtimeIsNotTrusted`).
+  - It sees what `Create` adds and a page directory that goes (`TestStampMovesOnCreate`,
+    `TestStampMovesOnRemovedPage`). It does not see a version file added by hand, removed or rewritten inside a page
+    directory that stays: such tampering is noticed only after the next write or a restart, and a rewrite that keeps
+    the page's `updated_at` only after a restart.
+  - It assumes a local file system. A board on a network or synced file system is not a case it covers.
+  - A shared store gets the same saving only if it offers a cheap, trustworthy "changed since" behind `Stamp`.
+    `Pages.Changed` is on the seam with no caller, and `Changed` alone does not show removed pages.
 
 - A launch after a timed-out run (the card's last run, outcome `timeout`) in the same checkout carries a note of it
   at the end of `BERIMBAU_FEEDBACK` (`TestNextAttemptHearsOfTimeout`, `TestTimeoutNoteKeepsFeedback`,

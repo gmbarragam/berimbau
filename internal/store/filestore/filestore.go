@@ -15,7 +15,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"berimbau/internal/store"
@@ -31,9 +33,58 @@ type Store struct {
 	Now                      func() time.Time    // nil means time.Now
 	Scrub                    func(string) string // nil in prod; tests plug page.Scrub to behave like the server
 	PageSize                 int                 // rows per Changed batch; 0 means 100
+
+	mu   sync.Mutex
+	rows map[string]listed // by version file: what List read there, while the file is the same
+	dirs []string          // the directories the last List found a directory in: what Stamp reads
 }
 
-var _ store.Pages = (*Store)(nil)
+// stampSlack is how long a directory must have been left alone before Stamp vouches for
+// its mtime. A file system stamps with a coarse clock, so a write that follows another
+// within one step of that clock leaves the mtime as it was; no such write can follow
+// once the clock has moved on.
+const stampSlack = 2 * time.Second
+
+// Stamp is the mtimes of tmp, which every Create puts a file in and takes it out of,
+// and of the page directories that held a directory, or no version, at the last List:
+// a page that appears or goes changes its parent's. It does not see a version file
+// added by hand, removed or rewritten in a page directory that stays. It assumes a
+// local file system. An mtime younger than stampSlack, or ahead of now, is not trusted.
+func (s *Store) Stamp(_ context.Context) (string, bool, error) {
+	s.mu.Lock()
+	dirs := s.dirs
+	s.mu.Unlock()
+	if dirs == nil {
+		return "", false, nil // no List yet
+	}
+	now, ok := time.Now(), true
+	var b strings.Builder
+	for _, dir := range append([]string{filepath.Join(s.base(), "tmp")}, dirs...) {
+		fi, err := os.Stat(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", false, nil // tmp before the first write included
+		}
+		if err != nil {
+			return "", false, err
+		}
+		m := fi.ModTime()
+		ok = ok && now.Sub(m) > stampSlack
+		b.WriteString(strconv.FormatInt(m.UnixNano(), 36))
+		b.WriteByte(' ')
+	}
+	return b.String(), ok, nil
+}
+
+// listed is the row List made from a version file, and the file it read.
+type listed struct {
+	file os.FileInfo
+	row  store.Summary
+}
+
+var (
+	_ store.Pages   = (*Store)(nil)
+	_ store.Stamper = (*Store)(nil)
+)
 
 var versionName = regexp.MustCompile(`^v\d{6}\.json$`)
 
@@ -107,31 +158,75 @@ func (s *Store) First(_ context.Context, path string) (store.Version, error) {
 }
 
 func (s *Store) List(_ context.Context) ([]store.Summary, error) {
-	root := filepath.Join(s.base(), "pages")
 	var rows []store.Summary
-	err := filepath.WalkDir(root, func(dir string, d fs.DirEntry, err error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := make(map[string]listed, len(s.rows))
+	dirs := []string{}
+	err := s.list(filepath.Join(s.base(), "pages"), &rows, seen, &dirs)
+	s.rows, s.dirs = seen, dirs
+	if err != nil {
+		s.dirs = nil
+	}
+	slices.SortFunc(rows, func(a, b store.Summary) int { return strings.Compare(a.Path, b.Path) })
+	return rows, err
+}
+
+// list adds the row of the page in dir, if dir is one, and of every page below it. A
+// version file is read only when it is not the file an earlier List read: versions are
+// written once, so the same inode with the same size and mtime holds the same bytes.
+func (s *Store) list(dir string, rows *[]store.Summary, seen map[string]listed, dirs *[]string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var last fs.DirEntry
+	holds := false
+	for _, e := range entries {
+		if e.IsDir() {
+			holds = true
+			if err := s.list(filepath.Join(dir, e.Name()), rows, seen, dirs); err != nil {
+				return err
+			}
+		} else if versionName.MatchString(e.Name()) {
+			last = e // ReadDir sorts by name, and the names are zero-padded
+		}
+	}
+	if holds || last == nil {
+		*dirs = append(*dirs, dir)
+	}
+	if last == nil {
+		return nil
+	}
+	file := filepath.Join(dir, last.Name())
+	fi, err := last.Info()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	was, ok := s.rows[file]
+	if !ok || !os.SameFile(was.file, fi) || was.file.Size() != fi.Size() || !was.file.ModTime().Equal(fi.ModTime()) {
+		var v store.Version
+		data, err := os.ReadFile(file)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		if err != nil || !d.IsDir() {
-			return err
-		}
-		n, err := LastVersion(dir)
-		if err != nil || n == 0 {
-			return err
-		}
-		v, err := ReadVersion(dir, n)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+		if err == nil {
+			err = json.Unmarshal(data, &v)
 		}
 		if err != nil {
 			return err
 		}
-		rows = append(rows, store.Summary{Path: v.Path, Title: v.Title, Kind: v.Kind, Tier: v.Tier, UpdatedAt: v.UpdatedAt})
-		return nil
-	})
-	slices.SortFunc(rows, func(a, b store.Summary) int { return strings.Compare(a.Path, b.Path) })
-	return rows, err
+		was = listed{fi, store.Summary{Path: v.Path, Title: v.Title, Kind: v.Kind, Tier: v.Tier, UpdatedAt: v.UpdatedAt}}
+	}
+	seen[file] = was
+	*rows = append(*rows, was.row)
+	return nil
 }
 
 // Changed returns rows with UpdatedAt >= since in (UpdatedAt, Path) order. The cursor

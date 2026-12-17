@@ -26,6 +26,38 @@ type NewPage struct {
 type Summary struct {
 	Path, Title, Kind, Tier string
 	UpdatedAt               time.Time
+	Gone                    bool // Cached: the page is no longer in the store, and is served from the cache
+}
+
+// Stamper is optional on a Pages: a store that can tell, without a List, that a List
+// would return the rows it returned before.
+//
+// Stamp returns an opaque value. Two equal values, both with ok true, one read before an
+// earlier List and one read now, mean a List now returns that List's rows. ok false or
+// an error vouches for nothing: the caller lists. A store that cannot answer cheaply
+// and truthfully does not implement it.
+type Stamper interface {
+	Stamp(ctx context.Context) (stamp string, ok bool, err error)
+}
+
+// StampOf is p's Stamp, or not ok when p has none.
+func StampOf(ctx context.Context, p Pages) (string, bool, error) {
+	if s, is := p.(Stamper); is {
+		return s.Stamp(ctx)
+	}
+	return "", false, nil
+}
+
+// Forward is outer, a wrapper of inner, with inner's Stamp when inner has one. A
+// wrapper that embeds Pages hides the optional method.
+func Forward(outer, inner Pages) Pages {
+	if s, is := inner.(Stamper); is {
+		return struct {
+			Pages
+			Stamper
+		}{outer, s}
+	}
+	return outer
 }
 
 // Version is what GET /pages/{path} returns. Supersedes != "" means the page has

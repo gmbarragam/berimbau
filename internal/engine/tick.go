@@ -435,7 +435,9 @@ func (t *ticker) fold(ctx context.Context, card string) (state.Card, error) {
 func (t *ticker) see(hs []eventlog.History) {
 	t.seen = make(map[string]state.Card, len(hs))
 	for _, h := range hs {
-		c := state.Fold(h)
+		// The fold of a history read before is shared with that read: nothing changes
+		// a fold in place.
+		c := t.e.d.Memo.Derived(h, func() any { return state.Fold(h) }).(state.Card)
 		t.seen[h.Card] = c
 		t.slots[h.Card] = t.slotOnDisk(c)
 	}
