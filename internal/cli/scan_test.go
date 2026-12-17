@@ -258,6 +258,26 @@ func TestBoardsScanUncommittedBoard(t *testing.T) {
 	}
 }
 
+// A repository git cannot read is warned about; one with no commit or no board is not.
+func TestBoardsScanUnreadableRepository(t *testing.T) {
+	w := newScanWorld(t)
+	w.repo("plain")
+	broken := w.path("broken")
+	if err := os.MkdirAll(broken, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(broken, ".git"), "gitdir: nowhere\n", 0o644)
+	unborn := w.path("unborn")
+	if err := os.MkdirAll(unborn, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.git(unborn, "init", "-q")
+	s, _, errOut := w.scan()
+	if len(s.NoBoard) != 3 || strings.Count(errOut, "warning") != 1 || !strings.Contains(errOut, broken) {
+		t.Errorf("%+v, stderr %q", s, errOut)
+	}
+}
+
 func TestBoardsScanSubdirectoryBoard(t *testing.T) {
 	w := newScanWorld(t)
 	repo := w.repo("a")

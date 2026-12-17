@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"berimbau/internal/boards"
+	"berimbau/internal/flow"
 	"berimbau/internal/machine"
 )
 
@@ -131,11 +132,18 @@ func scan(ctx context.Context, dir string, depth int, stderr io.Writer, newRepo 
 			continue
 		}
 		const boardFile = ".berimbau/board.toml"
-		if _, err := newRepo(r).File(ctx, "HEAD", boardFile); err == nil {
+		repo := newRepo(r)
+		_, err := repo.File(ctx, "HEAD", boardFile)
+		if err == nil {
 			res.Unregistered = append(res.Unregistered, scanUnregistered{Path: r})
 			continue
 		}
-		_, err := os.Stat(filepath.Join(r, boardFile))
+		// No HEAD or no file at it is an ordinary "no board"; a git that cannot read the
+		// repository (dubious ownership, a broken .git) is said.
+		if l, lerr := repo.Local(ctx); lerr != nil || l.Problem == flow.NotGit {
+			fmt.Fprintf(stderr, "berimbau boards: warning: %s: %v\n", r, err)
+		}
+		_, err = os.Stat(filepath.Join(r, boardFile))
 		res.NoBoard = append(res.NoBoard, scanNoBoard{Path: r, Uncommitted: err == nil})
 	}
 	slices.SortFunc(res.Registered, func(a, b scanRegistered) int { return strings.Compare(a.Path, b.Path) })
