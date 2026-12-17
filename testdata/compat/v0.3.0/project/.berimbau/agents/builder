@@ -1,0 +1,5 @@
+#!/bin/sh
+# Exit 0 means the agent is done and the exit checks run; 75 means not yet, ask again
+# next tick; 76 needs a human. See: berimbau help agents
+echo "builder: building: $(head -n 1 "$BERIMBAU_CARD") (attempt $BERIMBAU_ATTEMPT)"
+exit 0
