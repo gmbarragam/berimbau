@@ -1,0 +1,62 @@
+# The board: the steps a card walks through. It is code: change it, commit it, then run
+# `berimbau update --yes` so every machine runs the new version. Reference: berimbau help flow
+#
+# Platform "local": plan -> build -> review (with fixes) -> done. It needs only git and the
+# runner. When a card is done, you review its branch card/<id8> and merge it.
+
+# One git worktree per card, so a card's branch never starts on another card's.
+min_engine = "0.3.0"
+runner = "stub"
+workspace = ".berimbau/workspace"
+
+# Limits for every step. A step can override any of them with the same key.
+[defaults]
+max_attempts  = 2                # runs of an agent per visit to a step before giving up
+max_resumes   = 1                # times a stopped or lost run is picked up again
+timeout       = "20m"            # time limit of one agent run
+check_timeout = "10m"            # time limit of one check
+on_exhausted  = "awaiting_human" # when attempts run out: park for a person (or "failed")
+weight        = 1
+
+[[step]]                         # the first step is where `berimbau add` puts a card
+id = "plan"                      # a name: lowercase letters, digits, - and _
+role = "plan"                    # plan | execution | validation; labels the step in reports
+agents = [{ name = "planner", when = [{ check = "tests", params = { suite = "plan" } }], params = { depth = "short" }, isolated_home = true }]
+enter = [{ check = "tests", params = { suite = "enter" } }]
+exit = [{ check = "tests", params = { suite = "exit" } }]
+gate = "human"
+owner = "github:verify"
+requires = ["git"]
+max_attempts  = 2
+max_resumes   = 1
+timeout       = "20m"
+check_timeout = "10m"
+on_exhausted  = "failed"
+weight        = 1
+next = "build"                   # where the card goes when this step passes
+
+[[step]]                         # implements on branch card/<id8> and commits
+id = "build"
+role = "execution"
+agents = [{ name = "builder" }]
+exit = [                         # run after the agent is done; if one fails, the card goes back to
+  { check = "tests" },           # the agent with the check's output as feedback
+  # Evidence: uncomment, and say which command shows the change working and which paths
+  # need it. The agent runs it with: sh .berimbau/bin/evidence '<command>'
+  # { check = "evidence", params = { command = "sh scripts/evidence", paths = "src" } },
+]
+next = "review"
+
+[[step]]                         # review <-> fix: the reviewer is the fix step's exit check
+id = "review"
+role = "execution"
+agents = [{ name = "fixer" }]    # does nothing until a check sends the card back
+exit = [
+  { check = "tests" },
+  # Evidence: uncomment, and say which command shows the change working and which paths
+  # need it. The agent runs it with: sh .berimbau/bin/evidence '<command>'
+  # { check = "evidence", params = { command = "sh scripts/evidence", paths = "src" } },
+  { check = "review" },
+]
+max_attempts = 3
+                                 # no next: passing this step makes the card done
