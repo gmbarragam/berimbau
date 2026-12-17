@@ -1,0 +1,9 @@
+{"type":"init","cwd":"{{CWD}}","tools":["run_command"],"permission_mode":"default","model":"{{MODEL}}"}
+{"fake":"steer","name":"0001.txt","text":"first"}
+{"fake":"steer","name":"0002.txt","text":"second"}
+{"fake":"wait_lines","n":1}
+{"fake":"sleep","s":1}
+{"type":"result","status":"SUCCESS","response":"One.\nBERIMBAU: not_yet: more","num_turns":1,"usage":{"input_tokens":1000,"output_tokens":200,"total_tokens":1200}}
+{"type":"result","status":"SUCCESS","response":"Two.\nBERIMBAU: not_yet: more","num_turns":1,"usage":{"input_tokens":500,"output_tokens":100,"total_tokens":600}}
+{"fake":"wait_lines","n":2}
+{"type":"result","status":"SUCCESS","response":"Three.\nBERIMBAU: done","num_turns":1,"usage":{"input_tokens":500,"output_tokens":100,"total_tokens":600}}

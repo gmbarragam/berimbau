@@ -1880,6 +1880,13 @@ class AgySteer(AgyKit):
         meta = json.loads(read(os.path.join(run_dir, "meta.json")))
         self.assertEqual(meta["models"][0]["tokens_in"], 1500)
 
+    def test_two_messages_are_never_queued_together(self):
+        os.makedirs(next_run(self)[1]["BERIMBAU_STEER"])
+        code, run_dir, log = self.steer_run("steer_two")
+        self.assertEqual(code, 0)
+        self.assertEqual([g["after"].count("result") for g in steer_lines(log)], [0, 2])
+        self.assertEqual(listed(run_dir, "delivered"), ["0001.txt", "0002.txt"])
+
     def test_a_run_cut_before_the_second_turn_keeps_the_message(self):
         os.makedirs(next_run(self)[1]["BERIMBAU_STEER"])
         _, run_dir, _ = self.steer_run("steer_cut")

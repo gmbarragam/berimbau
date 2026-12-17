@@ -1146,7 +1146,7 @@ class Feeder:
             self.close()
             return
         self.deliver()
-        while self.flush() and self.folder and self.h.sends(self.fold.ends):
+        while self.flush() and self.folder and self.h.sends(self.fold.ends, len(self.waiting)):
             new = [n for n in steer_names(self.folder) if n not in self.queued]
             if not new:
                 break
@@ -2565,7 +2565,7 @@ class Harness:
     prompt_line: Callable = lambda text: {"type": "user", "message": {"role": "user", "content": text}}
     steer_line: Callable = lambda text: {"type": "user", "message": {"role": "user", "content": text}}
     delivered: Callable = lambda n, at, ends: ends > at     # the n-th message, written after `at` turns
-    sends: Callable = lambda ends: True                     # whether a new message may still be written
+    sends: Callable = lambda ends, waiting: True            # whether a new message may be written now
     finished: Callable = lambda ends, count, waiting: ends > 0 and not waiting  # close stdin
 
 
@@ -2590,7 +2590,7 @@ HARNESSES = {
         limited=lambda fold: False,  # pi has no usage-limit event
         prompt_line=lambda text: {"type": "prompt", "message": text},
         steer_line=lambda text: {"type": "steer", "message": text},
-        sends=lambda ends: ends == 0, finished=lambda ends, count, waiting: ends > 0),
+        sends=lambda ends, waiting: ends == 0, finished=lambda ends, count, waiting: ends > 0),
     "agy": Harness(
         name="agy", model_re=MODEL_RE, default_scribe="", Fold=AgyFold, preflight=agy_preflight,
         resume_hint=lambda run, sid: "agy cannot resume a run: the next one starts fresh",
@@ -2600,7 +2600,9 @@ HARNESSES = {
         steer="after_turn", prompt=agy_prompt,
         prompt_line=lambda text: {"event": "user", "message": {"content": text}},
         steer_line=lambda text: {"event": "user", "message": {"content": text}},
-        # Each message is a turn of its own.
+        # Each message is a turn of its own. One at a time: two queued may share a turn,
+        # and then the results counted here never arrive.
+        sends=lambda ends, waiting: not waiting,
         delivered=lambda n, at, ends: ends >= n + 1, finished=lambda ends, count, waiting: ends >= 1 + count),
 }
 
