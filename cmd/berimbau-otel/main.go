@@ -39,33 +39,40 @@ func main() {
 type destinations struct{ endpoint, remote string }
 
 func run(ctx context.Context, args []string, stdin io.Reader) error {
-	if len(args) == 0 || args[0] != "notify" && args[0] != "replay" {
-		return errors.New(usage)
-	}
-	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
-	var to destinations
-	fs.StringVar(&to.endpoint, "endpoint", otel.DefaultEndpoint, "a viewer on this machine")
-	fs.StringVar(&to.remote, "remote", "", "also send the allowlisted spans to this URL")
-	var card string
-	if args[0] == "replay" {
-		fs.StringVar(&card, "card", "", "one card, by id or a prefix of one")
-	}
-	if err := fs.Parse(args[1:]); err != nil {
+	to, card, err := parse(args)
+	if err != nil {
 		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
-	}
-	if err := otel.Loopback(to.endpoint); err != nil {
-		return err
-	}
-	if u, err := url.Parse(to.remote); to.remote != "" && (err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "") {
-		return fmt.Errorf("--remote %q is not an http URL", to.remote)
 	}
 	if args[0] == "notify" {
 		return notify(ctx, to, stdin)
 	}
 	return replay(ctx, to, card)
+}
+
+// parse is the command line: where to send, and replay's --card.
+func parse(args []string) (to destinations, card string, err error) {
+	if len(args) == 0 || args[0] != "notify" && args[0] != "replay" {
+		return to, "", errors.New(usage)
+	}
+	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	fs.StringVar(&to.endpoint, "endpoint", otel.DefaultEndpoint, "a viewer on this machine")
+	fs.StringVar(&to.remote, "remote", "", "also send the allowlisted spans to this URL")
+	if args[0] == "replay" {
+		fs.StringVar(&card, "card", "", "one card, by id or a prefix of one")
+	}
+	if err := fs.Parse(args[1:]); err != nil {
+		return to, "", err
+	}
+	if fs.NArg() > 0 {
+		return to, "", fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if err := otel.Loopback(to.endpoint); err != nil {
+		return to, "", err
+	}
+	if u, err := url.Parse(to.remote); to.remote != "" && (err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "") {
+		return to, "", fmt.Errorf("--remote %q is not an http URL", to.remote)
+	}
+	return to, card, nil
 }
 
 func notify(ctx context.Context, to destinations, stdin io.Reader) error {

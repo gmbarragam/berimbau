@@ -42,6 +42,11 @@ func TestNoRemoteWithoutFlag(t *testing.T) {
 	url, local := server(t)
 	other, remote := server(t)
 	spans := []otel.Span{{Kind: otel.KindCard}}
+	for _, cmd := range []string{"notify", "replay"} {
+		if to, _, err := parse([]string{cmd}); err != nil || to.remote != "" || to.endpoint != otel.DefaultEndpoint {
+			t.Errorf("%s with no flags: %+v, %v", cmd, to, err)
+		}
+	}
 	if err := send(context.Background(), destinations{endpoint: url}, spans); err != nil || *local != 1 || *remote != 0 {
 		t.Errorf("without --remote: err %v, %d local, %d remote", err, *local, *remote)
 	}

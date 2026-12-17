@@ -50,9 +50,7 @@ func TestRemoteHoldsNoText(t *testing.T) {
 	var payload struct {
 		ResourceSpans []struct {
 			ScopeSpans []struct {
-				Spans []struct {
-					Attributes []struct{ Key string }
-				}
+				Spans []struct{}
 			}
 		}
 	}
@@ -63,15 +61,36 @@ func TestRemoteHoldsNoText(t *testing.T) {
 		"cicd.pipeline.result", "berimbau.attempt", "berimbau.run.cpu.user_s", "berimbau.run.cpu.system_s",
 		"berimbau.run.memory.peak_bytes", "berimbau.run.io.read_bytes", "berimbau.run.io.write_bytes",
 		"berimbau.machine.load1_start", "berimbau.machine.load1_end"}
+	// Every field of the payload, at any depth: a new resource or span field fails here
+	// whether or not it holds a marker.
+	fields := []string{"resourceSpans", "resource", "attributes", "key", "value", "stringValue", "intValue", "doubleValue",
+		"scopeSpans", "scope", "name", "spans", "traceId", "spanId", "parentSpanId", "kind", "startTimeUnixNano", "endTimeUnixNano"}
+	var whole any
+	if err := json.Unmarshal(body, &whole); err != nil {
+		t.Fatal(err)
+	}
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, v := range x {
+				if !slices.Contains(fields, k) {
+					t.Errorf("field %s is not allowed", k)
+				}
+				walk(v)
+			}
+			if k, ok := x["key"].(string); ok && k != "service.name" && !slices.Contains(allowed, k) {
+				t.Errorf("key %s is not allowed", k)
+			}
+		case []any:
+			for _, v := range x {
+				walk(v)
+			}
+		}
+	}
+	walk(whole)
 	sent := payload.ResourceSpans[0].ScopeSpans[0].Spans
 	if len(sent) != len(spans) {
 		t.Fatalf("%d spans sent of %d", len(sent), len(spans))
-	}
-	for _, s := range sent {
-		for _, a := range s.Attributes {
-			if !slices.Contains(allowed, a.Key) {
-				t.Errorf("key %s is not allowed", a.Key)
-			}
-		}
 	}
 }
