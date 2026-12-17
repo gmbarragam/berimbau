@@ -1844,6 +1844,13 @@ class ChainSteer(ChainKit):
 
 @only_own
 class PiSteer(PiKit):
+    def test_a_rejected_prompt_closes_stdin(self):
+        run_dir, steer = next_run(self)
+        os.makedirs(steer["BERIMBAU_STEER"])
+        r = self.run_agent(scenario="rejected", extra=steer)
+        self.assertEqual((r.code, r.summary.split("\n")[0]), (1, "pi rejected the prompt: no model"), r.summary)
+        self.assertEqual(listed(run_dir, "delivered"), [])
+
     def test_prompt_then_steer(self):
         run_dir, steer = next_run(self)
         os.makedirs(steer["BERIMBAU_STEER"])

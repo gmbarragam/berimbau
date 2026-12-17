@@ -1141,6 +1141,10 @@ class Feeder:
             self.waiting.remove(item)
 
     def tick(self) -> None:
+        if getattr(self.fold, "rejected", ""):  # no turn will start or end
+            self.waiting.clear()
+            self.close()
+            return
         self.deliver()
         while self.flush() and self.folder and self.h.sends(self.fold.ends):
             new = [n for n in steer_names(self.folder) if n not in self.queued]
@@ -1825,6 +1829,7 @@ class PiFold:
         self.assistant: List[dict] = []    # finished assistant messages, from message_end
         self.settled: Optional[dict] = None  # agent_settled: pi will not go on by itself
         self.ends = 0
+        self.rejected = ""  # why pi refused the prompt command
 
     def add(self, ev: dict) -> None:
         self.lines += 1
@@ -1841,6 +1846,8 @@ class PiFold:
         elif kind == "agent_settled":
             self.settled = ev
             self.ends += 1
+        elif kind == "response" and ev.get("command") == "prompt" and ev.get("success") is False:
+            self.rejected = str(ev.get("error") or "no reason given")
 
     def turns(self) -> int:
         return len(self.assistant)
@@ -1900,6 +1907,8 @@ def pi_verdict(stopping: bool, fold: PiFold, budget: str) -> Tuple[int, str]:
     if stopping:
         return EXIT_STOPPED, "(stopped)"
     last = fold.last()
+    if fold.rejected:
+        return EXIT_FAILED, "pi rejected the prompt: %s" % fold.rejected
     if last is None:
         return EXIT_FAILED, "pi ended without a result"
     if last.get("stopReason") == "aborted" and fold.cost() > float(budget):

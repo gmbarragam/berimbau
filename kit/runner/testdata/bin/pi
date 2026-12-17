@@ -168,7 +168,7 @@ def main():
         d = ev.get("fake")
         if d is None:
             seen.append(ev.get("type"))
-            settled = settled or ev.get("type") == "agent_settled"
+            settled = settled or ev.get("type") == "agent_settled" or ev.get("success") is False
             sys.stdout.write(json.dumps(ev) + "\n")
             sys.stdout.flush()
         elif d == "steer":
