@@ -80,6 +80,8 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		return t.append(ctx, t.log.NewEvent(c.ID, c.Head, event.StepEntered, a.To, nil, d, nil))
 	case Done:
 		return t.append(ctx, t.event(c, event.CardDone, nil, event.CardDoneData{}, nil))
+	case Land:
+		return t.land(ctx, c, a)
 	case Park:
 		d := event.ParkedData{Status: string(a.Status), Reason: a.Reason}
 		return t.append(ctx, t.event(c, event.Parked, nil, d, textOf("detail", a.Detail)))
@@ -540,6 +542,24 @@ func (t *ticker) recordCheck(ctx context.Context, c state.Card, a RecordCheck) e
 		return err
 	}
 	t.at("after check_result")
+	return removeJob(dir)
+}
+
+// land ends the card with the job's result and the first line it printed, then drops
+// the job. As in recordCheck, stderr never reaches the store. A crash before the event
+// reads exit.json again; after it, row 0 drops the job.
+func (t *ticker) land(ctx context.Context, c state.Card, a Land) error {
+	dir := t.jobDir(c.ID, a.Job)
+	stdout, err := readLog(filepath.Join(dir, stdoutLog))
+	if err != nil {
+		return err
+	}
+	line, _, _ := strings.Cut(string(stdout), "\n")
+	d := event.CardDoneData{Landed: &a.Result}
+	if err := t.append(ctx, t.event(c, event.CardDone, a.ForRun, d, textOf("output", tail(line, maxOutput)))); err != nil {
+		return err
+	}
+	t.at("after card_done")
 	return removeJob(dir)
 }
 

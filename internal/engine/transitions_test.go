@@ -41,6 +41,8 @@ func checkEdge(t *testing.T, x in, a engine.Action) {
 		} else {
 			want(s, engine.NodeDone, engine.OnDone)
 		}
+	case engine.Land:
+		want(s, engine.NodeDone, engine.OnLanded)
 	case engine.Park:
 		to := engine.NodeHuman
 		if a.Status == state.Failed {
@@ -199,12 +201,14 @@ func TestTransitionsExactEdges(t *testing.T) {
 		"plan>@human:exhausted",
 		"plan>@human:stopped",
 		"build>validate:exit_pass",
+		"build>@done:landed",
 		"build>build:exit_fail",
 		"build>@human:exit_fail",
 		"build>build:timeout",
 		"build>@human:exhausted",
 		"build>@human:stopped",
 		"validate>@done:done",
+		"validate>@done:landed",
 		"validate>@human:exit_fail",
 		"validate>@human:exhausted",
 		"validate>@human:stopped",

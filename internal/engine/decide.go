@@ -209,6 +209,14 @@ type RecordCheck struct {
 	Result event.CheckRun
 }
 
+// Land ends the card because an enter or exit check said its work is already delivered
+// (exit 77): card_done with the check, whatever steps, checks and gate are left.
+type Land struct {
+	Job    JobID
+	ForRun *string // as in RecordCheck
+	Result event.CheckRun
+}
+
 // Advance enters the next step: step_entered.
 type Advance struct{ To string }
 
@@ -254,6 +262,7 @@ func (PrepareWorkspace) action() {}
 func (ReleaseWorkspace) action() {}
 func (WaitCheck) action()        {}
 func (RecordCheck) action()      {}
+func (Land) action()             {}
 func (Advance) action()          {}
 func (Done) action()             {}
 func (Park) action()             {}
@@ -566,7 +575,11 @@ func finishOutcome(r state.Run, ex contract.Exit) string {
 			return string(contract.ClassTimeout)
 		}
 	}
-	return string(ex.Class())
+	// Only a check can say the work is delivered: from an agent, 77 is a failure.
+	if class := ex.Class(); class != contract.ClassLanded {
+		return string(class)
+	}
+	return string(contract.ClassFailed)
 }
 
 // held is row H: it guards every row that reads the board.
@@ -672,6 +685,8 @@ func enterAndRoute(c state.Card, st board.Step, lim board.Resolved, f Facts, env
 		switch {
 		case a != nil:
 			return a
+		case res.Outcome == outcomeLanded:
+			return Land{Job: id, Result: res}
 		case res.Outcome != outcomePass:
 			return RecordCheck{Job: id, Result: res}
 		}
@@ -694,6 +709,8 @@ func enterAndRoute(c state.Card, st board.Step, lim board.Resolved, f Facts, env
 				return a
 			case res.Outcome == outcomeNeedsHuman:
 				return RecordCheck{Job: id, Result: res}
+			case res.Outcome == outcomeLanded: // a when check only picks an entry: 77 is a miss
+				res.Outcome = outcomeFail
 			}
 			when = append(when, res)
 			if res.Outcome != outcomePass {
@@ -728,6 +745,9 @@ func exitChecks(c state.Card, st board.Step, lim board.Resolved, f Facts, env En
 		res, a := k.result(id, ref)
 		if a != nil {
 			return a
+		}
+		if res.Outcome == outcomeLanded {
+			return Land{Job: id, ForRun: forRun, Result: res}
 		}
 		return RecordCheck{Job: id, ForRun: forRun, Result: res}
 	}
@@ -770,6 +790,7 @@ const (
 	outcomePass       = "pass"
 	outcomeFail       = "fail"
 	outcomeNeedsHuman = "needs_human"
+	outcomeLanded     = "landed"
 )
 
 type checker struct {
@@ -799,6 +820,8 @@ func (k checker) result(id JobID, ref board.CheckRef) (event.CheckRun, Action) {
 			res.Outcome = outcomePass
 		case contract.ClassNeedsHuman:
 			res.Outcome = outcomeNeedsHuman
+		case contract.ClassLanded:
+			res.Outcome = outcomeLanded
 		default:
 			res.Outcome = outcomeFail
 		}

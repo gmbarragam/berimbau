@@ -18,6 +18,9 @@ if ! pr=$(gh pr view --json state,headRefOid --jq '.state + " " + .headRefOid' 2
 fi
 state=${pr%% *}
 oid=${pr#* }
+# A person merged this very head: the work is delivered (exit 77, landed). Another head does not
+# count here: a reworked card may have new commits beside its old merged pull request.
+[ "$state" != MERGED ] || [ "$oid" != "$head" ] || { echo "PR is MERGED at $head: the work is delivered"; exit 77; }
 [ "$state" = OPEN ] || { echo "PR is $state, not OPEN"; echo "$create"; exit 1; }
 [ "$oid" = "$head" ] || { echo "PR head $oid is not local HEAD $head"; echo "run: git push"; exit 1; }
 first=$(gh pr view --json body --jq .body 2>/dev/null | head -n 1)

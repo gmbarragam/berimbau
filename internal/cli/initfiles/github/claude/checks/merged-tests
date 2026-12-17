@@ -9,6 +9,15 @@ if [ -n "${BERIMBAU_REPO_REMOTE:-}" ]; then   # another repository: its default 
 	base=$(git rev-parse --abbrev-ref origin/HEAD) || { echo "no origin/HEAD: run: git remote set-head origin -a"; exit 1; }
 	base=${base#origin/}
 fi
+# A person merged the pull request: the work is delivered (exit 77, landed). A merged head behind
+# HEAD counts too: the later commits stay on the card's branch.
+if pr=$(gh pr view --json state,headRefOid --jq '.state + " " + .headRefOid' 2>/dev/null) && [ "${pr%% *}" = MERGED ]; then
+	oid=${pr#* }
+	if git merge-base --is-ancestor "$oid" HEAD 2>/dev/null; then
+		echo "PR is MERGED at $oid; commits of this branch the merge does not contain: $(git rev-list --count "$oid..HEAD")"
+		exit 77
+	fi
+fi
 fix="run: git fetch origin $base; git merge --no-edit origin/$base
 then resolve each conflict keeping both changes' intent, fix what fails, and run: git push"
 git fetch -q origin "$base" || { echo "could not fetch $base from origin"; echo "$fix"; exit 1; }

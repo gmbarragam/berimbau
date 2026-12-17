@@ -37,6 +37,8 @@ ON: what moves the card
   timeout       the run failed, timed out or was interrupted: it runs again
   exhausted     attempts or resumes used up, or the agent said not yet (75)
                 too many times in a row with no new commit
+  landed        an enter or exit check said the work is already delivered
+                (exit 77): the card is done, whatever steps and gate are left
   stopped       `stop`
   too_heavy     the step weighs more than the machine's wip or the board's
                 max_wip. wip is not in the board, so every step with weight

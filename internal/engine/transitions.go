@@ -30,6 +30,7 @@ const (
 	OnStopped     = "stopped"      // `stop`
 	OnDone        = "done"         // the last step passed
 	OnTooHeavy    = "too_heavy"    // the step weighs more than the machine's wip
+	OnLanded      = "landed"       // an enter or exit check said the work is already delivered
 )
 
 // Edge is one way a card moves, from a step or a pseudo-node to another.
@@ -141,6 +142,9 @@ func Transitions(b *board.Board) []Edge {
 		}
 		if agents && gated {
 			human.add(NodeHuman, s.ID, OnGateReject, "")
+		}
+		if checks || len(s.Enter) > 0 {
+			out.add(s.ID, NodeDone, OnLanded, "a check says the work is already delivered (exit 77)")
 		}
 
 		if len(s.Enter) > 0 || slices.ContainsFunc(s.Agents, func(a board.AgentEntry) bool { return len(a.When) > 0 }) {
