@@ -272,7 +272,7 @@ func initCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo N
 	wd, err := os.Getwd()
 	if err == nil {
 		if len(args) == 0 && isTerminal(stdin) && isTerminal(stdout) && os.Getenv("BERIMBAU_CONTRACT") == "" {
-			err = initGuide(context.Background(), wd, o, stdin, stdout, newRepo)
+			err = initGuide(context.Background(), wd, o, newGuide(stdin, stdout), newRepo)
 		} else {
 			err = initBoard(context.Background(), wd, o, stdout, newRepo)
 		}

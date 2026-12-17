@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -61,9 +62,15 @@ func tarGz(t *testing.T, body string) []byte {
 // sum, when not empty, replaces the real sha256 in checksums.txt.
 func fakeRelease(t *testing.T, goos, goarch, sum string) *release {
 	t.Helper()
+	return releaseOf(t, goos, goarch, sum, installBinary)
+}
+
+// releaseOf is fakeRelease with binary as the berimbau in the archive.
+func releaseOf(t *testing.T, goos, goarch, sum, binary string) *release {
+	t.Helper()
 	r := &release{dir: t.TempDir()}
 	name := "berimbau_" + goos + "_" + goarch + ".tar.gz"
-	archive := tarGz(t, installBinary)
+	archive := tarGz(t, binary)
 	if sum == "" {
 		h := sha256.Sum256(archive)
 		sum = hex.EncodeToString(h[:])
@@ -169,6 +176,8 @@ func runInstall(t *testing.T, rel *release, env ...string) result {
 	}
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
+	// A session with no controlling terminal: the developer's is never asked.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	err := cmd.Run()
 	var exit *exec.ExitError
 	if err != nil && !errors.As(err, &exit) {

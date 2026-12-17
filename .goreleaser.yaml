@@ -26,6 +26,8 @@ nfpms:
     homepage: https://github.com/gmbarragam/berimbau
     license: MIT
     dependencies: [git]
+    scripts:
+      postinstall: packaging/postinstall.sh
     contents:
       - src: LICENSE
         dst: /usr/share/doc/berimbau/LICENSE

@@ -9,6 +9,7 @@
 #                                            berimbau must report <tag>
 set -eu
 cd "$(dirname "$0")/.."
+export BERIMBAU_SETUP= # install.sh must not wait for an answer
 published=
 case "${1:-}" in
 "") ;;

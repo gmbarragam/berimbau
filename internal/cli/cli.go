@@ -38,7 +38,7 @@ import (
 
 // commandList is the usage lines, shared by the usage error and the help overview.
 const commandList = `start and keep a board:
-  berimbau boards [pause|resume <board>] [--json]
+  berimbau boards [pause|resume|remove <board>] [add [<path>]] [scan [<dir>]] [--json]
   berimbau copy-store <config.toml> [--json]
   berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>]
                 [--evidence <cmd> --evidence-paths <paths>] [--auto-merge]
@@ -164,6 +164,7 @@ type call struct {
 	card, format            string // graph's
 	cardSet                 bool
 	interactive             bool
+	depth                   int // boards scan's
 	json                    bool
 	prBody                  bool // report: fit a pull request body
 	in                      io.Reader
@@ -347,7 +348,7 @@ var ownCommands = map[string]ownCommand{
 	"graph": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printGraph(args, stdout, stderr)
 	}),
-	"boards": noStdin(boardsCmd),
+	"boards": boardsCmd,
 }
 
 // ownSpecs is what each of ownCommands takes, for parse; help reads its own arguments.
@@ -842,6 +843,7 @@ var flagDefs = map[string]func(*flag.FlagSet, *call){
 		})
 	},
 	"from":   func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.from, "from", "", "") },
+	"depth":  func(fs *flag.FlagSet, a *call) { fs.IntVar(&a.depth, "depth", 3, "") },
 	"format": func(fs *flag.FlagSet, a *call) { fs.StringVar(&a.format, "format", "mermaid", "") },
 }
 
