@@ -414,8 +414,11 @@ def run(label, argv, cwd, env, timeout=COMMAND_TIMEOUT, want=0):
     if program is None:
         raise Failure(shown, f"{argv[0]} on PATH", "no such program")
     try:
+        # A new session has no controlling terminal: a child that opens /dev/tty (install.sh)
+        # must not ask the person who runs verify.
         done = subprocess.run([program] + argv[1:], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, errors="replace", timeout=timeout)
+                              capture_output=True, text=True, errors="replace", timeout=timeout,
+                              start_new_session=True)
     except subprocess.TimeoutExpired:
         raise Failure(shown, f"an end within {timeout:.0f}s", "a timeout")
     except OSError as e:
@@ -1552,6 +1555,7 @@ def install(w):
                 time.sleep(0.05)
         env = w.env()
         env["BERIMBAU_BIN_DIR"] = target
+        env["BERIMBAU_SETUP"] = ""  # set, even empty: install.sh asks nothing
         env["BERIMBAU_RELEASE_URL"] = url
         # An active service as upgrade sees it: a unit file and a fake systemctl.
         systemctl_log = os.path.join(w.dir, "systemctl.log")

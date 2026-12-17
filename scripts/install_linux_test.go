@@ -109,6 +109,40 @@ func installOnTerminal(t *testing.T, dir, typed string, env ...string) offer {
 	return o
 }
 
+// A command of scripts/verify has no controlling terminal, so install.sh run by a
+// scenario asks nothing of the person who runs verify.
+func TestVerifyCommandsHaveNoTerminal(t *testing.T) {
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("no pseudo-terminal: %v", err)
+	}
+	defer master.Close()
+	if err := unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0); err != nil {
+		t.Fatal(err)
+	}
+	n, err := unix.IoctlGetInt(int(master.Fd()), unix.TIOCGPTN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slave.Close()
+	const code = `
+import os, runpy
+v = runpy.run_path("verify")
+v["run"]("t", ["sh", "-c", "if (: </dev/tty) 2>/dev/null; then echo has-terminal; else echo no-terminal; fi"], ".", dict(os.environ))
+`
+	cmd := exec.Command("python3", "-c", code)
+	cmd.ExtraFiles = []*os.File{slave} // fd 3 of the child
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 3}
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "\nno-terminal\n") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
 func gitDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
