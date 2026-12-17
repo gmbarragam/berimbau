@@ -1,10 +1,11 @@
 #!/bin/sh
-# The current branch's PR is open and its head is the local HEAD.
+# The current branch's PR is open and its head is the local HEAD. Merged at HEAD: exit 77, landed.
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1   # the card's worktree when the board has one
 head=$(git rev-parse HEAD) || { echo "no HEAD"; exit 1; }
 pr=$(gh pr view --json state,headRefOid --jq '.state + " " + .headRefOid' 2>&1) || { echo "no PR for this branch: $pr" | head -n 1; exit 1; }
 state=${pr%% *}
 oid=${pr#* }
+[ "$state" != MERGED ] || [ "$oid" != "$head" ] || { echo "PR is MERGED at $head: the work is delivered"; exit 77; }   # landed (berimbau help flow)
 [ "$state" = OPEN ] || { echo "PR is $state, not OPEN"; exit 1; }
 [ "$oid" = "$head" ] || { echo "PR head $oid is not local HEAD $head"; exit 1; }
 first=$(gh pr view --json body --jq .body 2>/dev/null | head -n 1)
