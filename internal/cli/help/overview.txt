@@ -14,6 +14,7 @@ topics (berimbau help <topic>):
   cards   every card status and hold reason, and what to do next
   agents  agent files, the agent and check contract, runners
   config  config.toml keys and the store choices
+  plugins what another program can do with berimbau, and the warnings
 
 berimbau help <command>, or berimbau <command> --help, shows one command: its
 usage, what it does, its flags and an example. flow is both a topic and a

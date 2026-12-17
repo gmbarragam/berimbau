@@ -22,6 +22,7 @@ import (
 	"berimbau/internal/eventlog"
 	"berimbau/internal/flow"
 	"berimbau/internal/ids"
+	"berimbau/internal/page"
 	"berimbau/internal/proc"
 	"berimbau/internal/stamp"
 	"berimbau/internal/state"
@@ -60,6 +61,8 @@ type Deps struct {
 	MaxWIP     int           // the board's cap from boards.toml; 0 means none
 	Released   func()        // called when a command frees the project lock; nil: nothing
 	Paused     bool          // boards.toml pauses this board: it starts nothing new
+	// Memo is what this process read of Pages before; nil: every read is whole.
+	Memo *eventlog.Memo
 }
 
 // Machine is what a board shares with the others on this machine. WIP is the capacity
@@ -178,17 +181,9 @@ func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error
 // NewIn is New in the repository repo of the board's [repos]; "" is the default. The
 // event records the name, so changing the default later moves no card.
 func (e *Engine) NewIn(ctx context.Context, title, body, repo string) (state.Card, error) {
-	name, _, ok := e.d.Board.Repo(repo)
-	switch {
-	case !ok && len(e.d.Board.Repos.ByName) == 0:
-		return state.Card{}, fmt.Errorf("repository %q: board.toml has no [repos]", repo)
-	case !ok:
-		return state.Card{}, fmt.Errorf("repository %q is not in board.toml (repositories: %s)", repo,
-			strings.Join(slices.Sorted(maps.Keys(e.d.Board.Repos.ByName)), ", "))
-	}
-	title = strings.TrimSpace(title)
-	if title == "" {
-		return state.Card{}, fmt.Errorf("a card needs a title")
+	name, title, err := e.newCard(title, repo)
+	if err != nil {
+		return state.Card{}, err
 	}
 	unlock, err := e.commandLock()
 	if err != nil {
@@ -196,6 +191,105 @@ func (e *Engine) NewIn(ctx context.Context, title, body, repo string) (state.Car
 	}
 	defer unlock()
 	l := e.writer(ctx)
+	ev, err := e.cardCreated(ctx, l, title, body, name, "")
+	if err != nil {
+		return state.Card{}, err
+	}
+	if err := l.Append(ctx, ev); err != nil {
+		return state.Card{}, err
+	}
+	return e.fold(ctx, l, ev.Card)
+}
+
+// NewKeyed is NewIn under the caller's key: one key names one card, so a caller that
+// does not know whether its first call landed calls again. existed means the card was
+// there, or its reservation was and this call finished it: title, body and repo are then
+// not read, not even to refuse them.
+func (e *Engine) NewKeyed(ctx context.Context, title, body, repo, key string) (c state.Card, existed bool, err error) {
+	if err := page.CallerText("key", "key", key); err != nil {
+		return state.Card{}, false, err
+	}
+	unlock, err := e.commandLock()
+	if err != nil {
+		return state.Card{}, false, err
+	}
+	defer unlock()
+	l := e.writer(ctx)
+	ev, found, err := l.Reserved(ctx, key)
+	switch {
+	case err != nil:
+		return state.Card{}, false, err
+	case found:
+		return e.finishKeyed(ctx, l, ev)
+	}
+	// A store copy-store moved has the cards and not their keys/ pages.
+	hs, err := l.LoadAll(ctx)
+	if err != nil {
+		return state.Card{}, false, err
+	}
+	for _, h := range hs {
+		if c := state.Fold(h); c.Key == key {
+			return c, true, nil
+		}
+	}
+	name, title, err := e.newCard(title, repo)
+	if err != nil {
+		return state.Card{}, false, err
+	}
+	if ev, err = e.cardCreated(ctx, l, title, body, name, key); err != nil {
+		return state.Card{}, false, err
+	}
+	e.at("before reserve")
+	created, err := l.Reserve(ctx, ev)
+	if err != nil {
+		return state.Card{}, false, err
+	}
+	if !created {
+		// Another checkout reserved the key since the look above.
+		switch ev, found, err = l.Reserved(ctx, key); {
+		case err != nil:
+			return state.Card{}, false, err
+		case !found:
+			return state.Card{}, false, fmt.Errorf("key %q is reserved and its reservation cannot be read: try again", key)
+		}
+		return e.finishKeyed(ctx, l, ev)
+	}
+	if err := l.Append(ctx, ev); err != nil {
+		return state.Card{}, false, err
+	}
+	c, err = e.fold(ctx, l, ev.Card)
+	return c, false, err
+}
+
+// finishKeyed appends the reserved event, which is a no-op when it landed and ends the
+// add of a caller that died in between.
+func (e *Engine) finishKeyed(ctx context.Context, l *eventlog.Log, ev event.Event) (state.Card, bool, error) {
+	if err := l.Append(ctx, ev); err != nil {
+		return state.Card{}, false, err
+	}
+	c, err := e.fold(ctx, l, ev.Card)
+	return c, true, err
+}
+
+// newCard checks what a new card needs: the repository's name on the board and the
+// trimmed title.
+func (e *Engine) newCard(title, repo string) (name, trimmed string, err error) {
+	name, _, ok := e.d.Board.Repo(repo)
+	switch {
+	case !ok && len(e.d.Board.Repos.ByName) == 0:
+		return "", "", fmt.Errorf("repository %q: board.toml has no [repos]", repo)
+	case !ok:
+		return "", "", fmt.Errorf("repository %q is not in board.toml (repositories: %s)", repo,
+			strings.Join(slices.Sorted(maps.Keys(e.d.Board.Repos.ByName)), ", "))
+	}
+	if trimmed = strings.TrimSpace(title); trimmed == "" {
+		return "", "", fmt.Errorf("a card needs a title")
+	}
+	return name, trimmed, nil
+}
+
+// cardCreated builds the event of a new card in the board's first step.
+func (e *Engine) cardCreated(ctx context.Context, l *eventlog.Log, title, body, repo, key string) (event.Event, error) {
 	first := e.d.Board.Steps[0]
 	text := map[string]string{"title": title}
 	if body != "" {
@@ -205,13 +299,9 @@ func (e *Engine) NewIn(ctx context.Context, title, body, repo string) (state.Car
 	// cannot sort this card before an older one.
 	newest, err := l.Newest(ctx)
 	if err != nil {
-		return state.Card{}, err
+		return event.Event{}, err
 	}
-	ev := l.NewEvent("", newest, event.CardCreated, first.ID, nil, event.CardCreatedData{Step: first.ID, StepOwner: first.Owner, Role: first.Role, Repo: name}, text)
-	if err := l.Append(ctx, ev); err != nil {
-		return state.Card{}, err
-	}
-	return e.fold(ctx, l, ev.Card)
+	return l.NewEvent("", newest, event.CardCreated, first.ID, nil, event.CardCreatedData{Step: first.ID, StepOwner: first.Owner, Role: first.Role, Repo: repo, Key: key}, text), nil
 }
 
 // Move sends the card to a step, re-entering it when it is the card's own step. It
@@ -522,7 +612,7 @@ func (e *Engine) fold(ctx context.Context, l *eventlog.Log, card string) (state.
 }
 
 func (e *Engine) log() *eventlog.Log {
-	return &eventlog.Log{Pages: e.d.Pages, IDs: e.d.IDs, Clock: e.d.Clock, Actor: e.d.Actor, Engine: Version}
+	return &eventlog.Log{Pages: e.d.Pages, IDs: e.d.IDs, Clock: e.d.Clock, Actor: e.d.Actor, Engine: Version, Memo: e.d.Memo}
 }
 
 // writer is the log commands write with. Its envelope flow is this checkout's tree;

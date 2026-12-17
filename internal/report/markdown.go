@@ -145,7 +145,22 @@ func (r Report) visits(role string) []*Visit {
 }
 
 func (d Decision) line() string {
-	return fmt.Sprintf("%s · %s · step %s · by %s · %s", stampText(d.At), d.Kind, cmp.Or(d.Step, none), d.Who, cmp.Or(d.What, none))
+	who := d.Who
+	if d.AnsweredBy != "" {
+		who += ", answered by " + codeSpan(d.AnsweredBy) + " (claimed)"
+	}
+	return fmt.Sprintf("%s · %s · step %s · by %s · %s", stampText(d.At), d.Kind, cmp.Or(d.Step, none), who, cmp.Or(d.What, none))
+}
+
+// codeSpan puts one line of a caller's words where markdown, HTML and @mentions are
+// not read. A page another writer made may hold a newline, which would end the span.
+func codeSpan(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	tick := strings.Repeat("`", longestRun(s, '`')+1)
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		s = " " + s + " "
+	}
+	return tick + s + tick
 }
 
 type writer struct {

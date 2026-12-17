@@ -18,7 +18,7 @@ var helpFiles embed.FS
 
 // topics are the guides `berimbau help <topic>` prints, in the order the overview
 // lists them.
-var topics = []string{"setup", "start", "flow", "cards", "agents", "config"}
+var topics = []string{"setup", "start", "flow", "cards", "agents", "config", "plugins"}
 
 // helpFlagNames are the flags of `help search`, all first and json second: help reads
 // its own arguments, so it has no spec, and the help test reads this list.

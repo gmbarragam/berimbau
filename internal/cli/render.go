@@ -34,7 +34,22 @@ type cardJSON struct {
 	EffectiveOwner string         `json:"effective_owner"`
 	Approvals      []approvalJSON `json:"approvals"`
 	Warnings       []string       `json:"warnings"`
+	Key            string         `json:"key,omitempty"`
+	// SentBack is there only when the last one names an outside answer.
+	SentBack *sentBackJSON `json:"sent_back,omitempty"`
 }
+
+type sentBackJSON struct {
+	Event      string `json:"event"`
+	From       string `json:"from"`
+	To         string `json:"to"`
+	By         string `json:"by"`
+	AnsweredBy string `json:"answered_by"`
+}
+
+// jsonVersion is the "v" of the outputs a plugin reads: status and inbox, of one board
+// or all. It changes when a field is removed or re-typed, not when one is added.
+const jsonVersion = 1
 
 type approvalJSON struct {
 	Event          string     `json:"event"`
@@ -44,6 +59,7 @@ type approvalJSON struct {
 	At             stamp.Wall `json:"at"`
 	Run            *string    `json:"run"`
 	FingerprintHex string     `json:"fingerprint_hex"`
+	AnsweredBy     string     `json:"answered_by,omitempty"`
 }
 
 type consentJSON struct {
@@ -142,7 +158,11 @@ func toJSON(c state.Card) cardJSON {
 		Warnings: append([]string{}, c.Warnings...),
 	}
 	for _, a := range c.Approvals {
-		j.Approvals = append(j.Approvals, approvalJSON{a.Event, a.Step, a.By, a.Epoch, a.At, a.Run, a.FingerprintHex})
+		j.Approvals = append(j.Approvals, approvalJSON{a.Event, a.Step, a.By, a.Epoch, a.At, a.Run, a.FingerprintHex, a.AnsweredBy})
+	}
+	j.Key = c.Key
+	if s := c.SentBack; s != nil && s.AnsweredBy != "" {
+		j.SentBack = &sentBackJSON{s.Event, s.From, s.To, s.By, s.AnsweredBy}
 	}
 	if r := c.Active; r != nil {
 		j.Active = &runJSON{ID: r.ID, Agent: r.Agent, Machine: r.Machine, Attempt: r.Attempt}
@@ -236,7 +256,7 @@ func jsonOf(out any) any {
 		for i, c := range v.Cards {
 			cards[i] = toHeldJSON(c)
 		}
-		m := map[string]any{"cards": cards, "used": v.Used, "wip": v.WIP}
+		m := map[string]any{"v": jsonVersion, "cards": cards, "used": v.Used, "wip": v.WIP}
 		if v.Paused {
 			m["paused"] = true
 		}
@@ -255,9 +275,9 @@ func jsonOf(out any) any {
 		}
 		return m
 	case []engine.InboxItem:
-		return map[string]any{"items": v}
+		return map[string]any{"v": jsonVersion, "items": v}
 	case pausedInbox:
-		return map[string]any{"items": []engine.InboxItem(v), "paused": true}
+		return map[string]any{"v": jsonVersion, "items": []engine.InboxItem(v), "paused": true}
 	case engine.UpdateReport:
 		p := v.Plan
 		why := map[string]string{}
@@ -421,7 +441,10 @@ func cardText(w io.Writer, v engine.View) error {
 		fmt.Fprintf(&b, "owner: %s decides the gates\n", o)
 	}
 	for _, a := range c.Approvals {
-		fmt.Fprintf(&b, "approved: step %s by %s\n", a.Step, a.By)
+		fmt.Fprintf(&b, "approved: step %s by %s%s\n", a.Step, a.By, answered(a.AnsweredBy))
+	}
+	if s := c.SentBack; s != nil && s.AnsweredBy != "" {
+		fmt.Fprintf(&b, "sent back: step %s to %s by %s%s\n", s.From, s.To, s.By, answered(s.AnsweredBy))
 	}
 	if c.Detail != "" {
 		fmt.Fprintf(&b, "detail: %s\n", c.Detail)
@@ -456,6 +479,14 @@ func cardText(w io.Writer, v engine.View) error {
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// answered is the outside name of a decision, marked as the caller's word.
+func answered(name string) string {
+	if name == "" {
+		return ""
+	}
+	return ", answered by " + clipLine(name, maxAgentLine*2) + " (claimed)"
 }
 
 func firstLine(s string) string {

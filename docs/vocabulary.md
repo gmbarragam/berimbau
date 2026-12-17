@@ -111,6 +111,14 @@ several roles has one row that lists them in `kind`.
 | `--json` | flag | output as data |
 | `--no-take` | flag | create the card without taking it |
 | `--to` | flag | the step a card sent back goes to |
+| `--key` | flag of `add` | the caller's name for the card; one key names one card |
+| `--answered-by` | flag of `ok` and `back` | who the caller says answered; a claim that grants nothing |
+| `key` | JSON key of a card and of `card_created`; value of a `keys/` page tag | the card's `--key` |
+| `keys/` | store path | one create-only reservation per card key, holding its `card_created` |
+| `answered_by` | JSON key of `approved`, `rejected`, an approval and `sent_back` | the `--answered-by` of that decision |
+| `sent_back` | JSON key of a card | the last send-back, when it has an `answered_by` |
+| `v` | JSON key of `status` and `inbox` | the version of that output; changes when a field is removed or re-typed |
+| `plugins` | help topic | `berimbau help plugins`: the seams for another program |
 | `--step` | flag | assign the owner of the step, not of the card |
 | `--mine` | flag | only the cards taken here |
 | `--all` | flag | every registered board; in `status`, also every card of each, the finished ones last; in `help search`, every matching page |

@@ -109,6 +109,9 @@ func Sleep(ctx context.Context, d time.Duration, seen int64) {
 // that writes an event.
 type Waking struct{ store.Pages }
 
+// Wakes is p behind Waking, keeping p's Stamp when it has one.
+func Wakes(p store.Pages) store.Pages { return store.Forward(Waking{Pages: p}, p) }
+
 func (w Waking) Create(ctx context.Context, p store.NewPage) error {
 	if err := w.Pages.Create(ctx, p); err != nil {
 		return err

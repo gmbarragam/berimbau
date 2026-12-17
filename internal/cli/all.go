@@ -113,12 +113,14 @@ func renderAll(w io.Writer, reads []boardRead, mi *machineInfo, a call) error {
 				item["error"] = r.err.Error()
 			default:
 				for k, v := range jsonOf(r.out).(map[string]any) {
-					item[k] = v
+					if k != "v" { // the version is the whole output's, not each board's
+						item[k] = v
+					}
 				}
 			}
 			list = append(list, item)
 		}
-		return render(w, boardsJSON{Boards: list, Machine: mi}, true)
+		return render(w, boardsJSON{V: jsonVersion, Boards: list, Machine: mi}, true)
 	}
 	if len(reads) == 0 {
 		if _, err := fmt.Fprintln(w, "no boards registered (berimbau init registers one)"); err != nil {
@@ -160,6 +162,7 @@ func machineLine(w io.Writer, mi *machineInfo) error {
 // boardsJSON is the --json output of status --all and inbox --all; only status has
 // the machine.
 type boardsJSON struct {
+	V       int          `json:"v"`
 	Boards  []any        `json:"boards"`
 	Machine *machineInfo `json:"machine,omitempty"`
 }

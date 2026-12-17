@@ -196,6 +196,7 @@ berimbau help flow       # board.toml: steps, gates, checks, limits
 berimbau help cards      # every status and hold, and what to do next
 berimbau help agents     # agent files, the agent and check contract
 berimbau help config     # config.toml, boards.toml, wip and the store choices
+berimbau help plugins    # for a program that drives berimbau: its seams and warnings
 berimbau <command> --help
 ```
 
