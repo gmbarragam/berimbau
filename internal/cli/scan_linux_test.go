@@ -70,6 +70,22 @@ func TestBoardsScanInteractive(t *testing.T) {
 	}
 }
 
+// On a terminal that moves the cursor the picks of scan -i are lists, as init's are.
+func TestBoardsScanInteractiveList(t *testing.T) {
+	w := newScanWorld(t)
+	t.Setenv("TERM", "xterm")
+	a := w.boardRepo("a")
+	// The cursor starts on skip: one up is paused. The Ctrl-D ends a typed prompt, which
+	// would otherwise wait for ever.
+	screen, errOut, code := w.interact("\x1b[A\r\x04")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s%s", code, screen, errOut)
+	}
+	if got, ok := registered(t, a); !ok || !got.Paused {
+		t.Errorf("paused: %+v %v\n%s", got, ok, screen)
+	}
+}
+
 // A board deleted from disk but not from HEAD never registers the project above it.
 func TestBoardsScanInteractiveBoardGone(t *testing.T) {
 	w := newScanWorld(t)

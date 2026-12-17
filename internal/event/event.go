@@ -198,7 +198,12 @@ type ParkedData struct {
 	Reason string `json:"reason"`
 }
 
-type CardDoneData struct{}
+// CardDoneData says how the card ended. Landed is the check that saw the work already
+// delivered (exit 77), absent when the card passed its last step. Its text `output` is
+// that check's first stdout line.
+type CardDoneData struct {
+	Landed *CheckRun `json:"landed,omitempty"`
+}
 
 // TakenData is a person's consent that the checkout in Actor.Checkout runs the card,
 // given by their `take`, by their config's auto_take, or renewed by their `update`.
@@ -264,7 +269,7 @@ var specs = map[Kind]spec{
 	CheckResult: {func() any { return new(CheckResultData) }, []string{"output"}},
 	Interrupted: {func() any { return new(InterruptedData) }, []string{"resume"}},
 	Parked:      {func() any { return new(ParkedData) }, []string{"detail"}},
-	CardDone:    {func() any { return new(CardDoneData) }, nil},
+	CardDone:    {func() any { return new(CardDoneData) }, []string{"output"}},
 	Stopped:     {func() any { return new(StoppedData) }, []string{"reason"}},
 	Cancelled:   {func() any { return new(CancelledData) }, []string{"reason"}},
 

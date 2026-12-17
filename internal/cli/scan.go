@@ -5,7 +5,6 @@ package cli
 // with each. `boards add` registers one project without init.
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -90,7 +89,7 @@ func scanCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo N
 	if !a.interactive {
 		return exitOK
 	}
-	return pickBoards(res, guide{in: bufio.NewReader(stdin), out: stdout}, stderr, newRepo)
+	return pickBoards(res, newGuide(stdin, stdout), stderr, newRepo)
 }
 
 // scan groups the repositories under dir, at most depth directories down.
@@ -282,7 +281,13 @@ func pickBoards(res scanResult, g guide, stderr io.Writer, newRepo NewRepo) int 
 		return errors.Is(err, errNoAnswer)
 	}
 	for _, r := range res.Unregistered {
-		pick, err := g.choose("\n"+r.Path+" has a board:", "skip", "run", "paused", "skip")
+		// The path has a line of its own: a list cuts its question at the terminal's width.
+		fmt.Fprintf(g.out, "\n%s has a board:\n", r.Path)
+		pick, err := g.choose("Register it", "skip", "skip is the default: nothing changes", []option{
+			{"run", "run", "register it"},
+			{"paused", "paused", "register it paused"},
+			{"skip", "skip", "leave it"},
+		})
 		// addBoard walks up: without this check a repository whose .berimbau/ is gone from
 		// disk would register a project above it.
 		if err == nil && pick != "skip" && !hasBoard(r.Path) {
@@ -304,7 +309,11 @@ func pickBoards(res scanResult, g guide, stderr io.Writer, newRepo NewRepo) int 
 			fmt.Fprintf(g.out, "\n%s has a board.toml that is not committed: commit it, then: berimbau boards add %s\n", r.Path, shQuote(r.Path))
 			continue
 		}
-		pick, err := g.choose("\n"+r.Path+" has no board:", "skip", "setup", "skip")
+		fmt.Fprintf(g.out, "\n%s has no board:\n", r.Path)
+		pick, err := g.choose("Set it up", "skip", "skip is the default: nothing changes", []option{
+			{"setup", "setup", "the guided init"},
+			{"skip", "skip", "leave it"},
+		})
 		if err == nil && pick == "setup" {
 			err = setUp(r.Path, g, newRepo)
 		}

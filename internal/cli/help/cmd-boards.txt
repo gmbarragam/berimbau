@@ -68,7 +68,8 @@ each real directory is read once. A directory it cannot read is a warning; the
 rest is scanned.
 
 scan -i needs a terminal on stdin and stdout and refuses inside an agent or a
-check. After the groups it asks per repository; Enter is skip:
+check. After the groups it asks per repository, from a list or typed as the
+guided `berimbau init` does; Enter is skip:
   unregistered  run (register it), paused (register it paused) or skip
   no board      setup (the guided init, as `berimbau init`) or skip
 Registered boards are not asked about, nor is a repository with an uncommitted

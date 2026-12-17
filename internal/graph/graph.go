@@ -58,7 +58,14 @@ func Follow(h eventlog.History) Trail {
 			leave(after.Step, engine.OnExitPass)
 			visit()
 		case event.CardDone:
-			leave(engine.NodeDone, engine.OnDone)
+			var d event.CardDoneData
+			if json.Unmarshal(r.Data, &d) == nil && d.Landed != nil {
+				// Not through a gate, even an approved one: the check ended it.
+				take(s, engine.NodeDone, engine.OnLanded)
+				t.Passed[s] = true
+			} else {
+				leave(engine.NodeDone, engine.OnDone)
+			}
 		case event.Parked:
 			switch after.Reason {
 			case engine.ReasonGate:
@@ -234,6 +241,8 @@ func draw(b *board.Board, t *Trail) drawing {
 			always, a.dotted, a.label = true, true, "✗ exhausted"
 		case engine.OnEnterFail:
 			a.dotted, a.label = true, "✗ enter"
+		case engine.OnLanded:
+			a.dotted, a.label = true, "landed"
 		case engine.OnTimeout:
 			a.dotted, a.label = true, "↻ timeout"
 		case engine.OnStopped:

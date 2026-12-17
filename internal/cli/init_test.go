@@ -863,6 +863,7 @@ func TestInitCheckMessages(t *testing.T) {
 		}
 	}
 	fix := []string{"git fetch origin main; git merge --no-edit origin/main", "git push"}
+	stateGH(t)
 	merged("main already in", 0)
 	onMain("bad", "")
 	merged("fails merged", 1, append(fix, "tests fail with origin/main merged")...)
@@ -873,15 +874,6 @@ func TestInitCheckMessages(t *testing.T) {
 	if left := r.git("worktree", "list"); strings.Count(left, "\n") != 1 {
 		t.Errorf("merged-tests left a worktree:\n%s", left)
 	}
-
-	bin := t.TempDir()
-	write(t, filepath.Join(bin, "gh"), `#!/bin/sh
-case "$*" in
-*headRefOid*) if [ -z "$STATE" ]; then echo 'no pull requests found' >&2; exit 1; fi; echo "$STATE $OID" ;;
-*body*) echo "$BODY" ;;
-esac
-`, 0o755)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	head := strings.TrimSpace(r.git("rev-parse", "HEAD"))
 	create := "gh pr create --base main"
 	for _, c := range []struct {
@@ -904,6 +896,114 @@ esac
 				t.Errorf("%s: output lacks %q:\n%s", c.name, s, out)
 			}
 		}
+	}
+}
+
+// stateGH puts on PATH a gh that answers from STATE, OID and BODY; with no STATE it fails.
+func stateGH(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "gh"), `#!/bin/sh
+case "$*" in
+*headRefOid*) if [ -z "$STATE" ]; then echo 'no pull requests found' >&2; exit 1; fi; echo "$STATE $OID" ;;
+*body*) echo "$BODY" ;;
+esac
+`, 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// TestInitChecksLanded: init's github checks exit 77 only for a merged pull request whose
+// head is the local HEAD or, for merged-tests, behind it.
+func TestInitChecksLanded(t *testing.T) {
+	stateGH(t)
+	r := newRepo(t)
+	r.ok("init", "--platform", "github", "--test", "true")
+	r.put("x", "0\n")
+	r.commit("board")
+	r.bareOrigin()
+	rev := func() string { return strings.TrimSpace(r.git("rev-parse", "HEAD")) }
+	r.git("switch", "-q", "-c", "other")
+	r.put("y", "diverged\n")
+	r.commit("diverged")
+	diverged := rev()
+	r.git("switch", "-q", "-c", "card/x", "main")
+	r.put("x", "card\n")
+	r.commit("card")
+	pushed := rev()
+	r.put("x", "more\n")
+	r.commit("never pushed")
+	head := rev()
+	for _, c := range []struct {
+		name, state, oid     string
+		prSynced, mergedTest int
+		count                string // merged-tests' count of commits the merge lacks
+	}{
+		{"merged at HEAD", "MERGED", head, 77, 77, "0"},
+		{"merged behind HEAD", "MERGED", pushed, 1, 77, "1"},
+		{"merged, diverged", "MERGED", diverged, 1, 0, ""},
+		{"merged, unknown oid", "MERGED", strings.Repeat("a", 40), 1, 0, ""},
+		{"open", "OPEN", pushed, 1, 0, ""},
+		{"closed", "CLOSED", head, 1, 0, ""},
+		{"gh fails", "", "", 1, 0, ""},
+	} {
+		env := []string{"BERIMBAU_CARD_ID=c1", "STATE=" + c.state, "OID=" + c.oid, "BODY=# Report"}
+		if out, code := r.sh(env, ".berimbau/checks/pr-synced"); code != c.prSynced {
+			t.Errorf("%s: pr-synced exit %d, want %d\n%s", c.name, code, c.prSynced, out)
+		}
+		out, code := r.sh(env, ".berimbau/checks/merged-tests")
+		if code != c.mergedTest {
+			t.Errorf("%s: merged-tests exit %d, want %d\n%s", c.name, code, c.mergedTest, out)
+		}
+		if c.count != "" && !strings.Contains(out, "does not contain: "+c.count) {
+			t.Errorf("%s: merged-tests output lacks the count %s:\n%s", c.name, c.count, out)
+		}
+	}
+}
+
+// TestMergedPRAtReviewEndsDone runs init's github checks against a fake gh: the card waits
+// at review on a check that says 75, a person merges, and ticks alone end it.
+func TestMergedPRAtReviewEndsDone(t *testing.T) {
+	r := newRepo(t)
+	r.ok("init", "--platform", "github", "--test", "true")
+	bin, dir := t.TempDir(), t.TempDir()
+	pr, green := filepath.Join(dir, "pr"), filepath.Join(dir, "green")
+	write(t, filepath.Join(bin, "gh"), "#!/bin/sh\ncat "+pr+"\n", 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	write(t, filepath.Join(r.root, ".berimbau/board.toml"),
+		"[[step]]\nid = \"review\"\nexit = [{ check = \"ok\" }, { check = \"ci\" }, { check = \"merged-tests\" }, { check = \"pr-synced\" }]\n", 0o644)
+	write(t, filepath.Join(r.root, ".berimbau/checks/ok"), "#!/bin/sh\n", 0o755)
+	write(t, filepath.Join(r.root, ".berimbau/checks/ci"), "#!/bin/sh\n[ -f "+green+" ] || exit 75\n", 0o755)
+	r.publish()
+	head := strings.TrimSpace(r.git("rev-parse", "HEAD"))
+	write(t, pr, "OPEN "+head+"\n", 0o644)
+	var c struct{ ID, Status, Step string }
+	decode := func(out string) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(out), &c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decode(r.ok("add", "merged while ci runs", "--json"))
+	id := c.ID
+	r.ok("tick")
+	decode(r.ok("card", id, "--json"))
+	if c.Status == "done" || c.Step != "review" {
+		t.Fatalf("with the pull request open the card is %s at %s", c.Status, c.Step)
+	}
+	write(t, pr, "MERGED "+head+"\n", 0o644)
+	write(t, green, "", 0o644)
+	for end := time.Now().Add(20 * time.Second); c.Status != "done"; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the card is %s at %s, want done", c.Status, c.Step)
+		}
+		r.ok("tick")
+		decode(r.ok("card", id, "--json"))
+	}
+	if out := r.ok("card", id); !strings.Contains(out, "ended by a landed check: check merged-tests") {
+		t.Errorf("card does not say how it ended:\n%s", out)
+	}
+	if out := r.ok("report", id); !strings.Contains(out, "- ended by a landed check: check merged-tests") {
+		t.Errorf("report does not say how it ended:\n%s", out)
 	}
 }
 
