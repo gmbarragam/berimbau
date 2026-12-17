@@ -247,7 +247,8 @@ scenarios:
 
   steer         the kit runner and the fake claude of kit/runner/testdata/bin. An idle
                 card is steered, `card` shows the message pending, and the next run's
-                prompt has it in its feedback. A running card is steered with no card
+                prompt has it in its feedback; so has the resumed run of a stopped
+                card. A running card is steered with no card
                 named: the line reaches the fake's stdin before its result, the run
                 goes on and ends done, and the message is no longer pending.
 
@@ -2298,6 +2299,34 @@ def steer(w):
     expect("one run, ended once", (1, 1, 1), tuple(kinds.count(k) for k in ("claimed", "steered", "run_ended")))
     if view(card).get("steers"):
         raise Failure("card --json", "no pending message after delivery", one_line(view(card).get("steers")))
+
+    fake("slow")
+    stopped = w.json("add", "a stopped card", "--json").get("id")
+
+    def calls():
+        with open(log, encoding="utf-8") as f:
+            return [e for e in map(json.loads, f) if "stdin" in e and "--safe-mode" not in e["argv"]]
+
+    before = len(calls())
+
+    def started():
+        return len(calls()) > before
+
+    until("the run to stop has started", started)
+    w.berimbau("stop", stopped)
+    said(stopped, "rename it too")
+    until("the stopped run has ended", lambda: "run_ended" in [e.get("kind") for e in view(stopped).get("events", [])])
+    fake("done")
+    w.berimbau("take", stopped)
+    until("the resumed card is done", lambda: view(stopped).get("status") == "done")
+    resumed = [c for c in calls()[before:] if "--resume" in c["argv"]]
+    expect("resumed runs", 1, len(resumed))
+    at = resumed[0]["stdin"].find("A person sent these messages about this card:")
+    if at < 0 or "rename it too" not in resumed[0]["stdin"][at:]:
+        raise Failure("the resumed run's prompt", "the message", one_line(resumed[0]["stdin"]))
+    say(f"[{w.name}] the resumed run's prompt has: {one_line(resumed[0]['stdin'][at:at + 80])!r}")
+    if view(stopped).get("steers"):
+        raise Failure("card --json", "no pending message after the answer", one_line(view(stopped).get("steers")))
 
 
 AGY_AGENT = ("---\nharness: agy, claude\nmodel: {agy: gemini-3-pro, claude: sonnet}\ntools: Read, Bash\n"

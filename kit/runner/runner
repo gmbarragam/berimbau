@@ -462,12 +462,15 @@ def system_prompt(spec: Spec, run: Run) -> str:
 
 
 def user_prompt(run: Run, resuming: bool) -> str:
-    if resuming:
-        return RESUME_PROMPT
     env = run.env
-    blocks = [("card", read_text(env.get("BERIMBAU_CARD", "")))]
+    feedback = []
     if env.get("BERIMBAU_FEEDBACK"):
-        blocks.append(("feedback", read_text(env["BERIMBAU_FEEDBACK"], tail=FEEDBACK_MAX)))
+        feedback = [("feedback", read_text(env["BERIMBAU_FEEDBACK"], tail=FEEDBACK_MAX))]
+    if resuming:
+        # The session has the card, not what arrived since: the engine drops a pending steer
+        # message once a run that had it in the feedback file ends by the agent's answer.
+        return RESUME_PROMPT + ("\n\n" + render_blocks(feedback) if feedback else "")
+    blocks = [("card", read_text(env.get("BERIMBAU_CARD", "")))] + feedback
     params = read_text(env.get("BERIMBAU_PARAMS", ""))
     if params.strip():
         blocks.append(("params", params))

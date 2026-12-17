@@ -1800,6 +1800,19 @@ class Steer(Kit):
         usage = json.loads(read(os.path.join(r.run_dir, "meta.json")))["usage"]
         self.assertEqual((usage["tokens_in"], usage["cost"]), (100 + 30 + 900, 0.052))
 
+    def test_a_resumed_run_is_given_the_pending_messages(self):
+        sid = "11111111-2222-3333-4444-555555555555"
+        feedback = os.path.join(self.board, "feedback.txt")
+        with open(feedback, "w") as f:
+            f.write("A person sent these messages about this card:\n\nuse the other table\n")
+        r = self.steer_run("done", extra={"BERIMBAU_RESUME": sid, "BERIMBAU_FEEDBACK": feedback})
+        self.assertEqual(r.code, 0, r.summary)
+        stdin = r.calls[0]["stdin"]
+        self.assertTrue(stdin.startswith(load_runner().RESUME_PROMPT), stdin)
+        body = re.search(r"<<<feedback (\w+)>>>\n(.*)<<<end feedback \1>>>", stdin, re.S).group(2)
+        self.assertIn("use the other table", body)
+        self.assertNotIn("<<<card", stdin)
+
     def test_a_claude_that_dies_before_reading_does_not_hang(self):
         r = self.steer_run(card="x" * 70000, extra={"FAKE_NO_STDIN": "1"})
         self.assertEqual(r.code, 1, r.summary)
