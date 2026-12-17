@@ -47,7 +47,7 @@ BERIMBAU_ variables below and the names config.toml lists under [env] for
                       it. An agent that ignores it loses nothing: a later run
                       gets the messages in BERIMBAU_FEEDBACK, which a
                       resumed run must read too
-  BERIMBAU_RESUME    the previous run's resume token, when resuming
+  BERIMBAU_RESUME     the previous run's resume token, when resuming
   BERIMBAU_APPROVALS  JSON file: the approvals the card holds
   BERIMBAU_PARAMS     TOML file: the params of this entry or check in board.toml
 

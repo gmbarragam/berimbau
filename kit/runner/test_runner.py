@@ -1813,6 +1813,12 @@ class Steer(Kit):
         self.assertIn("use the other table", body)
         self.assertNotIn("<<<card", stdin)
 
+    def test_a_usage_limit_with_no_next_harness_keeps_the_message(self):
+        r = self.steer_run("steer_limit")
+        self.assertEqual(r.code, 76, r.summary)
+        self.assertEqual(listed(r.run_dir), ["0001.txt"])
+        self.assertEqual(listed(r.run_dir, "delivered"), [])
+
     def test_a_claude_that_dies_before_reading_does_not_hang(self):
         r = self.steer_run(card="x" * 70000, extra={"FAKE_NO_STDIN": "1"})
         self.assertEqual(r.code, 1, r.summary)
@@ -1831,6 +1837,8 @@ class ChainSteer(ChainKit):
         r = self.run_agent(claude="steer_limit", extra=steer)
         self.assertEqual((r.code, r.meta["harness"]), (0, "pi"), r.summary)
         self.assertEqual(listed(run_dir, "delivered"), ["0001.txt"])
+        log = os.path.join(self.tmp, os.path.basename(run_dir) + ".pi.log")
+        self.assertIn({"type": "steer", "message": "carry me"}, [g["line"] for g in steer_lines(log)])
 
 
 @only_own

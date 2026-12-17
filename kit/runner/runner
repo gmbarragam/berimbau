@@ -1320,16 +1320,17 @@ def agent(md: str) -> int:
         reader.poll()
         feeder.deliver()  # the last turn may have ended just before the exit
 
+        limited = h.limited(fold)
+        if limited and steer_dir:  # a refused turn took nothing: the next harness or run gets them
+            done = os.path.join(steer_dir, "delivered")
+            for message in steer_names(done):
+                os.replace(os.path.join(done, message), os.path.join(steer_dir, message))
         # Only a usage limit that refused the run moves on to the next harness, never a work failure.
-        if h.limited(fold) and not stop.stopping:
+        if limited and not stop.stopping:
             nxt = next_candidate(idx + 1)
             if nxt is not None:
                 skipped.append("%s skipped: %s" % (name, h.verdict(False, fold, one.max_budget_usd)[1]))
                 os.replace(run.path("stream.jsonl"), run.path("stream-%s.jsonl" % name))
-                if steer_dir:  # the next harness gets the messages this one was given
-                    done = os.path.join(steer_dir, "delivered")
-                    for message in steer_names(done):
-                        os.replace(os.path.join(done, message), os.path.join(steer_dir, message))
                 cur, resuming = nxt, False
                 continue
         break
