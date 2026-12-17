@@ -16,7 +16,8 @@ import (
 	"berimbau/internal/state"
 )
 
-const boardsUsage = "usage: berimbau boards [pause|resume|remove <board>] [--json]"
+const boardsUsage = "usage: berimbau boards [pause|resume|remove <board>] [add [<path>]] [--json]\n" +
+	"       berimbau boards scan [<dir>] [--depth <n>] [-i|--interactive] [--json]"
 
 // pausedLine is what status and inbox say of a paused board.
 const pausedLine = "paused: no new runs start here; inside the project: berimbau boards resume ."
@@ -40,13 +41,18 @@ const (
 	actPause boardsAction = iota
 	actResume
 	actRemove
+	actAdd
 )
 
-// boardsActions are the subcommands of boards.
-var boardsActions = map[string]boardsAction{"pause": actPause, "resume": actResume, "remove": actRemove}
+// boardsActions are the subcommands of boards that act on one board; scan is apart.
+var boardsActions = map[string]boardsAction{"pause": actPause, "resume": actResume, "remove": actRemove, "add": actAdd}
 
-// boardsCmd is `boards`: list the machine's boards, or pause, resume or remove one.
-func boardsCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
+// boardsCmd is `boards`: list the machine's boards, pause, resume, remove or add one, or
+// scan a directory for them.
+func boardsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
+	if len(args) > 0 && args[0] == "scan" {
+		return scanCmd(args[1:], stdin, stdout, stderr, newRepo)
+	}
 	a, err := parse("boards", ownSpecs["boards"], args)
 	var act boardsAction
 	var known bool
@@ -59,7 +65,7 @@ func boardsCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 		return listBoards(a.json, stdout, stderr, newRepo)
 	case !known:
 		err = fmt.Errorf("unknown subcommand %q", a.pos[0])
-	case len(a.pos) < 2:
+	case len(a.pos) < 2 && act != actAdd:
 		err = errors.New("missing <board>")
 	}
 	if err != nil {
@@ -69,6 +75,13 @@ func boardsCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	// As the people commands: an agent or a check must not stop or start the work.
 	if os.Getenv("BERIMBAU_CONTRACT") != "" {
 		return exitCode(stderr, "boards", errors.New("people commands cannot run inside an agent or a check"))
+	}
+	if act == actAdd {
+		path := "."
+		if len(a.pos) > 1 {
+			path = a.pos[1]
+		}
+		return exitCode(stderr, "boards", boardsAdd(stdout, path, a.json))
 	}
 	if act == actRemove {
 		return exitCode(stderr, "boards", removeBoard(stdout, newRepo, a.pos[1], a.json))
@@ -264,14 +277,8 @@ func listBoards(asJSON bool, stdout, stderr io.Writer, newRepo NewRepo) int {
 	code := exitOK
 	list := []listedBoard{}
 	for _, b := range reg.Boards {
-		l := listedBoard{Name: reg.Name(b), Path: b.Path, State: "active", Paused: b.Paused}
-		switch {
-		case !hasBoard(b.Path):
-			l.State = "missing"
-		default:
-			if b.Paused {
-				l.State = "paused"
-			}
+		l := listedBoard{Name: reg.Name(b), Path: b.Path, State: boardState(b), Paused: b.Paused}
+		if l.State != "missing" {
 			if err := l.count(b, newRepo); err != nil {
 				l.Error = err.Error()
 				code = codeOfBoard(code, err)

@@ -103,11 +103,13 @@ below for a package-manager install and for an active service.
 When `berimbau version` does not work, install it:
 
 ```sh
-curl -fsSL https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh | BERIMBAU_SETUP= sh
 ```
 
 It downloads the release for this system, checks its sha256 and puts
-`berimbau` in `~/.local/bin`, or in `BERIMBAU_BIN_DIR` when that is set. It
+`berimbau` in `~/.local/bin`, or in `BERIMBAU_BIN_DIR` when that is set. A
+person at a terminal is then asked about the service and about setting up or
+scanning projects. With `BERIMBAU_SETUP` set, as above, nothing is asked and it
 ends with the version and the line `Next: cd <your project> && berimbau init`,
 which is for a person at a terminal: you go on with the steps here. Then check:
 
@@ -124,7 +126,7 @@ For a mirror or an offline install, set `BERIMBAU_RELEASE_URL` to the base URL
 that serves `berimbau_<os>_<arch>.tar.gz`, `checksums.txt` and `install.sh`:
 
 ```sh
-curl -fsSL <url>/install.sh | BERIMBAU_RELEASE_URL=<url> sh
+curl -fsSL <url>/install.sh | BERIMBAU_SETUP= BERIMBAU_RELEASE_URL=<url> sh
 ```
 
 `<url>` is `https://` or `http://`, or, with curl only, `file://` followed by
@@ -132,8 +134,8 @@ the directory that holds the three files (wget does not read `file://`).
 
 Failures:
 
-- No curl: with wget, `wget -qO- <the same URL> | sh`. With neither, ask the
-  person to install one.
+- No curl: with wget, `wget -qO- <the same URL> | BERIMBAU_SETUP= sh`.
+  With neither, ask the person to install one.
 - `install: could not download`: no network, or no release for this system.
   Report it.
 - `install: checksum mismatch`: stop and report it. Do not bypass the check.

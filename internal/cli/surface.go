@@ -66,6 +66,10 @@ func Surface() []string {
 			for _, a := range sortedKeys(boardsActions) {
 				lines = append(lines, "boards "+a, "boards "+a+" --json")
 			}
+			lines = append(lines, "boards scan", "boards scan --json", "boards scan -i")
+			for _, f := range strings.Fields(scanSpec.flags) {
+				lines = append(lines, "boards scan --"+f)
+			}
 		case "help":
 			lines = append(lines, "help search", "help search --all", "help search --json")
 		}

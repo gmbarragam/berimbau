@@ -17,7 +17,7 @@ under `.berimbau/`, as code.
 - Checks that stop a card and hand the reason back as feedback: `.berimbau/checks/`.
 - Gates and decisions: `berimbau ok`, `back`, `move`, `stop`, `cancel` and `inbox`.
 - One service per machine for every registered board, with a shared `wip`: `berimbau serve` and `berimbau service install` (Linux only).
-- `berimbau boards` lists the boards of this machine; `boards pause` / `resume` stops and restarts new runs on one, and `boards remove` forgets one.
+- `berimbau boards` lists the boards of this machine; `boards pause` / `resume` stops and restarts new runs on one, and `boards remove` forgets one. `boards scan <dir>` finds the projects under a directory and `boards add` registers one that already has a board.
 - Events as the record: `berimbau report`, `card`, `status`, `stats`, `lessons`, `flow --json` and `graph`.
 - A file store by default, an ai-memory store for a shared board (preview): `[store]` in `config.toml`.
 - Upgrades from a release: `upgrade` (see Install).
@@ -51,6 +51,12 @@ arm64), checks its sha256 against the release's `checksums.txt`, refuses to
 install on a mismatch and puts `berimbau` in `~/.local/bin`. Set
 `BERIMBAU_BIN_DIR` to install somewhere else.
 
+On a terminal (also through `curl | sh`) it then asks: install the service (Linux
+with `systemctl`), and set up the git repository you are in, or, outside one,
+which directory to scan for projects (`berimbau boards scan -i`). Enter takes the
+default, which for the directory is to skip. It asks nothing without a terminal,
+or with `BERIMBAU_SERVICE` or `BERIMBAU_SETUP` set (even empty).
+
 On Debian, Ubuntu, Fedora and other distributions with `apt` or `dnf`, the
 release also has packages, which put `berimbau` in `/usr/bin` and pull in `git`
 (`arm64` for ARM machines):
@@ -59,6 +65,10 @@ release also has packages, which put `berimbau` in `/usr/bin` and pull in `git`
 curl -fsSLO https://github.com/gmbarragam/berimbau/releases/latest/download/berimbau_linux_amd64.deb
 sudo apt install ./berimbau_linux_amd64.deb      # or: sudo dnf install ./berimbau_linux_amd64.rpm
 ```
+
+A package asks and runs nothing: after installing it only prints `berimbau
+service install`, `berimbau init` and `berimbau boards scan -i <dir>`, to run as
+yourself and not as root.
 
 A package is upgraded the same way, with a newer package: `berimbau upgrade`
 refuses to replace a binary a package manager owns.

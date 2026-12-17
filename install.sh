@@ -3,6 +3,8 @@
 #   curl -fsSL https://github.com/gmbarragam/berimbau/releases/latest/download/install.sh | sh
 # BERIMBAU_BIN_DIR   where the binary goes (default $HOME/.local/bin)
 # BERIMBAU_RELEASE_URL   where berimbau_<os>_<arch>.tar.gz and checksums.txt are served
+# On a terminal it then offers to install the service and to set up or scan projects.
+# BERIMBAU_SERVICE, BERIMBAU_SETUP   either one set, even empty: it asks nothing
 set -eu
 
 fail() {
@@ -71,6 +73,11 @@ tar -xzf "$work/$file" -C "$work/x" berimbau || fail "could not extract berimbau
 
 bin=${BERIMBAU_BIN_DIR:-$HOME/.local/bin}
 mkdir -p "$bin"
+# Absolute: init runs after a cd to the project.
+case $bin in
+/*) ;;
+*) bin=$PWD/$bin ;;
+esac
 tmp=$bin/.berimbau.new.$$
 trap 'rm -f "$tmp"; rm -rf "$work"' EXIT
 cp "$work/x/berimbau" "$tmp"
@@ -87,4 +94,60 @@ case ":$PATH:" in
 esac
 
 "$bin/berimbau" version
-echo "Next: cd <your project> && $hint init"
+next="Next: cd <your project> && $hint init"
+
+# It asks only a person: on a terminal (the script itself may be on stdin), and with
+# neither variable set.
+if [ -n "${BERIMBAU_SERVICE+x}" ] || [ -n "${BERIMBAU_SETUP+x}" ] || ! (: </dev/tty) 2>/dev/null; then
+	echo "$next"
+	exit 0
+fi
+
+# reply PROMPT: asks on the terminal and reads $answer from it. At the end of the input
+# it fails, and nothing more is asked.
+ended=
+reply() {
+	[ -z "$ended" ] || return 1
+	printf '%s ' "$1" >/dev/tty
+	IFS= read -r answer </dev/tty && return 0
+	ended=1
+	echo >/dev/tty
+	return 1
+}
+
+# confirm QUESTION: Enter is yes, the end of the input is no.
+confirm() {
+	while reply "$1 [Y/n]"; do
+		case $answer in
+		"" | y | Y | yes) return 0 ;;
+		n | N | no) return 1 ;;
+		esac
+	done
+	return 1
+}
+
+if [ "$os" = linux ] && command -v systemctl >/dev/null 2>&1 && confirm "Install the service now"; then
+	"$bin/berimbau" service install </dev/null ||
+		echo "install: the service was not installed; to try again: $hint service install"
+fi
+
+if top=$(git rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ]; then
+	if [ -d "$top/.berimbau" ]; then
+		echo "This project has a board already; to register it here: $hint boards add \"$top\""
+	elif confirm "Set up this project now"; then
+		# init asks only with a terminal on both, else it writes a board with defaults.
+		(cd "$top" && "$bin/berimbau" init </dev/tty >/dev/tty 2>&1) ||
+			echo "install: the setup did not finish; to run it: cd \"$top\" && $hint init"
+	else
+		echo "$next"
+	fi
+elif reply "Directory to scan for projects (Enter to skip):" && [ -n "$answer" ]; then
+	case $answer in
+	"~") answer=$HOME ;;
+	"~/"*) answer=$HOME/${answer#??} ;;
+	esac
+	"$bin/berimbau" boards scan -i "$answer" </dev/tty >/dev/tty 2>&1 ||
+		echo "install: the scan did not finish; to run it: $hint boards scan -i \"$answer\""
+else
+	echo "$next"
+fi

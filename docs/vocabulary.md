@@ -13,7 +13,7 @@ several roles has one row that lists them in `kind`.
 
 | term | kind | meaning |
 |---|---|---|
-| `add` | command | creates a card from the words and takes it here |
+| `add` | command; `boards` subcommand | creates a card from the words and takes it here; `boards add` registers a project that has a board, without init |
 | `ok` | command | approves a gate or answers an agent's question; the card may be left out when one waits for you |
 | `take` | command, concept | a person's consent that this checkout runs a card |
 | `back` | command | sends a card back to a step with the reason as feedback |
@@ -48,6 +48,16 @@ several roles has one row that lists them in `kind`.
 | `pause` | `boards` subcommand | stops new runs on one board |
 | `resume` | `boards` subcommand | lets a paused board start runs again |
 | `remove` | `boards` subcommand | drops one board from boards.toml |
+| `added` | JSON key of `boards add` | whether the project was not registered before |
+| `scan` | `boards` subcommand | finds the repositories under a directory; `-i` asks what to do with each |
+| `--depth` | flag | how many directories below `<dir>` `boards scan` walks |
+| `depth` | JSON key of `boards scan` | the depth the scan walked |
+| `registered` | JSON key of `boards scan` | the registered boards under the directory |
+| `unregistered` | JSON key of `boards scan` | repositories with a committed board this machine does not know |
+| `no_board` | JSON key of `boards scan` | the other repositories |
+| `uncommitted` | JSON key of `boards scan` | `board.toml` is on disk and not committed |
+| `BERIMBAU_SERVICE` | environment variable | set, even empty, `install.sh` asks nothing |
+| `BERIMBAU_SETUP` | environment variable | set, even empty, `install.sh` asks nothing |
 | `removed` | JSON key of `boards remove` | whether the board was registered and is now dropped |
 | `paused` | TOML key of `boards.toml`; JSON key of `boards`, `status` and `inbox`; board state | the board starts no new run |
 | `active` | board state of `boards`; JSON key of a card | the board may start runs; on a card, its running run |
@@ -132,7 +142,7 @@ several roles has one row that lists them in `kind`.
 | `launch.lock` | file | in the state directory (`$XDG_STATE_HOME/berimbau`): the machine lock a tick holds while it counts the other boards and launches |
 | `wake` | file | in the state directory: its mtime says a command wrote an event, so `serve` ticks without waiting out its interval; a hint, never state |
 | `-i` | flag | short for `--interactive` |
-| `--interactive` | flag | act on inbox items with one key |
+| `--interactive` | flag | act on inbox items with one key; in `boards scan`, ask what to do with each repository |
 | `--yes` | flag | do not ask for confirmation |
 | `--watch` | flag | keep ticking |
 | `--interval` | flag | the pause between the ticks of `--watch` |
@@ -194,6 +204,7 @@ several roles has one row that lists them in `kind`.
 | `auto-merge` | file, value of `--scenario`, directory of `initfiles/` | `.berimbau/auto-merge` of this repository's board and of a board `init --auto-merge` writes: the policy the `merge` step reads from the base branch on origin; the scenario runs that step on real cards |
 | `--auto-merge` | flag | `init` writes the merge step, its door script and its policy, off |
 | `init-auto-merge` | value of `--scenario` | a card goes through the board `init --auto-merge` wrote, off and then on |
+| `boards-scan` | value of `--scenario` | `boards scan`, `scan -i` on a terminal, `boards add` and `boards remove` |
 | `init-guided` | value of `--scenario` | a bare `init` on a terminal, Enter on every question, ends with a committed board, an active flow and a trial card done |
 | `init-picker` | value of `--scenario` | a bare `init` on a terminal with `TERM` set picks the platform, the runner and the commit from lists |
 | `two-way-door` | file, entry of `initfiles/auto-merge/` | the script that says whether a change is cheap to revert: `scripts/two-way-door` here, `.berimbau/two-way-door` in a board `init` wrote |
@@ -252,7 +263,7 @@ several roles has one row that lists them in `kind`.
 | `auto_take` | `config.toml` key | let `tick` take the free cards that fit |
 | `store` | `config.toml` key, concept | where the board's events live |
 | `kind` | `config.toml` key | the type of the store |
-| `root` | `config.toml` key | the directory of a file store |
+| `root` | `config.toml` key; JSON key of `boards scan` | the directory of a file store; the real path of the scanned directory |
 | `url` | `config.toml` key | the ai-memory server |
 | `project` | `config.toml` key | the ai-memory project of the board |
 | `key_file` | `config.toml` key | the file with the ai-memory key |
