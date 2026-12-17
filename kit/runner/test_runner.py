@@ -1849,7 +1849,8 @@ class PiSteer(PiKit):
         os.makedirs(steer["BERIMBAU_STEER"])
         r = self.run_agent(scenario="rejected", extra=steer)
         self.assertEqual((r.code, r.summary.split("\n")[0]), (1, "pi rejected the prompt: no model"), r.summary)
-        self.assertEqual(listed(run_dir, "delivered"), [])
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, os.path.basename(run_dir) + ".pi.log.closed")),
+                        "the fake pi saw its stdin close")
 
     def test_prompt_then_steer(self):
         run_dir, steer = next_run(self)

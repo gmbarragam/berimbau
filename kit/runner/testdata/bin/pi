@@ -191,6 +191,8 @@ def main():
         reader.join(30)
         if reader.is_alive():
             die("stdin was never closed")
+        if log:
+            open(log + ".closed", "w").close()
     sys.exit(code)
 
 
