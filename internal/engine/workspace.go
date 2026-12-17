@@ -55,7 +55,7 @@ const maxHookTail = 2 << 10
 
 // prepareWorkspace runs the hook's prepare and records the directory it printed. A
 // hook that fails parks the card; its stderr stays on this machine, in the tick's
-// warning and in workspace.log (brief §3), and the event names only the failure.
+// warning and in workspace.log, and the event names only the failure.
 func (t *ticker) prepareWorkspace(ctx context.Context, c state.Card, a PrepareWorkspace, ct *CardTick) error {
 	stdout, stderr, err := t.runHook(c, "prepare", a.Timeout)
 	var dir string
