@@ -7,8 +7,8 @@ import (
 
 func TestExitRecordsResources(t *testing.T) {
 	t.Parallel()
-	// Burns CPU until the shell's own times show 200 ms of it, however loaded the machine is.
-	dir, s := newRun(t, sh(`dd if=/dev/zero bs=1M count=200 2>/dev/null | sha256sum > sum; echo x > file`)...)
+	// A fixed count of shell arithmetic: CPU work that no hashing hardware shortens.
+	dir, s := newRun(t, sh(`i=0; while [ $i -lt 1000000 ]; do i=$((i+1)); done; echo x > file`)...)
 	launch(t, dir, s)
 	r := waitExit(t, dir).Resources
 	if r == nil {
