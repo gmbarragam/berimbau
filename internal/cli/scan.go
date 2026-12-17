@@ -160,6 +160,21 @@ func inDir(path, dir string) bool {
 	return path == dir || strings.HasPrefix(path, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
 }
 
+// skippedName is a directory name the walk never enters.
+func skippedName(name string) bool {
+	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor"
+}
+
+// leadsIntoSkipped reports whether a link's target is, or is inside, a directory the walk
+// never enters. Inside root every name below it counts; outside it, the target's own.
+func leadsIntoSkipped(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil || !filepath.IsLocal(rel) {
+		return skippedName(filepath.Base(target))
+	}
+	return rel != "." && slices.ContainsFunc(strings.Split(rel, string(filepath.Separator)), skippedName)
+}
+
 // findRepos walks root breadth first and returns, sorted, the real paths of the
 // directories with a .git entry. Each real path is visited once, so a link loop ends.
 func findRepos(root string, depth int, trees []string, stderr io.Writer) []string {
@@ -182,12 +197,12 @@ func findRepos(root string, depth int, trees []string, stderr io.Writer) []strin
 			}
 			for _, e := range entries {
 				name := e.Name()
-				if strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor" ||
-					e.Type()&(os.ModeDir|os.ModeSymlink) == 0 {
+				if skippedName(name) || e.Type()&(os.ModeDir|os.ModeSymlink) == 0 {
 					continue
 				}
 				child := boards.Real(filepath.Join(dir, name))
-				if seen[child] || slices.ContainsFunc(trees, func(t string) bool { return inDir(child, t) }) {
+				if seen[child] || slices.ContainsFunc(trees, func(t string) bool { return inDir(child, t) }) ||
+					(e.Type()&os.ModeSymlink != 0 && leadsIntoSkipped(root, child)) {
 					continue
 				}
 				seen[child] = true

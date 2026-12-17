@@ -295,8 +295,18 @@ func TestBoardsScanSkips(t *testing.T) {
 	for _, name := range []string{"node_modules/a", "vendor/b", ".hidden/c", "host/.git/d", "worktrees/e"} {
 		w.repo(name)
 	}
-	if err := os.Symlink(trees, w.path("link")); err != nil {
+	outside := boards.Real(t.TempDir())
+	w.repo(".cache/x")
+	w.repo("node_modules/pkg/inner")
+	if err := os.MkdirAll(filepath.Join(outside, ".dot", ".git"), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	for link, to := range map[string]string{
+		"link": trees, "current": w.path(".cache/x"), "lib": w.path("node_modules/pkg"), "out": filepath.Join(outside, ".dot"),
+	} {
+		if err := os.Symlink(to, w.path(link)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if s, _, _ := w.scan(); !slices.Equal(s.found(), []string{host}) {
 		t.Errorf("found %v", s.found())

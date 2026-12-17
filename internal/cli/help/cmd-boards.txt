@@ -63,8 +63,9 @@ A repository is a directory with a .git entry. The walk goes on inside one, at
 most --depth directories below <dir> (<dir> is 0). Below <dir> it never enters
 node_modules, vendor, a directory whose name starts with "." (so .git), or
 berimbau's trees (the trees/ of its state directory and $BERIMBAU_TREES).
-Symlinked directories are followed and each real directory is read once. A
-directory it cannot read is a warning; the rest is scanned.
+Symlinked directories are followed, unless they lead into a skipped one, and
+each real directory is read once. A directory it cannot read is a warning; the
+rest is scanned.
 
 scan -i needs a terminal on stdin and stdout and refuses inside an agent or a
 check. After the groups it asks per repository; Enter is skip:
