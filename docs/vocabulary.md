@@ -25,6 +25,7 @@ several roles has one row that lists them in `kind`.
 | `BERIMBAU_STEER` | contract variable | the run's directory of messages, one file each |
 | `steers` | field of `claimed`, JSON key of `card` | the pending messages a run was given in its feedback; a card's pending messages |
 | `steer_delivered` | field of `run_ended` | the messages the runner delivered |
+| `feedback_unread` | key of `meta.json`, field of `run_ended` | no agent read the run's feedback, so its steer messages stay pending |
 | `after_tool` | value of `steer` | read after the current tool |
 | `after_turn` | value of `steer` | read after the current turn |
 | `delivered` | directory in `BERIMBAU_STEER` | where a runner moves a message the agent has had |

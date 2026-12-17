@@ -360,6 +360,7 @@ func (t *ticker) runEnded(card string, r state.Run, outcome string, ex *contract
 	for _, u := range meta.Models[:min(len(meta.Models), event.MaxModels)] {
 		d.Models = append(d.Models, safeUsage(u))
 	}
+	d.FeedbackUnread = meta.FeedbackUnread
 	d.ResumeHex = opaque(r.ID, "resume_token", meta.ResumeToken, ct)
 	d.FingerprintHex = opaque(r.ID, "fingerprint", meta.Fingerprint, ct)
 	text := map[string]string{

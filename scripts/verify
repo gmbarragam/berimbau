@@ -2271,6 +2271,15 @@ def steer(w):
         raise Failure("the next run's feedback", "the message", one_line(prompts[0]))
     say(f"[{w.name}] the next run's prompt has: {one_line(prompts[0][at:at + 80])!r}")
 
+    fake("limit")
+    limited = w.json("add", "a card at the usage limit", "--no-take", "--json").get("id")
+    said(limited, "use the other table")
+    w.berimbau("take", limited)
+    until("the limited run has ended", lambda: "run_ended" in [e.get("kind") for e in view(limited).get("events", [])])
+    shown = w.berimbau("card", limited).stdout
+    if "pending steer: use the other table\n" not in shown:
+        raise Failure("card after a usage limit", "the pending message", one_line(shown))
+
     fake("steer_wait")
     card = w.json("add", "a running card", "--json").get("id")
 

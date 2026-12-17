@@ -1207,7 +1207,8 @@ def refuse(run_dir: str, why: str) -> int:
     """Exit 76 with `why` as the summary; for a harness chain, why lists every harness's reason."""
     print("runner refused: " + why, file=sys.stderr)
     if run_dir and os.path.isdir(run_dir):
-        write_json(os.path.join(run_dir, "meta.json"), {"text": {"summary": "runner refused: " + why}}, sync=True)
+        write_json(os.path.join(run_dir, "meta.json"),
+                   {"feedback_unread": True, "text": {"summary": "runner refused: " + why}}, sync=True)
     return EXIT_NEEDS_HUMAN
 
 
@@ -1371,6 +1372,8 @@ def agent(md: str) -> int:
         "models": rows,
         "text": {"summary": summary, "decisions": decisions, "changes": changes(run, before), "card": card},
     })
+    if limited:  # its needs_human is not an answer: the engine keeps the feedback's messages
+        meta["feedback_unread"] = True
     write_meta(run, meta)
     report("ended")
     return code

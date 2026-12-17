@@ -193,9 +193,10 @@ and its job removed, since nothing else holds its deadline (`TestPausedKillsADea
 keeps it, and so does every step change (`TestSteeredStaysPendingAcrossSteps`,
 `TestFeedbackSteersDroppedOnlyByAnAnswer`). Steering never stops or signals a run. A message may reach an agent twice.
 So a runner must give the agent `BERIMBAU_FEEDBACK` on a resumed run too, as the kit runner does: the engine cannot
-tell whether it was read, and the same holds for a runner that answers `needs_human` without starting an agent (the kit
-runner's refusal), whose messages are dropped unread. An older berimbau that reads a card with `steered` reports it as written by a newer berimbau and
-holds the card.
+tell whether it was read. A runner that knows no agent read it writes `"feedback_unread": true` in `meta.json`, and the
+messages in it stay pending even when the run ends `needs_human`, as the kit runner does on a refusal and on a usage
+limit (`TestUnreadFeedbackKeepsItsSteers`). An older berimbau that reads a card with `steered` reports it as written by
+a newer berimbau and holds the card.
 
 ## 6. Why WIP has a reservation
 

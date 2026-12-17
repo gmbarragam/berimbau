@@ -73,6 +73,20 @@ func TestFeedbackSteersDroppedOnlyByAnAnswer(t *testing.T) {
 	}
 }
 
+// A usage limit ends the run as needs_human though no agent answered.
+func TestUnreadFeedbackKeepsItsSteers(t *testing.T) {
+	b := newHist().created()
+	id := b.steer("one")
+	b.run = b.gen.New(b.head)
+	e := claimedAt(b.fold().NextSlot(), b.run, nil)
+	d := e.data.(event.ClaimedData)
+	d.Steers = []string{id}
+	e.data = d
+	b.then(e).start()
+	b.add(ev{kind: event.RunEnded, run: b.run, data: event.RunEndedData{Outcome: "needs_human", FeedbackUnread: true}})
+	wantPending(t, b.fold(), "one")
+}
+
 func TestSteeredChangesNothingElse(t *testing.T) {
 	run := func(steer bool) state.Card {
 		b := newHist().created()

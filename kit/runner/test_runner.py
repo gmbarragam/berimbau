@@ -1818,6 +1818,7 @@ class Steer(Kit):
         self.assertEqual(r.code, 76, r.summary)
         self.assertEqual(listed(r.run_dir), ["0001.txt"])
         self.assertEqual(listed(r.run_dir, "delivered"), [])
+        self.assertIs(r.meta["feedback_unread"], True, "the engine keeps the feedback's messages too")
 
     def test_a_claude_that_dies_before_reading_does_not_hang(self):
         r = self.steer_run(card="x" * 70000, extra={"FAKE_NO_STDIN": "1"})

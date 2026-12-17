@@ -73,7 +73,9 @@ Optional files in $BERIMBAU_RUN_DIR, which the engine stores and never runs:
                   "resume_token": "opaque, comes back as BERIMBAU_RESUME",
                   "fingerprint": "opaque, ties an approval to the work",
                   "usage": {...}, "models": [...],
-                  "text": {"summary","decisions","changes","card"}}
+                  "text": {"summary","decisions","changes","card"},
+                  "feedback_unread": true when no agent read
+                  BERIMBAU_FEEDBACK: its steer messages stay pending}
                  text.card, from a done run, becomes the card's text: this is
                  how a planner writes the task.
                  For an agent that exits 76, the first line of text.summary is

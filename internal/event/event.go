@@ -183,6 +183,9 @@ type RunEndedData struct {
 	SameHead bool `json:"same_head,omitempty"`
 	// SteerDelivered is the ids of the steered events the runner delivered to this run.
 	SteerDelivered []string `json:"steer_delivered,omitempty"`
+	// FeedbackUnread is meta.json's feedback_unread: no agent read the run's feedback, so
+	// the steer messages it held stay pending.
+	FeedbackUnread bool `json:"feedback_unread,omitempty"`
 }
 
 // SteeredData is a person's correction to the card's agent; its text is `message`.

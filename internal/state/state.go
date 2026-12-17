@@ -274,12 +274,15 @@ func steered(c *Card, r eventlog.Record, _ any) string {
 
 // dropSteers removes the pending steers that data, the end of run, says reached an agent:
 // those the runner delivered, and, when the agent ended by its own answer, those its
-// feedback held.
+// feedback held. A runner that says the feedback was not read keeps the latter: its
+// needs_human is not the agent's.
 func (c *Card) dropSteers(run Run, data *event.RunEndedData) {
 	ids := data.SteerDelivered
 	switch data.Outcome {
 	case "done", "not_yet", "needs_human":
-		ids = slices.Concat(ids, run.Steers)
+		if !data.FeedbackUnread {
+			ids = slices.Concat(ids, run.Steers)
+		}
 	}
 	c.Steers = slices.DeleteFunc(slices.Clone(c.Steers), func(s Steer) bool { return slices.Contains(ids, s.ID) })
 }

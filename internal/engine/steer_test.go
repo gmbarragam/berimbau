@@ -122,6 +122,19 @@ func TestUndeliveredSteerReachesNextRun(t *testing.T) {
 	}
 }
 
+func TestUnreadFeedbackSteerStaysPending(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, noteBoard, map[string]string{
+		"agents/work": `printf '{"feedback_unread":true}' > "$BERIMBAU_RUN_DIR/meta.json"; exit 76`,
+	})
+	id := b.newCard("").ID
+	b.steer(id, "still unread")
+	c := b.until(id, "parked", func(c state.Card) bool { return c.Launches == 1 && c.Active == nil })
+	if len(c.Steers) != 1 {
+		t.Fatalf("pending %+v", c.Steers)
+	}
+}
+
 func TestDeliveredSteerIsNotRepeated(t *testing.T) {
 	t.Parallel()
 	b := newBench(t, noteBoard, map[string]string{
