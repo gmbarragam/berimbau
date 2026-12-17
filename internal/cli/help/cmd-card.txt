@@ -2,9 +2,15 @@ usage: berimbau card <card> [--json]
 
 Shows one card in full: its step, status, phase and attempts used, the hold
 here, who took it and on which flow, who decides its gates, approvals, the
-detail of why it waits, the active run, its text, and then every event in
-order. It also lists pages the store holds that the engine skipped, and
-warnings (an event the engine ignored and why).
+detail of why it waits, the active run, its text, its runs, and then every
+event in order. It also lists pages the store holds that the engine skipped,
+and warnings (an event the engine ignored and why).
+
+The runs are one line each, the newest last: step, attempt, outcome, duration
+and the first line of the run's summary. On a terminal each line is cut to its
+width. An outcome is done, not_yet, needs_human, timeout, failed, stopped,
+cancelled or superseded, or, for a run that has not ended, running or
+interrupted (no duration).
 
 <card> is the card id or a unique prefix of it. Ids made close in time share a
 long prefix, so type enough characters.
@@ -12,7 +18,9 @@ long prefix, so type enough characters.
 flags:
   --json  print the card and its events as JSON. "key" is add's --key. An
           approval given with --answered-by has "answered_by" beside "by", and
-          a last send-back given so is "sent_back" (the name is a claim)
+          a last send-back given so is "sent_back" (the name is a claim).
+          "runs" lists the runs, newest last: "step", "attempt", "outcome",
+          "duration_ms" and "summary"
 
 example:
   berimbau card 01m95ybxn

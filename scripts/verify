@@ -90,6 +90,10 @@ scenarios:
                 service, says how to enable lingering and runs the trial card in a
                 temporary repository that is gone and unregistered afterwards. Then
                 init --runner none with no terminal asks and commits nothing.
+  desktop-notify  init with no config.toml and a fake notify-send that records:
+                the [[notifier]] is written; an agent ends in needs_human and
+                after a second tick there is exactly one notification, with
+                the card's id, title, inbox detail and answering commands.
   init-picker  the same bare init with TERM=xterm: the choices are lists, one down
                 arrow picks github at the platform list, a first letter moves the
                 cursor, and no at the commit leaves the written board uncommitted.
@@ -200,6 +204,11 @@ scenarios:
   timeout-note  takes about 3 s. A step with a 2s timeout: the first agent writes
                 a file and outlives it; the second prints the file and what
                 BERIMBAU_FEEDBACK holds, the note of the timed-out run.
+
+  card-runs     takes about 3 s. A step with a 2s timeout: the first agent outlives
+                it, the second asks for a person, the third is done after back.
+                card and card --json list the three runs; on a terminal of 60
+                columns no runs line is longer.
 
   not-yet-stall
                 an agent that writes a summary, commits nothing and always exits
@@ -494,6 +503,9 @@ class World:
         self.extra = {}
         for d in (os.path.dirname(self.config), self.repo, self.bin, self.tmp):
             os.makedirs(d)
+        # init offers a notifier where these are on PATH: none may reach the person's desktop.
+        for program in ("notify-send", "osascript"):
+            write(os.path.join(self.bin, program), "#!/bin/sh\nexit 0\n", 0o755)
         # The engine's hooks get only PATH and HOME, so git is set up in HOME. The
         # protocol lines make git refuse every remote that is not on this machine.
         write(os.path.join(self.home, ".gitconfig"),
@@ -1939,6 +1951,68 @@ def timeout_note(w):
     for want in ("was stopped at its time limit of 2s", "run git status and git diff first", "wip.txt: half of the work"):
         if want not in seen:
             raise Failure("second attempt", f"it to see {want!r}", one_line(seen))
+
+
+def card_runs(w):
+    """card and card --json list a card's runs: one past its limit, one that asks, one done."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    log = os.path.join(w.dir, "agent")
+    os.makedirs(log)
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nagents = [{ name = "stubborn" }]\ntimeout = "2s"\nmax_attempts = 5\n')
+    os.makedirs(os.path.join(w.repo, ".berimbau", "agents"), exist_ok=True)
+    question = "which port should the server listen on, and is 8080 taken on the machine that runs it?"
+    write(os.path.join(w.repo, ".berimbau", "agents", "stubborn"),
+          f'#!/bin/sh\necho run >> "{log}/runs"\nn=$(wc -l < "{log}/runs")\n'
+          'if [ "$n" -eq 1 ]; then exec sleep 60; fi\n'
+          'say() { printf \'{"text":{"summary":"%s"}}\' "$1" > "$BERIMBAU_RUN_DIR/meta.json"; }\n'
+          f'if [ "$n" -eq 2 ]; then say "{question}"; exit 76; fi\n'
+          'say "listens on 8080"\n', 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "serve it", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the new card", "none")
+
+    def tick_until(status):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            now = next(c for c in w.cards() if c.get("id") == card)
+            if now.get("status") == status:
+                return
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"card {card} {status} within {DONE_TIMEOUT}s", one_line(now))
+            w.berimbau("tick")
+            time.sleep(0.2)
+
+    tick_until("awaiting_human")
+    w.berimbau("back", card, "8080")
+    tick_until("done")
+
+    runs = w.json("card", card, "--json").get("runs")
+    say(f"[{w.name}] $ berimbau card {card} --json  (runs)\n{json.dumps(runs, indent=2)}")
+    expect("card --json: keys of a run", [["attempt", "duration_ms", "outcome", "step", "summary"]] * 3,
+           [sorted(r) for r in runs])
+    expect("card --json: outcomes", ["timeout", "needs_human", "done"], [r["outcome"] for r in runs])
+    expect("card --json: summaries", [question, "listens on 8080"], [r["summary"] for r in runs[1:]])
+
+    def section(text):
+        return text.partition("\nruns:\n")[2].partition("\n\n")[0].split("\n")
+
+    piped = w.berimbau("card", card).stdout
+    say(f"[{w.name}] $ berimbau card {card}\n{piped.rstrip()}")
+    lines = section(piped)
+    expect("card: run lines", 3, len(lines))
+    for line, run_ in zip(lines, runs):
+        for want in ("work", f"attempt {run_['attempt']}", run_["outcome"], run_["summary"]):
+            if want not in line:
+                raise Failure("card", f"a runs line with {want!r}", line)
+
+    narrow = section(status_on_terminal(w, 60, {}, ("card", card)))
+    expect("card on a terminal: run lines", 3, len(narrow))
+    expect("card on a terminal: lines above 60 columns", [], [n for n in narrow if len(n) > 60])
+    expect("card on a terminal: the question is cut", "…", narrow[1][-1:])
 
 
 def not_yet_stall(w):
@@ -3570,14 +3644,14 @@ def init_auto_merge(w):
     expect("gh merges", ["pr merge --merge --body auto-merged: two-way door"], merges())
 
 
-def status_on_terminal(w, cols, extra):
-    """What status prints in a pseudo-terminal of cols columns, with extra in its environment."""
+def status_on_terminal(w, cols, extra, argv=("status",)):
+    """What status, or argv, prints in a pseudo-terminal of cols columns, with extra in its environment."""
     main, side = pty.openpty()
     fcntl.ioctl(side, termios.TIOCSWINSZ, struct.pack("HHHH", 40, cols, 0, 0))
     env = w.env()
     env.pop("NO_COLOR", None)
     env.update(extra)
-    proc = subprocess.Popen([w.binary, "status"], cwd=w.repo, env=env, stdin=side, stdout=side, stderr=side)
+    proc = subprocess.Popen([w.binary, *argv], cwd=w.repo, env=env, stdin=side, stdout=side, stderr=side)
     os.close(side)
     screen = b""
     try:
@@ -3589,14 +3663,14 @@ def status_on_terminal(w, cols, extra):
             if not got:
                 break
             screen += got
-        expect("status on a terminal: exit", 0, proc.wait(timeout=COMMAND_TIMEOUT))
+        expect(f"{argv[0]} on a terminal: exit", 0, proc.wait(timeout=COMMAND_TIMEOUT))
     finally:
         if proc.poll() is None:
             proc.kill()
         os.close(main)
     text = screen.decode(errors="replace").replace("\r\n", "\n")
     shown = "".join(f"{k}={v} " for k, v in extra.items())
-    say(f"[{w.name}] $ {shown}berimbau status  (a terminal of {cols} columns)\n" + text.replace("\x1b", "\\x1b").rstrip("\n"))
+    say(f"[{w.name}] $ {shown}berimbau {shlex.join(argv)}  (a terminal of {cols} columns)\n" + text.replace("\x1b", "\\x1b").rstrip("\n"))
     return text
 
 
@@ -3933,7 +4007,8 @@ def init_guided(w):
     w.extra = {"PATH": w.bin, "TERM": "dumb"}  # the typed prompts, whatever the caller's TERM is
     out = on_terminal(w, [w.binary, "init"], [
         (question, "\n") for question in ("Platform local|github", "Runner claude|none", "Test command",
-                                          "Another repository", "Commit these?", "Install the service", "Run a trial card")], w.env())
+                                          "Another repository", "Notify you on this desktop", "Commit these?",
+                                          "Install the service", "Run a trial card")], w.env())
     for want in ("committed: add berimbau board", " is active (", "sudo loginctl enable-linger ",
                  "$ berimbau status --done", "daily use:"):
         if want not in out:
@@ -3968,6 +4043,7 @@ def init_picker(w):
         ("Test command", "\n"),
         ("Another repository", "\n"),
         ("auto-merge", "\r"),
+        ("Notify you on this desktop", "n\r"),
         ("Commit these?", "n\r"),
     ], w.env())
     for want in ("> local   no pull requests (default)", "platform: local is the choice here:",
@@ -3978,6 +4054,47 @@ def init_picker(w):
         if 'id = "pr"' not in f.read():
             raise Failure("init", "the github board, with its pr step", "no such step")
     expect("commits", "1\n", w.git("rev-list", "--count", "HEAD").stdout)
+
+
+def desktop_notify(w):
+    """init on a new config writes the desktop notifier, and a card that asks notifies once."""
+    told = os.path.join(w.dir, "told")
+    for program in ("notify-send", "osascript"):  # one record per call: its arguments, then a line "--end--"
+        write(os.path.join(w.bin, program),
+              f"#!/bin/sh\nprintf '%s\\n' \"$@\" --end-- >> {shlex.quote(told)}\n", 0o755)
+    os.symlink(w.binary, os.path.join(w.bin, "berimbau"))  # on PATH, so argv[0] is the name
+    write(os.path.join(w.bin, "gh"), "#!/bin/sh\nexit 1\n", 0o755)  # the identity is local:
+    os.remove(w.config)  # a person with no config.toml yet: init writes it, notifier and all
+    first_commit(w)
+    init(w, "local")
+    with open(w.config, encoding="utf-8") as f:
+        written = f.read()
+    say(f"[{w.name}] config.toml:\n{written.rstrip()}")
+    if 'argv = ["berimbau", "notify-desktop"]' not in written:
+        raise Failure("init", "the desktop notifier in config.toml", one_line(written))
+    write(os.path.join(w.repo, ".berimbau", "agents", "planner"),
+          '#!/bin/sh\nprintf \'%s\' \'{"text":{"summary":"which database, <sqlite> or $(another)?"}}\''
+          ' > "$BERIMBAU_RUN_DIR/meta.json"\nexit 76\n', 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")  # the first notifier pass delivers nothing
+    w.berimbau("add", "pick a database")
+    card = w.cards()[0]["id"]
+    at_gate(w, card)  # here the agent's question, not a gate
+    w.berimbau("tick")
+
+    items = w.json("inbox", "--json").get("items") or []
+    expect("inbox items", [(card, "held")], [(i.get("card"), i.get("kind")) for i in items])
+    linux = sys.platform != "darwin"
+    with open(told, encoding="utf-8") as f:
+        calls = f.read()
+    say(f"[{w.name}] the notification program got:\n{calls.rstrip()}")
+    expect("notifications after a second tick", 1, calls.count("--end--\n"))
+    detail = items[0].get("detail")
+    if linux:
+        detail = detail.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    want = f'berimbau: pick a database\n{card}\n{detail}\nberimbau ok {card} or berimbau back {card} "reason"\n'
+    if want not in calls:
+        raise Failure("notify-desktop", f"a notification {want!r}", one_line(calls, 600))
 
 
 def flow_behind(w):
@@ -4875,7 +4992,7 @@ def shared_board_branches(w):
 
 def help_groups(w):
     """The command list of help and of the usage error: five groups, each one alphabetical."""
-    want = [("start and keep a board", ["boards", "copy-store", "init", "serve", "service", "uninstall", "update", "upgrade", "version"]),
+    want = [("start and keep a board", ["boards", "copy-store", "init", "notify-desktop", "serve", "service", "uninstall", "update", "upgrade", "version"]),
             ("move cards", ["add", "assign", "back", "cancel", "move", "ok", "steer", "stop", "take"]),
             ("see", ["card", "flow", "graph", "inbox", "lessons", "report", "stats", "status"]),
             ("run by hand", ["tick"]),
@@ -5273,6 +5390,7 @@ SCENARIOS = {
     "agent-setup": agent_setup,
     "local": local,
     "init-guided": init_guided,
+    "desktop-notify": desktop_notify,
     "init-picker": init_picker,
     "short-names": short_names,
     "github": github,
@@ -5294,6 +5412,7 @@ SCENARIOS = {
     "pr-body": pr_body,
     "back": back,
     "timeout-note": timeout_note,
+    "card-runs": card_runs,
     "not-yet-stall": not_yet_stall,
     "lessons": lessons,
     "board-config": board_config,

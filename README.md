@@ -17,6 +17,7 @@ under `.berimbau/`, as code.
 - Checks that stop a card and hand the reason back as feedback: `.berimbau/checks/`.
 - Gates and decisions: `berimbau ok`, `back`, `move`, `stop`, `cancel` and `inbox`.
 - Correct a running agent without stopping its run: `berimbau steer [<card>] <message>`.
+- Desktop notifications when a card waits for you: `berimbau init` offers them where `notify-send` or `osascript` is on PATH (`berimbau help config`).
 - One service per machine for every registered board, with a shared `wip`: `berimbau serve` and `berimbau service install` (Linux only).
 - `berimbau boards` lists the boards of this machine; `boards pause` / `resume` stops and restarts new runs on one, and `boards remove` forgets one. `boards scan <dir>` finds the projects under a directory and `boards add` registers one that already has a board.
 - Events as the record: `berimbau report`, `card`, `status`, `stats`, `lessons`, `flow --json` and `graph`.

@@ -79,6 +79,9 @@ several roles has one row that lists them in `kind`.
 | `help` | command | explains the topics and the commands |
 | `search` | argument of `help` | `berimbau help search <words>`: searches every help page for words |
 | `init` | command | writes a new board |
+| `notify-desktop` | command | shows one desktop notification for a notifier payload read on stdin |
+| `detail` | notifier payload key, JSON key of `inbox` | what the card asks or why it waits |
+| `desktop-notify` | value of `--scenario` | a parked card notifies the desktop once |
 | `tick` | command, concept | one pass over the board that starts, collects and checks runs |
 | `report` | command | a card's merge-decision record, from its events |
 | `flow` | command, concept | the active `.berimbau/` definition; the command prints it as data |
@@ -105,7 +108,10 @@ several roles has one row that lists them in `kind`.
 | `created` | JSON key of `stats` | cards created in the window |
 | `done` | JSON key of `stats` | cards that went done in the window |
 | `cancelled` | JSON key of `stats` | cards cancelled in the window |
-| `runs` | JSON key of `stats` | runs started in the window |
+| `runs` | JSON key of `stats` and `card` | in `stats`, runs started in the window; in `card`, one entry per run of the card, the newest last |
+| `step`, `attempt`, `outcome`, `duration_ms`, `summary` | JSON keys of a `runs` entry of `card` | the run's step, its attempt, how it ended, how long it took and the first line of its summary |
+| `running`, `interrupted`, `cancelled`, `superseded` | `outcome` of a `runs` entry of `card` | beside what `meta.json` outcomes say: not ended and active, not ended and interrupted, ended by `cancel`, ended after the card left the run behind |
+| `card-runs` | value of `--scenario` | `card` lists a run past its limit, one that asked for a person and one done |
 | `cards_with_runs` | JSON key of `stats` | cards that started a run in the window |
 | `max_runs_per_card` | JSON key of `stats` | the most runs one card started in the window |
 | `rejections` | JSON key of `stats` | times a person sent a card back in the window |

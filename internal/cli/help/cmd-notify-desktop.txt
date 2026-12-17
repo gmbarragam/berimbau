@@ -1,0 +1,30 @@
+usage: berimbau notify-desktop < payload.json
+
+Shows one desktop notification for a notifier payload read on stdin, with
+notify-send on Linux and osascript on macOS. It is the program of the
+[[notifier]] that init offers (berimbau help config); a person has no reason to
+run it. It opens no board, writes nothing and runs no notifier.
+
+The notification has the card's title and id, what the card asks (card.detail;
+when empty, the reason and the step) and the command that answers it:
+  gate, agent_needs_human   berimbau ok <id>, or berimbau back <id> "reason"
+  attempts_exhausted,
+  not_yet_repeated, none    berimbau back <id> "reason"
+  any other park            berimbau card <id>
+  assigned                  berimbau take <id>
+  flow_behind               berimbau update
+
+It shows nothing, and exits 0, for a run_ended whose outcome is not
+needs_human, a parked or run_ended whose card no longer waits (it is neither
+awaiting_human nor failed), and every kind but parked, run_ended, assigned and
+flow_behind. It exits non-zero, saying why, on a payload that is not JSON, a
+missing program or a program that failed: the notifier's log records it
+(runs/notify/<name>.log).
+
+It takes no arguments.
+
+flags:
+  --json  not supported: notify-desktop prints nothing
+
+example:
+  echo '{"event":{"kind":"card_done"}}' | berimbau notify-desktop  shows nothing

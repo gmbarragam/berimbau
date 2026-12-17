@@ -54,6 +54,7 @@ type Run struct {
 	Ended          *event.RunEndedData
 	Text           map[string]string // run_ended's
 	Checks         []Check           // exit checks that judged this run
+	Interrupted    bool              // it has an interrupted record
 }
 
 type Check struct {
@@ -237,6 +238,7 @@ func (b *builder) add(r eventlog.Record) {
 		var d event.InterruptedData
 		_ = json.Unmarshal(r.Data, &d)
 		run := b.run(r)
+		run.Interrupted = true
 		run.Lines = append(run.Lines, fmt.Sprintf("interrupted (%s) at %s", d.Reason, stampText(r.TS)))
 	case event.RunEnded:
 		d := new(event.RunEndedData)
