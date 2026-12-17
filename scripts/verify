@@ -5624,6 +5624,16 @@ def otel_export(w):
         if key not in worked:
             raise Failure("the run's span", key, one_line(worked))
     w.berimbau("report", card)
+    with otlp_server() as (local, _):
+        # One replay of one card stands for one event: it loads the same history and posts once.
+        p = subprocess.Popen([exporter, "replay", "--card", card, "--endpoint", local], cwd=w.repo, env=w.env(),
+                             stdout=subprocess.DEVNULL)
+        _, status, used = os.wait4(p.pid, 0)
+        p.returncode = os.waitstatus_to_exitcode(status)
+    expect("the measured replay's exit", 0, p.returncode)
+    rss = used.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
+    say(f"[{w.name}] exporter: binary {os.path.getsize(exporter)} B, one card "
+        f"{(used.ru_utime + used.ru_stime) * 1000:.0f} ms CPU, peak at most {rss} B")
 
 
 SCENARIOS = {

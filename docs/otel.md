@@ -113,7 +113,9 @@ this was written; **they were not checked against the current document**.
 - They are the kernel's rusage for the agent and the descendants that were waited for.
   Orphans, detached processes and those the final group kill takes are not counted, so a
   run that timed out can undercount.
-- Peak memory is the largest single process, not the tree.
+- Peak memory is the largest single process, not the tree. On Linux it also has a floor: the
+  memory of the berimbau process that started the run carries across `exec`, so a check that
+  runs `true` shows about 11 MB. A peak near that says only "no more than this".
 - I/O is disk blocks times 512, not the bytes passed to read and write: what the page cache
   served is not there. It was not compared with `/proc/<pid>/io`.
 - macOS has no load average here.
@@ -125,5 +127,8 @@ this was written; **they were not checked against the current document**.
 
 Recording is one `getrusage` result the reaping already returns, two reads of
 `/proc/loadavg` a run, and one small file kept per check in `.berimbau/runs/<card>/checks/`.
-The exporter runs only when configured, once per event of the kinds above. Its binary size,
-memory and CPU per event **have not been measured**.
+The exporter runs only when configured, once per event of the kinds above. One measurement
+(`scripts/verify --scenario otel-export`, linux/amd64, a card of 4 spans): binary 14 MB,
+8 to 12 ms of CPU to load the card and post it, peak memory at most 41 to 51 MB over two runs (an upper
+bound: it includes the measuring script's own). A long card costs more; that was not measured. The
+cost of the recording and of the kept check record was not timed.
