@@ -119,8 +119,9 @@ Tokens and cost are not sent: no question found in the search needs them in a tr
 
 ## Where the conventions do not fit
 
-The `cicd.*` names are those of the OpenTelemetry semantic conventions as remembered when
-this was written; **they were not checked against the current document**.
+The `cicd.*` attribute names and result values used here are in OpenTelemetry semantic
+conventions 1.43.0, as generated in the Go module `go.opentelemetry.io/otel@v1.47.0`
+(`semconv/v1.43.0`). The online document was not read, so a later version was not checked.
 
 - A card lives for days and waits on people; a pipeline run usually does not.
 - A step visit is neither a pipeline run nor a task run. It carries the task attributes.
@@ -144,7 +145,15 @@ this was written; **they were not checked against the current document**.
   before writeback), reading it from the page cache 0, reading it with `O_DIRECT` 52428800.
   `/proc/<pid>/io` is no alternative: on Linux 6.18 (WSL2) it is `permission denied` for a
   child that has exited and is not yet reaped (`waitid` with `WNOWAIT`), so rusage it is.
-- Recorded CPU was not compared with an outside sampler over a long window.
+- Recorded CPU against `/proc/<pid>/stat` of the agent's group, read from outside: over 5
+  minutes on 12 cores, 41 runs of about 7 to 10 s of CPU, 4 m 49.1 s recorded and 4 m 48.3 s
+  sampled, worst run 0.43% apart. The margin, stated beforehand, is 5% of the sampled time or
+  300 ms if that is more. **The one-hour comparison was not run.** It is:
+
+      go test -count=1 -v -timeout 75m ./internal/supervise -run TestCPUAgainstSampler -args -cpu-compare=1h
+
+  Each of those agents waits for its children. It says nothing about processes that are not
+  waited for (the first point above).
 - macOS has no load average here.
 - Runs from before this was built have no resource numbers.
 - Calls inside a run are not spans; `scripts/run-times` reads those.
