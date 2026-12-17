@@ -4876,7 +4876,7 @@ def shared_board_branches(w):
 def help_groups(w):
     """The command list of help and of the usage error: five groups, each one alphabetical."""
     want = [("start and keep a board", ["boards", "copy-store", "init", "serve", "service", "uninstall", "update", "upgrade", "version"]),
-            ("move cards", ["add", "assign", "back", "cancel", "move", "ok", "stop", "take"]),
+            ("move cards", ["add", "assign", "back", "cancel", "move", "ok", "steer", "stop", "take"]),
             ("see", ["card", "flow", "graph", "inbox", "lessons", "report", "stats", "status"]),
             ("run by hand", ["tick"]),
             ("help", ["help"])]
