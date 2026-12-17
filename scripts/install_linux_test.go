@@ -175,6 +175,16 @@ func TestInstallOffersScan(t *testing.T) {
 	installOnTerminal(t, t.TempDir(), "n\n\n").wantLog(t, "version")
 }
 
+// init runs at the top of the project: a relative bin dir must still name the binary there.
+func TestInstallOffersWithRelativeBinDir(t *testing.T) {
+	sub := filepath.Join(gitDir(t), "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := installOnTerminal(t, sub, "n\ny\n", "BERIMBAU_BIN_DIR=bin")
+	o.wantLog(t, "version", "init", "init had a terminal")
+}
+
 func TestInstallExistingBoard(t *testing.T) {
 	dir := gitDir(t)
 	if err := os.Mkdir(filepath.Join(dir, ".berimbau"), 0o755); err != nil {

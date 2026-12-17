@@ -73,6 +73,11 @@ tar -xzf "$work/$file" -C "$work/x" berimbau || fail "could not extract berimbau
 
 bin=${BERIMBAU_BIN_DIR:-$HOME/.local/bin}
 mkdir -p "$bin"
+# Absolute: init runs after a cd to the project.
+case $bin in
+/*) ;;
+*) bin=$PWD/$bin ;;
+esac
 tmp=$bin/.berimbau.new.$$
 trap 'rm -f "$tmp"; rm -rf "$work"' EXIT
 cp "$work/x/berimbau" "$tmp"
