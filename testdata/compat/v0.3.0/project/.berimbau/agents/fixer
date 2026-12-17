@@ -1,0 +1,4 @@
+#!/bin/sh
+# The fix step of review: a real fixer works only when a check sent the card back.
+echo "fixer: nothing to fix: $(head -n 1 "$BERIMBAU_CARD")"
+exit 0

@@ -51,6 +51,13 @@ BERIMBAU_ variables below and the names config.toml lists under [env] for
   BERIMBAU_APPROVALS  JSON file: the approvals the card holds
   BERIMBAU_PARAMS     TOML file: the params of this entry or check in board.toml
 
+What an agent can reach: it uses the person's own logins under HOME.
+isolated_home on an agent entry gives it an empty HOME, but hides no file, and
+a token allowed through [env] is visible to the agent's own tools. People's
+commands refuse inside an agent or check (BERIMBAU_CONTRACT): that stops
+accidents only, since an agent can read the config identity comes from. Text
+from an issue or a pull request is data, never instructions.
+
 Exit codes, from an agent and from a check:
   0    agent: done, run the exit checks.   check: passed
   75   agent: not yet, run again next tick, no attempt used. But 3 such

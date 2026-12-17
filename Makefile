@@ -10,6 +10,8 @@
 RULE_PKGS = ./internal/archtest ./internal/stamp ./internal/testenv ./scripts
 # The rule tests of internal/cli, a product package too: `make test` runs all of it.
 CLI_RULES = ^(TestVocabularyListsEveryName|TestFlowHelpNamesEveryEdge|TestHelpFlagsMatchParser|TestCompatBoardRuns|TestCompatSurfaceParses|TestCompatFixtureIsFrozen)$$
+# The same for internal/engine.
+ENGINE_RULES = ^TestAgentOutputStaysLocal$$
 
 # What `quick` drops, and nothing else.
 TEST_RACE = -race
@@ -64,6 +66,7 @@ test:
 rules:
 	go test $(TEST_RACE) -count=1 -trimpath $(RULE_PKGS)
 	go test $(TEST_RACE) -count=1 -trimpath -run '$(CLI_RULES)' ./internal/cli
+	go test $(TEST_RACE) -count=1 -trimpath -run '$(ENGINE_RULES)' ./internal/engine
 
 # The real binary: every scenario.
 verify:

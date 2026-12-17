@@ -203,9 +203,8 @@ berimbau <command> --help
 ```
 
 The names of commands, flags and TOML keys are in
-[`docs/vocabulary.md`](docs/vocabulary.md). The design is in
-`docs/v1-brief.md` (what and why) and `docs/v1-engine-core.md` (the engine's
-invariants). To work on the code, see [CONTRIBUTING.md](CONTRIBUTING.md).
+[`docs/vocabulary.md`](docs/vocabulary.md). To work on the code, see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Limits today
 
