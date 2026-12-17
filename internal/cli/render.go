@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -122,6 +123,25 @@ type cardViewJSON struct {
 	Body    string      `json:"body"`
 	Events  []eventJSON `json:"events"`
 	Skipped []skipJSON  `json:"skipped"`
+	Steers  []steerJSON `json:"steers,omitempty"` // the pending steer messages
+}
+
+type steerJSON struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// steerText says when the agent reads a steer message.
+func steerText(r engine.SteerResult) string {
+	switch {
+	case r.Run == "":
+		return "recorded; the next run gets it in its feedback"
+	case r.When == "after_tool":
+		return "sent to run " + r.Run + ", read after the current tool"
+	case r.When == "after_turn":
+		return "sent to run " + r.Run + ", read after the current turn"
+	}
+	return "sent to run " + r.Run + "; the runner does not say it reads it, and if it does not a later run gets it"
 }
 
 type eventJSON struct {
@@ -227,6 +247,9 @@ func render(w io.Writer, out any, asJSON bool) error {
 		return err
 	case engine.View:
 		return cardText(w, v)
+	case engine.SteerResult:
+		_, err := fmt.Fprintf(w, "%s: %s\n", v.Card.ID, steerText(v))
+		return err
 	case engine.TickResult:
 		return tickText(w, v)
 	case engine.UpdateReport:
@@ -286,8 +309,13 @@ func jsonOf(out any) any {
 		return updateJSON{Action: p.Action, FastForward: p.FastForward, From: p.From, To: p.To, Reason: p.Reason, Diff: v.Diff,
 			MinEngine: v.MinEngine, TooOld: v.TooOld, Declined: v.Declined, Event: v.Event,
 			Moved: append([]string{}, v.Moved...), Pinned: append([]string{}, v.Pinned...), Why: why}
+	case engine.SteerResult:
+		return map[string]any{"v": jsonVersion, "card": v.Card.ID, "run": v.Run, "when": v.When}
 	case engine.View:
 		j := cardViewJSON{heldJSON: toHeldJSON(v), Body: v.Card.Body, Events: []eventJSON{}, Skipped: []skipJSON{}}
+		for _, s := range v.Card.Steers {
+			j.Steers = append(j.Steers, steerJSON{s.ID, s.Text})
+		}
 		for _, r := range v.Records {
 			text := r.Text
 			if text == nil {
@@ -453,6 +481,9 @@ func cardText(w io.Writer, v engine.View) error {
 	if r := c.Active; r != nil {
 		fmt.Fprintf(&b, "active run %s: agent %s on %s, attempt %d\n", r.ID, r.Agent, r.Machine, r.Attempt)
 	}
+	for _, s := range c.Steers {
+		fmt.Fprintf(&b, "pending steer: %s\n", firstLine(s.Text))
+	}
 	if c.Body != "" {
 		fmt.Fprintf(&b, "\n%s\n", strings.TrimRight(c.Body, "\n"))
 	}
@@ -460,7 +491,7 @@ func cardText(w io.Writer, v engine.View) error {
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
 	for _, r := range v.Records {
 		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s %s@%s", r.TS.Local().Format(time.DateTime), r.Kind, r.Step, r.Actor.Kind, r.Actor.ID, r.Actor.Machine)
-		if reason := r.Text["reason"]; reason != "" {
+		if reason := cmp.Or(r.Text["reason"], r.Text["message"]); reason != "" {
 			fmt.Fprintf(tw, "\t%s", firstLine(reason))
 		}
 		fmt.Fprintln(tw)

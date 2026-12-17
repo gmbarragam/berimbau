@@ -20,6 +20,14 @@ several roles has one row that lists them in `kind`.
 | `assign` | command | sets the owner of a card or of its step |
 | `move` | command | puts a card in a step |
 | `stop` | command | kills a card's run and pauses the card |
+| `steer` | command, value of `--scenario`, key of `progress.json` | sends a running agent a message without stopping its run; in `progress.json`, when the agent reads one |
+| `steered` | event kind | a person's message to a card's agent |
+| `BERIMBAU_STEER` | contract variable | the run's directory of messages, one file each |
+| `steers` | field of `claimed`, JSON key of `card` | the pending messages a run was given in its feedback; a card's pending messages |
+| `steer_delivered` | field of `run_ended` | the messages the runner delivered |
+| `after_tool` | value of `steer` | read after the current tool |
+| `after_turn` | value of `steer` | read after the current turn |
+| `delivered` | directory in `BERIMBAU_STEER` | where a runner moves a message the agent has had |
 | `cancel` | command | kills a card's run and closes the card |
 | `status` | command, `service` subcommand | lists the cards of the board; `service status` says whether the unit runs and how each board last ticked |
 | `inbox` | command, concept | what waits for you |

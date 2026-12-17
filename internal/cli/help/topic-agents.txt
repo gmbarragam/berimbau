@@ -40,6 +40,12 @@ BERIMBAU_ variables below and the names config.toml lists under [env] for
                       output of the failing check, or the reason of a
                       `back`; after a run that timed out, that and then a
                       note of it (help flow). Absent on a first run.
+  BERIMBAU_STEER      directory of messages a person sends during the run
+                      (help steer), agents only: one file <id>.txt per
+                      message, to read in name order, ignoring dot files.
+                      Move a file to delivered/ in it once the agent has had
+                      it. An agent that ignores it loses nothing: a later run
+                      gets the messages in BERIMBAU_FEEDBACK
   BERIMBAU_RESUME     the previous run's resume token, when resuming
   BERIMBAU_APPROVALS  JSON file: the approvals the card holds
   BERIMBAU_PARAMS     TOML file: the params of this entry or check in board.toml
@@ -73,7 +79,8 @@ Optional files in $BERIMBAU_RUN_DIR, which the engine stores and never runs:
                  its question. It is the card's detail in `berimbau card` and
                  `berimbau inbox` (cut in the plain inbox, whole with --json).
                  Without a summary there is no question to show.
-  progress.json  updated live; `berimbau status` shows it
+  progress.json  updated live; `berimbau status` shows it. Its "steer" key,
+                 after_tool or after_turn, says when a message is read
 
 CHECKS
   Where they run: enter (before an agent starts), exit (after it is done) and

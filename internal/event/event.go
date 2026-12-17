@@ -23,6 +23,7 @@ const (
 	Parked      Kind = "parked"
 	CardDone    Kind = "card_done"
 	Stopped     Kind = "stopped"
+	Steered     Kind = "steered"
 	Cancelled   Kind = "cancelled"
 
 	// People. FlowVersionSet is a board kind.
@@ -123,6 +124,8 @@ type ClaimedData struct {
 	ResumeOf *string    `json:"resume_of"`
 	Enter    []CheckRun `json:"enter"`
 	When     []CheckRun `json:"when"`
+	// Steers is the ids of the pending steered events put in this run's feedback.
+	Steers []string `json:"steers,omitempty"`
 }
 
 type ProcID struct {
@@ -178,6 +181,13 @@ type RunEndedData struct {
 	// SameHead is that the run's working directory had the same HEAD at launch and at
 	// finish. False when unknown, as on old pages.
 	SameHead bool `json:"same_head,omitempty"`
+	// SteerDelivered is the ids of the steered events the runner delivered to this run.
+	SteerDelivered []string `json:"steer_delivered,omitempty"`
+}
+
+// SteeredData is a person's correction to the card's agent; its text is `message`.
+type SteeredData struct {
+	Run string `json:"run,omitempty"` // the active run when it was sent, "" without one
 }
 
 type CheckResultData struct {
@@ -272,6 +282,7 @@ var specs = map[Kind]spec{
 	CardDone:    {func() any { return new(CardDoneData) }, []string{"output"}},
 	Stopped:     {func() any { return new(StoppedData) }, []string{"reason"}},
 	Cancelled:   {func() any { return new(CancelledData) }, []string{"reason"}},
+	Steered:     {func() any { return new(SteeredData) }, []string{"message"}},
 
 	Taken:          {func() any { return new(TakenData) }, nil},
 	Approved:       {func() any { return new(ApprovedData) }, []string{"note"}},
@@ -285,7 +296,7 @@ var reserved = map[Kind]bool{MemberAdded: true, CardEdited: true}
 // Kinds lists the kinds this version writes.
 func Kinds() []Kind {
 	return []Kind{CardCreated, StepEntered, Moved, Claimed, RunStarted, Resumed, RunEnded, CheckResult,
-		Interrupted, Parked, CardDone, Stopped, Cancelled, Taken, Approved, Rejected, Assigned, FlowVersionSet}
+		Interrupted, Parked, CardDone, Stopped, Cancelled, Taken, Approved, Rejected, Assigned, FlowVersionSet, Steered}
 }
 
 // Board reports whether k is about the board, not a card: no card, step or run.
@@ -295,7 +306,7 @@ func (k Kind) Board() bool { return k == FlowVersionSet || k == MemberAdded }
 // human actor who is the store's author.
 func (k Kind) People() bool {
 	switch k {
-	case Approved, Rejected, Assigned, Moved, Stopped, Cancelled, Taken, FlowVersionSet:
+	case Approved, Rejected, Assigned, Moved, Stopped, Cancelled, Taken, FlowVersionSet, Steered:
 		return true
 	}
 	return false

@@ -54,7 +54,11 @@ type Run struct {
 	Ended                    *event.RunEndedData
 	ResumeToken              string // hex-decoded resume_hex of interrupted or run_ended
 	ResumeHint               string // text `resume`, shown to people only
+	Steers                   []string // ids of the steers its claim put in the feedback
 }
+
+// Steer is a pending message a person sent to the card's agent.
+type Steer struct{ ID, Text string }
 
 // Feedback is the latest check output that sends the card back or to a human.
 // From is the check_result event id; Source is check:<name>.
@@ -79,6 +83,7 @@ type Card struct {
 	Stalls          int    // consecutive not_yet runs of this visit that left HEAD where it was
 	StallSummary    string // first line of the last of those runs' summary
 	Feedback        *Feedback
+	Steers          []Steer // pending steered messages, in event order; step changes keep them
 	Active          *Run  // the run the card is waiting on
 	LastRun         *Run  // last closed run of this epoch
 	ExitPassed      []int // exit-check indexes passed for LastRun, or for the epoch in a checks-only step
@@ -259,6 +264,24 @@ var rules = map[event.Kind]rule{
 	event.Approved:    approved,
 	event.Rejected:    rejected,
 	event.Assigned:    assigned,
+	event.Steered:     steered,
+}
+
+func steered(c *Card, r eventlog.Record, _ any) string {
+	c.Steers = append(c.Steers, Steer{ID: r.ID, Text: r.Text["message"]})
+	return ""
+}
+
+// dropSteers removes the pending steers that data, the end of run, says reached an agent:
+// those the runner delivered, and, when the agent ended by its own answer, those its
+// feedback held.
+func (c *Card) dropSteers(run Run, data *event.RunEndedData) {
+	ids := data.SteerDelivered
+	switch data.Outcome {
+	case "done", "not_yet", "needs_human":
+		ids = slices.Concat(ids, run.Steers)
+	}
+	c.Steers = slices.DeleteFunc(slices.Clone(c.Steers), func(s Steer) bool { return slices.Contains(ids, s.ID) })
 }
 
 func (c *Card) apply(r eventlog.Record) string {
@@ -348,6 +371,7 @@ func claimed(c *Card, r eventlog.Record, d any) string {
 	run := Run{
 		ID: *r.Run, Agent: data.Agent, Machine: r.Actor.Machine, Checkout: r.Actor.Checkout, Slot: data.Slot,
 		Entry: data.Entry, Attempt: data.Attempt, ResumeOf: data.ResumeOf, ClaimedAt: r.TS,
+		Steers: data.Steers,
 	}
 	c.set(Running, Claimed)
 	c.Launches++
@@ -418,12 +442,15 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 			run.Ended, run.ResumeToken, run.ResumeHint = data, token, r.Text["resume"]
 			c.LastRun = &run
 		}
+		c.dropSteers(run, data)
 		c.closeOpen(run.ID)
 		return ""
 	}
+	active := *c.Active
 	if why := c.closeActive(r, data, data.ResumeHex); why != "" {
 		return why
 	}
+	c.dropSteers(active, data)
 	if data.Outcome == "not_yet" && data.SameHead {
 		c.Stalls++
 		c.StallSummary = firstLine(r.Text["summary"])

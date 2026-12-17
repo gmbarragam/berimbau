@@ -1,5 +1,7 @@
 claude
 -p
+--input-format
+stream-json
 --output-format
 stream-json
 --verbose

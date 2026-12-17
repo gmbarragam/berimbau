@@ -188,6 +188,13 @@ finished check gives its WIP up, or it would keep the other boards out until res
 (`TestPausedFinishedCheckHoldsNoRoom`). A check whose supervisor died is not run again: its process group is killed
 and its job removed, since nothing else holds its deadline (`TestPausedKillsADeadCheck`).
 
+**A steer message stays pending until the runner reports it delivered, or a run that had it in
+`BERIMBAU_FEEDBACK` ends by the agent's own answer** (done, not_yet, needs_human). A timeout, crash, stop or interrupt
+keeps it, and so does every step change (`TestSteeredStaysPendingAcrossSteps`,
+`TestFeedbackSteersDroppedOnlyByAnAnswer`). Steering never stops or signals a run. A message may reach an agent twice,
+never zero times. An older berimbau that reads a card with `steered` reports it as written by a newer berimbau and
+holds the card.
+
 ## 6. Why WIP has a reservation
 
 Cards that do not fit in `wip` are skipped so lighter ones use the room (backfill). Alone, that lets a stream of

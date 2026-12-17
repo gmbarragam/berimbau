@@ -511,7 +511,7 @@ def permission_argv(spec: Spec) -> List[str]:
 
 
 def agent_argv(claude: str, spec: Spec, run: Run, sid: str, resuming: bool) -> List[str]:
-    return ([claude, "-p", "--output-format", "stream-json", "--verbose"]
+    return ([claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
             + isolation_argv(spec, run)
             + ["--settings", run.path("settings.json"),
                "--resume" if resuming else "--session-id", sid]
@@ -541,6 +541,7 @@ class Fold:
         self.result: Optional[dict] = None
         self.limit: Optional[dict] = None  # the last rate_limit_info, while it refuses
         self.lines = 0
+        self.ends = 0  # turns ended
 
     def add(self, ev: dict) -> None:
         self.lines += 1
@@ -560,7 +561,12 @@ class Fold:
             info = ev.get("rate_limit_info")
             self.limit = info if isinstance(info, dict) and info.get("status") == "rejected" else None
         elif kind == "result":
+            # One per turn: total_cost_usd and modelUsage count the session so far, usage
+            # only its turn (not checked against a real claude).
+            if self.result is not None:
+                ev = dict(ev, usage=add_usage(self.result.get("usage"), ev.get("usage")))
             self.result = ev
+            self.ends += 1
 
     def turns(self) -> int:
         return len(self.messages)
@@ -1063,20 +1069,112 @@ class Stop:
         return self.at is not None
 
 
-def wait_claude(proc: subprocess.Popen, stop: Stop, tick=lambda: None) -> None:
-    """Wait for claude, calling tick once a second. After a stop, give claude STOP_WAIT
+def steer_names(folder: str) -> List[str]:
+    """The message files in BERIMBAU_STEER, in send order; dot files are still being written."""
+    try:
+        return sorted(n for n in os.listdir(folder) if n.endswith(".txt") and not n.startswith("."))
+    except OSError:
+        return []
+
+
+def add_usage(before, now):
+    """now with the counts of before added to it, for a usage object a harness reports per turn."""
+    if not isinstance(before, dict) or not isinstance(now, dict):
+        return now
+    out = dict(before, **now)
+    for k, v in before.items():
+        if isinstance(v, int) and isinstance(now.get(k, 0), int):
+            out[k] = v + now.get(k, 0)
+    return out
+
+
+class Feeder:
+    """Writes the prompt and then each steer message on the agent's stdin without ever
+    blocking, and moves a message to delivered/ once a turn that had it has ended. A broken
+    pipe leaves the message where it is and does not fail the run."""
+
+    def __init__(self, harness, fold, pipe, prompt: str, folder: str):
+        self.h, self.fold, self.pipe, self.folder = harness, fold, pipe, folder
+        os.set_blocking(pipe.fileno(), False)
+        self.buf = self.encode(harness.prompt_line(prompt))
+        self.sending = ""  # the file whose line is in buf, "" for the prompt
+        self.count = 0     # messages written
+        self.waiting: List[Tuple[str, int, int]] = []  # (file, n-th message, turns ended when written)
+        self.queued: set = set()
+
+    @staticmethod
+    def encode(line: dict) -> bytes:
+        return (json.dumps(line) + "\n").encode()
+
+    def flush(self) -> bool:
+        """Write what is left of the current line; False while it cannot go on."""
+        if self.pipe is None:
+            return False
+        while self.buf:
+            try:
+                self.buf = self.buf[os.write(self.pipe.fileno(), self.buf):]
+            except BlockingIOError:
+                return False
+            except OSError:
+                self.close()
+                return False
+        if self.sending:
+            self.count += 1
+            self.waiting.append((self.sending, self.count, self.fold.ends))
+            self.sending = ""
+        return True
+
+    def deliver(self) -> None:
+        for item in list(self.waiting):
+            name, n, ends = item
+            if not self.h.delivered(n, ends, self.fold.ends):
+                continue
+            done = os.path.join(self.folder, "delivered")
+            try:
+                os.makedirs(done, exist_ok=True)
+                os.replace(os.path.join(self.folder, name), os.path.join(done, name))
+            except OSError as e:
+                print("runner: cannot mark %s delivered: %s" % (name, e), file=sys.stderr)
+            self.waiting.remove(item)
+
+    def tick(self) -> None:
+        self.deliver()
+        while self.flush() and self.folder and self.h.sends(self.fold.ends):
+            new = [n for n in steer_names(self.folder) if n not in self.queued]
+            if not new:
+                break
+            self.queued.add(new[0])
+            text = read_text(os.path.join(self.folder, new[0]))
+            if text:
+                self.buf, self.sending = self.encode(self.h.steer_line(text)), new[0]
+        if self.pipe is not None and not self.buf and self.h.finished(self.fold.ends, self.count, len(self.waiting)):
+            self.close()
+
+    def close(self) -> None:
+        if self.pipe is not None:
+            try:
+                self.pipe.close()
+            except OSError:
+                pass
+        self.pipe, self.buf, self.sending = None, b"", ""
+
+
+def wait_claude(proc: subprocess.Popen, stop: Stop, tick=lambda: None, every: float = 1,
+                on_stop=lambda: None) -> None:
+    """Wait for claude, calling tick every `every` seconds. After a stop, give claude STOP_WAIT
     to end by itself, then one TERM and STOP_TERM_WAIT more. These waits and
     STOP_CAPTURE_WAIT add up to 8 s, under the engine's default kill_grace of 10 s."""
     termed = False
     while True:
         try:
-            proc.wait(timeout=0.1 if stop.stopping else 1)
+            proc.wait(timeout=0.1 if stop.stopping else every)
             return
         except subprocess.TimeoutExpired:
             pass
         if not stop.stopping:
             tick()
             continue
+        on_stop()
         waited = time.monotonic() - stop.at
         if not termed and waited >= STOP_WAIT:
             proc.terminate()
@@ -1170,28 +1268,41 @@ def agent(md: str) -> int:
         fold = h.Fold()
         reader = StreamReader(run.path("stream.jsonl"), fold)
 
+        steer_dir = env.get("BERIMBAU_STEER", "")
+        steer_key = {"steer": h.steer} if steer_dir else {}
+        feeder, shown = None, [0.0]
+
+        def report(phase):
+            write_json(run.path("progress.json"), dict(progress(fold, phase), **steer_key))
+
         def tick():
             reader.poll()
-            write_json(run.path("progress.json"), progress(fold, "running"))
+            feeder.tick()
+            if time.monotonic() - shown[0] >= 1:
+                shown[0] = time.monotonic()
+                report("running")
 
         try:
             try:
                 argv, child_env = h.agent_start(binary, one, run, sid, resume_now)
-                write_json(run.path("progress.json"), progress(fold, "starting"))
+                report("starting")
+                prompt = h.prompt(run)
                 out = os.open(run.path("stream.jsonl"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
                 try:
-                    with open(run.path("prompt.md") if h.stdin_prompt else os.devnull, "rb") as stdin:
-                        proc = subprocess.Popen(jail(argv, one, run), cwd=run.project, stdin=stdin, stdout=out,
-                                                env=child_env)
+                    proc = subprocess.Popen(jail(argv, one, run), cwd=run.project, stdin=subprocess.PIPE,
+                                            stdout=out, env=child_env, bufsize=0)
                 finally:
                     os.close(out)
+                feeder = Feeder(h, fold, proc.stdin, prompt, steer_dir)
+                feeder.tick()
             except OSError as e:
                 meta["text"] = {"summary": "cannot start %s: %s" % (h.name, e)}
                 write_meta(run, meta)
                 return EXIT_FAILED
             try:
-                wait_claude(proc, stop, tick)
+                wait_claude(proc, stop, tick, 0.2, feeder.close)
             finally:
+                feeder.close()
                 if run.cleanup and proc.poll() is None:  # it must not outlive its guard
                     proc.kill()
                     proc.wait()
@@ -1204,6 +1315,7 @@ def agent(md: str) -> int:
         finally:
             run.clean()
         reader.poll()
+        feeder.deliver()  # the last turn may have ended just before the exit
 
         # Only a usage limit that refused the run moves on to the next harness, never a work failure.
         if h.limited(fold) and not stop.stopping:
@@ -1211,6 +1323,10 @@ def agent(md: str) -> int:
             if nxt is not None:
                 skipped.append("%s skipped: %s" % (name, h.verdict(False, fold, one.max_budget_usd)[1]))
                 os.replace(run.path("stream.jsonl"), run.path("stream-%s.jsonl" % name))
+                if steer_dir:  # the next harness gets the messages this one was given
+                    done = os.path.join(steer_dir, "delivered")
+                    for message in steer_names(done):
+                        os.replace(os.path.join(done, message), os.path.join(steer_dir, message))
                 cur, resuming = nxt, False
                 continue
         break
@@ -1252,7 +1368,7 @@ def agent(md: str) -> int:
         "text": {"summary": summary, "decisions": decisions, "changes": changes(run, before), "card": card},
     })
     write_meta(run, meta)
-    write_json(run.path("progress.json"), progress(fold, "ended"))
+    report("ended")
     return code
 
 
@@ -1662,7 +1778,8 @@ def pi_agent_start(pi: str, spec: Spec, run: Run, sid: str, resuming: bool):
     perms = pi_permissions(spec)
     write_guard(run.path("guard.js"), perms, spec.max_budget_usd, [run.project, run.run_dir])
     os.makedirs(pi_sessions(run), exist_ok=True)
-    return ([pi, "-p", "--mode", "json"] + pi_isolation(run, run.path("guard.js"))
+    # rpc mode takes prompt and steer commands on stdin (untested against a real pi).
+    return ([pi, "--mode", "rpc"] + pi_isolation(run, run.path("guard.js"))
             + ["--session-dir", pi_sessions(run), "--session-id", sid, "--model", spec.model]
             + pi_tools_argv(perms.tools) + ["--append-system-prompt", run.path("system.md")]), dict(run.env)
 
@@ -1700,6 +1817,7 @@ class PiFold:
         self.lines = 0
         self.assistant: List[dict] = []    # finished assistant messages, from message_end
         self.settled: Optional[dict] = None  # agent_settled: pi will not go on by itself
+        self.ends = 0
 
     def add(self, ev: dict) -> None:
         self.lines += 1
@@ -1715,6 +1833,7 @@ class PiFold:
             self.last_tool = str(ev.get("toolName") or "")
         elif kind == "agent_settled":
             self.settled = ev
+            self.ends += 1
 
     def turns(self) -> int:
         return len(self.assistant)
@@ -2165,22 +2284,23 @@ def agy_print_timeout(run: Run, reserve: float) -> int:
     return max(AGY_MIN_TIMEOUT_S, int(budget - spent - reserve))
 
 
-def agy_argv(agy: str, prompt: str, fmt: str, seconds: int, model: str,
+def agy_argv(agy: str, prompt: Optional[str], fmt: str, seconds: int, model: str,
              allow: Optional[List[str]] = None) -> List[str]:
-    argv = [agy, "-p", prompt, "--output-format", fmt, "--print-timeout", "%ds" % seconds, "--model", model]
+    """prompt None is an agent run: its prompt is the first event on stdin."""
+    how = ["--input-format", "stream-json"] if prompt is None else ["-p", prompt]
+    argv = [agy] + how + ["--output-format", fmt, "--print-timeout", "%ds" % seconds, "--model", model]
     if allow is not None:
         argv += ["--settings", json.dumps({"permissions": {"allow": allow}})]
     return argv
 
 
 def agy_agent_start(agy: str, spec: Spec, run: Run, sid: str, resuming: bool):
-    prompt = agy_prompt(run)
     run.model = spec.model
     task_md = run.path("task.md") if spec.writes_card else ""
     config = agy_config(spec, [run.project, run.run_dir], task_md)
     agy_hook_tree(run, config)
     seconds = agy_print_timeout(run, SCRIBE_MAX_S + SCRIBE_MARGIN_S)
-    return agy_argv(agy, prompt, "stream-json", seconds, spec.model, config["tools"]), dict(run.env)
+    return agy_argv(agy, None, "stream-json", seconds, spec.model, config["tools"]), dict(run.env)
 
 
 def agy_check_start(agy: str, spec: Spec, run: Run):
@@ -2232,6 +2352,7 @@ class AgyFold:
         self.last_tool = ""
         self.lines = 0
         self.result: Optional[dict] = None
+        self.ends = 0
         self.steps: Dict[str, Tuple[str, dict]] = {}  # step -> (tool name, tool_info)
         self.texts: Dict[str, str] = {}               # step -> the agent's text
         self.order: List[Tuple[str, str]] = []        # ("tool" | "text", step) as first seen
@@ -2247,7 +2368,13 @@ class AgyFold:
             self.session = str(ev.get("session_id") or ev.get("conversation_id") or "")
             self.model = str(ev.get("model") or "")
         elif kind == "result":
+            # One per turn; usage and num_turns are taken as the turn's own, so they add up
+            # (not checked against a real agy).
+            if self.result is not None:
+                ev = dict(ev, usage=add_usage(self.result.get("usage"), ev.get("usage")),
+                          num_turns=number(self.result.get("num_turns")) + number(ev.get("num_turns")))
             self.result = ev
+            self.ends += 1
         elif kind == "step_update":
             # updates of one step share its index; without one, each line is its own step
             step = ev.get("step_index", ev.get("step_id"))
@@ -2416,6 +2543,14 @@ class Harness:
     resumable: bool = True              # a resume token continues its session
     meta: Callable = lambda binary, run: {}  # (binary, run) -> more keys for meta.json
     audit: Callable = lambda run, fold: ""   # (run, fold) -> why the run fails whatever it claims
+    # An agent run's stdin, one JSON line each; steer is when a message is read.
+    steer: str = "after_tool"
+    prompt: Callable = lambda run: read_text(run.path("prompt.md"))
+    prompt_line: Callable = lambda text: {"type": "user", "message": {"role": "user", "content": text}}
+    steer_line: Callable = lambda text: {"type": "user", "message": {"role": "user", "content": text}}
+    delivered: Callable = lambda n, at, ends: ends > at     # the n-th message, written after `at` turns
+    sends: Callable = lambda ends: True                     # whether a new message may still be written
+    finished: Callable = lambda ends, count, waiting: ends > 0 and not waiting  # close stdin
 
 
 HARNESSES = {
@@ -2436,13 +2571,21 @@ HARNESSES = {
         agent_start=pi_agent_start, usage=pi_usage, verdict=pi_verdict, digest=pi_digest,
         scribe_start=lambda pi, spec, run, prompt: pi_scribe_start(pi, spec, run) + (run.run_dir,),
         check_start=pi_check_start, answer=lambda out, model, budget: pi_answer(out),
-        limited=lambda fold: False),  # pi has no usage-limit event
+        limited=lambda fold: False,  # pi has no usage-limit event
+        prompt_line=lambda text: {"type": "prompt", "message": text},
+        steer_line=lambda text: {"type": "steer", "message": text},
+        sends=lambda ends: ends == 0, finished=lambda ends, count, waiting: ends > 0),
     "agy": Harness(
         name="agy", model_re=MODEL_RE, default_scribe="", Fold=AgyFold, preflight=agy_preflight,
         resume_hint=lambda run, sid: "agy cannot resume a run: the next one starts fresh",
         agent_start=agy_agent_start, usage=agy_usage, verdict=agy_verdict, digest=agy_digest,
         scribe_start=agy_scribe_start, check_start=agy_check_start, answer=agy_answer,
-        limited=lambda fold: False, stdin_prompt=False, resumable=False, meta=agy_meta, audit=agy_audit),
+        limited=lambda fold: False, stdin_prompt=False, resumable=False, meta=agy_meta, audit=agy_audit,
+        steer="after_turn", prompt=agy_prompt,
+        prompt_line=lambda text: {"event": "user", "message": {"content": text}},
+        steer_line=lambda text: {"event": "user", "message": {"content": text}},
+        # Each message is a turn of its own.
+        delivered=lambda n, at, ends: ends >= n + 1, finished=lambda ends, count, waiting: ends >= 1 + count),
 }
 
 

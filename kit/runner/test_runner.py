@@ -1745,5 +1745,113 @@ class AgyKit(unittest.TestCase):
                 self.assertFalse(os.path.exists(self.hooks))
 
 
+# ---------------------------------------------------------------- steer
+
+def steer_lines(log):
+    """What a fake read on stdin after the prompt: (line, the events it had written)."""
+    path = log + ".stdin"
+    return [json.loads(l) for l in read(path).splitlines()] if os.path.exists(path) else []
+
+
+def listed(run_dir, *sub):
+    return sorted(n for n in os.listdir(os.path.join(run_dir, "steer", *sub))
+                  if n.endswith(".txt") and not n.startswith("."))
+
+
+def next_run(kit):
+    """The run directory the kit's next run gets, with its steer directory."""
+    run_dir = os.path.join(kit.board, "runs", "r%d" % (kit.n + 1))
+    return run_dir, {"BERIMBAU_STEER": os.path.join(run_dir, "steer")}
+
+
+def only_own(cls):
+    """A class below borrows the set-up of another, not its tests."""
+    for name in dir(cls):
+        if name.startswith("test_") and name not in vars(cls):
+            setattr(cls, name, None)
+    return cls
+
+
+@only_own
+class Steer(Kit):
+    def steer_run(self, scenario="steer", card="Make the thing.\n", extra=None):
+        run_dir, steer = next_run(self)
+        os.makedirs(steer["BERIMBAU_STEER"])
+        self.n += 1
+        env = self.env(run_dir, card, dict({"FAKE_CLAUDE_SCENARIO": scenario}, **dict(steer, **(extra or {}))))
+        p = subprocess.run([RUNNER, "agent", os.path.join(self.board, "agents", "basic.md")], cwd=self.project,
+                           env=env, stdin=subprocess.DEVNULL, timeout=60)
+        r = Result(p.returncode, run_dir, env["FAKE_CLAUDE_LOG"])
+        r.log = env["FAKE_CLAUDE_LOG"]
+        return r
+
+    def test_messages_reach_a_running_claude(self):
+        r = self.steer_run()
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(r.calls[0]["stdin"], read(os.path.join(r.run_dir, "prompt.md")))
+        got = steer_lines(r.log)
+        self.assertEqual([g["line"] for g in got],
+                         [{"type": "user", "message": {"role": "user", "content": c}} for c in ("first", "second")])
+        for g in got:
+            self.assertNotIn("result", g["after"])
+        self.assertEqual(listed(r.run_dir, "delivered"), ["0001.txt", "0002.txt"])
+        self.assertEqual(json.loads(read(os.path.join(r.run_dir, "progress.json")))["steer"], "after_tool")
+        # Two turns: the session's cost and tokens are counted once.
+        usage = json.loads(read(os.path.join(r.run_dir, "meta.json")))["usage"]
+        self.assertEqual((usage["tokens_in"], usage["cost"]), (130, 0.05))
+
+    def test_a_claude_that_dies_before_reading_does_not_hang(self):
+        r = self.steer_run(card="x" * 70000, extra={"FAKE_NO_STDIN": "1"})
+        self.assertEqual(r.code, 1, r.summary)
+
+    def test_a_prompt_over_the_pipe_buffer(self):
+        r = self.steer_run("done", card="x" * 70000)
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(r.calls[0]["stdin"], read(os.path.join(r.run_dir, "prompt.md")))
+
+
+@only_own
+class ChainSteer(ChainKit):
+    def test_fallback_hands_the_message_to_pi(self):
+        run_dir, steer = next_run(self)
+        r = self.run_agent(claude="steer_limit", extra=steer)
+        self.assertEqual((r.code, r.meta["harness"]), (0, "pi"), r.summary)
+        self.assertEqual(listed(run_dir, "delivered"), ["0001.txt"])
+
+
+@only_own
+class PiSteer(PiKit):
+    def test_prompt_then_steer(self):
+        run_dir, steer = next_run(self)
+        os.makedirs(steer["BERIMBAU_STEER"])
+        r = self.run_agent(scenario="steer", extra=steer)
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(listed(run_dir, "delivered"), ["0001.txt"])
+
+
+@only_own
+class AgySteer(AgyKit):
+    def steer_run(self, scenario):
+        run_dir, steer = next_run(self)
+        p, run_dir, log, _ = self.start(scenario, extra={"BERIMBAU_STEER": "<RUN>/steer"})
+        p.wait(timeout=60)
+        return p.returncode, run_dir, log
+
+    def test_a_message_is_a_second_turn(self):
+        os.makedirs(next_run(self)[1]["BERIMBAU_STEER"])
+        code, run_dir, log = self.steer_run("steer")
+        self.assertEqual(code, 0)
+        self.assertEqual([g["line"] for g in steer_lines(log)], [{"event": "user", "message": {"content": "first"}}])
+        self.assertEqual(read(log + ".probe"), "pending", "delivered before its own result")
+        self.assertEqual(listed(run_dir, "delivered"), ["0001.txt"])
+        meta = json.loads(read(os.path.join(run_dir, "meta.json")))
+        self.assertEqual(meta["models"][0]["tokens_in"], 1500)
+
+    def test_a_run_cut_before_the_second_turn_keeps_the_message(self):
+        os.makedirs(next_run(self)[1]["BERIMBAU_STEER"])
+        _, run_dir, _ = self.steer_run("steer_cut")
+        self.assertEqual(listed(run_dir), ["0001.txt"])
+
+
 if __name__ == "__main__":
     unittest.main()

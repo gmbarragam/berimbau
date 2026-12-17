@@ -49,6 +49,10 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 			return err
 		}
 		d, text := t.runEnded(c.ID, a.Run, a.Outcome, a.Exit, ct)
+		c, err := t.delivered(ctx, c, a.Run.ID, &d)
+		if err != nil {
+			return err
+		}
 		return t.append(ctx, t.event(c, event.RunEnded, &a.Run.ID, d, text))
 	case Adopt:
 		return t.adopt(ctx, c, a, ct)
@@ -59,6 +63,10 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 	case Finish:
 		d, text := t.runEnded(c.ID, a.Run, a.Outcome, &a.Exit, ct)
 		d.SameHead = t.sameHead(ctx, c.ID, a.Run.ID, ct)
+		c, err := t.delivered(ctx, c, a.Run.ID, &d)
+		if err != nil {
+			return err
+		}
 		return t.append(ctx, t.event(c, event.RunEnded, &a.Run.ID, d, text))
 	case Interrupt:
 		return t.interrupt(ctx, c, a, ct)
@@ -109,7 +117,7 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch, ct *CardTic
 	}
 	run := t.log.IDs.New(c.Head)
 	claim := t.event(c, event.Claimed, &run, event.ClaimedData{Slot: a.Slot, Agent: a.Agent.Name, Entry: a.Entry,
-		Attempt: a.Attempt, ResumeOf: a.ResumeOf, Enter: a.Enter, When: a.When}, nil)
+		Attempt: a.Attempt, ResumeOf: a.ResumeOf, Enter: a.Enter, When: a.When, Steers: steerIDs(c)}, nil)
 	t.at("before claimed")
 	// Counted before the claim, so a launch that fails from here on keeps its units: the
 	// claim may be in the log. Only a stale claim gives them back.
@@ -134,7 +142,8 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch, ct *CardTic
 	dir := t.runDir(c.ID, run)
 	in := contract.EnvInput{RunID: run, RunDir: dir, Workspace: a.Workspace, Attempt: a.Attempt, Resume: a.Resume,
 		IsolatedHome: a.Agent.IsolatedHome, Allow: t.e.d.Config.Env["agent:"+a.Agent.Name]}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	in.Steer = filepath.Join(dir, steerDir)
+	if err := os.MkdirAll(in.Steer, 0o755); err != nil {
 		return err
 	}
 	if b, ok := t.feedback(c, a.Timeout); ok {
@@ -193,9 +202,9 @@ func (t *ticker) sameHead(ctx context.Context, card, run string, ct *CardTick) b
 }
 
 // feedback is what the next agent reads in BERIMBAU_FEEDBACK, and whether it has any:
-// why the card came back, then the note of a last run that timed out. The note goes
-// last because a runner keeps the tail of a long feedback. limit is the step's time
-// limit.
+// why the card came back, the pending steer messages, then the note of a last run that
+// timed out. The note goes last because a runner keeps the tail of a long feedback. limit
+// is the step's time limit.
 //
 // Why the card came back is the full local output of the check behind c.Feedback, or the
 // stdout the event stored when this checkout has no file for it (see recordCheck).
@@ -208,10 +217,19 @@ func (t *ticker) feedback(c state.Card, limit time.Duration) ([]byte, bool) {
 		}
 		out = b
 	}
+	if len(c.Steers) > 0 {
+		if len(out) > 0 {
+			out = append(bytes.TrimRight(out, "\n"), "\n\n"...)
+		}
+		out = append(out, "A person sent these messages about this card:\n"...)
+		for _, s := range c.Steers {
+			out = fmt.Appendf(out, "\n%s\n", strings.TrimSpace(s.Text))
+		}
+	}
 	// The timed-out run's work is only in the checkout that ran it.
 	r := c.LastRun
 	if r == nil || r.Ended == nil || r.Ended.Outcome != string(contract.ClassTimeout) || r.Checkout != t.e.d.Actor.Checkout {
-		return out, c.Feedback != nil
+		return out, c.Feedback != nil || len(out) > 0
 	}
 	if len(out) > 0 {
 		out = append(bytes.TrimRight(out, "\n"), "\n\n"...)

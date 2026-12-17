@@ -13,7 +13,7 @@ import (
 
 var fuzzKinds = []event.Kind{
 	event.CardCreated, event.StepEntered, event.Moved, event.Claimed, event.RunStarted, event.Resumed,
-	event.RunEnded, event.CheckResult, event.Interrupted, event.Parked, event.CardDone, event.Stopped,
+	event.RunEnded, event.CheckResult, event.Interrupted, event.Parked, event.CardDone, event.Stopped, event.Steered,
 	event.Cancelled, event.Taken, event.Approved, event.Rejected, event.Assigned, event.CardEdited, "from_the_future",
 }
 

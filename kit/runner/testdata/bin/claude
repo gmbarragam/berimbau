@@ -32,6 +32,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 FLAGS = {"-p", "--print", "--verbose", "--strict-mcp-config", "--no-session-persistence", "--safe-mode"}
@@ -85,7 +86,14 @@ def one(opts, name):
 def main():
     argv = sys.argv[1:]
     opts, problems = parse(argv)
-    stdin = sys.stdin.buffer.read().decode("utf-8", "replace")
+    if os.environ.get("FAKE_NO_STDIN"):  # a CLI that dies before it reads
+        sys.exit(1)
+    live = "--input-format" in argv
+    if live:
+        first = sys.stdin.buffer.readline()
+        stdin = json.loads(first)["message"]["content"] if first else ""
+    else:
+        stdin = sys.stdin.buffer.read().decode("utf-8", "replace")
     settings_path = one(opts, "--settings")
     run_dir = os.path.dirname(settings_path or one(opts, "--append-system-prompt-file"))
     log = os.environ.get("FAKE_CLAUDE_LOG") or (os.path.join(run_dir, "fake-claude.log") if run_dir else "")
@@ -170,6 +178,18 @@ def main():
             open(marker, "w").close()
     json_out = one(opts, "--output-format") == "json"
     code = 0
+    # Each later stdin line, with the events this call had written when it arrived.
+    seen, got, resulted = [], [], False
+
+    def read_more():
+        for more in sys.stdin.buffer:
+            got.append(more)
+            with open((log or os.devnull) + ".stdin" if log else os.devnull, "a") as f:
+                f.write(json.dumps({"line": json.loads(more), "after": list(seen)}) + "\n")
+
+    reader = threading.Thread(target=read_more, daemon=True)
+    if live:
+        reader.start()
     for line in lines:
         if not line.strip():
             continue
@@ -185,8 +205,19 @@ def main():
         if d is None:
             if json_out and ev.get("type") != "result":
                 continue
+            seen.append(ev.get("type"))
+            resulted = resulted or ev.get("type") == "result"
             sys.stdout.write(line + "\n")
             sys.stdout.flush()
+        elif d == "steer":  # a person's message arrives now
+            with open(os.path.join(os.environ["BERIMBAU_STEER"], ev["name"]), "w") as f:
+                f.write(ev["text"])
+        elif d == "wait_lines":
+            end = time.monotonic() + 20
+            while len(got) < ev["n"]:
+                if time.monotonic() > end:
+                    die("only %d of %d stdin lines arrived" % (len(got), ev["n"]))
+                time.sleep(0.02)
         elif d == "sleep":
             time.sleep(float(ev["s"]))
         elif d == "write":
@@ -195,6 +226,10 @@ def main():
                 f.write(ev["text"])
         elif d == "exit":
             code = int(ev["code"])
+    if live and resulted:  # as claude: stay until stdin closes
+        reader.join(30)
+        if reader.is_alive():
+            die("stdin was never closed")
     session_end("other")
     sys.exit(code)
 
