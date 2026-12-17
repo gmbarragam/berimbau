@@ -607,7 +607,7 @@ func (s *inbox) detailLines(below []string, keys bool) []string {
 	row := s.rows[s.sel]
 	var b bytes.Buffer
 	if row.item.Card != "" {
-		cardText(&b, row.view) // a Buffer takes every write
+		cardText(&b, row.view, s.size().cols) // a Buffer takes every write
 		b.WriteString("\n")
 	}
 	if row.question != "" {

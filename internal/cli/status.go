@@ -61,9 +61,14 @@ var statusGroups = []struct {
 	{"cancelled", []state.Status{state.Cancelled}},
 }
 
-// showStatus is how a command prints out: status alone depends on its flags and on the
-// terminal; everything else is render's.
+// showStatus is how a command prints out: status depends on its flags and on the
+// terminal, card's text on the terminal's width; everything else is render's.
 func showStatus(w io.Writer, out any, a call) error {
+	if v, ok := out.(engine.View); ok && !a.json {
+		if f, ok := w.(*os.File); ok && isTerminal(f) {
+			return cardText(w, v, windowSize(f).cols)
+		}
+	}
 	o, ok := out.(engine.Overview)
 	if !ok || a.json {
 		return render(w, out, a.json)

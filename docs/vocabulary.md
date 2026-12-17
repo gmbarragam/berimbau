@@ -100,7 +100,10 @@ several roles has one row that lists them in `kind`.
 | `created` | JSON key of `stats` | cards created in the window |
 | `done` | JSON key of `stats` | cards that went done in the window |
 | `cancelled` | JSON key of `stats` | cards cancelled in the window |
-| `runs` | JSON key of `stats` | runs started in the window |
+| `runs` | JSON key of `stats` and `card` | in `stats`, runs started in the window; in `card`, one entry per run of the card, the newest last |
+| `step`, `attempt`, `outcome`, `duration_ms`, `summary` | JSON keys of a `runs` entry of `card` | the run's step, its attempt, how it ended, how long it took and the first line of its summary |
+| `running`, `interrupted`, `cancelled`, `superseded` | `outcome` of a `runs` entry of `card` | beside what `meta.json` outcomes say: not ended and active, not ended and interrupted, ended by `cancel`, ended after the card left the run behind |
+| `card-runs` | value of `--scenario` | `card` lists a run past its limit, one that asked for a person and one done |
 | `cards_with_runs` | JSON key of `stats` | cards that started a run in the window |
 | `max_runs_per_card` | JSON key of `stats` | the most runs one card started in the window |
 | `rejections` | JSON key of `stats` | times a person sent a card back in the window |
