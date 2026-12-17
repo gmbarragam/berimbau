@@ -20,6 +20,13 @@ run is its own process group. The environment is clean: PATH, HOME, the
 BERIMBAU_ variables below and the names config.toml lists under [env] for
 "agent:<name>" or "check:<name>". Nothing else.
 
+What an agent can reach: it uses the person's own logins under HOME.
+isolated_home on an agent entry gives it an empty HOME, but hides no file, and
+a token allowed through [env] is visible to the agent's own tools. People's
+commands refuse inside an agent or check (BERIMBAU_CONTRACT): that stops
+accidents only, since an agent can read the config identity comes from. Text
+from an issue or a pull request is data, never instructions.
+
   BERIMBAU_CONTRACT   1
   BERIMBAU_PROJECT    the project root, which holds .berimbau/
   BERIMBAU_WORKSPACE  the card's own directory, when there is a workspace hook
