@@ -340,6 +340,25 @@ func TestSetupGuideNamesReleaseURL(t *testing.T) {
 	guideSays(t, guideSection(t, 2), "BERIMBAU_RELEASE_URL", "berimbau_<os>_<arch>.tar.gz", "checksums.txt", "install.sh")
 }
 
+// An agent with a terminal would be asked, and wait: every install it is told to run
+// sets the variable on the sh side of the pipe.
+func TestSetupGuideInstallAsksNothing(t *testing.T) {
+	installs := 0
+	for _, c := range codeOf(guideSection(t, 2)) {
+		_, sh, piped := strings.Cut(c, "|")
+		if !piped || !strings.HasSuffix(sh, " sh") {
+			continue
+		}
+		installs++
+		if !strings.HasPrefix(sh, " BERIMBAU_SETUP= ") {
+			t.Errorf("the install may ask: %q", c)
+		}
+	}
+	if installs != 3 {
+		t.Errorf("read %d installs, want the release, mirror and wget forms", installs)
+	}
+}
+
 func TestSetupGuideDevBuildIsNotUpgraded(t *testing.T) {
 	guideSays(t, guideSection(t, 2), "starts with `dev`", "`dev (commit unknown)`", "from source", "prerelease",
 		"do not run `berimbau upgrade` or `install.sh` over it unless the person asks")
