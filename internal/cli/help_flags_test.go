@@ -10,7 +10,7 @@ import (
 
 // refusesJSON are the commands whose parser accepts --json (parse adds it to every
 // spec) and whose run refuses it. Their help says so on a flag line.
-var refusesJSON = []string{"report", "init", "graph", "serve"}
+var refusesJSON = []string{"report", "init", "graph", "serve", "notify-desktop"}
 
 // helpFlags are the flags the lines of a help text name. A line names flags when it
 // starts with two spaces and a "-": its leading list is the text up to the first run

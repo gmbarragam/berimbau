@@ -192,6 +192,7 @@ type notifyCard struct {
 	Status         string `json:"status"`
 	Reason         string `json:"reason"`
 	EffectiveOwner string `json:"effective_owner"`
+	Detail         string `json:"detail"`
 }
 
 // payload is the JSON object a notifier reads on stdin.
@@ -209,7 +210,7 @@ func (d candidate) payload(s delivery) []byte {
 		p.Text = map[string]string{}
 	}
 	if c := d.card; c != nil {
-		p.Card = &notifyCard{c.ID, c.Title, c.Step, string(c.Status), c.Reason, c.EffectiveOwner()}
+		p.Card = &notifyCard{c.ID, c.Title, c.Step, string(c.Status), c.Reason, c.EffectiveOwner(), c.Detail}
 	}
 	b, err := json.Marshal(p)
 	if err != nil {

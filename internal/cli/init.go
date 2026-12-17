@@ -287,7 +287,7 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 		return err
 	}
 	o.base = origin.Base
-	o, gitignore, err := writeBoard(dir, origin.URL, o, stdout)
+	o, gitignore, err := writeBoard(dir, origin.URL, o, stdout, nil)
 	if err != nil {
 		return err
 	}
@@ -313,8 +313,9 @@ func initPreflight(ctx context.Context, dir string, newRepo NewRepo) (flow.Origi
 
 // writeBoard writes the board o describes, registers it, writes config.toml and reports
 // all of it on stdout, without the next steps. It returns o with the platform and the
-// test command it settled on. o.base is set; originURL is the origin remote's.
-func writeBoard(dir, originURL string, o initOptions, stdout io.Writer) (initOptions, ignoreChange, error) {
+// test command it settled on. o.base is set; originURL is the origin remote's. offer is
+// initConfig's; nil is plain init.
+func writeBoard(dir, originURL string, o initOptions, stdout io.Writer, offer notifierOffer) (initOptions, ignoreChange, error) {
 	none := ignoreChange{}
 	why, warnings := "forced by --platform", []string(nil)
 	if o.platformWhy != "" {
@@ -396,11 +397,11 @@ func writeBoard(dir, originURL string, o initOptions, stdout io.Writer) (initOpt
 		fmt.Fprintf(stdout, "  %s\n", f.path)
 	}
 	fmt.Fprint(stdout, registered)
-	said, err := initConfig(o.runner)
+	said, err := initConfig(dir, o.runner, offer)
+	fmt.Fprint(stdout, said)
 	if err != nil {
 		return o, none, err
 	}
-	fmt.Fprint(stdout, said)
 	return o, gitignore, nil
 }
 
@@ -479,10 +480,16 @@ func needsIdentity(path string) string {
 	return fmt.Sprintf("\nfirst, say who you are: %s needs the line\n  identity = \"github:your-login\"\n(berimbau help config)\n", path)
 }
 
+// notifierOffer says whether to add the desktop notifier; created is that init just
+// wrote config.toml.
+type notifierOffer func(created bool) (bool, error)
+
 // initConfig writes config.toml when there is none, adds to one that exists only the
-// identity it lacks (initIdentity), and returns what to tell the person about
-// auto_take and the identity. runner is the board's: what a card costs depends on it.
-func initConfig(runner string) (string, error) {
+// identity it lacks (initIdentity) and the notifier offer says yes to, and returns what
+// to tell the person, also when it fails. runner is the board's: what a card costs
+// depends on it. offer is asked only when canOffer; nil is plain init, which adds the
+// notifier to a new config and prints it for an existing one.
+func initConfig(project, runner string, offer notifierOffer) (string, error) {
 	path, err := config.DefaultPath()
 	if err != nil {
 		return "", nil // no home directory: every other command says so
@@ -520,10 +527,11 @@ func initConfig(runner string) (string, error) {
 			}
 		}
 		autoTake := fmt.Sprintf("auto-take is %s; %s.\n", state, how)
-		if wrote {
-			return say + autoTake, nil
+		added, notifier, err := offerNotifier(path, project, false, offer)
+		if wrote || added {
+			return say + autoTake + notifier, err
 		}
-		return fmt.Sprintf("\n%s exists and was not changed.\n", path) + autoTake + say, nil
+		return fmt.Sprintf("\n%s exists and was not changed.\n", path) + autoTake + say + notifier, err
 	}
 	if err != nil {
 		return "", err
@@ -541,7 +549,39 @@ func initConfig(runner string) (string, error) {
 	if err := errors.Join(err, f.Close()); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("\nwrote %s with\n", path) + wrote + say, nil
+	_, notifier, err := offerNotifier(path, project, true, offer)
+	return fmt.Sprintf("\nwrote %s with\n", path) + wrote + say + notifier, err
+}
+
+// offerNotifier adds the desktop notifier to the config at path when it may be offered
+// and offer says so. It reports whether it wrote, and what to tell the person.
+func offerNotifier(path, project string, created bool, offer notifierOffer) (added bool, say string, err error) {
+	if !canOffer(path, project) {
+		return false, "", nil
+	}
+	block, err := notifierBlock()
+	if err != nil {
+		return false, "", err
+	}
+	yes := created
+	if offer != nil {
+		if yes, err = offer(created); err != nil {
+			return false, "", err
+		}
+	}
+	switch {
+	case yes:
+		// The board is written by now: a config that cannot be is advice, not a failure.
+		if err := appendNotifier(path, block); err != nil {
+			return false, fmt.Sprintf("\n%s could not be written: %v\n", path, err), nil
+		}
+		return true, fmt.Sprintf("\nadded a [[notifier]] to %s: a desktop notification when a card waits for you\n"+
+			"(berimbau help config)\n", path), nil
+	case offer == nil:
+		return false, fmt.Sprintf("\nfor a desktop notification when a card waits for you, add this to %s\n"+
+			"(berimbau help config):\n\n%s", path, block), nil
+	}
+	return false, "", nil
 }
 
 func writeInitFiles(dir string, files []initFile) error {
