@@ -112,8 +112,10 @@ def main():
     if os.environ.get("FAKE_NO_STDIN"):
         sys.exit(1)
     live = one(opts, "--mode") == "rpc"
+    # Unbuffered: a thread still reading a buffered stdin at exit aborts the interpreter.
+    raw = open(0, "rb", buffering=0, closefd=False)
     if live:
-        first = json.loads(sys.stdin.buffer.readline() or b"{}")
+        first = json.loads(raw.readline() or b"{}")
         if first.get("type") != "prompt":
             problems.append("the first rpc command is not prompt")
         stdin = first.get("message", "")
@@ -150,7 +152,7 @@ def main():
     seen, got, settled = [], [], False
 
     def read_more():
-        for more in sys.stdin.buffer:
+        for more in raw:
             got.append(more)
             if log:
                 with open(log + ".stdin", "a") as f:

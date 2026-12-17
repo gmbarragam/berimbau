@@ -85,8 +85,10 @@ def main(argv):
         die("unexpected arguments %r" % argv[2:])
     if os.environ.get("FAKE_NO_STDIN"):
         return 1
+    # Unbuffered: a thread still reading a buffered stdin at exit aborts the interpreter.
+    raw = open(0, "rb", buffering=0, closefd=False)
     if live:
-        opts["-p"] = json.loads(sys.stdin.readline())["message"]["content"]
+        opts["-p"] = json.loads(raw.readline())["message"]["content"]
     allow = allowed_tools(opts["--settings"]) if "--settings" in opts else []
     fmt = opts["--output-format"]
     if fmt not in ("json", "stream-json") or not opts["--print-timeout"].endswith("s"):
@@ -101,7 +103,7 @@ def main(argv):
     seen, got, resulted = [], [], False
 
     def read_more():
-        for more in iter(sys.stdin.readline, ""):
+        for more in raw:
             got.append(more)
             with open(os.environ["FAKE_AGY_LOG"] + ".stdin", "a") as f:
                 f.write(json.dumps({"line": json.loads(more), "after": list(seen)}) + "\n")

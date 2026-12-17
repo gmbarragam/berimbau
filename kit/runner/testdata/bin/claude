@@ -36,7 +36,7 @@ import threading
 import time
 
 FLAGS = {"-p", "--print", "--verbose", "--strict-mcp-config", "--no-session-persistence", "--safe-mode"}
-VALUED = {"--output-format", "--setting-sources", "--settings", "--session-id", "--resume", "--model",
+VALUED = {"--input-format", "--output-format", "--setting-sources", "--settings", "--session-id", "--resume", "--model",
           "--permission-mode", "--max-budget-usd", "--append-system-prompt-file"}
 VARIADIC = {"--mcp-config", "--plugin-dir", "--tools", "--allowedTools", "--disallowedTools"}
 FORBIDDEN = {"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--bare", "--continue", "-c"}
@@ -89,8 +89,10 @@ def main():
     if os.environ.get("FAKE_NO_STDIN"):  # a CLI that dies before it reads
         sys.exit(1)
     live = "--input-format" in argv
+    # Unbuffered: a thread still reading a buffered stdin at exit aborts the interpreter.
+    raw = open(0, "rb", buffering=0, closefd=False)
     if live:
-        first = sys.stdin.buffer.readline()
+        first = raw.readline()
         stdin = json.loads(first)["message"]["content"] if first else ""
     else:
         stdin = sys.stdin.buffer.read().decode("utf-8", "replace")
@@ -182,7 +184,7 @@ def main():
     seen, got, resulted = [], [], False
 
     def read_more():
-        for more in sys.stdin.buffer:
+        for more in raw:
             got.append(more)
             with open((log or os.devnull) + ".stdin" if log else os.devnull, "a") as f:
                 f.write(json.dumps({"line": json.loads(more), "after": list(seen)}) + "\n")

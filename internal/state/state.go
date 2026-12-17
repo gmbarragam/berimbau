@@ -52,8 +52,8 @@ type Run struct {
 	ClaimedAt                stamp.Wall
 	Started                  *event.RunStartedData // nil while only claimed
 	Ended                    *event.RunEndedData
-	ResumeToken              string // hex-decoded resume_hex of interrupted or run_ended
-	ResumeHint               string // text `resume`, shown to people only
+	ResumeToken              string   // hex-decoded resume_hex of interrupted or run_ended
+	ResumeHint               string   // text `resume`, shown to people only
 	Steers                   []string // ids of the steers its claim put in the feedback
 }
 
@@ -84,10 +84,10 @@ type Card struct {
 	StallSummary    string // first line of the last of those runs' summary
 	Feedback        *Feedback
 	Steers          []Steer // pending steered messages, in event order; step changes keep them
-	Active          *Run  // the run the card is waiting on
-	LastRun         *Run  // last closed run of this epoch
-	ExitPassed      []int // exit-check indexes passed for LastRun, or for the epoch in a checks-only step
-	Open            []Run // claimed or started and not ended, including orphans of stop, move and cancel
+	Active          *Run    // the run the card is waiting on
+	LastRun         *Run    // last closed run of this epoch
+	ExitPassed      []int   // exit-check indexes passed for LastRun, or for the epoch in a checks-only step
+	Open            []Run   // claimed or started and not ended, including orphans of stop, move and cancel
 	Warnings        []string
 	Since           Stamp // the record that last changed Status, Phase or Reason
 	// NewerEvent is the id of the first record of a kind this berimbau does not know, ""

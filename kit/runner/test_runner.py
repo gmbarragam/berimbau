@@ -112,7 +112,7 @@ class Kit(unittest.TestCase):
     def new_run_dir(self):
         self.n += 1
         d = os.path.join(self.board, "runs", "r%d" % self.n)
-        os.makedirs(d)
+        os.makedirs(d, exist_ok=True)  # a steer test makes its steer directory first
         return d
 
     def run_agent(self, agent="basic.md", scenario="done", card="Make the thing.\n", extra=None):
@@ -1402,9 +1402,9 @@ class AgyKit(unittest.TestCase):
         return p, run_dir, log, env
 
     def calls(self, log):
-        """The -p calls: (the agent's, the scribe's)."""
+        """The model calls: (the agent's, the scribe's). The agent's prompt comes on stdin, not -p."""
         entries = [json.loads(l) for l in read(log).splitlines()] if os.path.exists(log) else []
-        p = [e for e in entries if "-p" in e["argv"]]
+        p = [e for e in entries if "-p" in e["argv"] or "--input-format" in e["argv"]]
         return ([e for e in p if "stream-json" in e["argv"]], [e for e in p if "stream-json" not in e["argv"]])
 
     def run_agent(self, scenario="done", **kwargs):
@@ -1466,16 +1466,16 @@ class AgyKit(unittest.TestCase):
         self.assertEqual(r.code, 0, r.summary)
         call = r.agy[0]
         argv = call["argv"]
-        self.assertEqual((argv[0], argv[1], argv[3:6], argv[7:10]),
-                         (FAKE_AGY, "-p", ["--output-format", "stream-json", "--print-timeout"],
+        self.assertEqual((argv[0], argv[1:3], argv[3:6], argv[7:10]),
+                         (FAKE_AGY, ["--input-format", "stream-json"], ["--output-format", "stream-json", "--print-timeout"],
                           ["--model", "gemini-3-pro", "--settings"]))
         self.assertEqual(len(argv), 11)
         self.assertEqual(self.allowed(call), ["view_file", "read_file", "run_command"])
         self.assertNotIn("--dangerously-skip-permissions", argv)
         self.assertNotIn("--settings", r.agy_scribes[0]["argv"])
         self.assertTrue(500 <= int(argv[6].rstrip("s")) <= 525, argv[6])
-        self.assertIn("Do it.", argv[2])
-        self.assertIn("Make the thing.", argv[2])
+        self.assertIn("Do it.", call["prompt"])
+        self.assertIn("Make the thing.", call["prompt"])
         self.assertEqual((call["stdin"], call["cwd"]), ("", self.project))
         self.assertNotIn("GEMINI_HOME", call["env"])
         self.assertIn("guard", call["hooks"]["berimbau-guard"]["PreToolUse"][0]["hooks"][0]["command"])
@@ -1796,9 +1796,9 @@ class Steer(Kit):
             self.assertNotIn("result", g["after"])
         self.assertEqual(listed(r.run_dir, "delivered"), ["0001.txt", "0002.txt"])
         self.assertEqual(json.loads(read(os.path.join(r.run_dir, "progress.json")))["steer"], "after_tool")
-        # Two turns: the session's cost and tokens are counted once.
+        # Two turns: the session's cost and tokens are counted once (900 and 0.002 are the scribe's).
         usage = json.loads(read(os.path.join(r.run_dir, "meta.json")))["usage"]
-        self.assertEqual((usage["tokens_in"], usage["cost"]), (130, 0.05))
+        self.assertEqual((usage["tokens_in"], usage["cost"]), (100 + 30 + 900, 0.052))
 
     def test_a_claude_that_dies_before_reading_does_not_hang(self):
         r = self.steer_run(card="x" * 70000, extra={"FAKE_NO_STDIN": "1"})
@@ -1814,6 +1814,7 @@ class Steer(Kit):
 class ChainSteer(ChainKit):
     def test_fallback_hands_the_message_to_pi(self):
         run_dir, steer = next_run(self)
+        os.makedirs(steer["BERIMBAU_STEER"])
         r = self.run_agent(claude="steer_limit", extra=steer)
         self.assertEqual((r.code, r.meta["harness"]), (0, "pi"), r.summary)
         self.assertEqual(listed(run_dir, "delivered"), ["0001.txt"])
@@ -1827,6 +1828,9 @@ class PiSteer(PiKit):
         r = self.run_agent(scenario="steer", extra=steer)
         self.assertEqual(r.code, 0, r.summary)
         self.assertEqual(listed(run_dir, "delivered"), ["0001.txt"])
+        log = os.path.join(self.tmp, os.path.basename(run_dir) + ".pi.log")
+        self.assertEqual([g["line"] for g in steer_lines(log)], [{"type": "steer", "message": "first"}])
+        self.assertEqual(json.loads(read(os.path.join(run_dir, "progress.json")))["steer"], "after_tool")
 
 
 @only_own

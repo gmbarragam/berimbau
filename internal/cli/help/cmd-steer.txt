@@ -1,0 +1,27 @@
+usage: berimbau steer [<card>] <message> [--json]
+
+Sends a running agent a correction without stopping its run, so the attempt
+and the work done so far are kept. Without <card> it is for the only card
+with a run in this checkout. The message is at most 8 KiB.
+
+What steer prints says when the message is read:
+
+  after the current tool  claude and pi
+  after the current turn  agy
+  the runner does not say  the agent may not read it; then a later run gets it
+  the next run            the card is not running here: it is in that run's
+                          BERIMBAU_FEEDBACK
+
+A message stays pending, and `berimbau card` shows it, until the runner
+reports it delivered or a run that had it in its feedback ends with an answer.
+The kit runner's delivery is untested against a real claude, agy or pi: it
+follows their documented input formats and was run against fakes.
+
+steer refuses a done or cancelled card, and cannot run inside an agent or a
+check.
+
+flags:
+  --json  print the card, the run and when it is read as JSON
+
+example:
+  berimbau steer 01m95ybxn "keep the public API as it is"
