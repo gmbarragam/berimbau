@@ -10,6 +10,8 @@ go test -count=1 -v ./scripts -run 'TestVerifyScenarios/shared-board$' -args -ve
 go test -count=1 -v ./scripts -run 'TestVerifyScenarios/shared-board-branches' -args -verify
 ```
 
+The first takes about four minutes, most of it the two boards of the load step; the second a few seconds.
+
 Both scenarios pass while the behaviour is as written here, and print `breaks: R<n>` at each break. The card that
 fixes a break flips the assertion beside that line. The agents are shell scripts; no real Claude, `gh` or owner
 config is used. All runs were on one host, over loopback, without TLS.
@@ -182,6 +184,10 @@ berimbau init: <tmp>/cid/checkout already has a .berimbau/: init never overwrite
 
 A missing key file (as opposed to an empty one) was not run. The message for an empty file does not say it is
 empty.
+
+**Not explained:** in one run on 2026-12-17, `cid`'s first `status` with the correct key gave no output and was
+stopped after 60s. The next full run, and the earlier one behind this transcript, answered. The cause was not
+found, so it is not listed as a break. If it repeats, it shows as a timeout at the `join` step.
 
 **A server another machine reaches** was not run. It needs ai-memory bound beyond loopback and, since `url` accepts
 `http://host:port` for any host, TLS in front of it (`https://`) or a private network: with plain HTTP the keys
