@@ -583,11 +583,14 @@ func TestGuidedInitServiceActive(t *testing.T) {
 func TestGuidedInitServiceFails(t *testing.T) {
 	w := newInitWorld(t, build(t))
 	w.program("systemctl", "echo 'Failed to connect to bus' >&2\nexit 1\n")
-	out, code := w.terminal(enter(allDefaults...))
+	// The trial is offered and declined: its supervisor's handshake can run out on a
+	// loaded machine, and TestGuidedInitAllDefaults runs it.
+	out, code := w.terminal(append(enter(askPlatform, askRunner, askTest, askRepos, askCommit, askService),
+		exchange{askTrial, "n\n"}))
 	if code != 0 {
 		t.Fatalf("exit %d", code)
 	}
-	says(t, out, "the service was not installed:", "Failed to connect to bus", "run `berimbau serve`", "$ berimbau status --done")
+	says(t, out, "the service was not installed:", "Failed to connect to bus", "run `berimbau serve`")
 	silent(t, out, "lingering")
 	w.noTrialLeft()
 }

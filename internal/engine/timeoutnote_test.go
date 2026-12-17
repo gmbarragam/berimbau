@@ -23,8 +23,11 @@ const counted = `n=$(( $(cat "$OUT/n" 2>/dev/null || echo 0) + 1 )); echo $n > "
 const keepFeedback = `[ -z "$BERIMBAU_FEEDBACK" ] || cat "$BERIMBAU_FEEDBACK" > "$OUT/feedback$n"
 `
 
+// untimedBoard sets no time limit of its own: for runs that no clock is to stop.
+const untimedBoard = "[[step]]\nid = \"fix\"\nagents = [{ name = \"work\" }]\n"
+
 // The limit leaves a run that is meant to end by itself time to do so on a loaded machine.
-const noteBoard = "[[step]]\nid = \"fix\"\nagents = [{ name = \"work\" }]\ntimeout = \"3s\"\n"
+const noteBoard = untimedBoard + "timeout = \"3s\"\n"
 
 func note(run, limit string) string {
 	return fmt.Sprintf("The last attempt (run %s) was stopped at its time limit of %s. "+
@@ -96,7 +99,7 @@ func TestNoTimeoutNoteOtherwise(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			toml, scripts := noteBoard, map[string]string{
+			toml, scripts := untimedBoard, map[string]string{
 				"agents/work": counted + keepFeedback + `[ $n != 1 ] || ` + tc.first,
 			}
 			if tc.check != "" {
@@ -121,9 +124,14 @@ func TestNoTimeoutNoteOtherwise(t *testing.T) {
 	}
 	t.Run("another step", func(t *testing.T) {
 		t.Parallel()
-		b := newBench(t, noteBoard+"max_attempts = 1\n\n[[step]]\nid = \"other\"\nagents = [{ name = \"work\" }]\n",
-			map[string]string{"agents/work": counted + keepFeedback + `[ $n != 1 ] || exec sleep 30`})
-		c := b.until(b.newCard("").ID, "awaiting_human", is(state.AwaitingHuman))
+		b := newBench(t, untimedBoard+"timeout = \"1h\"\nmax_attempts = 1\n\n[[step]]\nid = \"other\"\nagents = [{ name = \"work\" }]\n",
+			map[string]string{"agents/work": counted + keepFeedback + `[ $n != 1 ] || { touch "$OUT/up"; exec sleep 30; }`})
+		c := b.newCard("")
+		b.stopAsOverdue(c.ID)
+		c = b.until(c.ID, "awaiting_human", is(state.AwaitingHuman))
+		if got := outcomes(t, b.view(c.ID)); strings.Join(got, ",") != "timeout" {
+			t.Fatalf("outcomes %v", got)
+		}
 		if _, err := engine.Open(b.deps).Move(ctx, c.ID, "other", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -160,43 +168,51 @@ func TestTimeoutNoteOtherCheckout(t *testing.T) {
 	}
 }
 
+// stopAsOverdue waits for the card's agent to make OUT/up, stops it, and rewrites its
+// exit as of a stop that came after a limit of 1h: a timeout that no clock has to reach.
+func (b *bench) stopAsOverdue(card string) (run string) {
+	b.t.Helper()
+	run = b.until(card, "running", agentRunning).Active.ID
+	b.waitFor("up")
+	dir := filepath.Join(b.root, ".berimbau", "runs", card, run)
+	p, err := contract.ReadProc(dir)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	if err := supervise.Signal(dir, p); err != nil {
+		b.t.Fatal(err)
+	}
+	exit := filepath.Join(dir, "exit.json")
+	eventually(b.t, "exit.json", func() bool { _, err := os.Stat(exit); return err == nil })
+	data, err := os.ReadFile(exit)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	var ex map[string]any
+	if err := json.Unmarshal(data, &ex); err != nil {
+		b.t.Fatal(err)
+	}
+	if ex["stopped"] != true || ex["timed_out"] == true {
+		b.t.Fatalf("setup: exit.json %s", data)
+	}
+	ex["duration_ms"] = 3_600_001 // as if the stop had come after the deadline
+	if data, err = json.Marshal(ex); err != nil {
+		b.t.Fatal(err)
+	}
+	if err := os.WriteFile(exit, data, 0o644); err != nil {
+		b.t.Fatal(err)
+	}
+	return run
+}
+
 // The supervisor stops an overdue run itself. A stop that comes after the deadline, as
 // the backstop's, leaves an exit with no timed_out, and counts as a timeout all the same.
 func TestBackstopTimeoutIsNoted(t *testing.T) {
 	t.Parallel()
-	b := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"work\" }]\ntimeout = \"1h\"\n",
+	b := newBench(t, untimedBoard+"timeout = \"1h\"\n",
 		map[string]string{"agents/work": counted + keepFeedback + `[ $n != 1 ] || { touch "$OUT/up"; exec sleep 30; }`})
 	c := b.newCard("")
-	run := b.until(c.ID, "running", agentRunning).Active.ID
-	b.waitFor("up")
-	dir := filepath.Join(b.root, ".berimbau", "runs", c.ID, run)
-	p, err := contract.ReadProc(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := supervise.Signal(dir, p); err != nil {
-		t.Fatal(err)
-	}
-	exit := filepath.Join(dir, "exit.json")
-	eventually(t, "exit.json", func() bool { _, err := os.Stat(exit); return err == nil })
-	data, err := os.ReadFile(exit)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ex map[string]any
-	if err := json.Unmarshal(data, &ex); err != nil {
-		t.Fatal(err)
-	}
-	if ex["stopped"] != true || ex["timed_out"] == true {
-		t.Fatalf("setup: exit.json %s", data)
-	}
-	ex["duration_ms"] = 3_600_001 // as if the stop had come after the deadline
-	if data, err = json.Marshal(ex); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(exit, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	run := b.stopAsOverdue(c.ID)
 	b.until(c.ID, "done", is(state.Done))
 	if got, want := b.read("feedback2"), note(run, "1h"); got != want {
 		t.Fatalf("second run's feedback %q, want %q", got, want)
