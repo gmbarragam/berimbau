@@ -5,6 +5,14 @@
 # A job GitHub never started (billing, spending limit) is no failure of the change: exit 76, a person
 # must fix the account, and no agent spends an attempt on it.
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1   # the card's worktree when the board has one
+# A PR a person already merged: exit 77, landed (berimbau help flow), the card ends done.
+if pr=$(gh pr view --json state,headRefOid --jq '.state + " " + .headRefOid' 2>/dev/null) && [ "${pr%% *}" = MERGED ]; then
+	oid=${pr#* }
+	if git merge-base --is-ancestor "$oid" HEAD 2>/dev/null; then
+		echo "PR is MERGED at $oid; commits of this branch the merge does not contain: $(git rev-list --count "$oid..HEAD")"
+		exit 77
+	fi
+fi
 head=$(git rev-parse HEAD) || { echo "no HEAD"; exit 1; }
 out=$(gh pr view --json headRefOid,statusCheckRollup \
 	--jq '.headRefOid + " " + ([.statusCheckRollup[] | select(.name == "tests") | (if (.conclusion // "") == "" then .status else .conclusion end)] | join(",")) + " " + ([.statusCheckRollup[] | select(.name == "tests") | .detailsUrl] | last // "")' 2>&1) ||
