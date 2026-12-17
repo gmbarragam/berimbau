@@ -55,6 +55,25 @@ Any collector or viewer that takes OTLP/HTTP **JSON** on port 4318. One to try i
 **Not measured or tried yet:** its memory and CPU, idle and loaded; that it takes this
 exporter's JSON; how it shows a span whose parent has not arrived (an open visit or card).
 
+## What a replay of this repository's board answered
+
+Read on 2026-12-17: 162 cards, 3978 spans, 972 runs, none with resource numbers (they ran
+before the recording existed). One card (`01ma1757bvqre7c63byaanxfv0`) was compared with
+`berimbau report`: the same steps, run and check outcomes, and durations within 1 s. The
+trace also has a `ci-green` and `pr-synced` pair in the `merge` visit that the report does
+not list.
+
+| question | from the traces | proved |
+|---|---|---|
+| can wip be raised | durations only, no load | no |
+| did #66 and #68 lower the load | no load on those runs | no |
+| why did the agy card's build time out | card `01m9nscjn06rb9vcx8devk07nt`: one `run build` ended `timeout` after 1095 s under a 1200 s limit | that it timed out; not why, which needs the calls inside the run |
+
+Hand readings of load found by a search of the session transcripts, not tied to these cards
+or pull requests: about 10, and up to 700 on 12 cores during a mutation run, when the board's
+cards timed out. The traces of those runs hold no load to set beside them, and no hand
+measurement of the #66, #68 or agy questions was found.
+
 ## Spans
 
 One card is one trace: `trace_id` is the first 16 bytes of sha256(card id), `span_id` the
@@ -121,7 +140,11 @@ this was written; **they were not checked against the current document**.
   memory of the berimbau process that started the run carries across `exec`, so a check that
   runs `true` shows about 11 MB. A peak near that says only "no more than this".
 - I/O is disk blocks times 512, not the bytes passed to read and write: what the page cache
-  served is not there. It was not compared with `/proc/<pid>/io`.
+  served is not there. Writing 50 MiB counted 52428800 bytes (also when the file was removed
+  before writeback), reading it from the page cache 0, reading it with `O_DIRECT` 52428800.
+  `/proc/<pid>/io` is no alternative: on Linux 6.18 (WSL2) it is `permission denied` for a
+  child that has exited and is not yet reaped (`waitid` with `WNOWAIT`), so rusage it is.
+- Recorded CPU was not compared with an outside sampler over a long window.
 - macOS has no load average here.
 - Runs from before this was built have no resource numbers.
 - Calls inside a run are not spans; `scripts/run-times` reads those.
@@ -134,5 +157,9 @@ Recording is one `getrusage` result the reaping already returns, two reads of
 The exporter runs only when configured, once per event of the kinds above. One measurement
 (`scripts/verify --scenario otel-export`, linux/amd64, a card of 4 spans): binary 14 MB,
 8 to 12 ms of CPU to load the card and post it, peak memory at most 41 to 51 MB over two runs (an upper
-bound: it includes the measuring script's own). A long card costs more; that was not measured. The
-cost of the recording and of the kept check record was not timed.
+bound: it includes the measuring script's own). A long card costs more; that was not measured.
+
+The recording, on a loaded linux/amd64 machine (load 100 to 220): the two reads of
+`/proc/loadavg` took 47 µs a run, and keeping a check's record (read, mkdir, atomic write of
+400 B) 2.8 ms a check. With the exporter not configured, the exporter costs nothing; this
+recording happens either way.
