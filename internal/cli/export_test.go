@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -88,6 +89,73 @@ func Actions(kind string, view engine.View, workspace, me string, boardOK bool) 
 	}
 	return b.String()
 }
+
+// Picker is a picker of the guided init, each option labelled with its value.
+type Picker struct{ p picker }
+
+// NewPicker is a picker with the cursor on the default. hints is one per value, or none.
+func NewPicker(question, why string, def int, values, hints []string) Picker {
+	p := picker{question: question, why: why, cursor: def, def: def}
+	for i, v := range values {
+		o := option{value: v, label: v}
+		if hints != nil {
+			o.hint = hints[i]
+		}
+		p.options = append(p.options, o)
+	}
+	return Picker{p}
+}
+
+// Press presses the keys that input holds, and says what the last one did: "" for
+// nothing, "cancelled" or "done: <value>".
+func (p Picker) Press(input string) (Picker, string) {
+	br, said := bufio.NewReader(strings.NewReader(input)), ""
+	for {
+		k, err := readKey(br)
+		if err != nil {
+			return p, said
+		}
+		var result pickResult
+		p.p, result = p.p.press(k)
+		switch result {
+		case pickNone:
+			said = ""
+		case pickDone:
+			said = "done: " + p.p.options[p.p.cursor].value
+		case pickCancelled:
+			said = "cancelled"
+		}
+	}
+}
+
+// View is the picker's lines at width.
+func (p Picker) View(width int) []string { return p.p.view(width) }
+
+// Guide is the guided init's asking.
+type Guide struct{ g guide }
+
+// NewGuide is the guide init makes on stdin and stdout.
+func NewGuide(stdin io.Reader, stdout io.Writer) Guide { return Guide{newGuide(stdin, stdout)} }
+
+// NewListGuide is a guide that shows lists on tty, reads its keys from in and draws on out.
+func NewListGuide(tty *os.File, in io.Reader, out io.Writer) Guide {
+	return Guide{guide{in: bufio.NewReader(in), out: out, tty: tty, width: func() int { return 80 }}}
+}
+
+// Choose asks for one of values, with no hints.
+func (g Guide) Choose(question, def, why string, values ...string) (string, error) {
+	var options []option
+	for _, v := range values {
+		options = append(options, option{value: v, label: v})
+	}
+	return g.g.choose(question, def, why, options)
+}
+
+// Confirm asks a yes or no question.
+func (g Guide) Confirm(question string, def bool) (bool, error) { return g.g.confirm(question, def) }
+
+// ErrNoAnswer is the error of a question nobody answered.
+var ErrNoAnswer = errNoAnswer
 
 // Keys decodes everything in r into names.
 func Keys(r io.Reader) []string {

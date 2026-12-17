@@ -42,6 +42,21 @@ var errNoAnswer = errors.New("no answer (end of input): stopped")
 type guide struct {
 	in  *bufio.Reader
 	out io.Writer
+	// tty is the terminal the choices are picked on from a list, and width its columns;
+	// nil means they are typed.
+	tty   *os.File
+	width func() int
+}
+
+// newGuide is the guide on stdin and stdout. The choices are lists only when both are
+// terminals and TERM says the terminal can move the cursor.
+func newGuide(stdin io.Reader, stdout io.Writer) guide {
+	g := guide{in: bufio.NewReader(stdin), out: stdout}
+	if term := os.Getenv("TERM"); term != "" && term != "dumb" && isTerminal(stdin) && isTerminal(stdout) {
+		out := stdout.(*os.File) // isTerminal holds only for files
+		g.tty, g.width = stdin.(*os.File), func() int { return windowSize(out).cols }
+	}
+	return g
 }
 
 // ask prints prompt and returns the line typed, trimmed.
@@ -58,24 +73,44 @@ func (g guide) ask(prompt string) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-// choose asks for one of options until the answer is one; Enter is def.
-func (g guide) choose(question, def string, options ...string) (string, error) {
+// choose asks for one of options; Enter is def, and why says why it is. A typed answer
+// that is none of them is asked again.
+func (g guide) choose(question, def, why string, options []option) (string, error) {
+	values := make([]string, len(options))
+	for i, o := range options {
+		values[i] = o.value
+	}
+	question += " " + strings.Join(values, "|")
+	if g.tty != nil {
+		at := slices.Index(values, def)
+		return g.pick(picker{question: question, options: options, cursor: at, def: at, why: why})
+	}
+	fmt.Fprintln(g.out, why)
 	for {
-		a, err := g.ask(fmt.Sprintf("%s %s [%s]: ", question, strings.Join(options, "|"), def))
+		a, err := g.ask(fmt.Sprintf("%s [%s]: ", question, def))
 		switch {
 		case err != nil:
 			return "", err
 		case a == "":
 			return def, nil
-		case slices.Contains(options, strings.ToLower(a)):
+		case slices.Contains(values, strings.ToLower(a)):
 			return strings.ToLower(a), nil
 		}
-		fmt.Fprintf(g.out, "answer %s\n", strings.Join(options, " or "))
+		fmt.Fprintf(g.out, "answer %s\n", strings.Join(values, " or "))
 	}
 }
 
-// confirm asks a yes or no question until the answer is one; Enter is def.
+// confirm asks a yes or no question; Enter is def.
 func (g guide) confirm(question string, def bool) (bool, error) {
+	if g.tty != nil {
+		at := 1
+		if def {
+			at = 0
+		}
+		a, err := g.pick(picker{question: question, options: []option{{value: "yes", label: "yes"}, {value: "no", label: "no"}},
+			cursor: at, def: at})
+		return a == "yes", err
+	}
 	hint := "[y/N]"
 	if def {
 		hint = "[Y/n]"
@@ -104,8 +139,10 @@ func (g guide) questions(dir, originURL string, o initOptions) (initOptions, err
 	if usable {
 		def = platformGithub
 	}
-	fmt.Fprintf(g.out, "platform: %s is the choice here: %s\n", def, reason)
-	platform, err := g.choose("Platform", def, platforms...)
+	platform, err := g.choose("Platform", def, fmt.Sprintf("platform: %s is the choice here: %s", def, reason), []option{
+		{platformLocal, platformLocal, "no pull requests"},
+		{platformGithub, platformGithub, "pull request steps through gh"},
+	})
 	if err != nil {
 		return o, err
 	}
@@ -121,14 +158,14 @@ func (g guide) questions(dir, originURL string, o initOptions) (initOptions, err
 		}
 	}
 	lack := strings.Join(missing, " and ") + " not on PATH"
-	runnerDef := "claude"
+	runnerDef, why := "claude", "runner: claude runs the agents with the claude CLI (costs tokens); none only echoes"
 	if len(missing) > 0 {
-		runnerDef = "none"
-		fmt.Fprintf(g.out, "runner: none is the default: %s\n", lack)
-	} else {
-		fmt.Fprintln(g.out, "runner: claude runs the agents with the claude CLI (costs tokens); none only echoes")
+		runnerDef, why = "none", "runner: none is the default: "+lack
 	}
-	if o.runner, err = g.choose("Runner", runnerDef, runners...); err != nil {
+	if o.runner, err = g.choose("Runner", runnerDef, why, []option{
+		{"claude", "claude", "runs the agents with the claude CLI (costs tokens)"},
+		{"none", "none", "only echoes"},
+	}); err != nil {
 		return o, err
 	}
 	if o.runner == "claude" && len(missing) > 0 {
@@ -186,7 +223,7 @@ func initGuide(ctx context.Context, dir string, o initOptions, stdin io.Reader, 
 	if err != nil {
 		return err
 	}
-	g := guide{in: bufio.NewReader(stdin), out: stdout}
+	g := newGuide(stdin, stdout)
 	if o, err = g.questions(dir, origin.URL, o); err != nil {
 		return err
 	}
