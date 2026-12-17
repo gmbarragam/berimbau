@@ -47,6 +47,12 @@ scenarios:
                 across two passes; update --yes clears it. With the remote moved
                 away, serve --once succeeds and status says the fetch fails.
 
+  notify-board  two boards in two projects and one [[notifier]] in one
+                config.toml. It records each gate park's stdin,
+                $BERIMBAU_PROJECT and directory, and runs ok <card> with no
+                cd. All three name that board's root, each ok moves the card
+                on its own board and neither board has the other's card.
+
   first-run    the documented first-card path, with no config file and no gh on
                 PATH: init --runner none writes a local:<user> identity, names it
                 and the file, and names service install before add; the board is
@@ -4068,6 +4074,93 @@ def flow_behind(w):
         raise Failure("status with no remote", "the fetch line", one_line(out))
 
 
+def notify_board(w):
+    """One notifier serves two boards: it learns which one an event came from, and ok lands there."""
+    first = w.repo
+    records = os.path.join(w.dir, "records")
+    repos = [first, os.path.join(w.dir, "repo2")]
+    # One config for both: without [store] root each project keeps its own store.
+    # wip = 2: the first card, approved and not ticked further, keeps its unit.
+    write(w.config, 'identity = "github:verify"\nmachine = "verify"\nwip = 2\n\n[store]\nkind = "file"\n')
+    for repo in repos:
+        w.repo = repo
+        os.makedirs(repo, exist_ok=True)
+        first_commit(w)
+        init(w, "local")
+        board = os.path.join(repo, ".berimbau", "board.toml")
+        with open(board, encoding="utf-8") as f:
+            text = f.read()
+        marker = 'next = "build"'
+        if text.count(marker) != 1:
+            raise Failure("board.toml", "one plan step to put a gate on", f"{text.count(marker)} matches")
+        write(board, text.replace(marker, 'gate = "human"\n' + marker))
+        commit_board(w)
+        # Without its output, the whole board as a diff, which would bury the records.
+        say(f"[{w.name}] $ berimbau update --yes   (diff not shown)")
+        done = subprocess.run([w.binary, "update", "--yes"], cwd=repo, env=w.env(), stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
+        expect(f"update --yes: exit ({one_line(done.stderr)})", 0, done.returncode)
+
+    # ok with no cd: the notifier's own directory picks the board.
+    hook = os.path.join(w.bin, "approve")
+    write(hook, f"""#!{sys.executable}
+import json, os, subprocess, sys
+got = json.load(sys.stdin)
+record = {{"stdin": got, "BERIMBAU_PROJECT": os.environ.get("BERIMBAU_PROJECT"), "pwd": os.getcwd()}}
+if got["event"]["kind"] == "parked" and got["event"]["data"].get("reason") == "gate":
+    done = subprocess.run([{w.binary!r}, "ok", got["card"]["id"]], capture_output=True, text=True)
+    record["ok"] = [done.returncode, done.stderr]
+with open({records!r}, "a") as f:
+    f.write(json.dumps(record) + "\\n")
+""", 0o755)
+    with open(w.config, "a", encoding="utf-8") as f:
+        f.write(f'\n[[notifier]]\nname = "approve"\nargv = [{json.dumps(hook)}]\nkinds = ["parked"]\ntimeout = "60s"\n'
+                'env = ["BERIMBAU_CONFIG", "XDG_CONFIG_HOME", "XDG_STATE_HOME"]\n')
+
+    def delivered():
+        if not os.path.exists(records):
+            return []
+        with open(records, encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+
+    cards = []
+    for repo in repos:
+        w.repo = repo
+        w.berimbau("tick")  # the first pass in a checkout delivers nothing
+        card = w.json("add", f"a card of {os.path.basename(repo)}", "--json").get("id")
+        if not card:
+            raise Failure("add --json", "the id of the card", "none")
+        cards.append(card)
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while not any("ok" in r and r["stdin"]["card"]["id"] == card for r in delivered()):
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"the notifier told of card {card} at its gate within {DONE_TIMEOUT}s", one_line(delivered()))
+            w.berimbau("tick")
+            time.sleep(0.2)
+
+    got = delivered()
+    for r in got:
+        say(f"[{w.name}] the notifier recorded: {json.dumps(r)}")
+    for repo, card, other in zip(repos, cards, reversed(cards)):
+        w.repo = repo
+        root = os.path.realpath(repo)
+        mine = [r for r in got if r["stdin"]["card"]["id"] == card and "ok" in r]
+        expect(f"records of card {card} at its gate", 1, len(mine))
+        expect("payload board", root, mine[0]["stdin"].get("board"))
+        expect("BERIMBAU_PROJECT", root, mine[0]["BERIMBAU_PROJECT"])
+        expect("the notifier's directory", root, mine[0]["pwd"])
+        expect(f"the notifier's ok ({one_line(mine[0]['ok'][1])})", 0, mine[0]["ok"][0])
+        w.berimbau("status")
+        here = {c.get("id"): c for c in w.cards()}
+        expect(f"cards of {root}", [card], sorted(here))
+        if other in here:
+            raise Failure("status", f"no card {other} of the other board", "it is here")
+        now = here[card]
+        approved = [a.get("step") for a in now.get("approvals") or []]
+        if approved != ["plan"] or now.get("status") == "awaiting_human":
+            raise Failure("ok", f"card {card} approved at its gate", f"approvals {approved}, status {now.get('status')!r}")
+
+
 def update_leaves(w):
     """update lists the cards the new flow leaves behind before it says the flow is active."""
     first_commit(w)
@@ -5295,6 +5388,7 @@ SCENARIOS = {
     "plugin-seams": plugin_seams,
     "update-leaves": update_leaves,
     "flow-behind": flow_behind,
+    "notify-board": notify_board,
     "first-run": first_run,
     "init-config": init_config,
     "agent-setup": agent_setup,

@@ -103,19 +103,21 @@ func (c Cursor) floor() string {
 	return ids.Last(hw.Add(-Window))
 }
 
-// Run runs n with stdin as its standard input, in a process group of its own and an
-// environment of PATH, HOME, BERIMBAU_NOTIFIER and the names n passes through. Past
-// n.Timeout the group gets TERM, then KILL after Grace. The error says why the
-// notifier failed: it could not start, it exited non-zero, or it timed out.
-func Run(n config.Notifier, stdin []byte) error {
-	cmd := &exec.Cmd{Path: n.Argv[0], Args: n.Argv, Env: Env(n), Stdin: bytes.NewReader(stdin)}
+// Run runs n with stdin as its standard input, in the directory project, in a process
+// group of its own and the environment Env gives. Past n.Timeout the group gets TERM,
+// then KILL after Grace. The error says why the notifier failed: it could not start, it
+// exited non-zero, or it timed out.
+func Run(n config.Notifier, project string, stdin []byte) error {
+	cmd := &exec.Cmd{Path: n.Argv[0], Args: n.Argv, Dir: project, Env: Env(n, project), Stdin: bytes.NewReader(stdin)}
 	return proc.RunGroup(cmd, n.Timeout, Grace)
 }
 
-// Env is the environment a notifier runs with.
-func Env(n config.Notifier) []string {
-	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "BERIMBAU_NOTIFIER=" + n.Name}
-	set := map[string]bool{"PATH": true, "HOME": true, "BERIMBAU_NOTIFIER": true}
+// Env is the environment a notifier runs with: PATH, HOME, BERIMBAU_NOTIFIER,
+// BERIMBAU_PROJECT (project) and the names n passes through, none of which replaces
+// those four.
+func Env(n config.Notifier, project string) []string {
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "BERIMBAU_NOTIFIER=" + n.Name, "BERIMBAU_PROJECT=" + project}
+	set := map[string]bool{"PATH": true, "HOME": true, "BERIMBAU_NOTIFIER": true, "BERIMBAU_PROJECT": true}
 	for _, name := range n.Env {
 		if v, ok := os.LookupEnv(name); ok && !set[name] {
 			env, set[name] = append(env, name+"="+v), true

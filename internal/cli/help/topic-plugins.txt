@@ -9,6 +9,12 @@ API: these are the seams.
   ok --answered-by <name>, back --answered-by <name>
              record that the answer came from someone outside
 
+BOARD. One notifier serves every board. It runs in the project the event came
+from, also named by "board" in the payload and by BERIMBAU_PROJECT, so a plain
+`berimbau ok <card>` or `berimbau back <card> <reason>` acts on that board.
+ok and back need the same config as the command that sent the event: if this
+machine sets BERIMBAU_CONFIG or XDG_CONFIG_HOME, list it in the notifier's env.
+
 VERSION. `berimbau version --json` says which binary runs. status --json and
 inbox --json have "v": 1 at the top, with --all too. "v" changes when a field is
 removed or re-typed, not when one is added: ignore fields you do not know.

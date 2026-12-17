@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"berimbau/internal/boards"
 	"berimbau/internal/config"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
@@ -259,6 +260,22 @@ func TestNotifyFlowBehindOncePerTree(t *testing.T) {
 	if got := b.got("desk"); len(got) != 2 {
 		t.Fatalf("after a new tree desk got %d deliveries, want 2", len(got))
 	}
+}
+
+// TestFlowBehindNamesItsBoard: flow_behind has no card, and still says its board.
+func TestFlowBehindNamesItsBoard(t *testing.T) {
+	t.Parallel()
+	b := flowBench(t)
+	out := filepath.Join(b.out, "told")
+	b.deps.Config.Notifiers = []config.Notifier{b.boardRecorder(out)}
+	b.fake.Push(newer("1"))
+	b.fetch()
+	b.tell()
+	got := records(t, out)
+	if len(got) != 1 || got[0].Card != nil || got[0].Event.Kind != event.FlowBehind {
+		t.Fatalf("got %+v, want one flow_behind with no card", got)
+	}
+	toldItsBoard(t, got[0], boards.Real(b.root))
 }
 
 func TestNotifyFlowBehindFailureNotRetried(t *testing.T) {

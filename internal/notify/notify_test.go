@@ -88,12 +88,39 @@ func TestEnvPassesOnlyNamedVariables(t *testing.T) {
 	t.Setenv("BERIMBAU_NOTIFIER", "x")
 	os.Unsetenv("NOTIFY_T_B")
 	n := config.Notifier{Name: "desk", Env: []string{"NOTIFY_T_A", "NOTIFY_T_B", "NOTIFY_T_A", "PATH", "BERIMBAU_NOTIFIER", "HOME"}}
-	if got, want := notify.Env(n), []string{"PATH=/p", "HOME=/h", "BERIMBAU_NOTIFIER=desk", "NOTIFY_T_A=a"}; !slices.Equal(got, want) {
+	if got, want := notify.Env(n, "/proj"), []string{"PATH=/p", "HOME=/h", "BERIMBAU_NOTIFIER=desk", "BERIMBAU_PROJECT=/proj", "NOTIFY_T_A=a"}; !slices.Equal(got, want) {
 		t.Errorf("Env = %v, want %v", got, want)
 	}
 	n.Env = nil
-	if got, want := notify.Env(n), []string{"PATH=/p", "HOME=/h", "BERIMBAU_NOTIFIER=desk"}; !slices.Equal(got, want) {
+	if got, want := notify.Env(n, "/proj"), []string{"PATH=/p", "HOME=/h", "BERIMBAU_NOTIFIER=desk", "BERIMBAU_PROJECT=/proj"}; !slices.Equal(got, want) {
 		t.Errorf("Env = %v, want %v", got, want)
+	}
+}
+
+// TestNotifierProjectVariableIsTheBoards: a pass may start in a process that has
+// another board's BERIMBAU_PROJECT, and listing the name must not pass that one on.
+func TestNotifierProjectVariableIsTheBoards(t *testing.T) {
+	t.Setenv("BERIMBAU_PROJECT", "/elsewhere")
+	n := config.Notifier{Name: "desk", Env: []string{"BERIMBAU_PROJECT"}}
+	var got []string
+	for _, v := range notify.Env(n, "/p") {
+		if strings.HasPrefix(v, "BERIMBAU_PROJECT=") {
+			got = append(got, v)
+		}
+	}
+	if want := []string{"BERIMBAU_PROJECT=/p"}; !slices.Equal(got, want) {
+		t.Fatalf("Env has %v, want %v", got, want)
+	}
+}
+
+func TestNotifierMissingProjectDirFails(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "ran")
+	n := config.Notifier{Name: "desk", Argv: []string{"/bin/sh", "-c", `: > "$0"`, out}, Timeout: 5 * time.Second}
+	if err := notify.Run(n, filepath.Join(t.TempDir(), "gone"), nil); err == nil {
+		t.Error("Run in a missing directory succeeded")
+	}
+	if _, err := os.Stat(out); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the program ran: %v", err)
 	}
 }
 
@@ -154,23 +181,24 @@ func TestCursorFile(t *testing.T) {
 func TestRunGivesStdinAndReportsFailures(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "got")
 	n := config.Notifier{Name: "desk", Argv: []string{"/bin/sh", "-c", `cat > "$0"`, out}, Timeout: 5 * time.Second}
-	if err := notify.Run(n, []byte(`{"notify":1}`)); err != nil {
+	dir := t.TempDir()
+	if err := notify.Run(n, dir, []byte(`{"notify":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(out); string(data) != `{"notify":1}` {
 		t.Fatalf("the notifier read %q", data)
 	}
 	n.Argv = []string{"/bin/sh", "-c", "exit 3"}
-	if err := notify.Run(n, nil); err == nil || err.Error() != "exit status 3" {
+	if err := notify.Run(n, dir, nil); err == nil || err.Error() != "exit status 3" {
 		t.Fatalf("exit 3: %v", err)
 	}
 	n.Argv = []string{filepath.Join(t.TempDir(), "gone")}
-	if err := notify.Run(n, nil); !errors.Is(err, fs.ErrNotExist) {
+	if err := notify.Run(n, dir, nil); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a missing executable: %v", err)
 	}
 	n.Argv, n.Timeout = []string{"/bin/sh", "-c", "sleep 60"}, 50*time.Millisecond
 	start := time.Now()
-	if err := notify.Run(n, nil); err == nil || !strings.Contains(err.Error(), "timed out after 50ms") || time.Since(start) > notify.Grace {
+	if err := notify.Run(n, dir, nil); err == nil || !strings.Contains(err.Error(), "timed out after 50ms") || time.Since(start) > notify.Grace {
 		t.Fatalf("a notifier past its timeout: %v after %s", err, time.Since(start))
 	}
 }

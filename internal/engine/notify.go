@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"berimbau/internal/boards"
 	"berimbau/internal/config"
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
@@ -79,7 +80,7 @@ func (e *Engine) Notify(ctx context.Context) (warnings []string, err error) {
 		}
 		e.at("before notifier exec")
 		for _, s := range sends {
-			if err := notify.Run(s.n, d.payload(s)); err != nil {
+			if err := e.send(d, s); err != nil {
 				warnings = append(warnings, e.notifyFailed(dir, s.n.Name, d.ID, err))
 			}
 			e.at("after notifier exec")
@@ -195,8 +196,15 @@ type notifyCard struct {
 	Detail         string `json:"detail"`
 }
 
+// send hands d to one notifier, telling it which board: the project's real root is in
+// the payload, in BERIMBAU_PROJECT and is where the notifier runs.
+func (e *Engine) send(d candidate, s delivery) error {
+	board := boards.Real(e.d.Root)
+	return notify.Run(s.n, board, d.payload(s, board))
+}
+
 // payload is the JSON object a notifier reads on stdin.
-func (d candidate) payload(s delivery) []byte {
+func (d candidate) payload(s delivery, board string) []byte {
 	p := struct {
 		Notify   int               `json:"notify"`
 		Notifier string            `json:"notifier"`
@@ -205,7 +213,8 @@ func (d candidate) payload(s delivery) []byte {
 		Event    event.Event       `json:"event"`
 		Author   string            `json:"author"`
 		Text     map[string]string `json:"text"`
-	}{Notify: 1, Notifier: s.n.Name, Why: s.why, Event: d.Event, Author: d.Author, Text: d.Text}
+		Board    string            `json:"board"`
+	}{Notify: 1, Notifier: s.n.Name, Why: s.why, Event: d.Event, Author: d.Author, Text: d.Text, Board: board}
 	if p.Text == nil {
 		p.Text = map[string]string{}
 	}

@@ -40,6 +40,7 @@ several roles has one row that lists them in `kind`.
 | `same_head` | field of `run_ended` | the run finished with the HEAD it started with |
 | `not_yet_repeated` | card reason | the agent said `not_yet` 3 times in a row with no new commit |
 | `not-yet-stall` | value of `--scenario` | an agent that always says 75 runs 3 times, then its card parks |
+| `notify-board` | value of `--scenario` | one notifier serves two boards, learns which one each event came from and approves it there |
 | `landed` | exit class (77), check outcome, flow edge, JSON key of `card_done` | the card's work is already delivered, so the card is done |
 | `merged-pr-lands` | value of `--scenario` | a card whose pull request a person merged ends done |
 | `flow-behind` | file | in `.berimbau/runs/notify/`: the upstream tree the notifiers were told about |
@@ -281,7 +282,7 @@ several roles has one row that lists them in `kind`.
 | `self` | `config.toml` key | also send the events you wrote |
 | `agent` | concept | a program that does the work of a step |
 | `model` | concept | the language model an agent runs on |
-| `board` | concept | the steps cards walk, defined in `.berimbau/` |
+| `board` | concept, notifier payload key | the steps cards walk, defined in `.berimbau/`; in the payload, the project root of the event's board, absolute, symlinks resolved |
 | `platform` | concept | where the repository is hosted |
 | `template` | concept | the set of files `init` writes for a platform |
 | `run` | concept | one execution of one agent for one card |
