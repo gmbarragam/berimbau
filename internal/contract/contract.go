@@ -118,6 +118,8 @@ type Meta struct {
 	Usage       *event.Usage  `json:"usage"`
 	Models      []event.Usage `json:"models"` // per-model rows; the engine keeps at most 8
 	Text        MetaText      `json:"text"`
+	// FeedbackUnread says no agent read this run's feedback: a refusal or a usage limit.
+	FeedbackUnread bool `json:"feedback_unread"`
 }
 
 // MetaText is the free text an agent leaves for the run record. The engine stores

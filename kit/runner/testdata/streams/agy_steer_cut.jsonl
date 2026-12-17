@@ -1,0 +1,6 @@
+{"type":"init","cwd":"{{CWD}}","tools":["run_command"],"permission_mode":"default","model":"{{MODEL}}"}
+{"fake":"steer","name":"0001.txt","text":"first"}
+{"fake":"wait_lines","n":1}
+{"type":"result","status":"SUCCESS","response":"One.\nBERIMBAU: done","num_turns":1,"usage":{"input_tokens":1000,"output_tokens":200,"total_tokens":1200}}
+{"fake":"sleep","s":1}
+{"fake":"exit"}

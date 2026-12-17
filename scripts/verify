@@ -251,6 +251,13 @@ scenarios:
                 retried on claude, with pi never called; no claude on PATH and pi runs.
                 Each card's status and the harness in its runs' meta.json are printed.
 
+  steer         the kit runner and the fake claude of kit/runner/testdata/bin. An idle
+                card is steered, `card` shows the message pending, and the next run's
+                prompt has it in its feedback; so has the resumed run of a stopped
+                card. A running card is steered with no card
+                named: the line reaches the fake's stdin before its result, the run
+                goes on and ends done, and the message is no longer pending.
+
   agy-harness   the kit runner and the fake agy and claude of kit/runner/testdata/bin, an
                 agent with `harness: agy, claude`, five cards through `add`, `tick`
                 and `card`: done on agy; a command denied by the guard hook, then done on
@@ -2207,6 +2214,138 @@ def harness_chain(w):
     case("limit then pi", "limit", "done", "done", "pi", 1, 1)
     case("work failure stays", "error", "done", "awaiting_human", "claude", 2, 0)
     case("no claude", None, "done", "done", "pi", 0, 1)
+
+
+def steer(w):
+    """`berimbau steer` reaches a running claude on its stdin without ending the run, and an
+    idle card's message is in the next run's feedback (kit runner, fake claude)."""
+    fakes = os.path.join(CHECKOUT, "kit", "runner", "testdata", "bin")
+    w.extra["PATH"] = w.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
+    log = os.path.join(w.dir, "claude.log")
+
+    def fake(scenario):
+        write(os.path.join(w.bin, "claude"),
+              f"#!/bin/sh\nexport FAKE_CLAUDE_SCENARIO={scenario} FAKE_CLAUDE_LOG={shlex.quote(log)}\n"
+              f"exec {shlex.quote(os.path.join(fakes, 'claude'))} \"$@\"\n", 0o755)
+
+    def quiet(*args):
+        """A berimbau command whose output is not shown: update prints the whole kit, and the
+        polling would print the card many times."""
+        done = subprocess.run([w.binary, *args], cwd=w.repo, env=w.env(), stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, errors="replace", timeout=COMMAND_TIMEOUT)
+        if done.returncode != 0:
+            raise Failure(shlex.join(args), "exit 0", f"exit {done.returncode}: {one_line(done.stderr)}")
+        return done.stdout
+
+    def until(label, ready):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while not ready():
+            if time.monotonic() > deadline:
+                raise Failure(label, "it to happen", "timed out")
+            quiet("tick")
+            time.sleep(0.2)
+
+    def view(card):
+        return json.loads(quiet("card", card, "--json"))
+
+    def said(*args):
+        out = w.berimbau("steer", *args).stdout.strip()
+        say(f"[{w.name}]   {out}")
+        return out
+
+    first_commit(w)
+    w.berimbau("init", "--runner", "claude", "--platform", "local")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          'runner = "claude"\n\n[defaults]\ntimeout = "5m"\n\n[[step]]\nid = "work"\nagents = [{ name = "one" }]\n')
+    write(os.path.join(w.repo, ".berimbau", "agents", "one.md"),
+          "---\nharness: claude\nmodel: sonnet\ntools: Read\nmax_budget_usd: 0.5\n---\nDo the card's work.\n")
+    commit_board(w)
+    quiet("update", "--yes")
+
+    fake("done")
+    idle = w.json("add", "an idle card", "--no-take", "--json").get("id")
+    expect("steer an idle card", f"{idle}: recorded; the next run gets it in its feedback",
+           said(idle, "use the blue one"))
+    shown = w.berimbau("card", idle).stdout
+    if "pending steer: use the blue one\n" not in shown:
+        raise Failure("card", "the pending message", one_line(shown))
+    w.berimbau("take", idle)
+    until("the idle card is done", lambda: view(idle).get("status") == "done")
+    with open(log, encoding="utf-8") as f:
+        prompts = [e["stdin"] for e in map(json.loads, f) if "stdin" in e and "--safe-mode" not in e["argv"]]
+    expect("agent runs of the idle card", 1, len(prompts))
+    at = prompts[0].find("A person sent these messages about this card:")
+    if at < 0 or "use the blue one" not in prompts[0][at:]:
+        raise Failure("the next run's feedback", "the message", one_line(prompts[0]))
+    say(f"[{w.name}] the next run's prompt has: {one_line(prompts[0][at:at + 80])!r}")
+
+    fake("limit")
+    limited = w.json("add", "a card at the usage limit", "--no-take", "--json").get("id")
+    said(limited, "use the other table")
+    w.berimbau("take", limited)
+    until("the limited run has ended", lambda: "run_ended" in [e.get("kind") for e in view(limited).get("events", [])])
+    shown = w.berimbau("card", limited).stdout
+    if "pending steer: use the other table\n" not in shown:
+        raise Failure("card after a usage limit", "the pending message", one_line(shown))
+
+    fake("steer_wait")
+    card = w.json("add", "a running card", "--json").get("id")
+
+    def reading():
+        found = glob.glob(os.path.join(w.repo, ".berimbau", "runs", card, "*", "progress.json"))
+        if not found:
+            return False
+        with open(found[0], encoding="utf-8") as f:
+            return json.load(f).get("steer") == "after_tool"
+
+    until("the run says when it reads a message", reading)
+    run_id = (view(card).get("active_run") or {}).get("id")
+    out = said("keep the public API")  # no card: the only one with a run here
+    if not (out.startswith(f"{card}: sent to run ") and out.endswith(", read after the current tool")):
+        raise Failure("steer a running card", "sent, read after the current tool", out)
+    until("the running card is done", lambda: view(card).get("status") == "done")
+    with open(log + ".stdin", encoding="utf-8") as f:
+        lines = [json.loads(line) for line in f]
+    say(f"[{w.name}] the fake's stdin while run {run_id or out.split()[4].rstrip(',')} went on: {one_line(json.dumps(lines))}")
+    expect("stdin lines", [{"type": "user", "message": {"role": "user", "content": "keep the public API"}}],
+           [line["line"] for line in lines])
+    if "result" in lines[0]["after"]:
+        raise Failure("delivery", "before the result", lines[0]["after"])
+    kinds = [e.get("kind") for e in view(card).get("events", [])]
+    say(f"[{w.name}] events of {card}: {', '.join(kinds)}")
+    expect("one run, ended once", (1, 1, 1), tuple(kinds.count(k) for k in ("claimed", "steered", "run_ended")))
+    if view(card).get("steers"):
+        raise Failure("card --json", "no pending message after delivery", one_line(view(card).get("steers")))
+
+    fake("slow")
+    stopped = w.json("add", "a stopped card", "--json").get("id")
+
+    def calls():
+        with open(log, encoding="utf-8") as f:
+            return [e for e in map(json.loads, f) if "stdin" in e and "--safe-mode" not in e["argv"]]
+
+    before = len(calls())
+
+    def started():
+        return len(calls()) > before
+
+    until("the run to stop has started", started)
+    w.berimbau("stop", stopped)
+    said(stopped, "rename it too")
+    until("the stopped run has ended", lambda: "run_ended" in [e.get("kind") for e in view(stopped).get("events", [])])
+    fake("done")
+    w.berimbau("take", stopped)
+    until("the resumed card is done", lambda: view(stopped).get("status") == "done")
+    resumed = [c for c in calls()[before:] if "--resume" in c["argv"]]
+    expect("resumed runs", 1, len(resumed))
+    at = resumed[0]["stdin"].find("A person sent these messages about this card:")
+    if at < 0 or "rename it too" not in resumed[0]["stdin"][at:]:
+        raise Failure("the resumed run's prompt", "the message", one_line(resumed[0]["stdin"]))
+    say(f"[{w.name}] the resumed run's prompt has: {one_line(resumed[0]['stdin'][at:at + 80])!r}")
+    if view(stopped).get("steers"):
+        raise Failure("card --json", "no pending message after the answer", one_line(view(stopped).get("steers")))
+
+
 AGY_AGENT = ("---\nharness: agy, claude\nmodel: {agy: gemini-3-pro, claude: sonnet}\ntools: Read, Bash\n"
              "allow: Read, Bash(git status)\nmax_budget_usd: 0.5\n---\nDo the card's work in this repository.\n")
 
@@ -2240,7 +2379,7 @@ def agy_harness(w):
 
     def agy_settings(label):
         """An agent call allows exactly its tools' agy names; the scribe passes no --settings."""
-        for argv in (e["argv"] for e in fake_log("agy") if "-p" in e["argv"]):
+        for argv in (e["argv"] for e in fake_log("agy") if "-p" in e["argv"] or "--input-format" in e["argv"]):
             call = "agent" if "stream-json" in argv else "scribe"
             values = [argv[i + 1] for i, a in enumerate(argv) if a == "--settings"]
             say(f"[{w.name}] {label}: agy {call} call --settings {' '.join(values) or '(none)'}")
@@ -4996,7 +5135,7 @@ def shared_board_branches(w):
 def help_groups(w):
     """The command list of help and of the usage error: five groups, each one alphabetical."""
     want = [("start and keep a board", ["boards", "copy-store", "init", "notify-desktop", "serve", "service", "uninstall", "update", "upgrade", "version"]),
-            ("move cards", ["add", "assign", "back", "cancel", "move", "ok", "stop", "take"]),
+            ("move cards", ["add", "assign", "back", "cancel", "move", "ok", "steer", "stop", "take"]),
             ("see", ["card", "flow", "graph", "inbox", "lessons", "report", "stats", "status"]),
             ("run by hand", ["tick"]),
             ("help", ["help"])]
@@ -5423,6 +5562,7 @@ SCENARIOS = {
     "newer-engine": newer_engine,
     "newer-slot": newer_slot,
     "harness-chain": harness_chain,
+    "steer": steer,
     "agy-harness": agy_harness,
     "sandbox": sandbox,
     "release-pr": release_pr,

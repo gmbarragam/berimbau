@@ -1,7 +1,6 @@
 pi
--p
 --mode
-json
+rpc
 --agent-dir
 <PROJECT>/.berimbau/pi
 --no-extensions

@@ -1,0 +1,5 @@
+{"type": "system", "subtype": "init", "session_id": "{{SESSION}}", "model": "{{MODEL}}", "tools": ["Bash"], "mcp_servers": [], "cwd": "/x"}
+{"type": "assistant", "session_id": "{{SESSION}}", "message": {"id": "msg_1", "model": "{{MODEL}}", "role": "assistant", "content": [{"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "ls"}}], "usage": {"input_tokens": 100, "output_tokens": 20}}}
+{"fake": "wait_lines", "n": 1}
+{"type": "user", "session_id": "{{SESSION}}", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": "README.md"}]}}
+{"type": "result", "subtype": "success", "is_error": false, "session_id": "{{SESSION}}", "num_turns": 1, "result": "Did it.\nBERIMBAU: done", "total_cost_usd": 0.02, "usage": {"input_tokens": 100, "output_tokens": 20}, "modelUsage": {"{{MODEL}}": {"inputTokens": 100, "outputTokens": 20, "costUSD": 0.02}}}

@@ -113,7 +113,7 @@ class Kit(unittest.TestCase):
     def new_run_dir(self):
         self.n += 1
         d = os.path.join(self.board, "runs", "r%d" % self.n)
-        os.makedirs(d)
+        os.makedirs(d, exist_ok=True)  # a steer test makes its steer directory first
         return d
 
     def run_agent(self, agent="basic.md", scenario="done", card="Make the thing.\n", extra=None):
@@ -1403,9 +1403,9 @@ class AgyKit(unittest.TestCase):
         return p, run_dir, log, env
 
     def calls(self, log):
-        """The -p calls: (the agent's, the scribe's)."""
+        """The model calls: (the agent's, the scribe's). The agent's prompt comes on stdin, not -p."""
         entries = [json.loads(l) for l in read(log).splitlines()] if os.path.exists(log) else []
-        p = [e for e in entries if "-p" in e["argv"]]
+        p = [e for e in entries if "-p" in e["argv"] or "--input-format" in e["argv"]]
         return ([e for e in p if "stream-json" in e["argv"]], [e for e in p if "stream-json" not in e["argv"]])
 
     def run_agent(self, scenario="done", **kwargs):
@@ -1527,8 +1527,8 @@ class AgyKit(unittest.TestCase):
         self.assertEqual(r.code, 0, r.summary)
         call = r.agy[0]
         argv = call["argv"]
-        self.assertEqual((argv[0], argv[1], argv[3:6], argv[7:10]),
-                         (FAKE_AGY, "-p", ["--output-format", "stream-json", "--print-timeout"],
+        self.assertEqual((argv[0], argv[1:3], argv[3:6], argv[7:10]),
+                         (FAKE_AGY, ["--input-format", "stream-json"], ["--output-format", "stream-json", "--print-timeout"],
                           ["--model", "gemini-3-pro", "--settings"]))
         self.assertEqual(len(argv), 11)
         order = [a[0] for a in r.agy_argv]
@@ -1537,8 +1537,8 @@ class AgyKit(unittest.TestCase):
         self.assertNotIn("--dangerously-skip-permissions", argv)
         self.assertNotIn("--settings", r.agy_scribes[0]["argv"])
         self.assertTrue(500 <= int(argv[6].rstrip("s")) <= 525, argv[6])
-        self.assertIn("Do it.", argv[2])
-        self.assertIn("Make the thing.", argv[2])
+        self.assertIn("Do it.", call["prompt"])
+        self.assertIn("Make the thing.", call["prompt"])
         self.assertEqual((call["stdin"], call["cwd"]), ("", self.project))
         self.assertNotIn("GEMINI_HOME", call["env"])
         self.assertIn("guard", call["hooks"]["berimbau-guard"]["PreToolUse"][0]["hooks"][0]["command"])
@@ -1806,6 +1806,155 @@ class AgyKit(unittest.TestCase):
                 self.assertIn("berimbau-guard", call["hooks"])
                 self.assertEqual(call["cwd"], self.project)
                 self.assertFalse(os.path.exists(self.hooks))
+
+
+# ---------------------------------------------------------------- steer
+
+def steer_lines(log):
+    """What a fake read on stdin after the prompt: (line, the events it had written)."""
+    path = log + ".stdin"
+    return [json.loads(l) for l in read(path).splitlines()] if os.path.exists(path) else []
+
+
+def listed(run_dir, *sub):
+    return sorted(n for n in os.listdir(os.path.join(run_dir, "steer", *sub))
+                  if n.endswith(".txt") and not n.startswith("."))
+
+
+def next_run(kit):
+    """The run directory the kit's next run gets, with its steer directory."""
+    run_dir = os.path.join(kit.board, "runs", "r%d" % (kit.n + 1))
+    return run_dir, {"BERIMBAU_STEER": os.path.join(run_dir, "steer")}
+
+
+def only_own(cls):
+    """A class below borrows the set-up of another, not its tests."""
+    for name in dir(cls):
+        if name.startswith("test_") and name not in vars(cls):
+            setattr(cls, name, None)
+    return cls
+
+
+@only_own
+class Steer(Kit):
+    def steer_run(self, scenario="steer", card="Make the thing.\n", extra=None):
+        run_dir, steer = next_run(self)
+        os.makedirs(steer["BERIMBAU_STEER"])
+        self.n += 1
+        env = self.env(run_dir, card, dict({"FAKE_CLAUDE_SCENARIO": scenario}, **dict(steer, **(extra or {}))))
+        p = subprocess.run([RUNNER, "agent", os.path.join(self.board, "agents", "basic.md")], cwd=self.project,
+                           env=env, stdin=subprocess.DEVNULL, timeout=60)
+        r = Result(p.returncode, run_dir, env["FAKE_CLAUDE_LOG"])
+        r.log = env["FAKE_CLAUDE_LOG"]
+        return r
+
+    def test_messages_reach_a_running_claude(self):
+        r = self.steer_run()
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(r.calls[0]["stdin"], read(os.path.join(r.run_dir, "prompt.md")))
+        got = steer_lines(r.log)
+        self.assertEqual([g["line"] for g in got],
+                         [{"type": "user", "message": {"role": "user", "content": c}} for c in ("first", "second")])
+        for g in got:
+            self.assertNotIn("result", g["after"])
+        self.assertEqual(listed(r.run_dir, "delivered"), ["0001.txt", "0002.txt"])
+        self.assertNotIn("steer", json.loads(read(os.path.join(r.run_dir, "progress.json"))), "the agent has ended")
+        # Two turns: the session's cost and tokens are counted once (900 and 0.002 are the scribe's).
+        usage = json.loads(read(os.path.join(r.run_dir, "meta.json")))["usage"]
+        self.assertEqual((usage["tokens_in"], usage["cost"]), (100 + 30 + 900, 0.052))
+
+    def test_a_resumed_run_is_given_the_pending_messages(self):
+        sid = "11111111-2222-3333-4444-555555555555"
+        feedback = os.path.join(self.board, "feedback.txt")
+        with open(feedback, "w") as f:
+            f.write("A person sent these messages about this card:\n\nuse the other table\n")
+        r = self.steer_run("done", extra={"BERIMBAU_RESUME": sid, "BERIMBAU_FEEDBACK": feedback})
+        self.assertEqual(r.code, 0, r.summary)
+        stdin = r.calls[0]["stdin"]
+        self.assertTrue(stdin.startswith(load_runner().RESUME_PROMPT), stdin)
+        body = re.search(r"<<<feedback (\w+)>>>\n(.*)<<<end feedback \1>>>", stdin, re.S).group(2)
+        self.assertIn("use the other table", body)
+        self.assertNotIn("<<<card", stdin)
+
+    def test_a_usage_limit_with_no_next_harness_keeps_the_message(self):
+        r = self.steer_run("steer_limit")
+        self.assertEqual(r.code, 76, r.summary)
+        self.assertEqual(listed(r.run_dir), ["0001.txt"])
+        self.assertEqual(listed(r.run_dir, "delivered"), [])
+        self.assertIs(r.meta["feedback_unread"], True, "the engine keeps the feedback's messages too")
+
+    def test_a_claude_that_dies_before_reading_does_not_hang(self):
+        r = self.steer_run(card="x" * 70000, extra={"FAKE_NO_STDIN": "1"})
+        self.assertEqual(r.code, 1, r.summary)
+
+    def test_a_prompt_over_the_pipe_buffer(self):
+        r = self.steer_run("done", card="x" * 70000)
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(r.calls[0]["stdin"], read(os.path.join(r.run_dir, "prompt.md")))
+
+
+@only_own
+class ChainSteer(ChainKit):
+    def test_fallback_hands_the_message_to_pi(self):
+        run_dir, steer = next_run(self)
+        os.makedirs(steer["BERIMBAU_STEER"])
+        r = self.run_agent(claude="steer_limit", extra=steer)
+        self.assertEqual((r.code, r.meta["harness"]), (0, "pi"), r.summary)
+        self.assertEqual(listed(run_dir, "delivered"), ["0001.txt"])
+        log = os.path.join(self.tmp, os.path.basename(run_dir) + ".pi.log")
+        self.assertIn({"type": "steer", "message": "carry me"}, [g["line"] for g in steer_lines(log)])
+
+
+@only_own
+class PiSteer(PiKit):
+    def test_a_rejected_prompt_closes_stdin(self):
+        run_dir, steer = next_run(self)
+        os.makedirs(steer["BERIMBAU_STEER"])
+        r = self.run_agent(scenario="rejected", extra=steer)
+        self.assertEqual((r.code, r.summary.split("\n")[0]), (1, "pi rejected the prompt: no model"), r.summary)
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, os.path.basename(run_dir) + ".pi.log.closed")),
+                        "the fake pi saw its stdin close")
+
+    def test_prompt_then_steer(self):
+        run_dir, steer = next_run(self)
+        os.makedirs(steer["BERIMBAU_STEER"])
+        r = self.run_agent(scenario="steer", extra=steer)
+        self.assertEqual(r.code, 0, r.summary)
+        self.assertEqual(listed(run_dir, "delivered"), ["0001.txt"])
+        log = os.path.join(self.tmp, os.path.basename(run_dir) + ".pi.log")
+        self.assertEqual([g["line"] for g in steer_lines(log)], [{"type": "steer", "message": "first"}])
+        self.assertNotIn("steer", json.loads(read(os.path.join(run_dir, "progress.json"))), "the agent has ended")
+
+
+@only_own
+class AgySteer(AgyKit):
+    def steer_run(self, scenario):
+        run_dir, steer = next_run(self)
+        p, run_dir, log, _ = self.start(scenario, extra={"BERIMBAU_STEER": "<RUN>/steer"})
+        p.wait(timeout=60)
+        return p.returncode, run_dir, log
+
+    def test_a_message_is_a_second_turn(self):
+        os.makedirs(next_run(self)[1]["BERIMBAU_STEER"])
+        code, run_dir, log = self.steer_run("steer")
+        self.assertEqual(code, 0)
+        self.assertEqual([g["line"] for g in steer_lines(log)], [{"event": "user", "message": {"content": "first"}}])
+        self.assertEqual(read(log + ".probe"), "pending", "delivered before its own result")
+        self.assertEqual(listed(run_dir, "delivered"), ["0001.txt"])
+        meta = json.loads(read(os.path.join(run_dir, "meta.json")))
+        self.assertEqual(meta["models"][0]["tokens_in"], 1500)
+
+    def test_two_messages_are_never_queued_together(self):
+        os.makedirs(next_run(self)[1]["BERIMBAU_STEER"])
+        code, run_dir, log = self.steer_run("steer_two")
+        self.assertEqual(code, 0)
+        self.assertEqual([g["after"].count("result") for g in steer_lines(log)], [0, 2])
+        self.assertEqual(listed(run_dir, "delivered"), ["0001.txt", "0002.txt"])
+
+    def test_a_run_cut_before_the_second_turn_keeps_the_message(self):
+        os.makedirs(next_run(self)[1]["BERIMBAU_STEER"])
+        _, run_dir, _ = self.steer_run("steer_cut")
+        self.assertEqual(listed(run_dir), ["0001.txt"])
 
 
 if __name__ == "__main__":

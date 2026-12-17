@@ -1,0 +1,9 @@
+{"type": "system", "subtype": "init", "session_id": "{{SESSION}}", "model": "{{MODEL}}", "tools": ["Bash"], "mcp_servers": [], "cwd": "/x"}
+{"type": "assistant", "session_id": "{{SESSION}}", "message": {"id": "msg_1", "model": "{{MODEL}}", "role": "assistant", "content": [{"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "ls"}}], "usage": {"input_tokens": 100, "output_tokens": 20}}}
+{"fake": "steer", "name": ".0000.txt", "text": "half written"}
+{"fake": "steer", "name": "0001.txt", "text": "first"}
+{"fake": "steer", "name": "0002.txt", "text": "second"}
+{"fake": "wait_lines", "n": 2}
+{"type": "user", "session_id": "{{SESSION}}", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu1", "content": "README.md"}]}}
+{"type": "result", "subtype": "success", "is_error": false, "session_id": "{{SESSION}}", "num_turns": 1, "result": "Did it.\nBERIMBAU: not_yet: more", "total_cost_usd": 0.02, "usage": {"input_tokens": 100, "output_tokens": 20}, "modelUsage": {"{{MODEL}}": {"inputTokens": 100, "outputTokens": 20, "costUSD": 0.02}}}
+{"type": "result", "subtype": "success", "is_error": false, "session_id": "{{SESSION}}", "num_turns": 1, "result": "Did it.\nBERIMBAU: done", "total_cost_usd": 0.05, "usage": {"input_tokens": 30, "output_tokens": 10}, "modelUsage": {"{{MODEL}}": {"inputTokens": 130, "outputTokens": 30, "costUSD": 0.05}}}

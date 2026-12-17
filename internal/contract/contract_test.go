@@ -56,6 +56,24 @@ func TestEnvAgent(t *testing.T) {
 	}
 }
 
+// BERIMBAU_STEER is set when the run has a steer directory, and Allow cannot bring in another.
+func TestEnvSteer(t *testing.T) {
+	outer := map[string]string{"BERIMBAU_STEER": "/outer/steer"}
+	for _, tc := range []struct {
+		steer string
+		want  []string
+	}{
+		{"/r1/steer", []string{"BERIMBAU_STEER=/r1/steer"}},
+		{"", nil},
+	} {
+		env := contract.Env(contract.EnvInput{Steer: tc.steer, Allow: []string{"BERIMBAU_STEER"}}, lookupFrom(outer))
+		got := slices.DeleteFunc(env, func(kv string) bool { return !strings.HasPrefix(kv, "BERIMBAU_STEER=") })
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("Steer %q: %v, want %v", tc.steer, got, tc.want)
+		}
+	}
+}
+
 func TestEnvCheckWithoutRun(t *testing.T) {
 	got := contract.Env(contract.EnvInput{
 		Project: "/p", CardID: "c1", Card: "/c.md", Step: "build", Feedback: "/f.txt",

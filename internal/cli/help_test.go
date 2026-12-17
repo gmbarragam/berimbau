@@ -422,7 +422,7 @@ func listedGroups(t *testing.T) []commandGroup {
 func TestCommandListIsGrouped(t *testing.T) {
 	want := []commandGroup{
 		{"start and keep a board", []string{"boards", "copy-store", "init", "notify-desktop", "serve", "service", "uninstall", "update", "upgrade", "version"}},
-		{"move cards", []string{"add", "assign", "back", "cancel", "move", "ok", "stop", "take"}},
+		{"move cards", []string{"add", "assign", "back", "cancel", "move", "ok", "steer", "stop", "take"}},
 		{"see", []string{"card", "flow", "graph", "inbox", "lessons", "report", "stats", "status"}},
 		{"run by hand", []string{"tick"}},
 		{"help", []string{"help"}},

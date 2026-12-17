@@ -22,6 +22,7 @@ import os
 import re
 import signal
 import sys
+import threading
 import time
 
 FLAGS = {"-p", "--print", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-mcp",
@@ -71,14 +72,14 @@ def one(opts, name):
 
 def check(opts, problems):
     for r in REQUIRED:
-        if r not in opts:
+        if r not in opts and not (r == "-p" and one(opts, "--mode") == "rpc"):
             problems.append("missing %s" % r)
     if not one(opts, "--agent-dir"):
         problems.append("no --agent-dir: pi would read ~/.pi/agent")
     elif not os.path.isdir(one(opts, "--agent-dir")):
         problems.append("--agent-dir is not a directory")
-    if one(opts, "--mode") != "json":
-        problems.append("--mode is not json")
+    if one(opts, "--mode") not in ("json", "rpc"):
+        problems.append("--mode is not json or rpc")
     if ("--tools" in opts) == ("--no-tools" in opts):
         problems.append("give exactly one of --tools and --no-tools")
     if ("--session-id" in opts) == ("--no-session" in opts):
@@ -108,7 +109,18 @@ def main():
     argv = sys.argv[1:]
     opts, problems = parse(argv)
     check(opts, problems)
-    stdin = sys.stdin.buffer.read().decode("utf-8", "replace")
+    if os.environ.get("FAKE_NO_STDIN"):
+        sys.exit(1)
+    live = one(opts, "--mode") == "rpc"
+    # Unbuffered: a thread still reading a buffered stdin at exit aborts the interpreter.
+    raw = open(0, "rb", buffering=0, closefd=False)
+    if live:
+        first = json.loads(raw.readline() or b"{}")
+        if first.get("type") != "prompt":
+            problems.append("the first rpc command is not prompt")
+        stdin = first.get("message", "")
+    else:
+        stdin = sys.stdin.buffer.read().decode("utf-8", "replace")
     system_path = one(opts, "--append-system-prompt")
     system = ""
     if system_path:
@@ -137,14 +149,37 @@ def main():
     if scribing:
         scribe(os.environ.get("FAKE_PI_SCRIBE", "ok"), model)
     code = 0
+    seen, got, settled = [], [], False
+
+    def read_more():
+        for more in raw:
+            got.append(more)
+            if log:
+                with open(log + ".stdin", "a") as f:
+                    f.write(json.dumps({"line": json.loads(more), "after": list(seen)}) + "\n")
+
+    reader = threading.Thread(target=read_more, daemon=True)
+    if live:
+        reader.start()
     for line in load_stream(scenario):
         if not line.strip():
             continue
         ev = json.loads(line.replace("{{SESSION}}", session or "ephemeral").replace("{{MODEL}}", model))
         d = ev.get("fake")
         if d is None:
+            seen.append(ev.get("type"))
+            settled = settled or ev.get("type") == "agent_settled" or ev.get("success") is False
             sys.stdout.write(json.dumps(ev) + "\n")
             sys.stdout.flush()
+        elif d == "steer":
+            with open(os.path.join(os.environ["BERIMBAU_STEER"], ev["name"]), "w") as f:
+                f.write(ev["text"])
+        elif d == "wait_lines":
+            end = time.monotonic() + 20
+            while len(got) < ev["n"]:
+                if time.monotonic() > end:
+                    die("only %d of %d stdin lines arrived" % (len(got), ev["n"]))
+                time.sleep(0.02)
         elif d == "sleep":
             time.sleep(float(ev["s"]))
         elif d == "write":
@@ -152,6 +187,12 @@ def main():
                 f.write(ev["text"])
         elif d == "exit":
             code = int(ev["code"])
+    if live and settled:  # as pi in rpc mode: stay until stdin closes
+        reader.join(30)
+        if reader.is_alive():
+            die("stdin was never closed")
+        if log:
+            open(log + ".closed", "w").close()
     sys.exit(code)
 
 

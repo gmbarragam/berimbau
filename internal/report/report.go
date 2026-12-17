@@ -272,7 +272,7 @@ func (b *builder) add(r eventlog.Record) {
 		}
 	}
 	switch r.Kind {
-	case event.Taken, event.Approved, event.Rejected, event.Moved, event.Assigned, event.Stopped, event.Cancelled, event.Parked:
+	case event.Taken, event.Approved, event.Rejected, event.Moved, event.Assigned, event.Stopped, event.Cancelled, event.Parked, event.Steered:
 		b.rep.Decisions = append(b.rep.Decisions, decision(r))
 	}
 }
@@ -400,6 +400,8 @@ func decision(r eventlog.Record) Decision {
 		d.What, d.Label = "run "+cmp.Or(deref(v.Run), "(none)"), "reason"
 	case *event.ParkedData:
 		d.What, d.Label = v.Status+": "+v.Reason, "detail"
+	case *event.SteeredData:
+		d.What, d.Label = "run "+cmp.Or(v.Run, "(none)"), "message"
 	}
 	if d.Label != "" {
 		d.Text = r.Text[d.Label]

@@ -29,6 +29,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))  # a test may put a symlink to this file on PATH
@@ -100,8 +101,16 @@ def main(argv):
         log(entry)
         return mcp_list(os.environ.get("FAKE_AGY_MCP") or "none")
     opts = dict(zip(argv[::2], argv[1::2]))
-    if len(argv) != 2 * len(opts) or set(opts) - {"--settings"} != set(VALUED):
+    live = opts.get("--input-format") == "stream-json"
+    wanted = set(VALUED) - {"-p"} | {"--input-format"} if live else set(VALUED)
+    if len(argv) != 2 * len(opts) or set(opts) - {"--settings"} != wanted:
         die("unexpected arguments %r" % argv[2:])
+    if os.environ.get("FAKE_NO_STDIN"):
+        return 1
+    # Unbuffered: a thread still reading a buffered stdin at exit aborts the interpreter.
+    raw = open(0, "rb", buffering=0, closefd=False)
+    if live:
+        opts["-p"] = json.loads(raw.readline())["message"]["content"]
     allow = allowed_tools(opts["--settings"]) if "--settings" in opts else []
     fmt = opts["--output-format"]
     if fmt not in ("json", "stream-json") or not opts["--print-timeout"].endswith("s"):
@@ -112,7 +121,18 @@ def main(argv):
     if os.path.exists(".agents/hooks.json"):
         with open(".agents/hooks.json") as f:
             hooks = json.load(f)
-    log(dict(entry, prompt=opts["-p"], stdin=sys.stdin.read(), hooks=hooks))
+    log(dict(entry, prompt=opts["-p"], stdin="" if live else sys.stdin.read(), hooks=hooks))
+    seen, got, resulted = [], [], False
+
+    def read_more():
+        for more in raw:
+            got.append(more)
+            with open(os.environ["FAKE_AGY_LOG"] + ".stdin", "a") as f:
+                f.write(json.dumps({"line": json.loads(more), "after": list(seen)}) + "\n")
+
+    reader = threading.Thread(target=read_more, daemon=True)
+    if live:
+        reader.start()
     if fmt == "json" and "===DECISIONS===" in opts["-p"]:
         print(json.dumps({"status": "SUCCESS", "response": "Ran it.\n===DECISIONS===\n(none)",
                           "usage": {"input_tokens": 100, "output_tokens": 10, "total_tokens": 110}}))
@@ -124,8 +144,27 @@ def main(argv):
     for line in lines:
         ev = json.loads(line)
         if "fake" in ev:
-            time.sleep(ev["s"])
+            if ev["fake"] == "steer":
+                with open(os.path.join(os.environ["BERIMBAU_STEER"], ev["name"]), "w") as f:
+                    f.write(ev["text"])
+            elif ev["fake"] == "wait_lines":
+                end = time.monotonic() + 20
+                while len(got) < ev["n"]:
+                    if time.monotonic() > end:
+                        die("only %d of %d stdin lines arrived" % (len(got), ev["n"]))
+                    time.sleep(0.02)
+            elif ev["fake"] == "probe":  # was the message still undelivered here?
+                kept = os.path.exists(os.path.join(os.environ["BERIMBAU_STEER"], ev["name"]))
+                with open(os.environ["FAKE_AGY_LOG"] + ".probe", "w") as f:
+                    f.write("pending" if kept else "gone")
+            elif ev["fake"] == "exit":  # dies here
+                sys.stdout.flush()
+                return 1
+            else:
+                time.sleep(ev["s"])
             continue
+        seen.append(ev.get("type"))
+        resulted = resulted or ev.get("type") == "result"
         if ev.get("step_type") == "tool" and ev["tool_name"] not in allow:
             sys.stderr.write('jetski: no output produced — a tool required the "%s" permission that headless '
                              "mode cannot prompt for, so it was auto-denied.\n" % ev["tool_name"])
@@ -146,6 +185,11 @@ def main(argv):
         elif ev["type"] == "result":
             del ev["type"]
             print(json.dumps(ev))
+    sys.stdout.flush()
+    if live and resulted:  # stay until stdin closes
+        reader.join(30)
+        if reader.is_alive():
+            die("stdin was never closed")
     return 0
 
 

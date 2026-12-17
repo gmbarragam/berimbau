@@ -1,0 +1,7 @@
+{"type": "system", "subtype": "init", "session_id": "{{SESSION}}", "model": "{{MODEL}}", "tools": ["Bash"], "mcp_servers": [], "cwd": "/x"}
+{"fake": "steer", "name": "0001.txt", "text": "carry me"}
+{"fake": "wait_lines", "n": 1}
+{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 1796409000, "rateLimitType": "five_hour", "isUsingOverage": false}, "session_id": "{{SESSION}}"}
+{"type": "result", "subtype": "success", "is_error": true, "session_id": "{{SESSION}}", "num_turns": 0, "result": "You've hit your limit", "total_cost_usd": 0, "usage": {}, "modelUsage": {}}
+{"fake": "sleep", "s": 1}
+{"fake": "exit", "code": 1}

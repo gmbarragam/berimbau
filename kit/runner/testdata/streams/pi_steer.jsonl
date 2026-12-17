@@ -1,0 +1,6 @@
+{"type": "session", "version": 3, "id": "{{SESSION}}", "cwd": "/w"}
+{"type": "agent_start"}
+{"fake": "steer", "name": "0001.txt", "text": "first"}
+{"fake": "wait_lines", "n": 1}
+{"type": "message_end", "message": {"role": "assistant", "content": [{"type": "text", "text": "Did it.\nBERIMBAU: done"}], "model": "{{MODEL}}", "stopReason": "stop", "usage": {"input": 100, "output": 20, "cost": {"total": 0.001}}}}
+{"type": "agent_settled", "aborted": false}

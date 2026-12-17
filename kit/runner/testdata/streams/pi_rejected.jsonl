@@ -1,0 +1,2 @@
+{"type": "session", "version": 3, "id": "{{SESSION}}", "cwd": "/w"}
+{"type": "response", "command": "prompt", "success": false, "error": "no model"}

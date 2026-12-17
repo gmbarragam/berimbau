@@ -56,6 +56,7 @@ move cards:
   berimbau cancel <card> [<reason>] [--json]
   berimbau move <card> <step> [<reason>] [--json]
   berimbau ok [<card>] [<note>] [--json]
+  berimbau steer [<card>] <message> [--json]
   berimbau stop <card> [<reason>] [--json]
   berimbau take <card> [--json]
 see:
@@ -252,6 +253,12 @@ var commands = map[string]command{
 	}},
 	"stop": {"<card> [<reason>]", 1, -1, "", false, false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Stop(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
+	}},
+	"steer": {"[<card>] <message>", 1, 2, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		if len(a.pos) == 2 {
+			return e.Steer(ctx, a.pos[0], a.pos[1])
+		}
+		return e.Steer(ctx, "", a.pos[0])
 	}},
 	"cancel": {"<card> [<reason>]", 1, -1, "", false, false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Cancel(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
