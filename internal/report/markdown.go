@@ -252,7 +252,7 @@ func (w *writer) full(run *Run) {
 	}
 	w.f("- agent: %s (sha %s)\n- outcome: %s\n", cmp.Or(run.Agent, none), sha, outcome(run))
 	if e := run.Ended; e != nil {
-		w.f("- started: %s · duration %s\n", stampText(e.StartedAt), duration(e.DurationMs))
+		w.f("- started: %s · duration %s\n", stampText(e.StartedAt), Duration(e.DurationMs))
 		for _, u := range rows(e) {
 			w.f("- model %s: %s\n", model(u), usage(u))
 		}
@@ -316,7 +316,7 @@ func outcome(run *Run) string {
 
 // checkLine is a check's result and what each model it called cost.
 func checkLine(ck Check) string {
-	s := fmt.Sprintf("check %s: %s (code %d, %s)", ck.Check, ck.Outcome, ck.Code, duration(ck.Ms))
+	s := fmt.Sprintf("check %s: %s (code %d, %s)", ck.Check, ck.Outcome, ck.Code, Duration(ck.Ms))
 	for _, u := range ck.Models {
 		s += fmt.Sprintf(" · model %s: $%.4f", cmp.Or(u.Model, none), u.Cost)
 	}
@@ -336,8 +336,8 @@ func usage(u event.Usage) string {
 		u.Cost, u.TokensIn, u.TokensOut, u.CacheRead, u.CacheWrite)
 }
 
-// duration writes ms as 1h02m03s, 2m03s or 3s, rounded down to the second.
-func duration(ms int64) string {
+// Duration writes ms as 1h02m03s, 2m03s or 3s, rounded down to the second.
+func Duration(ms int64) string {
 	s := ms / 1000
 	h, m := s/3600, s%3600/60
 	switch {

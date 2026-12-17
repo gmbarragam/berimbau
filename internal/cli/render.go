@@ -11,6 +11,7 @@ import (
 
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
+	"berimbau/internal/eventlog"
 	"berimbau/internal/flow"
 	"berimbau/internal/graph"
 	"berimbau/internal/report"
@@ -122,6 +123,8 @@ type cardViewJSON struct {
 	Body    string      `json:"body"`
 	Events  []eventJSON `json:"events"`
 	Skipped []skipJSON  `json:"skipped"`
+	// Runs is one entry per run, the newest last.
+	Runs []report.RunLine `json:"runs"`
 }
 
 type eventJSON struct {
@@ -226,7 +229,7 @@ func render(w io.Writer, out any, asJSON bool) error {
 		_, err := io.WriteString(w, lines(v.Notes))
 		return err
 	case engine.View:
-		return cardText(w, v)
+		return cardText(w, v, 0)
 	case engine.TickResult:
 		return tickText(w, v)
 	case engine.UpdateReport:
@@ -287,7 +290,7 @@ func jsonOf(out any) any {
 			MinEngine: v.MinEngine, TooOld: v.TooOld, Declined: v.Declined, Event: v.Event,
 			Moved: append([]string{}, v.Moved...), Pinned: append([]string{}, v.Pinned...), Why: why}
 	case engine.View:
-		j := cardViewJSON{heldJSON: toHeldJSON(v), Body: v.Card.Body, Events: []eventJSON{}, Skipped: []skipJSON{}}
+		j := cardViewJSON{heldJSON: toHeldJSON(v), Body: v.Card.Body, Events: []eventJSON{}, Skipped: []skipJSON{}, Runs: runsOf(v)}
 		for _, r := range v.Records {
 			text := r.Text
 			if text == nil {
@@ -423,7 +426,47 @@ func status(c state.Card) string {
 	return string(c.Status)
 }
 
-func cardText(w io.Writer, v engine.View) error {
+// runsOf is v's runs, from its events alone.
+func runsOf(v engine.View) []report.RunLine {
+	active := ""
+	if r := v.Card.Active; r != nil {
+		active = r.ID
+	}
+	return report.Runs(eventlog.History{Card: v.Card.ID, Records: v.Records}, active)
+}
+
+// runsText is one line per run, in columns. A width above 0 is the terminal's: each line
+// is cut to it; with 0 only the summary is cut, to maxAgentLine.
+func runsText(runs []report.RunLine, width int) string {
+	summaryMax := maxAgentLine
+	if width > 0 {
+		summaryMax = max(width, minCut)
+	}
+	var table strings.Builder
+	tw := tabwriter.NewWriter(&table, 0, 0, 2, ' ', 0)
+	for _, r := range runs {
+		took := report.Duration(r.Duration)
+		if r.Outcome == "running" || r.Outcome == "interrupted" {
+			took = "-"
+		}
+		fmt.Fprintf(tw, "%s\tattempt %d\t%s\t%s\t%s\n", clipLine(r.Step, maxAgentLine), r.Attempt,
+			clipLine(r.Outcome, maxAgentLine), took, clipLine(r.Summary, summaryMax))
+	}
+	tw.Flush() // a Builder takes every write
+	var b strings.Builder
+	for line := range strings.Lines(table.String()) {
+		line = strings.TrimRight(line, " \n")
+		if width > 0 {
+			line = clipLine(line, max(width-2, minCut))
+		}
+		b.WriteString("  " + line + "\n")
+	}
+	return b.String()
+}
+
+// cardText is a card in full. width cuts the runs section to a terminal's columns, 0
+// does not.
+func cardText(w io.Writer, v engine.View, width int) error {
 	c := v.Card
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s  %s\n", c.ID, c.Title)
@@ -455,6 +498,9 @@ func cardText(w io.Writer, v engine.View) error {
 	}
 	if c.Body != "" {
 		fmt.Fprintf(&b, "\n%s\n", strings.TrimRight(c.Body, "\n"))
+	}
+	if runs := runsOf(v); len(runs) > 0 {
+		b.WriteString("\nruns:\n" + runsText(runs, width))
 	}
 	b.WriteString("\nevents:\n")
 	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
