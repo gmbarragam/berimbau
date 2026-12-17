@@ -23,7 +23,7 @@ reason() {
 	.berimbau/*) echo "the board's own flow and checks: it can loosen the gate that judges it" ;;
 	.github/*) echo "CI: it can loosen the gate that judges it" ;;
 	internal/cli/initfiles/*) echo "copied into users' projects by init: a revert does not reach them" ;;
-	CLAUDE.md | AGENTS.md)echo "the owner's decisions and rules" ;;
+	CLAUDE.md | AGENTS.md) echo "the owner's decisions and rules" ;;
 	esac
 }
 

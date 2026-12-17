@@ -254,8 +254,8 @@ this sum.
 | L9 one identity, two checkouts | refuted: one run per card, consent stayed | `same-identity` |
 
 **Forgery witness** (a page deleted and recreated with a person's key, read by a machine that never saw the
-original): **not tested**, it needs an ai-memory delete the scenarios do not make. Invariants §2 already states
-that such a machine cannot tell. On a shared board this means any key holder can rewrite history for a newly
+original): **not tested**, it needs an ai-memory delete the scenarios do not make. A page cache detects a rewrite only of pages it has seen
+(`store.Cached`), so such a machine cannot tell. On a shared board this means any key holder can rewrite history for a newly
 joined machine.
 
 ## Prototypes
