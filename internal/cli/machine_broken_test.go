@@ -160,3 +160,52 @@ func TestServiceStatusReportsBrokenMachineConfig(t *testing.T) {
 		t.Fatalf("exit %d, %v:\n%s", code, err, jsonOut)
 	}
 }
+
+// aiMemoryConfig is a valid machine config with an ai-memory store and no [store] project:
+// the project is chosen per board. The port is closed and the key file is a dummy.
+func aiMemoryConfig(t *testing.T, extra string) {
+	t.Helper()
+	cfg := machineConfigPath()
+	write(t, filepath.Join(filepath.Dir(cfg), "aim.key"), "aim_dummy\n", 0o600)
+	write(t, cfg, "identity = \"github:ana\"\nmachine = \"laptop\"\nwip = 2\n"+extra+
+		"[store]\nkind = \"ai-memory\"\nurl = \"http://127.0.0.1:1\"\nkey_file = \"aim.key\"\n", 0o644)
+}
+
+func TestStatusAllShowsWipOfAiMemoryMachineConfig(t *testing.T) {
+	r := activeBoard(t)
+	ownConfig(t)
+	aiMemoryConfig(t, "")
+	out := r.ok("status", "--all")
+	if !strings.HasSuffix(out, "machine (wip 0/2)\n") || strings.Contains(out, "error") {
+		t.Fatalf("text:\n%s", out)
+	}
+	var v struct {
+		Machine struct {
+			WIP   int
+			Error string
+		}
+	}
+	if err := json.Unmarshal([]byte(r.ok("status", "--all", "--json")), &v); err != nil || v.Machine.WIP != 2 || v.Machine.Error != "" {
+		t.Fatalf("%+v %v", v, err)
+	}
+}
+
+func TestServiceStatusAcceptsAiMemoryMachineConfig(t *testing.T) {
+	newRepo(t)
+	fakeSystemctl(t)
+	aiMemoryConfig(t, "")
+	out, _, code := service("status")
+	if code != 0 || strings.Contains(out, "must match") || strings.Contains(out, "error") {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+}
+
+func TestBrokenAiMemoryMachineConfigStillReportsItsError(t *testing.T) {
+	r := activeBoard(t)
+	ownConfig(t)
+	aiMemoryConfig(t, "identity = \"github:bob\"\n")
+	out := r.ok("status", "--all")
+	if !strings.Contains(out, "machine (wip 0/?): error: ") || !strings.Contains(out, "identity") {
+		t.Fatalf("text:\n%s", out)
+	}
+}
