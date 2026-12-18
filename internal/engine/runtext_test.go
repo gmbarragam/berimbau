@@ -118,8 +118,8 @@ if [ "$BERIMBAU_STEP" = plan ]; then cp "$OUT/meta.json" "$BERIMBAU_RUN_DIR/meta
 			if got.Body != wantCard {
 				t.Errorf("card body is %d bytes, want the plan's capped task", len(got.Body))
 			}
-			if seen := b.read("seen"); seen != wantCard {
-				t.Errorf("the build agent's card.md is %d bytes %.20q, want the plan's task", len(seen), seen)
+			if seen := b.read("seen"); seen != "a card\n\n"+wantCard {
+				t.Errorf("the build agent's card.md is %d bytes %.20q, want the title and the plan's task", len(seen), seen)
 			}
 		})
 	}

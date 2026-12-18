@@ -29,7 +29,8 @@ BERIMBAU_ variables below and the names config.toml lists under [env] for
   BERIMBAU_REPO       the card's repository, with [repos] (help config)
   BERIMBAU_REPO_REMOTE  its git address; absent for the hub
   BERIMBAU_REPO_TEST  its test command, when the entry has one
-  BERIMBAU_CARD       file with the card's text
+  BERIMBAU_CARD       file with the card: its title on the first line, then
+                      a blank line and its text, when it has any
   BERIMBAU_STEP       the step id
   BERIMBAU_RUN_ID     the run id; for a check, the agent's last run here
   BERIMBAU_RUN_DIR    the run's directory, where it may leave files
