@@ -155,7 +155,7 @@ func (t *ticker) hookUnlocked(ctx context.Context, c state.Card, verb string, ti
 	defer unlock()
 	t.locks.release()
 	t.timed("hook", func() error { stdout, stderr, err = t.runHook(c, verb, timeout); return nil })
-	if lerr := t.afterWait(ctx); lerr != nil {
+	if lerr := t.afterWait(ctx, machineLockWait); lerr != nil {
 		if errors.Is(lerr, errLockLost) {
 			return stdout, stderr, lerr
 		}

@@ -515,11 +515,12 @@ func (t *ticker) countElsewhere(ctx context.Context) {
 	t.elsewhere = n
 }
 
-// afterWait takes the locks again, with no wait, and brings what the tick knows up to
-// date with what other commands and boards did while it had none: the other boards'
-// count, and every card's slot. When a lock is held the tick is over: lost is set.
-func (t *ticker) afterWait(ctx context.Context) error {
-	if err := t.locks.reacquire(); err != nil {
+// afterWait takes the locks again, the project lock with no wait and the machine lock
+// with machineWait, and brings what the tick knows up to date with what other commands
+// and boards did while it had none: the other boards' count, and every card's slot.
+// When a lock is held the tick is over: lost is set.
+func (t *ticker) afterWait(ctx context.Context, machineWait time.Duration) error {
+	if err := t.locks.reacquire(machineWait); err != nil {
 		if errors.Is(err, errLockHeld) {
 			t.lost = true
 			return errLockLost

@@ -74,6 +74,25 @@ func TestServeTicksBoardsAtTheSameTime(t *testing.T) {
 	}
 }
 
+func TestServeOnceWaitsForEveryBoard(t *testing.T) {
+	t.Parallel()
+	var finished atomic.Bool
+	code := cli.ServeLoop(context.Background(), time.Second, true, fixed("/a", "/b"),
+		func(b boards.Board) error {
+			if b.Path == "/a" {
+				time.Sleep(100 * time.Millisecond)
+				finished.Store(true)
+			}
+			return nil
+		}, noSleep, &bytes.Buffer{})
+	if !finished.Load() {
+		t.Fatal("--once returned before the slow board did")
+	}
+	if code != 0 {
+		t.Fatalf("exit %d, want 0 when every board is ok", code)
+	}
+}
+
 func TestServeOnceFailsWhenTheSlowBoardFails(t *testing.T) {
 	t.Parallel()
 	for name, fail := range map[string]func() error{

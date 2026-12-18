@@ -505,7 +505,7 @@ func (t *ticker) waitCheck(ctx context.Context, c state.Card, a WaitCheck) error
 	t.locks.release()
 	t.at("check wait")
 	err := t.timed("waitCheck", func() error { return t.pollCheck(ctx, c, a) })
-	if lerr := t.afterWait(ctx); lerr != nil {
+	if lerr := t.afterWait(ctx, 0); lerr != nil {
 		return lerr
 	}
 	return err

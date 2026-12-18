@@ -2,9 +2,12 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -28,7 +31,8 @@ prepare)
   [ "$FAIL" = prepare ] && { echo "hook broke" >&2; exit 1; }
   mkdir -p "$OUT/ws/$2"; echo "$OUT/ws/$2" ;;
 release) echo "$2" >> "$OUT/releases"; touch "$OUT/started"
-  while [ ! -f "$OUT/release" ]; do sleep 0.02; done
+  while [ -f "$OUT/holdrelease" ]; do sleep 0.02; done
+  [ "$FAIL" = release ] && { echo "release broke" >&2; exit 1; }
   rm -rf "$OUT/ws/$2" ;;
 esac`
 
@@ -259,6 +263,236 @@ func TestNoHookConfiguredCreatesNoHookLock(t *testing.T) {
 	b.tick()
 	if _, err := os.Stat(filepath.Join(b.root, ".berimbau", "runs", c.ID, "workspace.lock")); err == nil {
 		t.Error("workspace.lock exists for a board with no hook")
+	}
+}
+
+// answersWithin is whether f returns within hookBound.
+func answersWithin(f func()) bool {
+	done := make(chan struct{})
+	go func() { f(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-time.After(hookBound):
+		return false
+	}
+}
+
+func TestCommandsAnswerWhileAHookRuns(t *testing.T) {
+	t.Parallel()
+	b := gatedBench(t, "")
+	b.newCard("")
+	ch := b.tickInBackground()
+	b.hookStarted()
+	var addErr, statusErr error
+	ok := answersWithin(func() {
+		_, addErr = engine.Open(b.deps).New(ctx, "added meanwhile", "")
+		_, statusErr = engine.Open(b.deps).Status(ctx)
+	})
+	b.endHook(ch) // the hook is released only now: the commands did not wait for it
+	if !ok {
+		t.Fatal("add and status did not answer while the hook ran")
+	}
+	if addErr != nil || statusErr != nil {
+		t.Errorf("add: %v, status: %v", addErr, statusErr)
+	}
+}
+
+func TestWorkspaceHookSkippedCardLeavesNoWarning(t *testing.T) {
+	t.Parallel()
+	b := gatedBench(t, "")
+	c := b.newCard("")
+	ch := b.tickInBackground()
+	b.hookStarted()
+	before := len(kinds(b.view(c.ID)))
+	res, err := b.engine().Tick(ctx)
+	if err != nil || res.Busy {
+		b.endHook(ch)
+		t.Fatalf("second tick: busy %v, %v", res.Busy, err)
+	}
+	if len(res.Warnings) > 0 {
+		t.Errorf("tick warnings: %v", res.Warnings)
+	}
+	for _, cr := range res.Cards {
+		if cr.Err != nil || len(cr.Warnings) > 0 {
+			t.Errorf("card %s: err %v, warnings %v", cr.Card, cr.Err, cr.Warnings)
+		}
+	}
+	if got := len(kinds(b.view(c.ID))); got != before {
+		t.Errorf("the skipped card got %d new events", got-before)
+	}
+	b.endHook(ch)
+}
+
+func TestReleaseHookRunsWithoutLocks(t *testing.T) {
+	for _, fail := range []string{"", "release"} {
+		t.Run("fail="+fail, func(t *testing.T) {
+			t.Parallel()
+			b := gatedBench(t, fail)
+			c := b.newCard("")
+			// The card runs to its end with prepare ungated; the release hook holds until
+			// holdrelease goes. Ticks run in the background because the one that sees the
+			// card done goes on into its release hook.
+			write(t, filepath.Join(b.out, "holdrelease"), "")
+			b.releaseHook()
+			write(t, filepath.Join(b.out, "go"), "")
+			var stop atomic.Bool
+			results := make(chan tickOut, 1000)
+			go func() {
+				defer close(results)
+				e := b.engine()
+				for !stop.Load() {
+					res, err := e.Tick(ctx)
+					results <- tickOut{res, err}
+					time.Sleep(20 * time.Millisecond)
+				}
+			}()
+			t.Cleanup(func() { stop.Store(true); os.Remove(filepath.Join(b.out, "holdrelease")) })
+			eventually(t, "the release hook to start", func() bool {
+				_, err := os.Stat(filepath.Join(b.out, "releases"))
+				return err == nil
+			})
+			unlockP, okP := tryLock(t, filepath.Join(b.root, ".berimbau", "runs", ".lock"))
+			if okP {
+				unlockP()
+			}
+			unlockM, okM := tryLock(t, b.deps.Machine.LockPath)
+			if okM {
+				unlockM()
+			}
+			if !okP || !okM {
+				t.Fatalf("a lock is held while the release hook runs: project free %v, machine free %v", okP, okM)
+			}
+			if _, err := os.Stat(recordedWorkspace(b, c.ID)); err != nil {
+				t.Error("the record went before the hook ended")
+			}
+			stop.Store(true)
+			os.Remove(filepath.Join(b.out, "holdrelease"))
+			warned := false
+			timeout := time.After(hookBound)
+		drain:
+			for {
+				select {
+				case o, open := <-results:
+					if !open {
+						break drain
+					}
+					if o.err != nil {
+						t.Fatal(o.err)
+					}
+					for _, cr := range o.res.Cards {
+						warned = warned || strings.Contains(strings.Join(cr.Warnings, "\n"), "release broke")
+					}
+				case <-timeout:
+					t.Fatal("the tick did not end after its release hook was let go")
+				}
+			}
+			if _, err := os.Stat(recordedWorkspace(b, c.ID)); err == nil {
+				t.Error("the record is still there after the release")
+			}
+			if warned != (fail == "release") {
+				t.Errorf("release warning %v, want %v", warned, fail == "release")
+			}
+		})
+	}
+}
+
+func TestHookLockIsPerCard(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, wsBoard, map[string]string{
+		"ws": `case $1 in
+prepare)
+  echo "$2" >> "$OUT/starts"
+  if [ "$2" = "$(cat "$OUT/slow")" ]; then touch "$OUT/started"; while [ ! -f "$OUT/release" ]; do sleep 0.02; done; fi
+  mkdir -p "$OUT/ws/$2"; echo "$OUT/ws/$2" ;;
+esac`,
+		"agents/work": `while [ ! -f "$OUT/go" ]; do sleep 0.02; done`,
+		"checks/look": "true", "checks/made": "true",
+	})
+	b.deps.LockWait = time.Second
+	b.deps.Machine = &engine.Machine{WIP: 2, LockPath: filepath.Join(b.out, "launch.lock"),
+		Elsewhere: func(context.Context) (int, error) { return 0, nil }}
+	t.Cleanup(func() { b.releaseHook(); write(t, filepath.Join(b.out, "go"), "") })
+	first, second := b.newCard(""), b.newCard("")
+	write(t, filepath.Join(b.out, "slow"), first.ID)
+	ch := b.tickInBackground()
+	b.hookStarted()
+	if !answersWithin(func() { b.tick() }) {
+		b.endHook(ch)
+		t.Fatal("the second tick waited on the first card's hook")
+	}
+	if _, err := os.Stat(recordedWorkspace(b, second.ID)); err != nil {
+		t.Errorf("the second card's hook did not run while the first card's hook ran: %v", err)
+	}
+	if _, err := os.Stat(recordedWorkspace(b, first.ID)); err == nil {
+		t.Error("the first card has a workspace before its hook ended")
+	}
+	b.endHook(ch)
+}
+
+func TestFailedHookTimesOutAndLeavesNoProcess(t *testing.T) {
+	t.Parallel()
+	board := strings.Replace(wsBoard, `exit = [{ check = "made" }]`, `exit = [{ check = "made" }]`+"\n"+`check_timeout = "1s"`, 1)
+	b := newBench(t, board, map[string]string{
+		"ws":          `sleep 600 & echo $! > "$OUT/childpid"; wait`,
+		"agents/work": "true", "checks/look": "true", "checks/made": "true",
+	})
+	c := b.newCard("")
+	res := b.tick()
+	got := b.view(c.ID).Card
+	if got.Status != state.AwaitingHuman || got.Reason != engine.ReasonWorkspaceFailed {
+		t.Fatalf("card %s (%s), want awaiting_human (workspace_failed): %+v", got.Status, got.Reason, res.Cards)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(b.read("childpid")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the hook's process group is gone", func() bool {
+		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	})
+}
+
+// elsewhereCount is a machine whose other boards' count and failure the test sets.
+type elsewhereCount struct {
+	n    atomic.Int64
+	fail atomic.Bool
+}
+
+func (e *elsewhereCount) count(context.Context) (int, error) {
+	if e.fail.Load() {
+		return 0, errors.New("the other boards cannot be counted")
+	}
+	return int(e.n.Load()), nil
+}
+
+func TestWIPAcrossBoardsHoldsWhileAHookRuns(t *testing.T) {
+	rows := []struct {
+		name  string
+		other func(e *elsewhereCount) // what the other boards do while this hook runs
+		clear func(e *elsewhereCount) // what restores room
+	}{
+		{"another board launches meanwhile", func(e *elsewhereCount) { e.n.Store(1) }, func(e *elsewhereCount) { e.n.Store(0) }},
+		{"the count fails after the hook", func(e *elsewhereCount) { e.fail.Store(true) }, func(e *elsewhereCount) { e.fail.Store(false) }},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			b := gatedBench(t, "")
+			var e elsewhereCount
+			b.deps.Machine = &engine.Machine{WIP: 1, LockPath: filepath.Join(b.out, "launch.lock"), Elsewhere: e.count}
+			c := b.newCard("")
+			ch := b.tickInBackground()
+			b.hookStarted()
+			row.other(&e) // the hook holds no slot yet, so another board may take the only one
+			b.endHook(ch)
+			for _, k := range kinds(b.view(c.ID)) {
+				if k == event.Claimed {
+					t.Fatal("the card launched although the machine had no room after the hook")
+				}
+			}
+			row.clear(&e)
+			b.until(c.ID, "a running agent", agentRunning)
+		})
 	}
 }
 
