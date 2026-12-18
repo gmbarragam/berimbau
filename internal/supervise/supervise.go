@@ -54,7 +54,11 @@ func Launch(self []string, dir string, s contract.Spec) (contract.Proc, error) {
 		if err == nil {
 			return p, nil
 		}
-		// systemd-run refused and nothing ran: start the supervisor as before.
+		// systemd-run refused and nothing ran: start the supervisor as before. Its refusal
+		// is printed; a supervisor that failed in silence is not retried.
+		if logSize(logf) == start {
+			return contract.Proc{}, err
+		}
 		if _, serr := os.Stat(filepath.Join(dir, contract.SupervisorLock)); serr == nil {
 			return contract.Proc{}, err
 		}
