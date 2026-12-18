@@ -22,12 +22,14 @@ default 1), this checkout's capacity; the others stay idle, and a step heavier
 than wip parks its card (too_heavy). A card keeps its room while the checks
 before its agent run, and until the agent starts. A check that says 75 (not
 now) gives the room up, and the card asks again after the other cards have had
-their turn. Otherwise room is given after the tick has collected everything
-that ended, to the oldest waiting card that fits in it, even over the next
-step or retry of a newer card that just freed it, until an older card
-reserves: one that has waited reserve_after (config) for room holds newer
-cards back until it fits. Cards running in other checkouts do not count. Only
-one tick runs at a time: a second prints "tick already running". A step of
+their turn. An agent that says 75 runs again on a later tick: one tick starts
+at most one run per card after a 75, so the 3 in a row take 3 ticks.
+Otherwise room is given after the tick has collected everything that ended,
+to the oldest waiting card that fits in it, even over the next step or retry
+of a newer card that just freed it, until an older card reserves: one that
+has waited reserve_after (config) for room holds newer cards back until it
+fits. Cards running in other checkouts do not count. Only one tick runs at a
+time: a second prints "tick already running". A step of
 weight 0 is outside capacity and reservation: its cards never wait for room,
 and auto_take takes them with none free (berimbau help flow).
 

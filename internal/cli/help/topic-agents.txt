@@ -62,7 +62,8 @@ Exit codes, from an agent and from a check:
   0    agent: done, run the exit checks.   check: passed
   75   agent: not yet, run again next tick, no attempt used. But 3 such
        runs in a row with no new commit park the card (not_yet_repeated):
-       waiting on something outside (CI) belongs in a check.
+       waiting on something outside (CI) belongs in a check. One tick starts
+       at most one run per card after a 75, so the 3 in a row take 3 ticks.
        check: not yet (CI pending, say), ask again next tick
   76   needs a human: the card parks awaiting_human. From an agent, the first
        line of meta.json's text.summary is its question (below)
