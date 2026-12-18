@@ -148,7 +148,13 @@ func (c *cached) First(ctx context.Context, path string) (Version, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Version{}, err
 	}
-	return c.inner.First(ctx, path)
+	v, err := c.inner.First(ctx, path)
+	if errors.Is(err, ErrNotFound) && first.Supersedes != "" {
+		// The cache saw the page only after an overwrite, and the store has since
+		// deleted it: the first version was never seen and cannot be recovered.
+		return Version{}, fmt.Errorf("%w: %s: deleted from the store after an overwrite", ErrUnrecoverable, path)
+	}
+	return v, err
 }
 
 // mark returns the cached first version, flagged when the store now holds another.
