@@ -1,10 +1,12 @@
 package supervise
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -99,6 +101,20 @@ func TestSweepNothingLeft(t *testing.T) {
 	killed, err := sweep("/gone.scope", 1)
 	if len(killed) != 0 || err != nil {
 		t.Fatalf("sweep of a missing cgroup = %v, %v", killed, err)
+	}
+}
+
+// TestSweepCgroupBeingRemoved: systemd removes a scope once it is empty, and a read
+// of cgroup.procs while it goes fails with ENODEV, not ENOENT. Both mean nothing is
+// left (CI, 2026-12-18: a tick failed on "cgroup.procs: no such device").
+func TestSweepCgroupBeingRemoved(t *testing.T) {
+	old := readProcs
+	t.Cleanup(func() { readProcs = old })
+	readProcs = func(cgroup string) ([]int, error) {
+		return nil, &fs.PathError{Op: "read", Path: cgroup + "/cgroup.procs", Err: syscall.ENODEV}
+	}
+	if killed, err := sweep("/going.scope", 0); len(killed) != 0 || err != nil {
+		t.Fatalf("sweep of a cgroup being removed = %v, %v; want nothing and no error", killed, err)
 	}
 }
 

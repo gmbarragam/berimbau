@@ -113,7 +113,8 @@ func sweep(cgroup string, self int) ([]int, error) {
 	end := time.Now().Add(sweepLimit)
 	for {
 		pids, err := readProcs(cgroup)
-		if errors.Is(err, fs.ErrNotExist) {
+		// A scope systemd is removing reads as ENODEV, one already gone as ENOENT.
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENODEV) {
 			return killed, nil
 		}
 		if err != nil {
