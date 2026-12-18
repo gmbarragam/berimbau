@@ -1,11 +1,14 @@
 # Sourced by the probes. Builds berimbau from this worktree and gives each probe a fresh
 # HOME, XDG dirs, config and git project under $TMPDIR. Nothing outside $TMPDIR is touched.
 set -u
-export PATH=/home/rarduere/.local/go/bin:$PATH
 W=$(cd "$(dirname "$0")/.." && pwd)
 export TMPDIR=${TMPDIR:-$(mktemp -d)}
-B=$TMPDIR/b/berimbau
-(cd "$W" && go build -o "$B" ./cmd/berimbau) || exit 1
+if [ -n "${BB:-}" ]; then
+  B=$BB # a binary already built, as scripts/verify gives
+else
+  B=$TMPDIR/b/berimbau
+  (cd "$W" && go build -o "$B" ./cmd/berimbau) || exit 1
+fi
 T=$(mktemp -d "$TMPDIR/probe-XXXXXX")
 export HOME=$T/home XDG_STATE_HOME=$T/state XDG_CONFIG_HOME=$T/cfg
 export BERIMBAU_CONFIG=$XDG_CONFIG_HOME/berimbau/config.toml

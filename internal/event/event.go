@@ -61,17 +61,23 @@ type Actor struct {
 }
 
 type Event struct {
-	ID     string            `json:"id"`
-	TS     stamp.Wall        `json:"ts"`
-	Card   string            `json:"card"`
-	Kind   Kind              `json:"kind"`
-	Step   string            `json:"step"`
-	Run    *string           `json:"run"`
-	Actor  Actor             `json:"actor"`
-	Engine string            `json:"engine"`
-	Flow   string            `json:"flow"`
-	Data   json.RawMessage   `json:"data"`
-	Text   map[string]string `json:"-"`
+	ID     string     `json:"id"`
+	TS     stamp.Wall `json:"ts"`
+	Card   string     `json:"card"`
+	Kind   Kind       `json:"kind"`
+	Step   string     `json:"step"`
+	Run    *string    `json:"run"`
+	Actor  Actor      `json:"actor"`
+	Engine string     `json:"engine"`
+	Flow   string     `json:"flow"`
+	// Base, on an engine event that decides what a card does next, names the records the
+	// writer had folded (state.Card.Base). The fold ignores the decision when the records
+	// before it are others: the card changed after the writer read it. A person's event
+	// never carries one, and an event without it, every one written before it existed,
+	// always folds.
+	Base string            `json:"base,omitempty"`
+	Data json.RawMessage   `json:"data"`
+	Text map[string]string `json:"-"`
 }
 
 // StepOwner and Role, on each event that opens a visit, are the board's owner of the

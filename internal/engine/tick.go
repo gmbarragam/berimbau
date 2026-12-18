@@ -16,6 +16,7 @@ import (
 	"berimbau/internal/contract"
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
+	"berimbau/internal/ids"
 	"berimbau/internal/proc"
 	"berimbau/internal/stamp"
 	"berimbau/internal/state"
@@ -593,6 +594,9 @@ func (t *ticker) observe(c state.Card) (Facts, error) {
 		}
 		f.Runs[r.ID] = rf
 	}
+	if f.Strays, err = t.strays(c); err != nil {
+		return Facts{}, err
+	}
 	jobs, err := readJobs(cardJobs(t.runs, c.ID))
 	if err != nil {
 		return Facts{}, err
@@ -607,6 +611,44 @@ func (t *ticker) observe(c state.Card) (Facts, error) {
 		f.Workspace = usableWorkspace(f.Workspace)
 	}
 	return f, err
+}
+
+// strays reads the run directories of c that its fold does not hold open and that have no
+// exit yet. Directories that are not runs (jobs, feedback, the workspace record) have no
+// spec.json and are skipped by readRun's caller below.
+func (t *ticker) strays(c state.Card) (map[string]RunFacts, error) {
+	entries, err := os.ReadDir(filepath.Join(t.runs, c.ID))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for _, r := range c.Open {
+		known[r.ID] = true
+	}
+	out := map[string]RunFacts{}
+	for _, d := range entries {
+		dir := t.runDir(c.ID, d.Name())
+		if !d.IsDir() || known[d.Name()] || !ids.Valid(d.Name()) {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, contract.ProcFile)); err != nil {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, contract.ExitFile)); err == nil {
+			continue
+		}
+		rf, err := readRun(dir, event.ProcID{})
+		if err != nil {
+			return nil, err
+		}
+		if rf.SupervisorAlive {
+			out[d.Name()] = rf
+		}
+	}
+	return out, nil
 }
 
 // readJobs reads every job directory under dir, a card's jobs directory.

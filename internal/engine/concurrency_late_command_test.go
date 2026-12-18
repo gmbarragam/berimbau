@@ -26,7 +26,7 @@ agents = [{ name = "shipper" }]
 // A person on checkout B moves the card while checkout A's tick claims and launches it:
 // B read the card before the claim and appends after A has launched. B's id sorts
 // below A's claim, so a refold drops the claim and with it the run A started.
-func TestReviewLateMoveOrphansLaunchedRun(t *testing.T) {
+func TestMoveFromAnotherCheckoutDoesNotOrphanTheLaunchedRun(t *testing.T) {
 	b := newBench(t, reviewMoveBoard, map[string]string{
 		"agents/builder": `echo $$ > "$OUT/builder.pid"; for i in $(seq 1 300); do [ -e "$OUT/go" ] && exit 0; sleep 0.1; done; exit 0`,
 		"agents/shipper": `touch "$OUT/shipper"; for i in $(seq 1 300); do [ -e "$OUT/go" ] && exit 0; sleep 0.1; done; exit 0`,
@@ -73,7 +73,7 @@ func TestReviewLateMoveOrphansLaunchedRun(t *testing.T) {
 }
 
 // The same race with stop and cancel: the run A launched is never stopped.
-func TestReviewLateStopOrCancelLeavesRunAlive(t *testing.T) {
+func TestStopOrCancelFromAnotherCheckoutKillsTheLateLaunch(t *testing.T) {
 	for _, k := range []event.Kind{event.Stopped, event.Cancelled} {
 		t.Run(string(k), func(t *testing.T) {
 			b := newBench(t, reviewMoveBoard, map[string]string{
@@ -114,7 +114,7 @@ func TestReviewLateStopOrCancelLeavesRunAlive(t *testing.T) {
 
 // The engine dies after the claim and before the supervisor starts, twice. No agent
 // ever ran, yet each lost launch is followed by a "resume" that counts.
-func TestReviewEngineCrashesAtLaunchUseUpResumes(t *testing.T) {
+func TestEngineCrashesAtLaunchStillResume(t *testing.T) {
 	b := newBench(t, `
 [defaults]
 max_resumes = 1
@@ -149,7 +149,7 @@ agents = [{ name = "builder" }]
 
 // B takes the card while A's tick claims it; B's take sorts below A's claim. A's run
 // ends; then neither checkout runs its exit checks.
-func TestReviewLateTakeStrandsTheCard(t *testing.T) {
+func TestLateTakeDoesNotStrandTheCard(t *testing.T) {
 	b := newBench(t, `
 [[step]]
 id = "build"

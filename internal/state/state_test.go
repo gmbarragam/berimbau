@@ -167,6 +167,8 @@ func strp(s string) *string { return &s }
 
 // ignored reports whether after differs from before only by one more warning and the head,
 // and by NewerEvent when the warning says the record is the first from a newer berimbau.
+// Seen, the digest of the records folded, and Burned, the slot a refused claim used up,
+// are not what a card does.
 func ignored(before, after state.Card) bool {
 	if len(after.Warnings) != len(before.Warnings)+1 || !strings.HasPrefix(after.Warnings[len(after.Warnings)-1], "ignored ") {
 		return false
@@ -178,6 +180,7 @@ func ignored(before, after state.Card) bool {
 		after.NewerEvent = ""
 	}
 	before.Warnings, after.Warnings, before.Head, after.Head = nil, nil, "", ""
+	before.Seen, after.Seen, before.Burned, after.Burned = 0, 0, 0, 0
 	return reflect.DeepEqual(before, after)
 }
 
@@ -302,6 +305,7 @@ var rows = []row{
 				t.Errorf("Open %+v → %+v, want the orphan closed", before.Open, c.Open)
 			}
 			before.Open, c.Open, before.Head, c.Head = nil, nil, "", ""
+			before.Seen, c.Seen = 0, 0
 			if !reflect.DeepEqual(before, c) {
 				t.Errorf("closing an orphan changed more than Open:\n%+v\n%+v", before, c)
 			}
@@ -432,6 +436,7 @@ var rows = []row{
 	{"reserved kind", func() *hist { return newHist().atExit() }, fixedEvent(ev{kind: event.CardEdited, data: map[string]any{"x": 1}}),
 		func(t *testing.T, _ *hist, before, c state.Card) {
 			before.Head, c.Head = "", ""
+			before.Seen, c.Seen = 0, 0
 			if !reflect.DeepEqual(before, c) {
 				t.Errorf("a reserved kind changed the card:\n%+v\n%+v", before, c)
 			}

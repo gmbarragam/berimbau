@@ -29,9 +29,9 @@ func (g *beforeMint) New(after string) string {
 	return g.gen.New(after)
 }
 
-// TestProbeStopLandsBeforeAdvance: a person in checkout B stops the card while
-// checkout A's tick, which read the card before the stop, advances it.
-func TestProbeStopLandsBeforeAdvance(t *testing.T) {
+// A person in checkout B stops the card while checkout A's tick, which read the card
+// before the stop, advances it: the stale step_entered does not undo the stop.
+func TestStaleStepEnteredDoesNotUndoAStop(t *testing.T) {
 	b := newBench(t, `
 [[step]]
 id = "build"
@@ -110,9 +110,9 @@ agents = [{ name = "shipper" }]
 
 var noStop = os.Getenv("PROBE_NOSTOP") != ""
 
-// TestProbeTwoCheckoutsAutoTakeRace: two checkouts of one person, auto_take on, own id
-// generators (two processes), tick concurrently over fresh cards.
-func TestProbeTwoCheckoutsAutoTakeRace(t *testing.T) {
+// Two checkouts of one person, auto_take on, own id generators (two processes), tick
+// concurrently over fresh cards: each card's agent runs once.
+func TestTwoCheckoutsAutoTakeRaceRunsEachCardOnce(t *testing.T) {
 	b := autoBench(t, soloStep)
 	b.deps.IDs = &inOrder{gen: ids.New()}
 	other := b.checkout()
@@ -163,9 +163,9 @@ func TestProbeTwoCheckoutsAutoTakeRace(t *testing.T) {
 	}
 }
 
-// TestProbeTakeElsewhereBeforeClaim: the person takes the card in checkout B while
-// checkout A's tick, which read it as taken in A, is about to claim its run.
-func TestProbeTakeElsewhereBeforeClaim(t *testing.T) {
+// The person takes the card in checkout B while checkout A's tick, which read it as
+// taken in A, is about to claim its run: A's claim yields and B runs the card to done.
+func TestTakeInAnotherCheckoutBeforeAClaimStillRunsTheCard(t *testing.T) {
 	b := newBench(t, `
 [[step]]
 id = "build"

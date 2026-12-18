@@ -16,9 +16,10 @@ import (
 	"berimbau/internal/state"
 )
 
-// PROBE: a person's stop in checkout B lands while checkout A's tick launches. B read
-// the card before A's claim, minted its event, and appended it after A's refold.
-func TestProbeStopFromAnotherCheckoutRacesALaunch(t *testing.T) {
+// A person's stop in checkout B lands while checkout A's tick launches. B read the card
+// before A's claim, minted its event, and appended it after A's refold: A's next tick
+// kills the agent, and a take then runs the card again.
+func TestStopFromAnotherCheckoutKillsTheLateLaunch(t *testing.T) {
 	b := newBench(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"sleeper\" }]\n",
 		map[string]string{"agents/sleeper": `echo $$ >> "$OUT/pids"; echo run >> "$OUT/invocations"; exec sleep 25.77`})
 	other := b.checkout()
@@ -82,9 +83,9 @@ func (b *bench) nothingLeftInQuiet(root string) {
 	})
 }
 
-// PROBE: the same interleaving with `move` (what Engine.Move builds): the launched run is
-// in no fold, and the next tick launches a second agent beside it.
-func TestProbeMoveFromAnotherCheckoutRacesALaunch(t *testing.T) {
+// The same interleaving with `move` (what Engine.Move builds): the launched run is in no
+// fold, so a tick kills it before it launches another beside it.
+func TestMoveFromAnotherCheckoutLeavesOneAgent(t *testing.T) {
 	b := newBench(t, "[[step]]\nid = \"work\"\nagents = [{ name = \"sleeper\" }]\n",
 		map[string]string{"agents/sleeper": `echo $$ >> "$OUT/pids"; exec sleep 25.77`})
 	other := b.checkout()
@@ -123,9 +124,9 @@ func TestProbeMoveFromAnotherCheckoutRacesALaunch(t *testing.T) {
 	}
 }
 
-// PROBE: a person's stop from checkout B, read before and written after the one tick of
-// checkout A that records the run's end and enters the next step.
-func TestProbeStopFromAnotherCheckoutRacesAdvance(t *testing.T) {
+// A person's stop from checkout B, read before and written after the one tick of
+// checkout A that records the run's end and enters the next step: the card stays stopped.
+func TestStopRacingAnAdvanceKeepsTheCardStopped(t *testing.T) {
 	b := newBench(t, "[[step]]\nid = \"build\"\nagents = [{ name = \"quick\" }]\nnext = \"ship\"\n\n[[step]]\nid = \"ship\"\nagents = [{ name = \"sleeper\" }]\n",
 		map[string]string{"agents/quick": `while [ ! -f "$OUT/go" ]; do sleep 0.02; done; touch "$OUT/built"`, "agents/sleeper": `echo $$ >> "$OUT/pids"; exec sleep 25.77`})
 	other := b.checkout()

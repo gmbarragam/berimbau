@@ -126,6 +126,7 @@ ULID = re.compile(r"(?<![0-9a-z])01[0-9a-hjkmnp-tv-z]{24}(?![0-9a-z])")
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
 NUMBERS = re.compile(r'(\\"(?:ms|pid|pgid|duration_ms)\\":)\d+')
 BOOT = re.compile(r'(\\"supervisor\\":\{\\"pid\\":\d+,\\"start\\":\\")[^\\]*')  # boot id and ticks since boot
+BASE = re.compile(r'(\\"base\\":\\")[0-9a-f]{16}(\\")')  # a digest of event ids: it changes with them
 CHECKOUT = re.compile(r'(\\"checkout\\":\\")[0-9a-f]{16}(\\")')
 
 
@@ -273,6 +274,7 @@ def scrub(store):
         text = NUMBERS.sub(r"\g<1>0", text)
         text = BOOT.sub(r"\g<1>boot:0", text)
         text = CHECKOUT.sub(r"\g<1>0000000000000000\g<2>", text)
+        text = BASE.sub(r"\g<1>0000000000000000\g<2>", text)
         dest = os.path.join(store, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "w", encoding="utf-8") as f:

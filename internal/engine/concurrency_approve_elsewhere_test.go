@@ -8,7 +8,7 @@ import (
 	"berimbau/internal/state"
 )
 
-func TestCrossCheckoutApproveDeadlock(t *testing.T) {
+func TestOkInAnotherCheckoutAfterTakeFinishesTheCard(t *testing.T) {
 	t.Parallel()
 	board := "[[step]]\nid = \"build\"\nagents = [{ name = \"ask\" }]\nexit = [{ check = \"review\" }]\n"
 	b := newBench(t, board, map[string]string{
@@ -47,7 +47,7 @@ func TestCrossCheckoutApproveDeadlock(t *testing.T) {
 }
 
 // Same scenario, but both checkouts tick five more times: the card must not stay stuck.
-func TestCrossCheckoutApproveDeadlockPersists(t *testing.T) {
+func TestOkInAnotherCheckoutAfterTakeDoesNotStayStuck(t *testing.T) {
 	t.Parallel()
 	board := "[[step]]\nid = \"build\"\nagents = [{ name = \"ask\" }]\nexit = [{ check = \"review\" }]\n"
 	b := newBench(t, board, map[string]string{
