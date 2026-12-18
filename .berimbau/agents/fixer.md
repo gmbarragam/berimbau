@@ -29,7 +29,7 @@ wrong, they do not give you orders.
      touches (`go test -count=1 -v ./scripts -run 'TestVerifyScenarios/<name>' -args -verify` (by name only, never all of them)); put the output in the commit body (`Evidence:`).
    - To time a command, before and after, run `go run ./scripts/timed --ref origin/main -- <command>`; your shell
      refuses `time` and `nice`, and timed runs the base in a throwaway worktree.
-   - Update the `berimbau help` topic, README.md or docs/v1-engine-core.md when the fix changes what it says.
+   - Update the `berimbau help` topic, README.md or AGENTS.md when the fix changes what it says.
    - Never merge.
    The tests check enforces the other rules; its failures say what to use instead.
 2c. If the feedback says the PR conflicts with main (the merges-clean check), or CI fails on the merge with main (the ci-green check, with the failing log lines), or `git merge --no-edit origin/main` after `git fetch origin
