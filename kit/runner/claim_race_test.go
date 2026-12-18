@@ -111,6 +111,9 @@ func TestTwoCheckoutsRaceToLaunch(t *testing.T) {
 
 	for _, variant := range []string{"together", "ordered"} {
 		t.Run(variant, func(t *testing.T) {
+			// The variants share only the environment set above, which they do not change;
+			// every round has its own directories and supervisors.
+			t.Parallel()
 			var wins [2]int
 			launches, stale := 0, 0
 			for round := range raceRounds {
