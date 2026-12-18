@@ -19,6 +19,9 @@ var FreeToTake = freeToTake
 
 var MayNotMove = (*Engine).mayNotMove
 
+// RunsHere is runsHere: whether a running card takes this checkout's wip.
+var RunsHere = runsHere
+
 // Fits is Env.fits.
 func (env Env) Fits(units int) bool { return env.fits(units) }
 
