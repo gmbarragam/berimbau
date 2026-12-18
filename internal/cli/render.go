@@ -523,6 +523,9 @@ func cardText(w io.Writer, v engine.View, width int) error {
 	}
 	if r := c.Active; r != nil {
 		fmt.Fprintf(&b, "active run %s: agent %s on %s, attempt %d\n", r.ID, r.Agent, r.Machine, r.Attempt)
+		if v.Containment != "" {
+			fmt.Fprintf(&b, "containment: %s\n", v.Containment)
+		}
 	}
 	for _, s := range c.Steers {
 		fmt.Fprintf(&b, "pending steer: %s\n", firstLine(s.Text))

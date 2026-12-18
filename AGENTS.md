@@ -7,6 +7,7 @@ Stored wall-clock stamps are `stamp.Wall`; never order or compare them: use even
 ## Judgment rules (nothing enforces these)
 
 - The engine knows nothing of Claude, GitHub, ai-memory or skills: all plug in as executables.
+- A run's processes are killed through its cgroup, never only by group.
 - A shared board (several people, own machines) stays possible.
 - Board behaviour changes only through a reviewed PR.
 - One transition is one event: no transition needs two writes to be valid.

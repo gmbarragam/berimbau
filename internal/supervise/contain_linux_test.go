@@ -1,0 +1,177 @@
+package supervise
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"berimbau/internal/contract"
+	"berimbau/internal/proc"
+	"berimbau/internal/stamp"
+)
+
+// fakeCgroup points the cgroup seams at a temporary tree and returns its root.
+func fakeCgroup(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	old := cgroupRoot
+	cgroupRoot = root
+	t.Cleanup(func() { cgroupRoot = old })
+	return root
+}
+
+func fakeBin(t *testing.T, script string) {
+	t.Helper()
+	bin := t.TempDir()
+	if script != "" {
+		if err := os.WriteFile(filepath.Join(bin, "systemd-run"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+}
+
+func TestWrapOff(t *testing.T) {
+	root := fakeCgroup(t)
+	os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("cpu pids\n"), 0o644)
+	for _, tc := range []struct {
+		name, bin, xdg string
+		controllers    bool
+		want           string
+	}{
+		{"no systemd-run", "", "/run/user/1", true, "no systemd-run on PATH"},
+		{"no runtime dir", "exit 0", "", true, "XDG_RUNTIME_DIR"},
+		{"no cgroup v2", "exit 0", "/run/user/1", false, "no cgroup v2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeBin(t, tc.bin)
+			t.Setenv("XDG_RUNTIME_DIR", tc.xdg)
+			if !tc.controllers {
+				os.Remove(filepath.Join(root, "cgroup.controllers"))
+				t.Cleanup(func() { os.WriteFile(filepath.Join(root, "cgroup.controllers"), nil, 0o644) })
+			}
+			argv, off := wrap([]string{"/x/berimbau", "__run"}, "/runs/r1", contract.Contain{Tasks: 5})
+			if !strings.Contains(off, tc.want) {
+				t.Errorf("off = %q, want it to name %q", off, tc.want)
+			}
+			if want := []string{"/x/berimbau", "__run", "/runs/r1"}; !slices.Equal(argv, want) {
+				t.Errorf("argv = %v, want %v", argv, want)
+			}
+		})
+	}
+}
+
+func TestWrapArgv(t *testing.T) {
+	root := fakeCgroup(t)
+	os.WriteFile(filepath.Join(root, "cgroup.controllers"), []byte("cpu pids\n"), 0o644)
+	fakeBin(t, "exit 0")
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/1")
+	self := []string{"/x/berimbau", "__run"}
+	has := func(argv []string, prefix string) bool {
+		return slices.ContainsFunc(argv, func(a string) bool { return strings.HasPrefix(a, prefix) })
+	}
+	argv, off := wrap(self, "/runs/r1", contract.Contain{})
+	if off != "" || has(argv, "TasksMax") || has(argv, "CPUQuota") {
+		t.Errorf("no limits: argv %v, off %q: want neither TasksMax nor CPUQuota", argv, off)
+	}
+	argv, _ = wrap(self, "/runs/r1", contract.Contain{Tasks: 20})
+	if !slices.Contains(argv, "TasksMax=20") || has(argv, "CPUQuota") {
+		t.Errorf("tasks only: %v", argv)
+	}
+	argv2, _ := wrap(self, "/runs/r1", contract.Contain{Tasks: 20, CPUPercent: 50})
+	if !slices.Contains(argv2, "TasksMax=20") || !slices.Contains(argv2, "CPUQuota=50%") {
+		t.Errorf("both: %v", argv2)
+	}
+	if tail := argv2[len(argv2)-3:]; !slices.Equal(tail, []string{"/x/berimbau", "__run", "/runs/r1"}) || argv2[len(argv2)-4] != "--" {
+		t.Errorf("command after --: %v", argv2)
+	}
+	unit := func(a []string) string { return a[slices.Index(a, "--unit")+1] }
+	if u := unit(argv); !strings.HasPrefix(u, scopePrefix+"r1-") || u == unit(argv2) {
+		t.Errorf("units %q and %q: want the run dir's base in each and a different one per call", u, unit(argv2))
+	}
+}
+
+func TestSweepNothingLeft(t *testing.T) {
+	fakeCgroup(t)
+	killed, err := sweep("/gone.scope", 1)
+	if len(killed) != 0 || err != nil {
+		t.Fatalf("sweep of a missing cgroup = %v, %v", killed, err)
+	}
+}
+
+func TestSweepSurvivorsReported(t *testing.T) {
+	oldRead, oldKill, oldLimit := readProcs, killPid, sweepLimit
+	t.Cleanup(func() { readProcs, killPid, sweepLimit = oldRead, oldKill, oldLimit })
+	readProcs = func(string) ([]int, error) { return []int{7, 4242, 4243}, nil }
+	var sent []int
+	killPid = func(p int) error { sent = append(sent, p); return nil }
+	sweepLimit = 50 * time.Millisecond
+	killed, err := sweep("/x.scope", 7)
+	if err == nil || !strings.Contains(err.Error(), "4242") || !strings.Contains(err.Error(), "4243") || strings.Contains(err.Error(), " 7") {
+		t.Fatalf("err = %v, want it to name the survivors 4242 and 4243 and not self", err)
+	}
+	if !slices.Equal(killed, []int{4242, 4243}) || slices.Contains(sent, 7) {
+		t.Errorf("killed %v, signalled %v: self must be spared and each pid counted once", killed, sent)
+	}
+}
+
+// TestMainSweepsItsCgroup runs the supervisor over a fake cgroup tree: a process the
+// agent left behind is killed and counted, and a pids.events max line fails the run
+// with the limit named.
+func TestMainSweepsItsCgroup(t *testing.T) {
+	root := fakeCgroup(t)
+	const cg = "/user.slice/berimbau-run-t-1.scope"
+	if err := os.MkdirAll(filepath.Join(root, cg), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	procs := filepath.Join(root, cg, "cgroup.procs")
+	os.WriteFile(procs, []byte("4242\n"), 0o644)
+	os.WriteFile(filepath.Join(root, cg, "pids.events"), []byte("max 3\n"), 0o644)
+	self := filepath.Join(t.TempDir(), "cgroup")
+	os.WriteFile(self, []byte("0::"+cg+"\n"), 0o644)
+	oldSelf, oldKill := selfCgroupFile, killPid
+	selfCgroupFile = self
+	killPid = func(int) error { return os.WriteFile(procs, nil, 0o644) }
+	t.Cleanup(func() { selfCgroupFile, killPid = oldSelf, oldKill })
+
+	mono, err := proc.Now()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := contract.WriteSpec(dir, contract.Spec{
+		Argv: []string{"/bin/sh", "-c", "exit 3"}, Dir: dir, LaunchByMono: mono.Add(30 * time.Second),
+		LaunchBy: stamp.Of(time.Now().Add(30 * time.Second)), Contain: contract.Contain{Tasks: 3},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code := Main(dir); code != 0 {
+		t.Fatalf("Main = %d", code)
+	}
+	e, err := contract.ReadExit(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Reaped != 1 || e.TaskLimit != 3 || !strings.Contains(e.Err, "run_tasks_max = 3") {
+		t.Errorf("exit = %+v, want reaped 1, task_limit 3 and an err naming run_tasks_max = 3", e)
+	}
+	if p, err := contract.ReadProc(dir); err != nil || p.Cgroup != cg || p.ContainOff != "" {
+		t.Errorf("proc = %+v, %v", p, err)
+	}
+}
+
+func TestTaskLimitHit(t *testing.T) {
+	root := fakeCgroup(t)
+	os.MkdirAll(filepath.Join(root, "a"), 0o755)
+	os.WriteFile(filepath.Join(root, "a", "pids.events"), []byte("max 0\n"), 0o644)
+	if n := taskLimitHit("/a", 20); n != 0 {
+		t.Errorf("max 0: %d", n)
+	}
+	os.WriteFile(filepath.Join(root, "a", "pids.events"), []byte("max 2\n"), 0o644)
+	if n := taskLimitHit("/a", 20); n != 20 {
+		t.Errorf("max 2: %d, want the configured 20", n)
+	}
+}

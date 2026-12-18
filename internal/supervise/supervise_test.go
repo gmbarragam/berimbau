@@ -42,6 +42,7 @@ func TestMain(m *testing.M) {
 		os.Exit(supervise.Main(os.Args[len(os.Args)-1]))
 	}
 	os.Setenv("BERIMBAU_TEST_SUPERVISE", "1")
+	os.Setenv("BERIMBAU_CONTAIN_OFF", "1") // the containment tests ask for a scope themselves
 	os.Exit(m.Run())
 }
 
