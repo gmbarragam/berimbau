@@ -90,7 +90,9 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 	case Advance:
 		st, _ := t.e.d.Board.Step(a.To)
 		d := event.StepEnteredData{From: c.Step, Cause: c.Head, StepOwner: st.Owner, Role: st.Role}
-		return t.append(ctx, t.log.NewEvent(c.ID, c.Head, event.StepEntered, a.To, nil, d, nil))
+		ev := t.log.NewEvent(c.ID, c.Head, event.StepEntered, a.To, nil, d, nil)
+		ev.Base = c.Base()
+		return t.append(ctx, ev)
 	case Done:
 		return t.append(ctx, t.event(c, event.CardDone, nil, event.CardDoneData{}, nil))
 	case Land:
@@ -105,7 +107,9 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 }
 
 func (t *ticker) event(c state.Card, k event.Kind, run *string, data any, text map[string]string) event.Event {
-	return t.log.NewEvent(c.ID, c.Head, k, c.Step, run, data, text)
+	ev := t.log.NewEvent(c.ID, c.Head, k, c.Step, run, data, text)
+	ev.Base = c.Base()
+	return ev
 }
 
 func (t *ticker) append(ctx context.Context, ev event.Event) error {

@@ -365,7 +365,11 @@ func groupLeft(leader event.ProcID) bool {
 }
 
 func pidAlive(t testing.TB, b *bench, name string) bool {
-	pid, err := strconv.Atoi(strings.TrimSpace(b.read(name)))
+	pids := strings.Fields(b.read(name))
+	if len(pids) == 0 {
+		t.Fatalf("%s: no pid", name)
+	}
+	pid, err := strconv.Atoi(pids[len(pids)-1]) // the last agent started
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
