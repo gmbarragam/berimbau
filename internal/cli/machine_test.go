@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -265,6 +266,88 @@ func TestMachineUsedSkipsSelfThroughSymlink(t *testing.T) {
 	t.Chdir(link)
 	if out, errOut, code := r.run("tick"); strings.Contains(out+errOut, "could not count") {
 		t.Fatalf("the board was counted against itself: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+// brokenNeighbours is board R, ready to tick, and one registered neighbour per entry of
+// broken, whose board.toml is that text. With running, the first neighbour has a run
+// going before it breaks. The machine's wip is wip. The working directory is R.
+func brokenNeighbours(t *testing.T, wip int, running bool, broken ...string) *repo {
+	t.Helper()
+	r := newRepo(t)
+	r.ok("init", "--runner", "none")
+	r.publish()
+	write(t, os.Getenv("BERIMBAU_CONFIG"),
+		"identity = \"github:ana\"\nmachine = \"laptop\"\nwip = "+strconv.Itoa(wip)+"\n", 0o644)
+	var ns []*repo
+	for i := range broken {
+		n := another(t)
+		n.ok("init", "--runner", "none")
+		n.publish()
+		if running && i == 0 {
+			n.ok("add", "card in n")
+			n.ok("tick")
+		}
+		ns = append(ns, n)
+	}
+	for i, n := range ns {
+		write(t, filepath.Join(n.root, ".berimbau", "board.toml"), broken[i], 0o644)
+	}
+	t.Chdir(r.root)
+	return r
+}
+
+func TestBrokenNeighbourDoesNotBlockMachine(t *testing.T) {
+	const typo = "this is not toml [["
+	for _, c := range []struct {
+		name    string
+		broken  []string
+		running bool
+		wip     int
+		room    bool
+	}{
+		{"typo, nothing running", []string{typo}, false, 1, true},
+		{"empty board.toml, nothing running", []string{""}, false, 1, true},
+		{"two boards broken", []string{typo, ""}, false, 1, true},
+		{"broken with a run, one of two free", []string{typo}, true, 2, true},
+		{"broken with a run, the machine full", []string{typo}, true, 1, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := brokenNeighbours(t, c.wip, c.running, c.broken...)
+			_, addErr, code := r.run("add", "card in r")
+			if code != 0 {
+				t.Fatalf("add: exit %d\n%s", code, addErr)
+			}
+			out, errOut, code := r.run("tick")
+			if code != 0 || strings.Contains(addErr+out+errOut, "could not count") {
+				t.Fatalf("tick: exit %d\n%s%s%s", code, addErr, out, errOut)
+			}
+			status := r.ok("status")
+			if got := strings.Contains(status, "waiting for room"); got == c.room {
+				t.Fatalf("waiting for room = %v, want %v\n%s", got, !c.room, status)
+			}
+		})
+	}
+}
+
+// TestBrokenNeighbourDoesNotBlockServe: a board that does not load comes first, a good
+// one second. The good board's card runs in the same pass, and the pass still fails.
+func TestBrokenNeighbourDoesNotBlockServe(t *testing.T) {
+	first := newRepo(t)
+	first.ok("init", "--runner", "none")
+	first.publish()
+	write(t, filepath.Join(first.root, ".berimbau", "board.toml"), "this is not toml [[", 0o644)
+	good := another(t)
+	good.ok("init", "--runner", "none")
+	good.publish()
+	good.ok("add", "--no-take", "card in good")
+	id := newID(t, good, "taken later")
+	good.ok("take", id)
+	if _, errOut, code := good.run("serve", "--once"); code != 1 || !strings.Contains(errOut, first.root) {
+		t.Fatalf("serve --once: exit %d\n%s", code, errOut)
+	}
+	if status := good.ok("status"); strings.Contains(status, "waiting for room") {
+		t.Fatalf("the good board's card waits for room:\n%s", status)
 	}
 }
 
