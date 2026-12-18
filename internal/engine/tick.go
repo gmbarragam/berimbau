@@ -74,7 +74,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		return TickResult{}, err
 	}
 	defer locks.release()
-	t := &ticker{e: e, locks: locks, held: map[string]time.Duration{}, began: time.Now(), slots: map[string]slot{}, launched: map[string]map[JobID]bool{}}
+	t := &ticker{e: e, locks: locks, held: map[string]time.Duration{}, began: time.Now(), slots: map[string]slot{}, launched: map[string]map[JobID]bool{}, ranHere: map[string]map[string]bool{}}
 	defer func() { t.finishHeld(); e.lastTick = t }()
 	t.countElsewhere(ctx)
 	// The one read of the whole board. A card is read again only to write for it.
@@ -179,7 +179,8 @@ type ticker struct {
 	// seen are the folds of the last read of the whole board that are still good: of
 	// the cards the tick has not written for since. Deciding to write takes a fresh one.
 	seen     map[string]state.Card
-	launched map[string]map[JobID]bool // check jobs this tick started, by card
+	launched map[string]map[JobID]bool  // check jobs this tick started, by card
+	ranHere  map[string]map[string]bool // agent runs this tick launched, by card then run id
 	// reserver is the lowest card id that this tick found waiting for reserve_after or
 	// longer, short of room or about to ask a 75 again, "" when none: newer cards start
 	// nothing. It is not read from disk first, since the passes that give room walk by id
@@ -548,7 +549,7 @@ func (t *ticker) env(card string) Env {
 	}
 	cfg := t.e.d.Config
 	reserved := t.reserver != "" && card > t.reserver && t.slots[card].kind != checkingSlot
-	return Env{Checkout: t.e.d.Actor.Checkout, SlotsTaken: taken, WIP: t.e.wip(), Elsewhere: t.elsewhere, MachineWIP: t.e.machineWIP(), Reserved: reserved, Launched: t.launched[card],
+	return Env{Checkout: t.e.d.Actor.Checkout, SlotsTaken: taken, WIP: t.e.wip(), Elsewhere: t.elsewhere, MachineWIP: t.e.machineWIP(), Reserved: reserved, Launched: t.launched[card], LaunchedRuns: t.ranHere[card],
 		Workspaces: t.e.d.Board.Workspace != "", InlineLeft: max(cfg.InlineWait-t.waited, 0), KillGrace: cfg.KillGrace, Flow: t.flow, Paused: t.e.d.Paused}
 }
 

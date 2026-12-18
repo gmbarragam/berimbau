@@ -247,7 +247,8 @@ scenarios:
 
   not-yet-stall
                 an agent that writes a summary, commits nothing and always exits
-                75: ticks run it 3 times, then the card waits for a person as
+                75: each tick runs it once (1, 2, 3 runs, the card idle until
+                the third), then the card waits for a person as
                 not_yet_repeated with the summary as detail, shown by status,
                 card and report, and nothing more runs; back runs it again.
 
@@ -2472,19 +2473,26 @@ def not_yet_stall(w):
     def now():
         return next(c for c in w.cards() if c.get("id") == card)
 
-    deadline = time.monotonic() + DONE_TIMEOUT
-    while now().get("status") != "awaiting_human":
-        if time.monotonic() > deadline:
-            raise Failure("tick", f"card {card} parked within {DONE_TIMEOUT}s", one_line(now()))
-        w.berimbau("tick")
-        time.sleep(0.2)
-    for _ in range(5):  # nothing more is launched
-        w.berimbau("tick")
-        time.sleep(0.2)
-
     def runs():
-        with open(os.path.join(log, "runs"), encoding="utf-8") as f:
-            return len(f.read().splitlines())
+        try:
+            with open(os.path.join(log, "runs"), encoding="utf-8") as f:
+                return len(f.read().splitlines())
+        except FileNotFoundError:
+            return 0
+
+    # One tick starts one run after a 75: three runs take three ticks, the card still idle.
+    for want in (1, 2, 3):
+        w.berimbau("tick")
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while runs() < want and time.monotonic() < deadline:
+            time.sleep(0.1)
+        time.sleep(0.5)  # the run ends; the next tick records it
+        expect(f"agent runs after tick {want}", want, runs())
+        # The third tick sees the third 75 end and parks the card in the same tick.
+        expect(f"status after tick {want}", "awaiting_human" if want == 3 else "idle", now().get("status"))
+    for _ in range(3):  # nothing more is launched
+        w.berimbau("tick")
+        time.sleep(0.2)
 
     expect("agent runs", 3, runs())
     status = w.berimbau("status").stdout

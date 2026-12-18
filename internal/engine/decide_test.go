@@ -592,6 +592,53 @@ func TestDecideParksOnStalls(t *testing.T) {
 	})
 }
 
+// Row 14a: a 75 from an agent run this tick launched waits for the next tick.
+func TestDecideAgent75WaitsForTheNextTick(t *testing.T) {
+	plain := board.Step{ID: "fix", Agents: []board.AgentEntry{{Name: "fixer"}}}
+	after := func(outcome string, stalls int) state.Card {
+		c := idleCard()
+		c.Launches, c.Stalls = stalls, stalls
+		last := ended(run(runA, me), outcome)
+		c.LastRun = &last
+		return c
+	}
+	launchedRun := func(ids ...string) func(*in) {
+		return func(x *in) {
+			x.env.LaunchedRuns = map[string]bool{}
+			for _, id := range ids {
+				x.env.LaunchedRuns[id] = true
+			}
+		}
+	}
+	isLaunch := func(a engine.Action) bool { _, ok := a.(engine.Launch); return ok }
+	for _, r := range []struct {
+		name string
+		in   in
+		want func(engine.Action) bool
+	}{
+		{"75 from a run this tick launched", at(after("not_yet", 1)).inStep(plain).with(launchedRun(runA)),
+			func(a engine.Action) bool { return a == engine.Yield{} }},
+		{"75 from a run an earlier tick launched", at(after("not_yet", 1)).inStep(plain), isLaunch},
+		{"75 from another run launched this tick", at(after("not_yet", 1)).inStep(plain).with(launchedRun("other")), isLaunch},
+		{"failed from a run this tick launched", at(after("failed", 0)).inStep(plain).with(launchedRun(runA)), isLaunch},
+		{"done from a run this tick launched", at(after("done", 0)).inStep(plain).with(launchedRun(runA)), isLaunch},
+		{"paused board", at(after("not_yet", 1)).inStep(plain).with(launchedRun(runA)).with(pause),
+			func(a engine.Action) bool { return a == engine.NoRoom{} }},
+		{"third stall parks even when launched this tick", at(after("not_yet", 3)).inStep(plain).with(launchedRun(runA)),
+			func(a engine.Action) bool {
+				p, ok := a.(engine.Park)
+				return ok && p.Reason == engine.ReasonNotYetRepeated
+			}},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			got := engine.Decide(r.in.card, r.in.step, r.in.lim, r.in.facts, r.in.env)
+			if !r.want(got) {
+				t.Errorf("got %s", show(got))
+			}
+		})
+	}
+}
+
 func TestRow14WIPPerCheckout(t *testing.T) {
 	running := func(n, wip int) func(*in) { return func(x *in) { x.env.SlotsTaken, x.env.WIP = n, wip } }
 	start := engine.RunCheck{Job: enterJob(1, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout}

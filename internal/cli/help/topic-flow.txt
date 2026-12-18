@@ -74,7 +74,8 @@ WHAT TICK DOES IN A STEP
        0   done: go to the exit checks
        75  not yet: runs again next tick, uses no attempt. 3 in a row with
            no new commit park it (not_yet_repeated): wait on something
-           outside (CI) in a check, not in the agent
+           outside (CI) in a check, not in the agent. One tick starts at
+           most one run per card after a 75, so the 3 in a row take 3 ticks
        76  needs a human: parks (agent_needs_human)
        other, or timeout: failed, uses one attempt
   5. Exit checks, in order. Pass: next check. 75: check again next tick. 76:
