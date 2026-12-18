@@ -89,9 +89,9 @@ REASONS (the reason of awaiting_human, or of failed)
       A `when` check of an agent entry exited 76. Same as above.
       Do: decide, then move <card> <its step>.
 
-  (no reason)
-      awaiting_human with an empty reason: an exit check exited 76, and its
-      output is the feedback (berimbau card shows it).
+  exit_check_needs_human
+      An exit check exited 76. Its output is the detail, and the agent reads
+      it as feedback on back.
       Do: back <card> <reason> to rerun the agent, or move, or stop.
 
   attempts_exhausted

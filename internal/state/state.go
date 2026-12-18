@@ -149,6 +149,10 @@ func (c Card) AtGate() bool { return c.Status == AwaitingHuman && c.Reason == Re
 // ReasonAgentNeedsHuman is the reason of a card whose agent ended with needs_human.
 const ReasonAgentNeedsHuman = "agent_needs_human"
 
+// ReasonExitCheckNeedsHuman is the reason of a card an exit check parked with exit 76.
+// It is derived at fold time from the check_result record, never stored.
+const ReasonExitCheckNeedsHuman = "exit_check_needs_human"
+
 // AgentNeedsHuman reports whether the card waits for a person the agent asked for.
 func (c Card) AgentNeedsHuman() bool {
 	return c.Status == AwaitingHuman && c.Reason == ReasonAgentNeedsHuman
@@ -502,6 +506,7 @@ func checkResult(c *Card, r eventlog.Record, d any) string {
 		}
 		c.set(AwaitingHuman, Held)
 		c.Reason = data.Phase + "_check_" + data.Outcome
+		c.Detail = feedback.Text
 		c.Feedback = feedback
 		return ""
 	}
@@ -524,6 +529,8 @@ func checkResult(c *Card, r eventlog.Record, d any) string {
 	case "needs_human":
 		c.Feedback = feedback
 		c.set(AwaitingHuman, Held)
+		c.Reason = ReasonExitCheckNeedsHuman
+		c.Detail = feedback.Text
 	default:
 		return fmt.Sprintf("exit check outcome %q is not recorded", data.Outcome)
 	}
