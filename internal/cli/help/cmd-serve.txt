@@ -1,9 +1,12 @@
 usage: berimbau serve [--interval <duration>] [--once]
 
-Ticks every board in boards.toml (berimbau help config) in turn, forever, so the
+Ticks every board in boards.toml (berimbau help config) forever, so the
 boards run with nobody watching. Each pass reads boards.toml again, so a board
-registered later joins without a restart, and ticks each board in file order
-with the config.toml the board names (config key) or the machine's. A board that
+registered later joins without a restart, and ticks each board with the
+config.toml the board names (config key) or the machine's. Boards tick at the
+same time: one board's slow tick, or a workspace hook of it that hangs, delays
+no other board, and a board whose tick is still running is skipped in the next
+pass. A board that
 fails (no .berimbau/ there, a board.toml that does not load, a flow held, a card
 that failed) is written to stderr as 'berimbau serve: <path>: <error>' and
 skipped; the others still tick. A board whose board.toml does not load is

@@ -54,7 +54,9 @@ const MaxActs = 16
 // passes: every card settles what ended and uses the slot it holds,
 // then free room goes to the waiting cards and, under auto_take, to the free ones, then
 // 75s are asked again. It does not wait for the project lock: when another tick or a command holds
-// it, Tick returns Busy. A store that is unavailable stops the tick with
+// it, Tick returns Busy. The locks are also dropped while a workspace hook runs, so a
+// command or another board answers meanwhile; a tick that cannot take them back ends
+// Busy. A store that is unavailable stops the tick with
 // store.ErrUnavailable; any other failure stops only its card.
 func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	if err := e.loaded(); err != nil {
@@ -65,7 +67,8 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		return TickResult{}, fmt.Errorf("%w", m.Err)
 	}
 	// Lock order is always the project lock, then the machine lock. The tick drops both
-	// while it waits for a check (see waitCheck).
+	// while it waits for a check (see waitCheck) and while a workspace hook runs (see
+	// hookUnlocked).
 	locks, err := e.acquire()
 	if errors.Is(err, errLockHeld) {
 		return TickResult{Busy: true}, nil
@@ -171,7 +174,7 @@ type ticker struct {
 	runs   string
 	flow   FlowFacts                // read once, at the start
 	waited time.Duration            // spent in WaitCheck so far
-	locks  *heldLocks               // the project and machine locks, dropped while waiting for a check
+	locks  *heldLocks               // the project and machine locks, dropped while waiting for a check or running a workspace hook
 	lost   bool                     // a lock was taken while the tick waited: the tick stops, Busy
 	held   map[string]time.Duration // time spent per phase, see timed; tests read it
 	began  time.Time                // when the tick took the project lock
@@ -505,16 +508,20 @@ func (t *ticker) countElsewhere(ctx context.Context) {
 	if err != nil {
 		// Unknown is never more room: nothing launches.
 		n = t.e.machineWIP()
-		t.warnings = append(t.warnings, fmt.Sprintf("could not count the other boards: %v", err))
+		// A recount after a wait or a hook fails the same way: the tick says it once.
+		if msg := fmt.Sprintf("could not count the other boards: %v", err); !slices.Contains(t.warnings, msg) {
+			t.warnings = append(t.warnings, msg)
+		}
 	}
 	t.elsewhere = n
 }
 
-// afterWait takes the locks again, with no wait, and brings what the tick knows up to
-// date with what other commands and boards did while it had none: the other boards'
-// count, and every card's slot. When a lock is held the tick is over: lost is set.
-func (t *ticker) afterWait(ctx context.Context) error {
-	if err := t.locks.reacquire(); err != nil {
+// afterWait takes the locks again, the project lock with no wait and the machine lock
+// with machineWait, and brings what the tick knows up to date with what other commands
+// and boards did while it had none: the other boards' count, and every card's slot.
+// When a lock is held the tick is over: lost is set.
+func (t *ticker) afterWait(ctx context.Context, machineWait time.Duration) error {
+	if err := t.locks.reacquire(machineWait); err != nil {
 		if errors.Is(err, errLockHeld) {
 			t.lost = true
 			return errLockLost

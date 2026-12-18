@@ -80,9 +80,9 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 	case RunCheck:
 		return t.runCheck(c, a)
 	case PrepareWorkspace:
-		return t.timed("workspace", func() error { return t.prepareWorkspace(ctx, c, a, ct) })
+		return t.prepareWorkspace(ctx, c, a, ct)
 	case ReleaseWorkspace:
-		return t.releaseWorkspace(c, a, ct)
+		return t.releaseWorkspace(ctx, c, a, ct)
 	case WaitCheck:
 		return t.waitCheck(ctx, c, a)
 	case RecordCheck:
@@ -509,7 +509,7 @@ func (t *ticker) waitCheck(ctx context.Context, c state.Card, a WaitCheck) error
 	t.locks.release()
 	t.at("check wait")
 	err := t.timed("waitCheck", func() error { return t.pollCheck(ctx, c, a) })
-	if lerr := t.afterWait(ctx); lerr != nil {
+	if lerr := t.afterWait(ctx, 0); lerr != nil {
 		return lerr
 	}
 	return err

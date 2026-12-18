@@ -46,17 +46,17 @@ func tickFile(t *testing.T, root string) string {
 }
 
 func TestServeKeepsGoingAfterAFailingBoard(t *testing.T) {
-	var ticked []string
+	var seen ticks
 	var errb bytes.Buffer
 	code := cli.ServeLoop(context.Background(), time.Second, true, fixed("/a", "/b", "/c"),
 		func(b boards.Board) error {
-			ticked = append(ticked, b.Path)
+			seen.add(b.Path)
 			if b.Path == "/b" {
 				return errors.New("boom")
 			}
 			return nil
 		}, noSleep, &errb)
-	if code != 1 || !reflect.DeepEqual(ticked, []string{"/a", "/b", "/c"}) {
+	if ticked := seen.sorted(); code != 1 || !reflect.DeepEqual(ticked, []string{"/a", "/b", "/c"}) {
 		t.Fatalf("exit %d, ticked %v", code, ticked)
 	}
 	if !strings.Contains(errb.String(), "berimbau serve: /b: boom") {
@@ -102,17 +102,21 @@ func TestServeTicksSymlinkedBoardOnce(t *testing.T) {
 
 func TestServeTicksEveryBoardOncePerPass(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	var ticked []string
+	var seen ticks
 	var slept []time.Duration
 	code := cli.ServeLoop(ctx, 7*time.Second, false, fixed("/a", "/b"),
-		func(b boards.Board) error { ticked = append(ticked, b.Path); return nil },
+		func(b boards.Board) error { seen.add(b.Path); return nil },
 		func(_ context.Context, d time.Duration) {
+			// A board still ticking is skipped, so the pass waits for this one's ticks.
+			for end := time.Now().Add(serveBound); len(seen.sorted()) < 2*(len(slept)+1) && time.Now().Before(end); {
+				time.Sleep(time.Millisecond)
+			}
 			slept = append(slept, d)
 			if len(slept) == 2 {
 				cancel()
 			}
 		}, &bytes.Buffer{})
-	if code != 0 || !reflect.DeepEqual(ticked, []string{"/a", "/b", "/a", "/b"}) {
+	if ticked := seen.sorted(); code != 0 || !reflect.DeepEqual(ticked, []string{"/a", "/a", "/b", "/b"}) {
 		t.Fatalf("exit %d, ticked %v", code, ticked)
 	}
 	if !reflect.DeepEqual(slept, []time.Duration{7 * time.Second, 7 * time.Second}) {
@@ -121,17 +125,17 @@ func TestServeTicksEveryBoardOncePerPass(t *testing.T) {
 }
 
 func TestServeReportsAPanickingBoardAndTicksTheOthers(t *testing.T) {
-	var ticked []string
+	var seen ticks
 	var stderr bytes.Buffer
 	code := cli.ServeLoop(context.Background(), time.Second, true, fixed("/a", "/b", "/c"),
 		func(b boards.Board) error {
 			if b.Path == "/b" {
 				panic("ids: ulid: time too big")
 			}
-			ticked = append(ticked, b.Path)
+			seen.add(b.Path)
 			return nil
 		}, noSleep, &stderr)
-	if code == 0 || !reflect.DeepEqual(ticked, []string{"/a", "/c"}) {
+	if ticked := seen.sorted(); code == 0 || !reflect.DeepEqual(ticked, []string{"/a", "/c"}) {
 		t.Fatalf("exit %d, ticked %v", code, ticked)
 	}
 	if out := stderr.String(); !strings.Contains(out, "/b") || !strings.Contains(out, "time too big") {
@@ -145,18 +149,22 @@ func TestServeReloadsRegistry(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	var ticked []string
+	var seen ticks
 	n := 0
 	cli.ServeLoop(ctx, time.Second, false, func() (*boards.Registry, error) { return boards.Load(path) },
-		func(b boards.Board) error { ticked = append(ticked, b.Path); return nil },
+		func(b boards.Board) error { seen.add(b.Path); return nil },
 		func(context.Context, time.Duration) {
+			// The pass's ticks end first: a board still ticking would be skipped.
+			for end := time.Now().Add(serveBound); len(seen.sorted()) < n+1 && time.Now().Before(end); {
+				time.Sleep(time.Millisecond)
+			}
 			if n++; n == 1 {
 				boards.AddReport(path, "/b")
 			} else {
 				cancel()
 			}
 		}, &bytes.Buffer{})
-	if want := []string{"/a", "/a", "/b"}; !reflect.DeepEqual(ticked, want) {
+	if ticked, want := seen.sorted(), []string{"/a", "/a", "/b"}; !reflect.DeepEqual(ticked, want) {
 		t.Fatalf("ticked %v, want %v", ticked, want)
 	}
 }
@@ -242,11 +250,13 @@ func TestServeUsesTheBoardsConfig(t *testing.T) {
 
 func TestServeStopsOnSignal(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	var ticked []string
+	var seen ticks
 	code := cli.ServeLoop(ctx, time.Second, false, fixed("/a", "/b"),
-		func(b boards.Board) error { ticked = append(ticked, b.Path); cancel(); return nil },
-		func(context.Context, time.Duration) { t.Error("slept after a signal") }, &bytes.Buffer{})
-	if code != 0 || !reflect.DeepEqual(ticked, []string{"/a"}) {
+		func(b boards.Board) error { seen.add(b.Path); cancel(); return nil },
+		// The signal may come after the pass has started its ticks: the sleep then ends at once.
+		func(ctx context.Context, _ time.Duration) { <-ctx.Done() }, &bytes.Buffer{})
+	// Both ticks may already have started; none starts after the signal.
+	if ticked := seen.sorted(); code != 0 || len(ticked) == 0 || len(ticked) > 2 {
 		t.Fatalf("exit %d, ticked %v", code, ticked)
 	}
 }
