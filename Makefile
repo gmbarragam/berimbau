@@ -32,9 +32,14 @@ all:
 	fi
 	GOOS=linux go vet ./...
 	GOOS=darwin go vet ./...
-	$(MAKE) test
-	$(MAKE) rules
-	$(MAKE) verify
+	@v=$$(mktemp) || exit 1; \
+	trap 'rm -f "$$v"' EXIT; \
+	$(MAKE) verify >"$$v" 2>&1 & \
+	vpid=$$!; \
+	$(MAKE) test || { kill "$$vpid" 2>/dev/null; exit 1; }; \
+	$(MAKE) rules || { kill "$$vpid" 2>/dev/null; exit 1; }; \
+	wait "$$vpid" || { echo "verify failed:"; cat "$$v"; exit 1; }; \
+	cat "$$v"
 
 quick:
 	$(MAKE) all TEST_RACE= TEST_COUNT=
