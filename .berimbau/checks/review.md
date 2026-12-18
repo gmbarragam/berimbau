@@ -17,7 +17,7 @@ repo) on its own; do not run it. You may run narrower commands to prove a findin
 config and store).
 
 1. Read the change with `git diff main...HEAD` and `git log main..HEAD`. Open files for context as needed; read the
-   docs the change touches (README.md, docs/v1-engine-core.md, a `berimbau help` topic). The code and its tests
+   docs the change touches (README.md, AGENTS.md, a `berimbau help` topic). The code and its tests
    are the spec for formats and behaviour.
 2. Read the earlier rounds: `gh pr view --json comments`. Each round's comment lists the findings it was given and
    what changed. For every earlier finding, decide `fixed` or `not_fixed` by reading the code now.
@@ -29,7 +29,7 @@ config and store).
    - Mutation: the commit bodies or PR comments say what was mutated, which new test failed, and that it was
      restored. Missing is `high`. A new test that cannot fail (asserts nothing the change affects) is `medium`, or
      `high` when it is the only test of a criterion.
-   - Docs: the change makes a `berimbau help` topic, README.md or an invariant in docs/v1-engine-core.md false, and
+   - Docs: the change makes a `berimbau help` topic, README.md or a rule in AGENTS.md false, and
      the diff does not update it. `high`. A format or behaviour the docs do not state needs no doc.
    - Bug fixes: the fix is at the root cause, in its own commit; a guard that hides the symptom is `high`.
    - Merge: nothing in the change, scripts or comments merges the PR or tells an agent to. `high`.
