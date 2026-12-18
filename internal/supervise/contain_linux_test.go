@@ -1,6 +1,7 @@
 package supervise
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -134,6 +135,51 @@ func TestSweepSurvivorsReported(t *testing.T) {
 	}
 }
 
+// sweepLaunchWindow is the launch deadline of TestMainSweepsItsCgroup. The test is not about
+// the deadline (TestNoStartAfterLaunchByMono is), so it is far past any stall of the test
+// process: a stalled process once took about 3 minutes, and Main then rightly refused to
+// start. Main only compares against the deadline once; it never waits for it.
+const sweepLaunchWindow = time.Hour
+
+// TestMainRefusesALaunchPastItsDeadline is the one place where the refusal of Main is tested
+// through Main itself: a LaunchByMono already past makes it exit 1 naming the deadline, with no
+// agent started and no exit.json. (Every other Main test gives sweepLaunchWindow, so a stall of
+// the test process cannot make it refuse.)
+func TestMainRefusesALaunchPastItsDeadline(t *testing.T) {
+	mono, err := proc.Now()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := contract.WriteSpec(dir, contract.Spec{
+		Argv: []string{"/bin/sh", "-c", "touch started"}, Dir: dir, LaunchByMono: mono.Add(-time.Second),
+		LaunchBy: stamp.Of(time.Now().Add(sweepLaunchWindow)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	errFile, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldErr := os.Stderr
+	os.Stderr = errFile
+	code := Main(dir)
+	os.Stderr = oldErr
+	errFile.Close()
+	if code != 1 {
+		t.Fatalf("Main = %d, want 1", code)
+	}
+	msg, _ := os.ReadFile(errFile.Name())
+	if !strings.Contains(string(msg), "launch_by_mono") || !strings.Contains(string(msg), "has passed") {
+		t.Errorf("stderr = %q, want it to say launch_by_mono has passed", msg)
+	}
+	for _, f := range []string{filepath.Join(dir, contract.ExitFile), filepath.Join(dir, "started")} {
+		if _, err := os.Stat(f); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s exists after a refused launch", f)
+		}
+	}
+}
+
 // TestMainSweepsItsCgroup runs the supervisor over a fake cgroup tree: a process the
 // agent left behind is killed and counted, and a pids.events max line fails the run
 // with the limit named.
@@ -160,8 +206,8 @@ func TestMainSweepsItsCgroup(t *testing.T) {
 	}
 	dir := t.TempDir()
 	if err := contract.WriteSpec(dir, contract.Spec{
-		Argv: []string{"/bin/sh", "-c", "exit 3"}, Dir: dir, LaunchByMono: mono.Add(30 * time.Second),
-		LaunchBy: stamp.Of(time.Now().Add(30 * time.Second)), Contain: contract.Contain{Tasks: 3},
+		Argv: []string{"/bin/sh", "-c", "exit 3"}, Dir: dir, LaunchByMono: mono.Add(sweepLaunchWindow),
+		LaunchBy: stamp.Of(time.Now().Add(sweepLaunchWindow)), Contain: contract.Contain{Tasks: 3},
 	}); err != nil {
 		t.Fatal(err)
 	}
