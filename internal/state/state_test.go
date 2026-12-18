@@ -731,3 +731,62 @@ func TestRunEndedCardTextBecomesTheBodyOnlyOnDone(t *testing.T) {
 		t.Errorf("orphan run_ended with card text: Body = %q, open %d", c.Body, len(c.Open))
 	}
 }
+
+func TestNewRunStartsWithNoExitCheckPassed(t *testing.T) {
+	// attemptOne: run 1 done, exit check 0 passes, exit check 1 fails: idle, attempt used.
+	attemptOne := func() *hist {
+		b := newHist().atExit()
+		b.add(check("exit", "pass", 0, strp(b.run)))
+		b.add(check("exit", "fail", 1, strp(b.run)))
+		return b
+	}
+	tests := []struct {
+		name string
+		run  func(t *testing.T) *hist
+		want []int
+	}{
+		{"claim of the next attempt, then needs_human", func(t *testing.T) *hist {
+			b := attemptOne()
+			if c := b.fold(); !slices.Equal(c.ExitPassed, []int{0}) {
+				t.Fatalf("after the failed check ExitPassed = %v, want [0]", c.ExitPassed)
+			}
+			b.claim(nil)
+			if c := b.fold(); c.ExitPassed != nil {
+				t.Errorf("after the claim ExitPassed = %v", c.ExitPassed)
+			}
+			return b.start().end("needs_human")
+		}, nil},
+		{"approved needs_human run", func(t *testing.T) *hist {
+			b := attemptOne().claim(nil).start().end("needs_human")
+			b.add(approve(ana, "ana")(b, b.fold()))
+			if c := b.fold(); c.Status != state.Running || c.Phase != state.Exit {
+				t.Fatalf("after ok the card is %s/%s, want running/exit", c.Status, c.Phase)
+			}
+			return b
+		}, nil},
+		{"checks-only step keeps epoch passes", func(t *testing.T) *hist {
+			b := newHist().created()
+			b.add(check("exit", "pass", 0, nil))
+			b.add(check("exit", "pass", 1, nil))
+			return b
+		}, []int{0, 1}},
+		{"resumed run of the same attempt", func(t *testing.T) *hist {
+			b := attemptOne()
+			first := b.run
+			return b.claim(&first)
+		}, nil},
+		{"pass for run one is not credited to run two", func(t *testing.T) *hist {
+			b := attemptOne().claim(nil).start().end("done")
+			b.add(check("exit", "pass", 1, strp(b.run)))
+			return b
+		}, []int{1}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := tt.run(t).fold()
+			if !slices.Equal(c.ExitPassed, tt.want) {
+				t.Errorf("ExitPassed = %v, want %v", c.ExitPassed, tt.want)
+			}
+		})
+	}
+}
