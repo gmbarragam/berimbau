@@ -6,6 +6,10 @@
 // <card>/<run>/ for an agent run; <card>/jobs/<key>/<phase>-<entry>-<index>/ for a
 // check job; <card>/feedback/<event id>.txt for a failed check or a reject;
 // <card>/workspace and workspace.log.
+//
+// An agent writes its run directory, so nothing the engine reads from one may block:
+// only regular files are opened, with O_NONBLOCK|O_NOFOLLOW (see openRegular). Any
+// other kind of file is refused with ErrNotRegular.
 package contract
 
 import (
@@ -204,7 +208,7 @@ func ReadExit(dir string) (Exit, error) { return readJSON[Exit](filepath.Join(di
 // ReadMeta reads the agent's meta.json. A missing file is an empty Meta; a file over
 // MaxMeta or not shaped like Meta is an error.
 func ReadMeta(runDir string) (Meta, error) {
-	f, err := os.Open(filepath.Join(runDir, MetaFile))
+	f, err := openRegular(filepath.Join(runDir, MetaFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return Meta{}, nil
 	}
@@ -253,19 +257,57 @@ func ReadUsage(jobDir string) []event.Usage {
 	return u.Models
 }
 
-// readSmall reads path when it is a regular file of at most max bytes, and returns nil
-// otherwise. It never blocks on a FIFO and does not follow a symlink.
-func readSmall(path string, max int) []byte {
+// openRegular opens path for reading when it is a regular file. An agent writes the
+// directory, and a FIFO opened for reading blocks until a writer comes, so the open is
+// O_NONBLOCK; O_NOFOLLOW keeps a symlink from leading elsewhere. A file of any other
+// kind, a symlink included, is refused with an error wrapping ErrNotRegular and naming
+// path.
+func openRegular(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, fmt.Errorf("contract: %s: %w", path, ErrNotRegular)
+	}
 	if err != nil {
-		return nil
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("contract: %s: %w", path, ErrNotRegular)
+	}
+	return f, nil
+}
+
+// MaxLog is the most the engine reads of a job's stdout or stderr log.
+const MaxLog = 64 << 20
+
+// ReadRegular reads path when it is a regular file of at most max bytes. A missing
+// file matches fs.ErrNotExist, another kind of file ErrNotRegular.
+func ReadRegular(path string, max int) ([]byte, error) {
+	f, err := openRegular(path)
+	if err != nil {
+		return nil, err
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return nil
-	}
 	b, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
-	if err != nil || len(b) > max {
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > max {
+		return nil, fmt.Errorf("contract: %s is over %d bytes", path, max)
+	}
+	return b, nil
+}
+
+// readSmall reads path when it is a regular file of at most max bytes, and returns nil
+// otherwise.
+func readSmall(path string, max int) []byte {
+	b, err := ReadRegular(path, max)
+	if err != nil {
 		return nil
 	}
 	return b
@@ -273,9 +315,14 @@ func readSmall(path string, max int) []byte {
 
 func readJSON[T any](path string) (T, error) {
 	var v T
-	b, err := os.ReadFile(path)
+	f, err := openRegular(path)
 	if err != nil {
 		return v, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return v, fmt.Errorf("contract: %s: %w", path, err)
 	}
 	if err := json.Unmarshal(b, &v); err != nil {
 		return v, fmt.Errorf("contract: %s: %w", path, err)

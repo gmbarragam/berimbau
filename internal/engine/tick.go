@@ -302,7 +302,11 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 		}
 		f, err := t.observe(c)
 		if err != nil {
-			ct.Err = err
+			if errors.Is(err, contract.ErrNotRegular) && stale {
+				delete(t.seen, id) // park on a fold read now
+				continue
+			}
+			ct.Err = t.refused(ctx, c, err, ct)
 			return
 		}
 		t.slots[id] = t.slotOf(c, f.Jobs)
@@ -396,12 +400,33 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 			return
 		}
 		if err != nil {
-			ct.Err = err
+			ct.Err = t.refused(ctx, c, err, ct)
 			return
 		}
 	}
 	ct.CutShort = true
 	return
+}
+
+// refused is the outcome of a turn that failed with err. A file of a run directory
+// that is not a regular file parks the card, awaiting a human, with the error (which
+// names the file) as the detail, unless the card is already parked for it or cannot
+// take a park (stopped, cancelled, done or failed): then it is only reported, once as
+// the returned error, so nothing waits on the file. Any other error is returned as is.
+func (t *ticker) refused(ctx context.Context, c state.Card, err error, ct *CardTick) error {
+	if !errors.Is(err, contract.ErrNotRegular) {
+		return err
+	}
+	switch {
+	case c.Status == state.Stopped, c.Status == state.Cancelled, c.Status == state.Done, c.Status == state.Failed:
+		return err
+	case c.Status == state.AwaitingHuman && c.Reason == ReasonRunFileRefused:
+		ct.warn("%v", err)
+		return nil
+	}
+	d := event.ParkedData{Status: string(state.AwaitingHuman), Reason: ReasonRunFileRefused}
+	ct.Acts = append(ct.Acts, "park: "+ReasonRunFileRefused)
+	return t.append(ctx, t.event(c, event.Parked, nil, d, textOf("detail", err.Error())))
 }
 
 // wait records that card is short of room, and lets it reserve.

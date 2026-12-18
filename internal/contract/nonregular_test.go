@@ -46,7 +46,7 @@ func TestRunDirReadsRefuseNonRegularFiles(t *testing.T) {
 		for kind, mk := range makers {
 			t.Run(name+"/"+kind, func(t *testing.T) {
 				dir := t.TempDir()
-				mk(t,filepath.Join(dir, name))
+				mk(t, filepath.Join(dir, name))
 				done := make(chan error, 1)
 				go func() { done <- read(dir) }()
 				select {
