@@ -36,7 +36,11 @@ func TestMain(m *testing.M) {
 	if os.Getenv(superviseEnv) == "1" {
 		os.Exit(supervise.Main(os.Args[len(os.Args)-1]))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if binaryDir != "" {
+		os.RemoveAll(binaryDir)
+	}
+	os.Exit(code)
 }
 
 const (
