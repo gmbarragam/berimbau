@@ -210,11 +210,7 @@ func (t *ticker) sameHead(ctx context.Context, card, run string, ct *CardTick) b
 func (t *ticker) feedback(c state.Card, limit time.Duration) ([]byte, bool) {
 	var out []byte
 	if f := c.Feedback; f != nil {
-		b, err := os.ReadFile(feedbackFile(t.runs, c.ID, f.From))
-		if err != nil {
-			b = []byte(f.Text)
-		}
-		out = b
+		out = feedbackText(t.runs, c.ID, *f)
 	}
 	if len(c.Steers) > 0 {
 		if len(out) > 0 {
@@ -599,6 +595,16 @@ func removeJob(dir string) error {
 	}
 	os.Remove(filepath.Dir(dir)) // the key's directory, once its last job is gone
 	return nil
+}
+
+// feedbackText is the local file of why the card came back, or the text its event
+// stored when there is none, or none that can be read.
+func feedbackText(runs, card string, f state.Feedback) []byte {
+	b, err := os.ReadFile(feedbackFile(runs, card, f.From))
+	if err != nil {
+		return []byte(f.Text)
+	}
+	return b
 }
 
 func readLog(path string) ([]byte, error) {

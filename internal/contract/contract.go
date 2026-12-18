@@ -38,6 +38,10 @@ const (
 	HeadFile       = "head.json" // local: written by tick at launch, never read by the supervisor
 )
 
+// ErrNotRegular is what a read of a file in a run, job or feedback directory wraps
+// when the file is not a regular file.
+var ErrNotRegular = errors.New("not a regular file")
+
 // MaxMeta is the largest meta.json read.
 const MaxMeta = 256 << 10
 
