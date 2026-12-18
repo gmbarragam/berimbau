@@ -3,12 +3,14 @@ package runner_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -225,6 +227,36 @@ type cardEvent struct {
 	Text map[string]string `json:"text"`
 }
 
+var (
+	binaryOnce sync.Once
+	binaryDir  string // set once by sharedBinary, removed by TestMain
+	binaryPath string
+	binaryErr  error
+)
+
+// sharedBinary builds cmd/berimbau once for the whole test run: no test changes the binary,
+// and one build per test cost more than the rest of the test.
+func sharedBinary(t *testing.T) string {
+	t.Helper()
+	binaryOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "berimbau-kit-bin")
+		if err != nil {
+			binaryErr = err
+			return
+		}
+		binaryDir, binaryPath = dir, filepath.Join(dir, "berimbau")
+		build := exec.Command("go", "build", "-o", binaryPath, "./cmd/berimbau")
+		build.Dir = filepath.Join("..", "..")
+		if out, err := build.CombinedOutput(); err != nil {
+			binaryErr = fmt.Errorf("go build: %w\n%s", err, out)
+		}
+	})
+	if binaryErr != nil {
+		t.Fatal(binaryErr)
+	}
+	return binaryPath
+}
+
 func newBoard(t *testing.T, agentMD string) *board {
 	t.Helper()
 	return newProject(t, map[string]string{
@@ -246,12 +278,7 @@ func newProject(t *testing.T, files map[string]string) *board {
 		t.Fatal(err)
 	}
 	tmp := t.TempDir()
-	b := &board{t: t, dir: filepath.Join(tmp, "proj"), bin: filepath.Join(tmp, "berimbau")}
-	build := exec.Command("go", "build", "-o", b.bin, "./cmd/berimbau")
-	build.Dir = filepath.Join(kit, "..", "..")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
+	b := &board{t: t, dir: filepath.Join(tmp, "proj"), bin: sharedBinary(t)}
 	cfg := filepath.Join(tmp, "config.toml")
 	mustWrite(t, cfg, "identity = \"github:ana\"\nmachine = \"test\"\ninline_wait = \"0s\"\n[store]\nkind = \"file\"\nroot = \""+filepath.Join(tmp, "store")+"\"\n")
 	fakeBin := filepath.Join(kit, "testdata", "bin")
@@ -334,17 +361,59 @@ func (b *board) glob(pattern string) []string {
 	return m
 }
 
-// waitFor ticks until f returns non-empty, for up to 30 s.
+// boardStall is how long a board may go without any progress (a file of a run appearing,
+// changing size or going) before waitFor gives up. A slow machine makes progress slowly, so
+// the window restarts on every change; only a board that stands still for this long is stuck.
+// It is far over one tick plus one supervisor start under a single starved CPU.
+const boardStall = 30 * time.Second
+
+// waitFor ticks until f returns non-empty, for as long as the board makes progress.
 func (b *board) waitFor(f func() string) string {
 	b.t.Helper()
-	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	v, err := waitProgress(boardStall, 50*time.Millisecond, func() (string, string) {
 		b.run("tick")
-		if v := f(); v != "" {
-			return v
-		}
+		return f(), b.progress()
+	})
+	if err != nil {
+		b.t.Fatal(err)
 	}
-	b.t.Fatal("timed out waiting")
-	return ""
+	return v
+}
+
+// progress fingerprints what the board's runs have written: the names and sizes of every
+// file under .berimbau/runs.
+func (b *board) progress() string {
+	var sb strings.Builder
+	filepath.WalkDir(filepath.Join(b.dir, ".berimbau", "runs"), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			size := int64(-1)
+			if info, err := d.Info(); err == nil {
+				size = info.Size()
+			}
+			fmt.Fprintf(&sb, "%s %d\n", p, size)
+		}
+		return nil
+	})
+	return sb.String()
+}
+
+// waitProgress polls step every poll until it returns a non-empty value. step returns that
+// value and a fingerprint of the world; the stall window restarts whenever the fingerprint
+// changes. A world that stands still for stall is an error naming the last fingerprint.
+func waitProgress(stall, poll time.Duration, step func() (string, string)) (string, error) {
+	last, since := "", time.Now()
+	for {
+		v, state := step()
+		if v != "" {
+			return v, nil
+		}
+		if state != last {
+			last, since = state, time.Now()
+		} else if time.Since(since) > stall {
+			return "", fmt.Errorf("no progress for %v; last state seen:\n%s", stall, last)
+		}
+		time.Sleep(poll)
+	}
 }
 
 // killRuns ends every agent run and check job a test left, and returns only once their

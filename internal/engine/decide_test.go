@@ -651,6 +651,43 @@ func TestRow14WIPPerCheckout(t *testing.T) {
 	})
 }
 
+// TestRunningCardTakesRoomOnlyWhereItIsHeld: a card counts toward a checkout's wip only
+// while that checkout holds it, by its run or, with no run, by its consent.
+func TestRunningCardTakesRoomOnlyWhereItIsHeld(t *testing.T) {
+	const other = "another checkout"
+	noRun := card(state.Running, state.Exit)
+	elsewhere := card(state.Running, state.Exit)
+	elsewhere.Consent.Checkout = other
+	stepScope := card(state.Running, state.Exit)
+	stepScope.Consent.Scope, stepScope.Consent.Epoch = "step", "an older epoch"
+	ownRun := card(state.Running, state.Agent)
+	ownRun.Active = &state.Run{ID: "r1", Checkout: me}
+	otherRun := card(state.Running, state.Agent)
+	otherRun.Active = &state.Run{ID: "r1", Checkout: other}
+	otherLast := card(state.Running, state.Exit)
+	otherLast.LastRun = &state.Run{ID: "r1", Checkout: other}
+	idle := card(state.Idle, state.Enter)
+	for _, r := range []struct {
+		name string
+		c    state.Card
+		want bool
+	}{
+		{"no run, consent here", noRun, true},
+		{"no run, consent in another checkout", elsewhere, false},
+		{"no run, step consent of an older epoch", stepScope, false},
+		{"active run here", ownRun, true},
+		{"active run in another checkout", otherRun, false},
+		{"last run in another checkout", otherLast, false},
+		{"idle card", idle, false},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			if got := engine.RunsHere(r.c, me); got != r.want {
+				t.Errorf("runsHere = %v, want %v", got, r.want)
+			}
+		})
+	}
+}
+
 func TestRow14GatesOnlyWhatStartsAProcess(t *testing.T) {
 	taken := func(x *in) { x.env.SlotsTaken = 1 }
 	entered := at(idleCard()).job(enterJob(1, 0), exited(exitWith(0)))

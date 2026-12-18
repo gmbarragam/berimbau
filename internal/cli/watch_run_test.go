@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"berimbau/internal/cli"
+	"berimbau/internal/engine"
 	"berimbau/internal/flow"
+	"berimbau/internal/testenv"
 )
 
 const gated = "[[step]]\nid = \"plan\"\nagents = [{ name = \"ok\" }]\nnext = \"review\"\n\n[[step]]\nid = \"review\"\ngate = \"human\"\n"
@@ -245,6 +247,37 @@ func TestTickWatchCutShortIsQuiet(t *testing.T) {
 	}
 }
 
+// TestTickWatchReleasesTheWorkspaceOfACutShortTurn: a turn can stop at MaxActs on the very
+// act that ends the card, before its workspace is released. The watch runs the tick that
+// releases it. The chain lengths put that act at every place around the bound.
+func TestTickWatchReleasesTheWorkspaceOfACutShortTurn(t *testing.T) {
+	for steps := engine.MaxActs - 6; steps <= engine.MaxActs; steps++ {
+		t.Run(fmt.Sprintf("%d steps", steps), func(t *testing.T) {
+			var board strings.Builder
+			board.WriteString("workspace = \".berimbau/workspace\"\n[[step]]\nid = \"s0\"\nenter = [{ check = \"ready\" }]\n")
+			for i := 1; i < steps; i++ {
+				fmt.Fprintf(&board, "next = \"s%d\"\n[[step]]\nid = \"s%d\"\n", i, i)
+			}
+			p := newProject(t, board.String(), map[string]string{
+				"checks/ready": "true",
+				"workspace":    `d="$PWD/ws-$2"; case $1 in prepare) mkdir -p "$d"; echo "$d" ;; release) rmdir "$d" ;; esac`,
+			})
+			p.run("update", "--yes")
+			var c card
+			p.ok(&c, "add", "long")
+			out, errOut, code := p.run("tick", "--watch", "--interval", "1s")
+			var view card
+			p.ok(&view, "card", c.ID)
+			if code != 0 || view.Status != "done" {
+				t.Fatalf("watch: exit %d, card %+v\n%s\n%s", code, view, out, errOut)
+			}
+			if left, _ := filepath.Glob(filepath.Join(p.root, "ws-*")); len(left) != 0 {
+				t.Errorf("the watch ended with the done card's workspace still there: %v\n%s", left, out)
+			}
+		})
+	}
+}
+
 func TestTickOnceSaysCutShort(t *testing.T) {
 	const warning = "stopped after 16 acts; the next tick goes on"
 	p, c := cutShortProject(t)
@@ -289,11 +322,7 @@ func idleWatch(t *testing.T) (p *project, out, errb *syncBuf, done chan int) {
 	go func() {
 		done <- cli.Main([]string{"tick", "--watch", "--forever", "--interval", "10s"}, strings.NewReader(""), out, errb, func(string) flow.Repo { return p.fake })
 	}()
-	for end := time.Now().Add(20 * time.Second); !strings.Contains(errb.String(), idleSays); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("the watch never went idle:\n%s\n%s", out.String(), errb.String())
-		}
-	}
+	testenv.Eventually(t, "the watch to go idle", func() bool { return strings.Contains(errb.String(), idleSays) })
 	return p, out, errb, done
 }
 
@@ -346,12 +375,8 @@ func TestTickWatchSignalLeavesAgentsRunning(t *testing.T) {
 	go func() {
 		done <- cli.Main([]string{"tick", "--watch", "--interval", "1s"}, strings.NewReader(""), &out, &errb, func(string) flow.Repo { return p.fake })
 	}()
-	for end := time.Now().Add(20 * time.Second); !strings.Contains(out.String(), "launch sleeper"); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("the watch never launched the agent:\n%s\n%s", out.String(), errb.String())
-		}
-	}
-	time.Sleep(300 * time.Millisecond) // the watch is asleep now
+	testenv.Eventually(t, "the watch to launch the agent", func() bool { return strings.Contains(out.String(), "launch sleeper") })
+	time.Sleep(300 * time.Millisecond) // the watch is asleep now: the time passing is what is under test
 	if manual, _, code := p.run("tick"); code != 0 || strings.Contains(manual, "already running") {
 		t.Errorf("a tick while the watch sleeps: exit %d, %q", code, manual)
 	}

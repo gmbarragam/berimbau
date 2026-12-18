@@ -1111,11 +1111,15 @@ def capacity(w):
         w.write_config("store", wip=2)
         created = time.monotonic()
         ids = [new_card(repo, f"capacity {n} (wip 2)") for n, repo in enumerate(repos, 1)]
+        added = time.monotonic()
         started = watch("wip 2", ids, 2, created)
         woke = started[ids[0]] - created
         say(f"[{w.name}] wip 2: both ran at once; the first began {woke:.1f}s after new, the interval is {CAPACITY_INTERVAL}s")
-        if woke > CAPACITY_INTERVAL / 2:
-            raise Failure("serve waking on new", f"a start within {CAPACITY_INTERVAL / 2:.0f}s of new", f"{woke:.1f}s")
+        # The wake must beat the interval by far: half of it, plus what the two `new` commands took
+        # themselves (they ran before the start could, and on a starved machine they are slow too).
+        allowed = CAPACITY_INTERVAL / 2 + (added - created)
+        if woke > allowed:
+            raise Failure("serve waking on new", f"a start within {allowed:.1f}s of new", f"{woke:.1f}s")
     finally:
         child.terminate()  # the pid this scenario started, never a pattern
         try:
@@ -5255,11 +5259,20 @@ def shown(w, text):
     return text.replace(w.dir, "<tmp>").rstrip("\n")
 
 
-def until(step, ready, within=DONE_TIMEOUT):
+def until(step, ready, within=DONE_TIMEOUT, progress=None):
+    """Poll ready() until true. With progress (a function giving the state to watch), `within` is a
+    stall window that restarts whenever that state changes, so a slow machine takes longer but a
+    stuck board still fails, naming the last state seen."""
     deadline = time.monotonic() + within
+    last = progress() if progress else None
     while not ready():
+        if progress:
+            now = progress()
+            if now != last:
+                last, deadline = now, time.monotonic() + within
         if time.monotonic() > deadline:
-            raise Failure(step, f"it within {within}s", "a timeout")
+            seen = f"no progress for {within}s, last state {last!r}" if progress else "a timeout"
+            raise Failure(step, f"it within {within}s", seen)
         time.sleep(0.2)
 
 
@@ -5505,7 +5518,11 @@ def shared_board_on(w, proxy, keys):
         status = {c["id"]: c["status"] for c in ana.cards()}
         return all(status[c] == "done" for ids in mine.values() for c in ids)
 
-    until("six cards done under two serves", both_serve)
+    def done_count():
+        return sorted(c["id"] for c in ana.cards() if c["status"] == "done")
+
+    # The window restarts with each card that reaches done: a loaded machine is slower, not stuck.
+    until("six cards done under two serves", both_serve, progress=done_count)
     for p, ids in mine.items():
         for c in ids:
             expect(f"who ran {p.name}'s card", (1, 1), (p.ran().count(c), (ana.ran() + bob.ran()).count(c)))
