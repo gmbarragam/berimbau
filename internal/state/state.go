@@ -86,7 +86,7 @@ type Card struct {
 	Steers          []Steer // pending steered messages, in event order; step changes keep them
 	Active          *Run    // the run the card is waiting on
 	LastRun         *Run    // last closed run of this epoch
-	ExitPassed      []int   // exit-check indexes passed for LastRun, or for the epoch in a checks-only step
+	ExitPassed      []int   // exit-check indexes passed for LastRun (a claim clears it), or for the epoch in a checks-only step
 	Open            []Run   // claimed or started and not ended, including orphans of stop, move and cancel
 	Warnings        []string
 	Since           Stamp // the record that last changed Status, Phase or Reason
@@ -378,6 +378,8 @@ func claimed(c *Card, r eventlog.Record, d any) string {
 	}
 	c.set(Running, Claimed)
 	c.Launches++
+	// A pass belongs to the run it judged: every new run starts with none.
+	c.ExitPassed = nil
 	c.Active = &run
 	c.Open = append(c.Open, run)
 	c.followClaim(r)
@@ -463,7 +465,6 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 	switch data.Outcome {
 	case "done":
 		c.set(Running, Exit)
-		c.ExitPassed = nil
 		if task := r.Text["card"]; task != "" {
 			c.Body = task
 		}

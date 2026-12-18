@@ -439,6 +439,11 @@ scenarios:
                 to the first commit) exits 1 naming the commit, PR mode exits 0,
                 and with the trailer in the commit --release exits 0.
 
+  stale-exit-pass
+                a step with exit checks lint and tests: the first run is done and
+                tests fails it, the second exits 76; after ok, both checks run
+                again, each logged for two different run ids.
+
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
 HOME, where the harness keeps its login, and moves only berimbau's own files to
@@ -2128,6 +2133,55 @@ def card_runs(w):
     expect("card on a terminal: run lines", 3, len(narrow))
     expect("card on a terminal: lines above 60 columns", [], [n for n in narrow if len(n) > 60])
     expect("card on a terminal: the question is cut", "…", narrow[1][-1:])
+
+
+def stale_exit_pass(w):
+    """An exit check that passed for one run is run again for the next run, after ok on its needs_human."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    log = os.path.join(w.dir, "agent")
+    os.makedirs(log)
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nagents = [{ name = "asker" }]\nmax_attempts = 5\n'
+          'exit = [{ check = "lint" }, { check = "tests" }]\n')
+    os.makedirs(os.path.join(w.repo, ".berimbau", "agents"), exist_ok=True)
+    os.makedirs(os.path.join(w.repo, ".berimbau", "checks"), exist_ok=True)
+    # Run 1 is done and tests fails it; run 2 asks a question; ok sends run 2 to its exit checks.
+    write(os.path.join(w.repo, ".berimbau", "agents", "asker"),
+          f'#!/bin/sh\necho run >> "{log}/runs"\nn=$(wc -l < "{log}/runs")\n'
+          'say() { printf \'{"text":{"summary":"%s"}}\' "$1" > "$BERIMBAU_RUN_DIR/meta.json"; }\n'
+          'if [ "$n" -eq 2 ]; then say "which one?"; exit 76; fi\n', 0o755)
+    write(os.path.join(w.repo, ".berimbau", "checks", "lint"),
+          f'#!/bin/sh\necho "lint check ran for run $BERIMBAU_RUN_ID" >> "{log}/checks"\n', 0o755)
+    write(os.path.join(w.repo, ".berimbau", "checks", "tests"),
+          f'#!/bin/sh\necho "tests check ran for run $BERIMBAU_RUN_ID" >> "{log}/checks"\n'
+          f'[ "$(grep -c "^tests" "{log}/checks")" -ge 2 ]\n', 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "ask once", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the new card", "none")
+
+    def tick_until(status):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            now = next(c for c in w.cards() if c.get("id") == card)
+            if now.get("status") == status:
+                return
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"card {card} {status} within {DONE_TIMEOUT}s", one_line(now))
+            w.berimbau("tick")
+            time.sleep(0.2)
+
+    tick_until("awaiting_human")
+    w.berimbau("ok", card)
+    tick_until("done")
+    seen = open(os.path.join(log, "checks"), encoding="utf-8").read()
+    say(f"[{w.name}] the checks ran:\n{seen.rstrip()}")
+    for name in ("lint", "tests"):
+        ids = [line.rsplit(" ", 1)[1] for line in seen.splitlines() if line.startswith(f"{name} check ran for run ")]
+        expect(f"{name} check runs", 2, len(ids))
+        expect(f"{name} check run ids differ", 2, len(set(ids)))
 
 
 def containment(w):
@@ -5880,6 +5934,7 @@ SCENARIOS = {
     "changed": changed,
     "help-examples": help_examples,
     "template-trailer": template_trailer,
+    "stale-exit-pass": stale_exit_pass,
 }
 
 

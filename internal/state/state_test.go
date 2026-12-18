@@ -732,6 +732,19 @@ func TestRunEndedCardTextBecomesTheBodyOnlyOnDone(t *testing.T) {
 	}
 }
 
+// BenchmarkFoldAttempts folds a card through two attempts, each claimed, run and judged.
+func BenchmarkFoldAttempts(b *testing.B) {
+	h := newHist().atExit()
+	h.add(check("exit", "pass", 0, strp(h.run)))
+	h.add(check("exit", "fail", 1, strp(h.run)))
+	h.claim(nil).start().end("done")
+	h.add(check("exit", "pass", 0, strp(h.run)))
+	b.ReportAllocs()
+	for b.Loop() {
+		state.Fold(h.h)
+	}
+}
+
 func TestNewRunStartsWithNoExitCheckPassed(t *testing.T) {
 	// attemptOne: run 1 done, exit check 0 passes, exit check 1 fails: idle, attempt used.
 	attemptOne := func() *hist {
