@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -552,7 +553,7 @@ func tick(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 type tickPass struct {
 	code  int    // the exit code of this tick
 	quiet bool   // it acted on nothing, warned of nothing and held nothing back
-	live  bool   // a card taken here still waits on the engine, not on a person (only with wantLive)
+	live  bool   // a card taken here still waits on the engine, not on a person, or a turn was cut short (only with wantLive)
 	seen  string // the board's fingerprint (only with wantLive); empty after a busy tick, which matches no board
 }
 
@@ -630,6 +631,9 @@ func tickOnce(asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo 
 		if err != nil {
 			return tickPass{code: exitCode(stderr, "tick", err)}
 		}
+		// A turn cut short has work left whatever its card's status says: a card that is done
+		// may still have its workspace to release.
+		p.live = p.live || slices.ContainsFunc(res.Cards, func(c engine.CardTick) bool { return c.CutShort })
 		if res.Busy {
 			p.seen = ""
 		}
