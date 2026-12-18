@@ -35,8 +35,15 @@ func System() Clock { return systemClock{} }
 
 var lowerULID = regexp.MustCompile(`^[0-7][0-9a-hjkmnp-tv-z]{25}$`)
 
-// Valid reports whether s is a ULID in the lowercase form berimbau writes.
-func Valid(s string) bool { return lowerULID.MatchString(s) }
+// lastTimePrefix is the 10 characters of the largest ULID time, 2^48-1 ms. An id
+// with that time is well formed, but New cannot mint one above it.
+const lastTimePrefix = "7zzzzzzzzz"
+
+// Valid reports whether s is a ULID in the lowercase form berimbau writes, and one
+// that a new id can follow: an id at the largest time would make New overflow.
+func Valid(s string) bool {
+	return lowerULID.MatchString(s) && !strings.HasPrefix(s, lastTimePrefix)
+}
 
 // Time is the millisecond an id was minted at, by its writer's clock.
 func Time(id string) (time.Time, error) {

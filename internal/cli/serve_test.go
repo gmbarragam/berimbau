@@ -120,6 +120,25 @@ func TestServeTicksEveryBoardOncePerPass(t *testing.T) {
 	}
 }
 
+func TestServeReportsAPanickingBoardAndTicksTheOthers(t *testing.T) {
+	var ticked []string
+	var stderr bytes.Buffer
+	code := cli.ServeLoop(context.Background(), time.Second, true, fixed("/a", "/b", "/c"),
+		func(b boards.Board) error {
+			if b.Path == "/b" {
+				panic("ids: ulid: time too big")
+			}
+			ticked = append(ticked, b.Path)
+			return nil
+		}, noSleep, &stderr)
+	if code == 0 || !reflect.DeepEqual(ticked, []string{"/a", "/c"}) {
+		t.Fatalf("exit %d, ticked %v", code, ticked)
+	}
+	if out := stderr.String(); !strings.Contains(out, "/b") || !strings.Contains(out, "time too big") {
+		t.Fatalf("stderr does not name the board and the panic: %q", out)
+	}
+}
+
 func TestServeReloadsRegistry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "boards.toml")
 	if _, err := boards.AddReport(path, "/a"); err != nil {
