@@ -114,7 +114,9 @@ TOP-LEVEL KEYS
     key_file   required. File that holds your personal aim_ key (a relative
                path is relative to config.toml's directory).
     workspace  default "berimbau".
-    project    default: the project's directory name, lowercased.
+    project    default: the project's directory name, lowercased. It is chosen
+               per board: status --all and service status read this file with
+               no board, so they do not check it.
   Keys of the other kind are errors.
   Each machine keeps a cache of the pages it has read, one per store: the file
   root, or the url, workspace and project. Changing any of them, even to another
