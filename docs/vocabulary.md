@@ -232,6 +232,8 @@ several roles has one row that lists them in `kind`.
 | `two-way-door` | file, entry of `initfiles/auto-merge/` | the script that says whether a change is cheap to revert: `scripts/two-way-door` here, `.berimbau/two-way-door` in a board `init` wrote |
 | `merge` | step id | merges the pull request of a two-way door while auto-merge is on |
 | `merger` | agent | the script agent of the `merge` step |
+| `spike` | step id | of this repository's board: an agent answers a question with evidence, and a person asks again or ends it |
+| `spiker` | agent | the agent of the `spike` step |
 | `merged` | check | the pull request of the current branch is merged |
 | `enabled` | `auto-merge` key | whether the board merges two-way doors itself |
 | `review_by` | `auto-merge` key | the last day it merges; a person then sets a new one |

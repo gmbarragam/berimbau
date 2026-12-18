@@ -56,3 +56,9 @@ weight = 0                     # a few minutes of a cheap agent that pushes or m
                                # builds. An engine older than weight 0 refuses this file: upgrade before update.
 enter = [{ check = "ci-green" }, { check = "pr-synced" }]
 exit = [{ check = "merged" }]
+
+[[step]]                       # a question, not a change. No step leads here: `berimbau move <card> spike`
+id = "spike"
+role = "plan"
+agents = [{ name = "spiker" }]
+gate = "human"                 # `back <card> "<question>"` runs another round on what is written so far; `ok` ends it
