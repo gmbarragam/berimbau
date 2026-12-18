@@ -86,13 +86,10 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	if err != nil {
 		return TickResult{}, err
 	}
-	var ff FlowFacts
-	err = t.timed("flowFacts", func() (err error) { ff, err = e.flowFacts(ctx, snap.Board); return })
-	if err != nil {
+	t.runs = runsDir(e.d.Root)
+	if err := t.readFlow(ctx, snap.Board); err != nil {
 		return TickResult{}, err
 	}
-	t.log, t.runs, t.flow = e.writerOn(ff.Local), runsDir(e.d.Root), ff
-	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: e.d.Actor.Machine, Checkout: e.d.Actor.Checkout}
 	hs := snap.Cards
 	t.see(hs)
 	t.at("after snapshot")
@@ -173,7 +170,7 @@ type ticker struct {
 	e      *Engine
 	log    *eventlog.Log
 	runs   string
-	flow   FlowFacts                // read once, at the start
+	flow   FlowFacts                // read at the start and again after each wait, see readFlow
 	waited time.Duration            // spent in WaitCheck so far
 	locks  *heldLocks               // the project and machine locks, dropped while waiting for a check or running a workspace hook
 	lost   bool                     // a lock was taken while the tick waited: the tick stops, Busy
@@ -531,11 +528,29 @@ func (t *ticker) afterWait(ctx context.Context, machineWait time.Duration) error
 	}
 	t.countElsewhere(ctx)
 	t.seen = nil // the folds from before the wait, also when the read below fails
-	hs, err := t.log.LoadAll(ctx)
+	snap, err := t.log.Snapshot(ctx)
 	if err != nil {
 		return err
 	}
-	t.see(hs)
+	// A change to .berimbau/ made during the wait counts as at the start of the tick.
+	if err := t.readFlow(ctx, snap.Board); err != nil {
+		return err
+	}
+	t.see(snap.Cards)
+	return nil
+}
+
+// readFlow reads the flow again: this checkout's against the board's active one, taken
+// from board. The log the tick writes with carries the tree it found, so a claim records
+// the flow its run uses.
+func (t *ticker) readFlow(ctx context.Context, board eventlog.History) error {
+	var ff FlowFacts
+	err := t.timed("flowFacts", func() (err error) { ff, err = t.e.flowFacts(ctx, board); return })
+	if err != nil {
+		return err
+	}
+	t.flow, t.log = ff, t.e.writerOn(ff.Local)
+	t.log.Actor = event.Actor{Kind: event.ActorEngine, ID: "engine", Machine: t.e.d.Actor.Machine, Checkout: t.e.d.Actor.Checkout}
 	return nil
 }
 

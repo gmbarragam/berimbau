@@ -64,7 +64,7 @@ func waitBench(t *testing.T, secs string) (*bench, string) {
 	return waitBenchSaying(t, "sleep "+secs+"; exit 1") // a failed check is a check_result
 }
 
-func waitBenchSaying(t *testing.T, check string) (*bench, string) {
+func waitBenchSaying(t testing.TB, check string) (*bench, string) {
 	t.Helper()
 	b := newBench(t, slowPR, map[string]string{"agents/wait": waiting, "checks/slow": check})
 	release(t, b)
