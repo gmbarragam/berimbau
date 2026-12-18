@@ -434,7 +434,8 @@ func checkKey(c state.Card) string {
 
 // runsHere reports whether c is running in this checkout, and so occupies its step's
 // weight of the WIP: its run (the active one, else the one its exit checks judge) was
-// claimed here. A running card with no run, as in a checks-only step's exit, runs here.
+// claimed here. A running card with no run, as in a checks-only step's exit, runs where
+// its consent is valid.
 func runsHere(c state.Card, checkout string) bool {
 	if c.Status != state.Running {
 		return false
@@ -443,7 +444,11 @@ func runsHere(c state.Card, checkout string) bool {
 	if r == nil {
 		r = c.LastRun
 	}
-	return r == nil || r.Checkout == checkout
+	if r == nil {
+		held, _ := c.ConsentFor(checkout)
+		return held
+	}
+	return r.Checkout == checkout
 }
 
 // isChecking reports whether c takes its step's weight of this checkout's WIP before its
