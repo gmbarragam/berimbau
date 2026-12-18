@@ -48,7 +48,9 @@ func TestParkedByCheckShowsOutputAndReason(t *testing.T) {
 			if out := p.text("inbox"); !strings.Contains(out, "needs migration 004") || !strings.Contains(out, tc.reason) {
 				t.Errorf("inbox:\n%s", out)
 			}
-			var inbox struct{ Items []struct{ Card, Reason, Detail string } }
+			var inbox struct {
+				Items []struct{ Card, Reason, Detail string }
+			}
 			p.ok(&inbox, "inbox")
 			if len(inbox.Items) != 1 || inbox.Items[0].Reason != tc.reason || inbox.Items[0].Detail != "needs migration 004\n" {
 				t.Errorf("inbox --json %+v", inbox.Items)

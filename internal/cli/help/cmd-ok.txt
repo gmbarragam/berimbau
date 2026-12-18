@@ -23,9 +23,9 @@ Only the gate's owner may approve: the card's owner, else this visit's
 assignee, else the step's owner; with none of them, anyone. Anyone else is
 refused.
 
-ok fails on every other card: enter_check_fail, attempts_exhausted and
-the other holds. Use `back`, `move` or `stop` there (see: berimbau help
-cards).
+ok fails on every other card: enter_check_fail, exit_check_needs_human,
+attempts_exhausted and the other holds. Use `back`, `move` or `stop` there
+(see: berimbau help cards).
 
 A person's command: refused inside an agent or a check.
 

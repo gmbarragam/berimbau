@@ -378,7 +378,7 @@ func TestCardsTopicNamesEveryStatusAndHold(t *testing.T) {
 	// Reasons made at run time: "<phase>_check_<outcome>" in state.checkResult and the
 	// agent's own exit 76 in state.runEnded. They are not constants, so they are listed.
 	reasons = append(reasons, "enter_check_fail", "enter_check_needs_human", "when_check_needs_human",
-		"agent_needs_human")
+		"agent_needs_human", "exit_check_needs_human")
 	if len(statuses) < 8 || len(reasons) < 8 || len(holds) < 8 {
 		t.Fatalf("read too few constants: %v %v %v", statuses, reasons, holds)
 	}

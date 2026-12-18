@@ -207,6 +207,12 @@ scenarios:
                 again with the reason in the file BERIMBAU_FEEDBACK names, and the
                 card then ends done.
 
+  check-parked-detail  takes a few seconds. An enter check that exits 1 and an
+                exit check that exits 76, both printing a line: card, status,
+                inbox and inbox --json show the reason (enter_check_fail,
+                exit_check_needs_human) and the line as detail; ok refuses, back
+                reruns, stop works.
+
   timeout-note  takes about 3 s. A step with a 2s timeout: the first agent writes
                 a file and outlives it; the second prints the file and what
                 BERIMBAU_FEEDBACK holds, the note of the timed-out run.
@@ -1937,6 +1943,62 @@ def back(w):
             raise Failure("tick", f"card {card} done within {DONE_TIMEOUT}s", "not done")
         w.berimbau("tick")
         time.sleep(0.2)
+
+
+def check_parked_detail(w):
+    """A card a check parked shows the check's reason and output in status, inbox and card."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "first"\nagents = [{ name = "ok" }]\nenter = [{ check = "entry" }]\nnext = "second"\n\n'
+          '[[step]]\nid = "second"\nagents = [{ name = "ok" }]\nexit = [{ check = "late" }]\n')
+    for kind, name, body in (("agents", "ok", "true"),
+                             ("checks", "entry", "echo 'missing migration 004'\nexit 1"),
+                             ("checks", "late", "echo 'needs a person: ship it?'\nexit 76")):
+        os.makedirs(os.path.join(w.repo, ".berimbau", kind), exist_ok=True)
+        write(os.path.join(w.repo, ".berimbau", kind, name), f"#!/bin/sh\n{body}\n", 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "parked by a check", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the new card", "none")
+
+    def shows(reason, words, detail):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while True:
+            now = w.json("card", card, "--json")
+            if now.get("status") == "awaiting_human":
+                break
+            if time.monotonic() > deadline:
+                raise Failure("tick", f"card {card} awaiting_human within {DONE_TIMEOUT}s", one_line(now))
+            w.berimbau("tick")
+            time.sleep(0.2)
+        expect(f"card --json reason ({reason})", reason, now.get("reason"))
+        expect(f"card --json detail ({reason})", detail + "\n", now.get("detail"))
+        status = w.berimbau("status").stdout  # status says the reason in words, not the output
+        if words not in status:
+            raise Failure("status", repr(words), one_line(status, 600))
+        for cmd in (("inbox",), ("card", card)):
+            out = w.berimbau(*cmd).stdout
+            if reason not in out or detail not in out:
+                raise Failure(" ".join(cmd), f"{reason!r} and {detail!r}", one_line(out, 600))
+        items = w.json("inbox", "--json").get("items", [])
+        expect(f"inbox --json ({reason})", [(reason, detail + "\n")],
+               [(i.get("reason"), i.get("detail")) for i in items])
+
+    enter = ("enter_check_fail", "an enter check failed", "missing migration 004")
+    late = ("exit_check_needs_human", "an exit check needs you", "needs a person: ship it?")
+    shows(*enter)
+    w.berimbau("ok", card, want=1)
+    w.berimbau("back", card, "fixed it")
+    shows(*enter)
+    w.berimbau("move", card, "second")
+    shows(*late)
+    w.berimbau("ok", card, want=1)
+    w.berimbau("back", card, "decided")
+    shows(*late)
+    w.berimbau("stop", card)
+    expect("card --json status after stop", "stopped", w.json("card", card, "--json").get("status"))
 
 
 def timeout_note(w):
@@ -5666,6 +5728,7 @@ SCENARIOS = {
     "stats": stats,
     "pr-body": pr_body,
     "back": back,
+    "check-parked-detail": check_parked_detail,
     "timeout-note": timeout_note,
     "containment": containment,
     "card-runs": card_runs,

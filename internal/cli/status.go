@@ -36,16 +36,20 @@ const (
 
 // reasonWords says a card's reason code in plain words; a code it lacks prints as itself.
 var reasonWords = map[string]string{
-	engine.ReasonAttemptsExhausted: "used all its attempts",
-	engine.ReasonResumesExhausted:  "used all its resumes",
-	engine.ReasonNoAgentMatched:    "no agent of the step matches",
-	engine.ReasonGate:              "waits for your approval",
-	engine.ReasonBoardChanged:      "the board changed under it",
-	engine.ReasonWorkspaceFailed:   "its workspace could not be prepared",
-	engine.ReasonTooHeavy:          "weighs more than this checkout's wip",
-	engine.ReasonNotYetRepeated:    "said not_yet 3 times with no new commit",
-	state.ReasonLogTampered:        "a page of its log cannot be read",
-	state.ReasonAgentNeedsHuman:    "the agent asks for you",
+	engine.ReasonAttemptsExhausted:  "used all its attempts",
+	engine.ReasonResumesExhausted:   "used all its resumes",
+	engine.ReasonNoAgentMatched:     "no agent of the step matches",
+	engine.ReasonGate:               "waits for your approval",
+	engine.ReasonBoardChanged:       "the board changed under it",
+	engine.ReasonWorkspaceFailed:    "its workspace could not be prepared",
+	engine.ReasonTooHeavy:           "weighs more than this checkout's wip",
+	engine.ReasonNotYetRepeated:     "said not_yet 3 times with no new commit",
+	state.ReasonLogTampered:         "a page of its log cannot be read",
+	state.ReasonAgentNeedsHuman:     "the agent asks for you",
+	"enter_check_fail":              "an enter check failed",
+	"enter_check_needs_human":       "an enter check needs you",
+	"when_check_needs_human":        "a when check needs you",
+	state.ReasonExitCheckNeedsHuman: "an exit check needs you",
 }
 
 // statusGroups are the headers of status, in the order they print.

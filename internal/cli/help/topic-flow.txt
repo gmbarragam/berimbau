@@ -65,7 +65,8 @@ WHAT TICK DOES IN A STEP
   1. Holds: the card must be taken here, on the board's active flow (below).
   2. Enter checks, in order. Exit 0 passes; 75 tries again next tick; 76 or
      any failure parks the card awaiting_human (enter_check_needs_human,
-     enter_check_fail) with the check's output as detail.
+     enter_check_fail) with the check's output as detail. An exit check that
+     exits 76 parks it too (exit_check_needs_human), with its output as detail.
   3. Routing: the first entry whose `when` checks all pass runs. A `when` check
      that fails only skips the entry, so put an entry with no `when` last as
      the fallback. If none matches the card parks (no_agent_matched).
