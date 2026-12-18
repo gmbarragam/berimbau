@@ -81,7 +81,10 @@ WHAT TICK DOES IN A STEP
      parks awaiting_human. Failure: uses one attempt, the check's output
      becomes the agent's feedback (BERIMBAU_FEEDBACK) and the agent runs again.
      This is the review loop: make the reviewer the exit check of the fix
-     step, and the loop is capped by max_attempts.
+     step, and the loop is capped by max_attempts. Exit checks must pass for
+     the run whose work moves on: a check that passed for an earlier run is
+     run again, and a person's `ok` on an agent's needs_human does not waive
+     them: every exit check runs again for the new run.
   6. All passed: with gate = "human" the card parks at its gate (reason gate)
      until a person approves; then it goes to `next`, or becomes done.
 Exit 77 from an enter or exit check means landed: the card's work is already

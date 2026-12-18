@@ -475,6 +475,19 @@ func withStale(rc engine.RunCheck, p contract.Proc) engine.RunCheck {
 	return rc
 }
 
+// TestOkOnNeedsHumanRunsEveryExitCheck: the card an `ok` on an agent's needs_human leaves
+// in the exit phase carries no pass from an earlier run (the fold clears it at the claim),
+// so Decide starts at exit check 0 and, once it passes, goes on to check 1.
+func TestOkOnNeedsHumanRunsEveryExitCheck(t *testing.T) {
+	a := run(runA, me)
+	decide(t, []row{
+		{"no check passed for this run: check 0 first", at(exitCard(a)),
+			engine.RunCheck{Job: exitJob(runA, 0), Check: routed.Exit[0], Timeout: limits.CheckTimeout, Run: ptr(ended(a, "done"))}},
+		{"check 0 passed for this run: check 1 next", at(exitCard(a, 0)),
+			engine.RunCheck{Job: exitJob(runA, 1), Check: routed.Exit[1], Timeout: limits.CheckTimeout, Run: ptr(ended(a, "done"))}},
+	})
+}
+
 func TestRow10AfterExitChecks(t *testing.T) {
 	a := run(runA, me)
 	gated, last, gatedLast, gatedChecks := routed, routed, routed, checksOnly
