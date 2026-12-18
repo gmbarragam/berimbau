@@ -1,3 +1,4 @@
 plan ✓ ─▸ build ✓ ─▸ pr ✓ ─▸ review ● ─▸ validate ─▸ merge ─▸ done
                              ↺ review ✗ 1/3: "no test for partial payment"
                              ✗ exhausted → waits for you → back goes to review
+also: spike
