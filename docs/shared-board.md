@@ -68,7 +68,8 @@ M a few days.
 - **Claims.** Both machines cannot run one card. Consent is one per card: the later `take` moves it. The create-only
   claim page decides between ticks that do race.
 - **The project lock** (`.berimbau/runs/.lock`) is a `flock` in one checkout. It protects that checkout's ticks and
-  commands and nothing across machines. This was read from the code (`internal/engine/lock.go`);
+  commands and nothing across machines. A tick does not hold it (nor the machine lock) while a check wait or a workspace
+  hook runs; a card's `runs/<card>/workspace.lock` keeps two hook runs for it from overlapping. This was read from the code (`internal/engine/lock.go`);
   the races above are consistent with it.
 - **`wip`, reservation, pause** are per machine or checkout.
 - **Flow versions.** The active flow is board-wide.

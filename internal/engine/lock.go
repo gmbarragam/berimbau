@@ -35,7 +35,15 @@ func (e *Engine) acquire() (*heldLocks, error) {
 	return h, nil
 }
 
-// reacquire takes both locks, project first, with wait 0. It skips a lock it holds.
+// machineLockWait is how long a tick waits for the machine lock once it holds the
+// project lock. Boards of one serve tick at the same time and share that lock, which a
+// tick holds only to count the other boards and launch (never for a hook or a check
+// wait), so a short wait lets them take turns instead of ending each other's tick Busy.
+// The project lock is never waited for.
+const machineLockWait = 2 * time.Second
+
+// reacquire takes both locks, project first, the project lock with wait 0 and the
+// machine lock with machineLockWait. It skips a lock it holds.
 func (h *heldLocks) reacquire() error {
 	if h.unlockProject == nil {
 		unlock, err := h.e.lock(0)
@@ -45,7 +53,7 @@ func (h *heldLocks) reacquire() error {
 		h.unlockProject = unlock
 	}
 	if m := h.e.d.Machine; m != nil && h.unlockMach == nil {
-		unlock, err := lock(m.LockPath, 0)
+		unlock, err := lock(m.LockPath, machineLockWait)
 		if err != nil {
 			h.release()
 			return err

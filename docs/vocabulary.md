@@ -157,6 +157,7 @@ several roles has one row that lists them in `kind`.
 | `path` | TOML key of `boards.toml`; JSON key of `stats`, `lessons` and `boards` | the absolute project root of a registered board |
 | `config` | TOML key of `boards.toml`; JSON key of `copy-store` | optional absolute path of the `config.toml` this board runs with, for `serve` and `--all`; default the machine's. In `copy-store`, the destination config |
 | `max_wip` | TOML key of `boards.toml` | optional cap of the board's units of the machine's `wip` |
+| `workspace.lock` | file (`.berimbau/runs/<card>/workspace.lock`) | a flock held, with no wait, for the length of one workspace hook run of that card: two ticks never run its hook at once. Local to the checkout; no event |
 | `launch.lock` | file | in the state directory (`$XDG_STATE_HOME/berimbau`): the machine lock a tick holds while it counts the other boards and launches |
 | `wake` | file | in the state directory: its mtime says a command wrote an event, so `serve` ticks without waiting out its interval; a hint, never state |
 | `-i` | flag | short for `--interactive` |

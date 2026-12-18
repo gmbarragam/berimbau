@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,27 @@ import (
 	"berimbau/internal/boards"
 	"berimbau/internal/cli"
 )
+
+// ticks records the boards a fake tick saw: boards tick at the same time, so it is
+// locked and its list comes sorted.
+type ticks struct {
+	mu    sync.Mutex
+	paths []string
+}
+
+func (k *ticks) add(p string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.paths = append(k.paths, p)
+}
+
+func (k *ticks) sorted() []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	out := slices.Clone(k.paths)
+	slices.Sort(out)
+	return out
+}
 
 // serveBound is how long a test waits for a tick that must not be held up.
 const serveBound = 5 * time.Second

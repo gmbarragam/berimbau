@@ -157,9 +157,18 @@ func TestTwoTicksNeverRunTheSameHookTwice(t *testing.T) {
 	c := b.newCard("")
 	ch := b.tickInBackground()
 	b.hookStarted()
-	res, err := b.engine().Tick(ctx)
-	if err != nil || res.Busy {
-		t.Fatalf("the second tick: busy %v, %v; want it to run", res.Busy, err)
+	second := b.tickInBackground()
+	var res engine.TickResult
+	select {
+	case o := <-second:
+		if res = o.res; o.err != nil || res.Busy {
+			b.endHook(ch)
+			t.Fatalf("the second tick: busy %v, %v; want it to run", res.Busy, o.err)
+		}
+	case <-time.After(hookBound):
+		// It is in a second hook of its own: the card's lock did not keep it out.
+		b.releaseHook()
+		t.Fatalf("the second tick is stuck in the hook: the card's workspace.lock did not skip it (hook starts: %d)", b.lines("starts"))
 	}
 	for _, cr := range res.Cards {
 		if cr.Err != nil || len(cr.Warnings) > 0 {

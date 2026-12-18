@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -56,6 +57,7 @@ func serveCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	var seen int64
 	// A new process has fetched nothing, so --once always fetches.
 	fetches := &fetchClock{now: time.Now}
+	stderr = lockedOf(stderr) // boards tick at the same time: their lines stay whole
 	return serveLoop(ctx, a.interval, a.once,
 		func() (*boards.Registry, error) { seen = machine.WakeStamp(); return boards.LoadReal(file) },
 		func(b boards.Board) error {
@@ -94,38 +96,100 @@ func writeAtomic(path string, data []byte) error {
 	return atomicfile.Write(path, data, 0o644)
 }
 
-// serveLoop is `serve`: each pass reloads the registry and ticks every board in file
-// order; a board that fails is logged and skipped, never the end of the pass. A signal
-// ends it after the board in progress. With once it is one pass: 0 when every board
+// serveLoop is `serve`: each pass reloads the registry and starts a tick of every board
+// that is not still ticking from an earlier pass, all at the same time, so one board's
+// slow tick (a hung workspace hook) holds up no other. A board that fails is logged and
+// skipped, never the end of the pass. A signal ends it once the ticks in flight have
+// ended. With once it is one pass that waits for every tick: 0 when every board
 // ticked, 1 when any failed.
 func serveLoop(ctx context.Context, interval time.Duration, once bool,
 	load func() (*boards.Registry, error), tickBoard func(boards.Board) error,
 	sleep func(context.Context, time.Duration), stderr io.Writer) int {
+	log := lockedOf(stderr)
+	var (
+		inFlight sync.WaitGroup
+		mu       sync.Mutex
+		ticking  = map[string]bool{} // boards, by path, whose tick has not returned
+		failures int                 // failed ticks, read by once after its wait
+	)
+	// start ticks b in a goroutine of its own, unless its last tick is still running.
+	start := func(b boards.Board) {
+		mu.Lock()
+		defer mu.Unlock()
+		if ticking[b.Path] {
+			return
+		}
+		ticking[b.Path] = true
+		inFlight.Add(1)
+		go func() {
+			defer inFlight.Done()
+			err := tickRecovered(tickBoard, b)
+			mu.Lock()
+			delete(ticking, b.Path)
+			if err != nil {
+				failures++
+			}
+			mu.Unlock()
+			if err != nil {
+				fmt.Fprintf(log, "berimbau serve: %s: %v\n", b.Path, err)
+			}
+		}()
+	}
 	pass := func() (int, bool) {
 		reg, err := load()
 		failed := err != nil
 		switch {
 		case err != nil:
-			fmt.Fprintf(stderr, "berimbau serve: %v\n", err)
+			fmt.Fprintf(log, "berimbau serve: %v\n", err)
 		case len(reg.Boards) == 0:
-			fmt.Fprintln(stderr, "berimbau serve: no boards registered (berimbau init registers one)")
+			fmt.Fprintln(log, "berimbau serve: no boards registered (berimbau init registers one)")
 		default:
 			for _, b := range reg.Boards {
-				if err := tickRecovered(tickBoard, b); err != nil {
-					fmt.Fprintf(stderr, "berimbau serve: %s: %v\n", b.Path, err)
-					failed = true
-				}
 				if ctx.Err() != nil {
-					return exitOK, true
+					break
 				}
+				start(b)
+			}
+			if once || ctx.Err() != nil {
+				inFlight.Wait()
+			}
+			if ctx.Err() != nil {
+				return exitOK, true
 			}
 		}
+		mu.Lock()
+		failed = failed || failures > 0
+		mu.Unlock()
 		if failed && once {
 			return exitInvalid, true
 		}
 		return exitOK, once
 	}
-	return runLoop(ctx, interval, pass, sleep, func() int { return exitOK })
+	code := runLoop(ctx, interval, pass, sleep, func() int { return exitOK })
+	inFlight.Wait() // a signal during the sleep: the ticks in flight end first
+	return code
+}
+
+// lockedWriter serialises the writes of the boards that tick at the same time, so the
+// lines of their failures never interleave.
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+// lockedOf is w as a lockedWriter, w itself when it is one: every writer of one
+// stream must share the one lock.
+func lockedOf(w io.Writer) *lockedWriter {
+	if l, ok := w.(*lockedWriter); ok {
+		return l
+	}
+	return &lockedWriter{w: w}
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // tickRecovered ticks one board and turns a panic into that board's error, so one
@@ -190,11 +254,14 @@ const fetchInterval = 5 * time.Minute
 // monotonic reading, so a wall clock that steps changes nothing.
 type fetchClock struct {
 	now  func() time.Time
+	mu   sync.Mutex // boards tick at the same time, each asking for its own path
 	last map[string]time.Time
 }
 
 // due reports whether the board at path is to be fetched now, and records that it is.
 func (c *fetchClock) due(path string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	now := c.now()
 	if at, ok := c.last[path]; ok && now.Sub(at) < fetchInterval {
 		return false
