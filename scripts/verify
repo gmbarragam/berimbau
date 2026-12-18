@@ -190,7 +190,14 @@ scenarios:
                 workspace is recorded, the directory removed, then ticked to done:
                 the hook's log has two prepare lines.
 
-  install       about 1 s. The built binary is tarred as berimbau_<os>_<arch>.tar.gz
+  serve-hung-hook
+                two registered boards; board A's workspace hook is sleep 600
+                (check_timeout 8s). serve --once runs in the background: board
+                B's agent starts within a few seconds, add and status on A
+                answer meanwhile, and serve ends after the hook timed out, with
+                A's card awaiting_human (workspace_failed).
+
+  install      about 1 s. The built binary is tarred as berimbau_<os>_<arch>.tar.gz
                 with a checksums.txt and served on 127.0.0.1 by python3 -m http.server
                 (stopped by its pid); sh install.sh, with HOME, BERIMBAU_BIN_DIR and
                 BERIMBAU_RELEASE_URL in the throwaway directory, installs it: the
@@ -439,6 +446,12 @@ scenarios:
                 changed (no go test), with a change in leaf (leaf alone) and with
                 one in internal/state (it and its importers, direct or not).
 
+  concurrent-checkouts
+                needs bash, git and python3. Two checkouts of one board on one
+                file store, through internal/engine/testdata/concurrency: after
+                `ok` at a gate in one, `take` in the other runs the agent no
+                second time and the card ends done (f2.sh); a card whose
+                checkout is gone is taken over and ticked (dead-checkout.sh).
   help-examples
                 a board with a human gate and a `berimbau` shim on PATH. It reads
                 every `example:` line of every command's help (berimbau <name>
@@ -462,7 +475,7 @@ scenarios:
                 a step with exit checks lint and tests: the first run is done and
                 tests fails it, the second exits 76; after ok, both checks run
                 again, each logged for two different run ids.
-  deleted-page  a local board with two cards. One card's first event page is
+  deleted-page a local board with two cards. One card's first event page is
                 overwritten in the file store (a forged second version), status
                 reads it through the cache, then the page is deleted from the
                 store. status --json still lists both cards, and card on the
@@ -1779,6 +1792,88 @@ def workspace_moved(w):
     lines = open(log, encoding="utf-8").read().splitlines()
     say(f"[{w.name}] hook log: {lines}")
     expect("prepare lines in the hook log", 2, sum(1 for l in lines if l.startswith("prepare ")))
+
+
+HUNG_HOOK_BOUND = 5  # seconds: board B's agent starts, and A's commands answer, while A's hook hangs
+
+
+def serve_hung_hook(w):
+    """Board A's workspace hook hangs (sleep 600, check_timeout 8s): board B's card launches within a few seconds, add and status on A answer meanwhile, and serve --once ends after the hook times out, with A's card parked workspace_failed."""
+    repos = [w.repo, os.path.join(w.dir, "repo2")]
+    os.makedirs(repos[1])
+    w.write_config("store", wip=2)  # the machine has room for both boards' cards: A's waits for no one
+    env = w.env()
+    started =os.path.join(w.dir, "b-agent-started")
+    go = os.path.join(w.dir, "go")
+
+    def at(repo, *args, **kw):
+        return run(w.name, [w.binary, *args], repo, env, **kw)
+
+    def git(repo, *args):
+        return run(w.name, ["git", *args], repo, env)
+
+    for n, repo in enumerate(repos):
+        git(repo, "init", "-q", "-b", "main")
+        write(os.path.join(repo, "README.md"), "a throwaway project of scripts/verify\n")
+        git(repo, "add", "README.md")
+        git(repo, "commit", "-q", "-m", "first commit")
+        at(repo, "init", "--runner", "none")
+        trees = os.path.join(w.dir, "trees")
+        write(os.path.join(repo, ".berimbau", "board.toml"),
+              'workspace = ".berimbau/ws"\n\n[defaults]\ncheck_timeout = "8s"\n\n[[step]]\nid = "work"\n'
+              'agents = [{ name = "wait" }]\nexit = [{ check = "made" }]\n')
+        # Both boards hold the same files (they share one store, so one flow): the hook hangs
+        # in the project whose directory is named repo, which is board A's.
+        prepare = (f'if [ "$(basename "$BERIMBAU_PROJECT")" = repo ]; then exec sleep 600; fi; '
+                   f'mkdir -p {shlex.quote(trees)}/$2; echo {shlex.quote(trees)}/$2')
+        write(os.path.join(repo, ".berimbau", "ws"),
+              f'#!/bin/sh\ncase $1 in\nprepare) {prepare} ;;\nrelease) rm -rf {shlex.quote(trees)}/$2 ;;\nesac\n', 0o755)
+        agent = f"touch {shlex.quote(started)}; while [ ! -f {shlex.quote(go)} ]; do sleep 0.1; done"
+        for kind, name, body in (("agents", "wait", agent), ("checks", "made", "true")):
+            os.makedirs(os.path.join(repo, ".berimbau", kind), exist_ok=True)
+            write(os.path.join(repo, ".berimbau", kind, name), f"#!/bin/sh\n{body}\n", 0o755)
+        git(repo, "add", ".berimbau", ".gitignore")
+        git(repo, "commit", "-q", "-m", "add berimbau board")
+        at(repo, "update", "--yes")
+        at(repo, "add", f"serve card {n}")
+
+    try:
+        say(f"[{w.name}] $ berimbau serve --once   (in the background; board A's hook is sleep 600)")
+        serving = subprocess.Popen([w.binary, "serve", "--once"], cwd=repos[0], env=env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        began = time.monotonic()
+        while not os.path.exists(started):
+            if time.monotonic() - began > HUNG_HOOK_BOUND:
+                raise Failure("serve --once", f"board B's agent started within {HUNG_HOOK_BOUND}s of A's hook hanging",
+                              "it did not")
+            time.sleep(0.05)
+        say(f"[{w.name}] board B's agent started {time.monotonic() - began:.2f}s after serve began; A's hook is still hung")
+        if serving.poll() is not None:
+            raise Failure("serve --once", "still waiting for A's hook", "it had ended: " + one_line("".join(serving.communicate())))
+        # The hook runs with neither lock: A's commands answer within the bound.
+        asked = time.monotonic()
+        at(repos[0], "add", "--no-take", "a card added while the hook hangs", timeout=HUNG_HOOK_BOUND)
+        listed = at(repos[0], "status", "--json", timeout=HUNG_HOOK_BOUND)
+        say(f"[{w.name}] add and status on A answered {time.monotonic() - asked:.2f}s into the hang")
+        if "a card added while the hook hangs" not in listed.stdout:
+            raise Failure("status --json on A", "the card added meanwhile", one_line(listed.stdout))
+        if serving.poll() is not None:
+            raise Failure("serve --once", "still waiting for A's hook", "it had ended: " + one_line("".join(serving.communicate())))
+        out, err = serving.communicate(timeout=COMMAND_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Failure("serve --once", "an end soon after A's hook timed out", "it did not end")
+    finally:
+        write(go, "")
+    for text in (out, err):
+        if text:
+            say(text.rstrip("\n"))
+    say(f"[{w.name}] serve --once exit {serving.returncode}")
+    if serving.returncode not in (0, 1):
+        raise Failure("serve --once", "exit 0 or 1", f"exit {serving.returncode}")
+    parked = next((c for c in json.loads(at(repos[0], "status", "--json").stdout).get("cards", [])
+                   if c.get("title") == "serve card 0"), None)
+    expect("A's card after the hook timed out: status", "awaiting_human", parked and parked.get("status"))
+    expect("A's card after the hook timed out: reason", "workspace_failed", parked and parked.get("reason"))
 
 
 def install(w):
@@ -5799,6 +5894,22 @@ def examples_of(text):
     return found
 
 
+def concurrent_checkouts(w):
+    """Two checkouts, one store: a take after an ok, and a take of a card whose checkout is gone."""
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "internal", "engine", "testdata", "concurrency")
+    env = without(w.env(), "BERIMBAU_")
+    env["BB"] = w.binary
+    env["TMPDIR"] = w.dir
+    env["PATH"] = os.environ.get("PATH", "")
+    f2 = run(w.name, ["bash", os.path.join(here, "f2.sh")], w.dir, env, timeout=120).stdout
+    for want in ("runs before ok: 1", "runs after take+tick on B: 1", "status: done"):
+        if want not in f2:
+            raise Failure("f2.sh", want, one_line(f2))
+    dead = run(w.name, ["sh", os.path.join(here, "dead-checkout.sh")], w.dir, env, timeout=120).stdout
+    if dead.count("launch a (attempt 1)") != 2 or "already taken here" not in dead:
+        raise Failure("dead-checkout.sh", "the card taken over after its checkout's stop, then launched here", one_line(dead))
+
+
 def help_examples(w):
     """Every `example:` line of every command's help runs as written, on a card made for it."""
     def helped(*args, want=0):  # help texts and card lists are long: read them without the transcript
@@ -6127,6 +6238,7 @@ SCENARIOS = {
     "watch-wakes": watch_wakes,
     "lock-during-check": lock_during_check,
     "workspace-moved": workspace_moved,
+    "serve-hung-hook": serve_hung_hook,
     "install": install,
     "stats": stats,
     "pr-body": pr_body,
@@ -6168,6 +6280,7 @@ SCENARIOS = {
     "copy-store": copy_store,
     "help-groups": help_groups,
     "changed": changed,
+    "concurrent-checkouts": concurrent_checkouts,
     "help-examples": help_examples,
     "template-trailer": template_trailer,
     "stale-exit-pass": stale_exit_pass,

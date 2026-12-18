@@ -16,6 +16,7 @@ import (
 	"berimbau/internal/contract"
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
+	"berimbau/internal/ids"
 	"berimbau/internal/proc"
 	"berimbau/internal/stamp"
 	"berimbau/internal/state"
@@ -54,7 +55,9 @@ const MaxActs = 16
 // passes: every card settles what ended and uses the slot it holds,
 // then free room goes to the waiting cards and, under auto_take, to the free ones, then
 // 75s are asked again. It does not wait for the project lock: when another tick or a command holds
-// it, Tick returns Busy. A store that is unavailable stops the tick with
+// it, Tick returns Busy. The locks are also dropped while a workspace hook runs, so a
+// command or another board answers meanwhile; a tick that cannot take them back ends
+// Busy. A store that is unavailable stops the tick with
 // store.ErrUnavailable; any other failure stops only its card.
 func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	if err := e.loaded(); err != nil {
@@ -65,7 +68,8 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 		return TickResult{}, fmt.Errorf("%w", m.Err)
 	}
 	// Lock order is always the project lock, then the machine lock. The tick drops both
-	// while it waits for a check (see waitCheck).
+	// while it waits for a check (see waitCheck) and while a workspace hook runs (see
+	// hookUnlocked).
 	locks, err := e.acquire()
 	if errors.Is(err, errLockHeld) {
 		return TickResult{Busy: true}, nil
@@ -171,7 +175,7 @@ type ticker struct {
 	runs   string
 	flow   FlowFacts                // read once, at the start
 	waited time.Duration            // spent in WaitCheck so far
-	locks  *heldLocks               // the project and machine locks, dropped while waiting for a check
+	locks  *heldLocks               // the project and machine locks, dropped while waiting for a check or running a workspace hook
 	lost   bool                     // a lock was taken while the tick waited: the tick stops, Busy
 	held   map[string]time.Duration // time spent per phase, see timed; tests read it
 	began  time.Time                // when the tick took the project lock
@@ -505,16 +509,20 @@ func (t *ticker) countElsewhere(ctx context.Context) {
 	if err != nil {
 		// Unknown is never more room: nothing launches.
 		n = t.e.machineWIP()
-		t.warnings = append(t.warnings, fmt.Sprintf("could not count the other boards: %v", err))
+		// A recount after a wait or a hook fails the same way: the tick says it once.
+		if msg := fmt.Sprintf("could not count the other boards: %v", err); !slices.Contains(t.warnings, msg) {
+			t.warnings = append(t.warnings, msg)
+		}
 	}
 	t.elsewhere = n
 }
 
-// afterWait takes the locks again, with no wait, and brings what the tick knows up to
-// date with what other commands and boards did while it had none: the other boards'
-// count, and every card's slot. When a lock is held the tick is over: lost is set.
-func (t *ticker) afterWait(ctx context.Context) error {
-	if err := t.locks.reacquire(); err != nil {
+// afterWait takes the locks again, the project lock with no wait and the machine lock
+// with machineWait, and brings what the tick knows up to date with what other commands
+// and boards did while it had none: the other boards' count, and every card's slot.
+// When a lock is held the tick is over: lost is set.
+func (t *ticker) afterWait(ctx context.Context, machineWait time.Duration) error {
+	if err := t.locks.reacquire(machineWait); err != nil {
 		if errors.Is(err, errLockHeld) {
 			t.lost = true
 			return errLockLost
@@ -593,6 +601,9 @@ func (t *ticker) observe(c state.Card) (Facts, error) {
 		}
 		f.Runs[r.ID] = rf
 	}
+	if f.Strays, err = t.strays(c); err != nil {
+		return Facts{}, err
+	}
 	jobs, err := readJobs(cardJobs(t.runs, c.ID))
 	if err != nil {
 		return Facts{}, err
@@ -607,6 +618,44 @@ func (t *ticker) observe(c state.Card) (Facts, error) {
 		f.Workspace = usableWorkspace(f.Workspace)
 	}
 	return f, err
+}
+
+// strays reads the run directories of c that its fold does not hold open and that have no
+// exit yet. Directories that are not runs (jobs, feedback, the workspace record) have no
+// spec.json and are skipped by readRun's caller below.
+func (t *ticker) strays(c state.Card) (map[string]RunFacts, error) {
+	entries, err := os.ReadDir(filepath.Join(t.runs, c.ID))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for _, r := range c.Open {
+		known[r.ID] = true
+	}
+	out := map[string]RunFacts{}
+	for _, d := range entries {
+		dir := t.runDir(c.ID, d.Name())
+		if !d.IsDir() || known[d.Name()] || !ids.Valid(d.Name()) {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, contract.ProcFile)); err != nil {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(dir, contract.ExitFile)); err == nil {
+			continue
+		}
+		rf, err := readRun(dir, event.ProcID{})
+		if err != nil {
+			return nil, err
+		}
+		if rf.SupervisorAlive {
+			out[d.Name()] = rf
+		}
+	}
+	return out, nil
 }
 
 // readJobs reads every job directory under dir, a card's jobs directory.

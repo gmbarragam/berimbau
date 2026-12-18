@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -21,7 +22,11 @@ type Facts struct {
 	Now  time.Time
 	Mono proc.Instant        // the monotonic clock at Now: launch deadlines are judged by it, not by Now
 	Runs map[string]RunFacts // by run id: the Active run and every Open run of this checkout
-	Jobs map[JobID]RunFacts  // every check job directory of the card in this checkout
+	// Strays are the run directories of this checkout whose run is not Open and has no
+	// exit: its claim was launched here, then the fold refused it (the card changed
+	// after the tick decided). Only those with a live supervisor are kept.
+	Strays map[string]RunFacts
+	Jobs   map[JobID]RunFacts // every check job directory of the card in this checkout
 	// Workspace is the directory the workspace hook prepared for the card in this
 	// checkout, "" when none was. A recorded directory that is not there counts as
 	// none (the fact reader checks), except for an ended card, which keeps it to release.
@@ -480,6 +485,13 @@ func orphan(c state.Card, f Facts, env Env) Action {
 			return Backstop{Run: r, Proc: procOf(r, rf)}
 		}
 	}
+	// A run the fold never knew has no event to close: only its processes are left.
+	for _, id := range slices.Sorted(maps.Keys(f.Strays)) {
+		rf := f.Strays[id]
+		if lifeOf(rf, f) == alive {
+			return Backstop{Run: state.Run{ID: id}, Proc: procOf(state.Run{}, rf)}
+		}
+	}
 	return nil
 }
 
@@ -520,9 +532,10 @@ func running(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) 
 	case state.Exit:
 		r := c.LastRun
 		// A run's checks run in the checkout that ran it. Once every one passed there is
-		// nothing left to run on its tree, so a card that take moved here goes on from here:
-		// else an approval here leaves it in exit for good.
-		if r != nil && r.Checkout != env.Checkout && !passedAndTaken(c, st, env.Checkout) {
+		// nothing left to run on its tree, so a card that take moved here goes on from here.
+		// So does a card a person took here: they took it from the run's checkout, or from
+		// one that is gone, and an approval here would else leave it in exit for good.
+		if r != nil && r.Checkout != env.Checkout && !passedAndTaken(c, st, env.Checkout) && !takenByPerson(c, st, env.Checkout) {
 			return Nothing{}
 		}
 		if h := held(c, env); h != nil {
@@ -786,6 +799,15 @@ func passedAndTaken(c state.Card, st board.Step, checkout string) bool {
 	}
 	taken, _ := c.ConsentFor(checkout)
 	return taken && st.ID == c.Step
+}
+
+// takenByPerson reports whether a person took the card in checkout (not the engine's auto
+// take) after, or before, approving it: the exit checks that approval opened have no
+// other checkout to run in once the run's checkout lost the card.
+func takenByPerson(c state.Card, st board.Step, checkout string) bool {
+	taken, _ := c.ConsentFor(checkout)
+	return taken && st.ID == c.Step && c.Consent != nil && !c.Consent.Auto &&
+		slices.ContainsFunc(c.Approvals, func(a state.Approval) bool { return a.Step == c.Step })
 }
 
 func stepGone(c state.Card) Action {

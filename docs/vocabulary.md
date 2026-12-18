@@ -47,6 +47,9 @@ several roles has one row that lists them in `kind`.
 | `upstream.json` | file | in a board's `.berimbau/runs/`: what the last fetch saw of the upstream |
 | `head.json` | file | in a run directory: where the run started and the HEAD it had there |
 | `same_head` | field of `run_ended` | the run finished with the HEAD it started with |
+| `base` | field of an engine event | a digest of the person's events the writer had read when it decided; the fold ignores the decision when others came before it |
+| `decided on` | warning text | `ignored <kind> <id>: decided on <base>, the card changed (now <base>)`: an engine decision made before a person's command |
+| `concurrent-checkouts` | value of `--scenario` | two checkouts on one store: `ok` then `take`, and a card whose checkout is gone |
 | `not_yet_repeated` | card reason | the agent said `not_yet` 3 times in a row with no new commit |
 | `run_file_refused` | card reason | a file the engine reads from a run directory was not a regular file; the detail names it |
 | `run-file-fifo` | value of `--scenario` | an agent leaves a FIFO as meta.json: the card parks, and tick, stop and cancel return |
@@ -157,6 +160,7 @@ several roles has one row that lists them in `kind`.
 | `path` | TOML key of `boards.toml`; JSON key of `stats`, `lessons` and `boards` | the absolute project root of a registered board |
 | `config` | TOML key of `boards.toml`; JSON key of `copy-store` | optional absolute path of the `config.toml` this board runs with, for `serve` and `--all`; default the machine's. In `copy-store`, the destination config |
 | `max_wip` | TOML key of `boards.toml` | optional cap of the board's units of the machine's `wip` |
+| `workspace.lock` | file (`.berimbau/runs/<card>/workspace.lock`) | a flock held, with no wait, for the length of one workspace hook run of that card: two ticks never run its hook at once. Local to the checkout; no event |
 | `launch.lock` | file | in the state directory (`$XDG_STATE_HOME/berimbau`): the machine lock a tick holds while it counts the other boards and launches |
 | `wake` | file | in the state directory: its mtime says a command wrote an event, so `serve` ticks without waiting out its interval; a hint, never state |
 | `-i` | flag | short for `--interactive` |

@@ -68,7 +68,8 @@ M a few days.
 - **Claims.** Both machines cannot run one card. Consent is one per card: the later `take` moves it. The create-only
   claim page decides between ticks that do race.
 - **The project lock** (`.berimbau/runs/.lock`) is a `flock` in one checkout. It protects that checkout's ticks and
-  commands and nothing across machines. This was read from the code (`internal/engine/lock.go`);
+  commands and nothing across machines. A tick does not hold it (nor the machine lock) while a check wait or a workspace
+  hook runs; a card's `runs/<card>/workspace.lock` keeps two hook runs for it from overlapping. This was read from the code (`internal/engine/lock.go`);
   the races above are consistent with it.
 - **`wip`, reservation, pause** are per machine or checkout.
 - **Flow versions.** The active flow is board-wide.
@@ -238,6 +239,22 @@ this sum.
   tick, or 85 MiB an hour for each serve.
 - The cache does its part: requests do not grow with the board once warm. What the tick read optimization can
   still save is the list itself, and the repeated lists of a busy tick.
+
+## Two checkouts, one card
+
+An engine decision (a claim, `step_entered`, `card_done`, a park) lands only on the card as it was read. The
+engine writes, in `base`, a digest of the ids of the person's events it had folded (stop, cancel, move,
+take, ok, reject, assign, steer; the engine's own events and auto takes are left out, because the slot
+rule already settles two engines and a late engine event must not undo a decision already carried out).
+When the fold reaches such a decision and the person's events before it are others, it ignores the
+decision with the warning `decided on <base>, the card changed (now <base>)`. A person's event never
+carries a base and is never refused whatever the engine read. An event with no `base` (everything
+written by v0.2.0) folds as before.
+
+- A claim the fold ignored uses up its slot (`Card.Burned`: the next claim names the slot after it), since its page exists.
+- The supervisor's process is not left untracked: a tick that finds a run directory of its checkout with a live supervisor whose run is not open kills it through its cgroup (`supervise.Signal`), and writes no `run_ended` the fold would refuse. The supervisor itself does not read the store, so the claim is not checked before the agent starts; the next tick closes that window.
+- `take` of a stopped card whose stopped run belongs to another checkout is allowed (that checkout may be gone), and `take` after `ok` keeps the approval: the card's exit checks run in the checkout that holds it, and the agent is not run again.
+- An engine older than this change reads the event, ignores `base` (`encoding/json` does not reject unknown fields in `page.Decode`) and applies the decision as it did: no worse than before, but its fold differs from a newer engine's on a card where the two collide. This change does not raise `min_engine`: the divergence is bounded to the race it closes, and a board that wants every checkout to agree raises `min_engine` with the usual `flow_version_set`.
 
 ## The leads
 

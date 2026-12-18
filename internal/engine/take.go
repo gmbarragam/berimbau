@@ -45,7 +45,9 @@ func (e *Engine) Take(ctx context.Context, ref string) (Took, error) {
 		case c.Active != nil && c.Active.Checkout != here:
 			return event.Event{}, fmt.Errorf("card %s is running in checkout %s on %s: stop it there first",
 				c.ID, c.Active.Checkout, c.Active.Machine)
-		case c.Status == state.Stopped && slices.ContainsFunc(c.Open, func(r state.Run) bool { return r.ID == c.StoppedRun }):
+		// Only this checkout's tick closes a run of this checkout: a stopped run of another
+		// checkout, which may be gone, would else keep the card from being taken for good.
+		case c.Status == state.Stopped && slices.ContainsFunc(c.Open, func(r state.Run) bool { return r.ID == c.StoppedRun && r.Checkout == here }):
 			return event.Event{}, fmt.Errorf("run %s is still stopping: run `berimbau tick`, then take", c.StoppedRun)
 		case valid && c.FlowPin == ff.Active.Tree && c.Status != state.Stopped:
 			notes = append(notes, "already taken here")

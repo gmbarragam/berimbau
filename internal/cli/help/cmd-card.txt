@@ -6,6 +6,12 @@ detail of why it waits, the active run, its text, its runs, and then every
 event in order. It also lists pages the store holds that the engine skipped,
 and warnings (an event the engine ignored and why).
 
+A warning "decided on <base>, the card changed" is an engine event (a claim, a
+step entered, a card done, a park) that another checkout's person command
+overtook: the command is never refused, the engine's decision yields, and the
+next tick decides again on the card as it is. A process that decision started
+is stopped by the next tick of its checkout.
+
 The runs are one line each, the newest last: step, attempt, outcome, duration
 and the first line of the run's summary. On a terminal each line is cut to its
 width. An outcome is done, not_yet, needs_human, timeout, failed, stopped,

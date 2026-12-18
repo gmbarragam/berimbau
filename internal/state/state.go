@@ -89,7 +89,9 @@ type Card struct {
 	ExitPassed      []int   // exit-check indexes passed for LastRun (a claim clears it), or for the epoch in a checks-only step
 	Open            []Run   // claimed or started and not ended, including orphans of stop, move and cancel
 	Warnings        []string
-	Since           Stamp // the record that last changed Status, Phase or Reason
+	Since           Stamp  // the record that last changed Status, Phase or Reason
+	Burned          int    // claims for a slot that the fold refused in this visit
+	Seen            uint64 // the xor of a hash of each record id folded so far: which records this is
 	// NewerEvent is the id of the first record of a kind this berimbau does not know, ""
 	// when there is none. The fold skipped it and may be wrong, so the engine holds the card.
 	NewerEvent string
@@ -158,7 +160,16 @@ func (c Card) AgentNeedsHuman() bool {
 	return c.Status == AwaitingHuman && c.Reason == ReasonAgentNeedsHuman
 }
 
-func (c Card) NextSlot() string { return fmt.Sprintf("%s-%d", c.Epoch, c.Launches+1) }
+func (c Card) NextSlot() string { return fmt.Sprintf("%s-%d", c.Epoch, c.Launches+c.Burned+1) }
+
+// burn counts a claim for the next slot that the fold refused. Its page exists, so no
+// other claim can take that slot name: the next claim names the slot after it.
+func (c *Card) burn(r eventlog.Record) {
+	var d event.ClaimedData
+	if json.Unmarshal(r.Data, &d) == nil && d.Slot == c.NextSlot() {
+		c.Burned++
+	}
+}
 
 // EffectiveOwner is who decides the card's gates: the card owner, else this visit's
 // assignee, else the step's owner; "" means anyone.
@@ -217,9 +228,15 @@ func Replay(h eventlog.History, accepted func(before, after Card, r eventlog.Rec
 		prev := c
 		why := c.apply(r)
 		if why != "" {
+			if r.Kind == event.Claimed {
+				c.burn(r)
+			}
 			c.warn("ignored %s %s: %s", r.Kind, r.ID, why)
 		} else if c.Status != prev.Status || c.Phase != prev.Phase || c.Reason != prev.Reason {
 			c.Since = stampOf(r)
+		}
+		if byPerson(r) {
+			c.Seen ^= idHash(r.ID)
 		}
 		c.Head = r.ID
 		if why == "" && accepted != nil {
@@ -308,11 +325,65 @@ func (c *Card) apply(r eventlog.Record) string {
 	if c.Status == Cancelled && r.Kind != event.RunEnded {
 		return "the card is cancelled"
 	}
+	if decisions[r.Kind] {
+		if why := c.stale(r); why != "" {
+			return why
+		}
+	}
 	data, _ := event.NewData(r.Kind)
 	if err := json.Unmarshal(r.Data, data); err != nil {
 		return "data: " + err.Error()
 	}
 	return f(c, r, data)
+}
+
+// decisions are the engine's kinds that choose what the card does next. A run's own
+// events (run_started, run_ended, check_result) report what happened and always count.
+var decisions = map[event.Kind]bool{
+	event.Claimed: true, event.StepEntered: true, event.CardDone: true, event.Parked: true,
+}
+
+// Base names the person's records this card was folded from: what an engine event writes
+// as its Base. It is a digest of the set of their ids, so it does not depend on their
+// order or on any clock. Engine records are left out: two engines racing are settled by
+// the slot rule, and a late engine record must not undo a decision already carried out.
+func (c Card) Base() string { return fmt.Sprintf("%016x", c.Seen) }
+
+// byPerson reports whether r is a person's own decision: a people's kind that is not the
+// engine's auto take, which the claim rules settle (followClaim).
+func byPerson(r eventlog.Record) bool {
+	if !r.Kind.People() {
+		return false
+	}
+	var d event.TakenData
+	return r.Kind != event.Taken || json.Unmarshal(r.Data, &d) != nil || !d.Auto
+}
+
+func idHash(id string) uint64 {
+	h := uint64(14695981039346656037) // FNV-1a; the package stays free of I/O imports
+	for i := 0; i < len(id); i++ {
+		h = (h ^ uint64(id[i])) * 1099511628211
+	}
+	return h
+}
+
+// stale says why an engine decision is ignored: the person's records before it are not
+// the ones its writer folded, so a person wrote between the writer's read and its write
+// and the decision was made on an older card. An event with no Base, as
+// every older one, is never stale.
+func (c *Card) stale(r eventlog.Record) string {
+	if r.Base == "" {
+		return ""
+	}
+	var hex [16]byte // compared without allocating: the fold runs it on every decision
+	const digits = "0123456789abcdef"
+	for i := range hex {
+		hex[i] = digits[c.Seen>>(60-4*uint(i))&0xf]
+	}
+	if r.Base == string(hex[:]) {
+		return ""
+	}
+	return fmt.Sprintf("decided on %s, the card changed (now %s)", r.Base, c.Base())
 }
 
 // NewerMessage is what a person reads about a card with a NewerEvent.
@@ -359,7 +430,7 @@ func (c *Card) enterStep(r eventlog.Record, step, owner string, dropLeft bool) {
 	c.Visited = append(c.Visited, step)
 	c.set(Idle, Enter)
 	c.Epoch = r.ID
-	c.Launches, c.Attempts, c.Resumes = 0, 0, 0
+	c.Launches, c.Attempts, c.Resumes, c.Burned = 0, 0, 0, 0
 	c.Stalls, c.StallSummary = 0, ""
 	c.Feedback, c.ExitPassed, c.LastRun, c.Active = nil, nil, nil, nil
 	c.StepAssignee, c.AssigneeSet, c.GateApproved, c.StoppedRun, c.StoppedFrom = "", Stamp{}, false, "", nil
@@ -627,7 +698,10 @@ func taken(c *Card, r eventlog.Record, d any) string {
 		c.unstop(r.Actor.Checkout)
 	}
 	ranElsewhere := c.LastRun != nil && c.LastRun.Checkout != r.Actor.Checkout
-	if ranElsewhere && (c.Status == Interrupted || (c.Status == Running && c.Phase == Exit)) {
+	// A person's ok on this visit answered the run: its exit checks go on here, and the
+	// agent does not run again on an approval it already got.
+	okd := slices.ContainsFunc(c.Approvals, func(a Approval) bool { return a.Step == c.Step })
+	if ranElsewhere && (c.Status == Interrupted || (c.Status == Running && c.Phase == Exit && !okd)) {
 		// The run's directory, token and exit-check jobs live in its checkout, so the
 		// agent runs again here, on the same attempt.
 		c.set(Idle, Enter)
