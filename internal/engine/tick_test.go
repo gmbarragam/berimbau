@@ -762,6 +762,22 @@ wait`})
 	}
 }
 
+// TestAgentReadsTheTitleOfACardWithNoBody: the one-line card of `berimbau add "<words>"`
+// is all title, and its agent and its checks must see those words.
+func TestAgentReadsTheTitleOfACardWithNoBody(t *testing.T) {
+	t.Parallel()
+	b := newBench(t, "[[step]]\nid = \"fix\"\nagents = [{ name = \"dump\" }]\nexit = [{ check = \"look\" }]\n", map[string]string{
+		"agents/dump": `cat "$BERIMBAU_CARD" > "$OUT/agent-card"`,
+		"checks/look": `cat "$BERIMBAU_CARD" > "$OUT/check-card"`,
+	})
+	b.until(b.newCard("").ID, "done", is(state.Done))
+	for _, name := range []string{"agent-card", "check-card"} {
+		if got := b.read(name); got != "a card\n" {
+			t.Errorf("%s = %q, want the title", name, got)
+		}
+	}
+}
+
 func TestAgentGetsTheContractEnvironment(t *testing.T) {
 	t.Parallel()
 	if _, err := os.Stat("/proc/self/environ"); err != nil {
@@ -809,7 +825,7 @@ cat "$BERIMBAU_APPROVALS" > "$OUT/approvals"`,
 			t.Errorf("%s=%q, want %q", k, env[k], v)
 		}
 	}
-	if b.read("card") != "the card text" || strings.TrimSpace(b.read("params")) != `lang = "go"` || strings.TrimSpace(b.read("approvals")) != "[]" {
+	if b.read("card") != "a card\n\nthe card text" || strings.TrimSpace(b.read("params")) != `lang = "go"` || strings.TrimSpace(b.read("approvals")) != "[]" {
 		t.Errorf("card %q, params %q, approvals %q", b.read("card"), b.read("params"), b.read("approvals"))
 	}
 	if got := b.read("check-timeout"); got != "45\n" {

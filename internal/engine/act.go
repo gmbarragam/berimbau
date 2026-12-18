@@ -303,7 +303,7 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 	if err != nil {
 		return contract.Spec{}, err
 	}
-	for path, data := range map[string][]byte{in.Card: []byte(c.Body), in.Params: p.Bytes(), in.Approvals: approvals} {
+	for path, data := range map[string][]byte{in.Card: []byte(cardText(c)), in.Params: p.Bytes(), in.Approvals: approvals} {
 		if err := os.WriteFile(path, data, 0o644); err != nil {
 			return contract.Spec{}, err
 		}
@@ -318,6 +318,14 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 		Stdout: stdoutLog, Stderr: stderrLog,
 		Contain: contract.Contain{Tasks: t.e.d.Config.RunTasksMax, CPUPercent: t.e.d.Config.RunCPUPercent},
 	}, nil
+}
+
+// cardText is card.md: the title, then the body after a blank line when there is one.
+func cardText(c state.Card) string {
+	if c.Body == "" {
+		return c.Title + "\n"
+	}
+	return c.Title + "\n\n" + c.Body
 }
 
 // approvalsJSON is approvals.json: the card's approvals, already pruned by its epoch
