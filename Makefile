@@ -47,7 +47,9 @@ build:
 	commit=$$(git rev-parse HEAD) && \
 	go build -ldflags "-X berimbau/internal/engine.Version=$${v#v} -X berimbau/internal/engine.Commit=$$commit" -o "$(BIN)" ./cmd/berimbau
 
-# The runner's Python unit tests run beside go test: nothing else runs them.
+# The runner's Python unit tests and the uncached packages run beside the other packages'
+# go test, so the slowest of them (kit/runner) does not start only after the rest ends.
+# The Python tests are run by nothing else.
 # -trimpath keeps the checkout's directory out of the build ID, so one card's worktree
 # uses what another's left in Go's cache.
 test:
@@ -55,11 +57,15 @@ test:
 	apart=$$(go list $(RULE_PKGS) $(UNCACHED_PKGS)) || exit 1; \
 	pkgs=$$(echo "$$all" | grep -vxF "$$apart") || exit 1; \
 	py=$$(mktemp) || exit 1; \
-	trap 'rm -f "$$py"' EXIT; \
+	unc=$$(mktemp) || exit 1; \
+	trap 'rm -f "$$py" "$$unc"' EXIT; \
 	python3 -I -m unittest discover -s kit/runner -p test_runner.py >"$$py" 2>&1 & \
 	pypid=$$!; \
-	go test $(TEST_RACE) $(TEST_COUNT) -trimpath $$pkgs || { kill "$$pypid" 2>/dev/null; exit 1; }; \
-	go test $(TEST_RACE) -count=1 -trimpath $(UNCACHED_PKGS) || { kill "$$pypid" 2>/dev/null; exit 1; }; \
+	go test $(TEST_RACE) -count=1 -trimpath $(UNCACHED_PKGS) >"$$unc" 2>&1 & \
+	uncpid=$$!; \
+	go test $(TEST_RACE) $(TEST_COUNT) -trimpath $$pkgs || { kill "$$pypid" "$$uncpid" 2>/dev/null; exit 1; }; \
+	wait "$$uncpid" || { echo "go test of the uncached packages failed:"; cat "$$unc"; kill "$$pypid" 2>/dev/null; exit 1; }; \
+	cat "$$unc"; \
 	wait "$$pypid" || { echo "kit/runner/test_runner.py failed:"; cat "$$py"; exit 1; }
 
 # Never cached: these tests list packages and files with go and git, and run scripts.
