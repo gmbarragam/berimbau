@@ -155,6 +155,24 @@ func TestMaxWIPOneNeedsNoWorkspaceHook(t *testing.T) {
 	}
 }
 
+func TestMaxWIPNeverRaisesTheBoardConfigWIP(t *testing.T) {
+	p := newProject(t, plainSteps, nil)
+	xdg := t.TempDir()
+	t.Setenv("BERIMBAU_CONFIG", "")
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+
+	write(t, filepath.Join(xdg, "berimbau", "config.toml"),
+		"identity = \"github:ana\"\nmachine = \"laptop\"\nwip = 3\n", 0o644)
+	boardCfg := filepath.Join(t.TempDir(), "board-config.toml")
+	write(t, boardCfg, "identity = \"github:ana\"\nmachine = \"laptop\"\nwip = 1\n", 0o644)
+	register(t, boards.Board{Path: boards.Real(p.root), Config: boardCfg, MaxWIP: 2})
+
+	out, errOut, code := p.run("tick")
+	if code != 0 {
+		t.Fatalf("board config wip = 1 with max_wip = 2: exit %d\nstdout=%s\nstderr=%s", code, out, errOut)
+	}
+}
+
 func TestTickBusyWhenServeHoldsTheLock(t *testing.T) {
 	p := newProject(t, plainSteps, nil)
 	path, err := machine.LockPath()

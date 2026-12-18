@@ -496,7 +496,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 	if err == nil && boardErr != nil {
 		if cmd.board {
 			err = boardErr
-		} else {
+		} else if name != "status" { // status says it after the list
 			fmt.Fprintf(stderr, "berimbau %s: warning: no card advances until the board loads: %v\n", name, boardErr)
 		}
 	}
@@ -504,6 +504,14 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 		var out any
 		if out, err = cmd.run(context.Background(), e, a); err == nil {
 			err = showStatus(stdout, out, a)
+		}
+		if err == nil && name == "status" && boardErr != nil {
+			// On stderr with --json, which keeps stdout one document.
+			w := stdout
+			if a.json {
+				w = stderr
+			}
+			fmt.Fprintf(w, "berimbau status: warning: the board does not load, so no card advances: %v\n", boardErr)
 		}
 		if cmd.writes {
 			notifyPass(stderr, name, e)
@@ -889,7 +897,7 @@ func parse(name string, cmd command, args []string) (a call, err error) {
 }
 
 // open finds the project above the working directory and wires the engine to it. A
-// board.toml that does not load is boardErr, and the engine has no board.
+// board.toml that does not load is boardErr, and the engine gets board.Unloaded.
 func open(newRepo NewRepo) (e *engine.Engine, boardErr error, err error) {
 	root, err := projectRoot()
 	if err != nil {
@@ -932,14 +940,16 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 	maxWIP := entry.MaxWIP
 	capacity := cfg.WIP
 	if maxWIP > 0 {
-		capacity = maxWIP
+		capacity = min(capacity, maxWIP)
 	}
 	if mach != nil {
 		capacity = min(capacity, mach.WIP)
 	}
 	b, boardErr := board.Load(root)
-	if b != nil && capacity > 1 && b.Workspace == "" {
-		b, boardErr = nil, fmt.Errorf("config: %s: wip = %d needs a workspace hook: board.toml has no `workspace`, "+
+	if b == nil {
+		b = board.Unloaded(root)
+	} else if capacity > 1 && b.Workspace == "" {
+		b, boardErr = board.Unloaded(root), fmt.Errorf("config: %s: wip = %d needs a workspace hook: board.toml has no `workspace`, "+
 			"so up to %d cards would share one working tree; set wip = 1 or add the hook (berimbau help flow)", cfg.Path, capacity, capacity)
 	}
 	exe, err := os.Executable()
@@ -960,6 +970,7 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 		Config:     cfg,
 		Root:       root,
 		Board:      b,
+		BoardErr:   boardErr,
 		Actor:      event.Actor{Kind: event.ActorHuman, ID: cfg.Identity, Machine: cfg.Machine},
 		Supervisor: []string{exe, "__run"},
 	}), boardErr, nil

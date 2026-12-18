@@ -26,6 +26,22 @@ TOP-LEVEL KEYS
                of the card's steps, or for one step.
   kill_grace   default "10s". After TERM to a stopped or timed-out run's
                process group, how long before KILL.
+  run_tasks_max
+               default 4096; 0 is no limit. The most tasks (processes and
+               threads) one run may have at once. On Linux with a user systemd
+               every run lives in its own systemd scope, which is emptied when
+               the run ends (done, failed, timed out or stopped), even of a
+               process that called setsid; this key is the scope's TasksMax.
+               A run that hits it fails with "run hit its task limit
+               (run_tasks_max = N)". Without cgroup v2 under a user systemd
+               (no systemd-run, no $XDG_RUNTIME_DIR) a run is not contained:
+               only its process group is killed, and the card shows
+               "containment: off (<reason>)". Containment is also off when
+               BERIMBAU_CONTAIN_OFF is set in the environment of the command
+               that starts runs.
+  run_cpu_percent
+               default 0, which is off. The scope's CPUQuota, in percent of
+               one CPU (200 is two CPUs). Opt-in: it slows a legitimate build.
   inline_wait  default "20s". How long one tick waits, in total, for running
                checks before it returns and leaves them for the next tick.
                The wait does not hold the project lock.

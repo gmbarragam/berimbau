@@ -52,7 +52,8 @@ type Deps struct {
 	Repo       flow.Repo // the git checkout that holds Root/.berimbau
 	Config     *config.Config
 	Root       string        // the project: the directory holding .berimbau/
-	Board      *board.Board  // nil when board.toml does not load; New, Move and Tick need it
+	Board      *board.Board  // never nil: board.Unloaded(Root) when board.toml does not load
+	BoardErr   error         // why the real board did not load; nil when it did. New, Move and Tick refuse with it
 	Actor      event.Actor   // who runs commands; tick writes as the engine there. Open sets Actor.Checkout
 	Supervisor []string      // the command that is `berimbau __run`; tick appends the run directory
 	Signaler   Signaler      // nil: the run's supervisor, through supervise.Signal
@@ -130,8 +131,11 @@ type View struct {
 	Mine     bool            // taken here: the consent is valid in this checkout
 	RunsHere bool            // running, with the active run in this checkout
 	Progress json.RawMessage // a JSON object, or nil
-	Records  []eventlog.Record
-	Skipped  []eventlog.Skip
+	// Containment is "on" or "off (<reason>)" for the active run here, from its
+	// proc.json; empty when there is none.
+	Containment string
+	Records     []eventlog.Record
+	Skipped     []eventlog.Skip
 	// ReservedSince is when the card began to hold newer cards back in this checkout.
 	// Only Overview sets it, on at most one card.
 	ReservedSince *stamp.Wall
@@ -152,13 +156,20 @@ type View struct {
 func (e *Engine) view(c state.Card, env Env) View {
 	v := View{Card: c, Hold: e.holdOf(c, env), NotYours: e.notYours(c, env.Flow)}
 	v.Mine, _ = c.ConsentFor(e.d.Actor.Checkout)
-	if b := e.d.Board; b != nil && len(b.Repos.ByName) > 1 { // nil: it does not load
+	if b := e.d.Board; len(b.Repos.ByName) > 1 {
 		v.Repo, _, _ = b.Repo(c.Repo)
 	}
 	v.AutoTakeable = !e.d.Paused && e.autoTakes(c, env.Flow) && e.weight(c.Step) <= e.wip()
 	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {
 		v.RunsHere = c.Status == state.Running
-		v.Progress = contract.ReadProgress(filepath.Join(runsDir(e.d.Root), c.ID, r.ID))
+		dir := filepath.Join(runsDir(e.d.Root), c.ID, r.ID)
+		v.Progress = contract.ReadProgress(dir)
+		if p, err := contract.ReadProc(dir); err == nil {
+			v.Containment = "on"
+			if p.Cgroup == "" {
+				v.Containment = "off (" + cmp.Or(p.ContainOff, "not recorded") + ")"
+			}
+		}
 	}
 	return v
 }
@@ -181,6 +192,9 @@ func (e *Engine) New(ctx context.Context, title, body string) (state.Card, error
 // NewIn is New in the repository repo of the board's [repos]; "" is the default. The
 // event records the name, so changing the default later moves no card.
 func (e *Engine) NewIn(ctx context.Context, title, body, repo string) (state.Card, error) {
+	if err := e.loaded(); err != nil {
+		return state.Card{}, err
+	}
 	name, title, err := e.newCard(title, repo)
 	if err != nil {
 		return state.Card{}, err
@@ -206,6 +220,9 @@ func (e *Engine) NewIn(ctx context.Context, title, body, repo string) (state.Car
 // there, or its reservation was and this call finished it: title, body and repo are then
 // not read, not even to refuse them.
 func (e *Engine) NewKeyed(ctx context.Context, title, body, repo, key string) (c state.Card, existed bool, err error) {
+	if err := e.loaded(); err != nil {
+		return state.Card{}, false, err
+	}
 	if err := page.CallerText("key", "key", key); err != nil {
 		return state.Card{}, false, err
 	}
@@ -307,6 +324,9 @@ func (e *Engine) cardCreated(ctx context.Context, l *eventlog.Log, title, body, 
 // Move sends the card to a step, re-entering it when it is the card's own step. It
 // bypasses gates, except that only its owner moves a card out of an owned gate.
 func (e *Engine) Move(ctx context.Context, ref, to, reason string) (state.Card, error) {
+	if err := e.loaded(); err != nil {
+		return state.Card{}, err
+	}
 	st, ok := e.d.Board.Step(to)
 	if !ok {
 		return state.Card{}, fmt.Errorf("no step %q in the board (steps: %s)", to, strings.Join(e.d.Board.StepIDs(), ", "))
@@ -473,11 +493,18 @@ func (e *Engine) markReserver(views []View) {
 	}
 }
 
-// weight is the units a card of step takes. Without a board every step weighs 1.
-func (e *Engine) weight(step string) int {
-	if e.d.Board == nil {
-		return 1
+// loaded is nil when the board loaded, else why it did not. A command that needs the
+// board's steps, repositories or jobs returns it before it reads or writes anything.
+func (e *Engine) loaded() error {
+	if e.d.BoardErr != nil {
+		return fmt.Errorf("board does not load: %w", e.d.BoardErr)
 	}
+	return nil
+}
+
+// weight is the units a card of step takes. An unloaded board has no steps, so every
+// step weighs the engine default.
+func (e *Engine) weight(step string) int {
 	return e.d.Board.Limits(step).Units()
 }
 
@@ -486,7 +513,7 @@ func (e *Engine) weight(step string) int {
 func (e *Engine) wip() int {
 	c := max(e.d.Config.WIP, 1)
 	if e.d.MaxWIP > 0 {
-		c = e.d.MaxWIP
+		c = min(c, e.d.MaxWIP)
 	}
 	if m := e.machineWIP(); m > 0 {
 		c = min(c, m)

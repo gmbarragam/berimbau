@@ -3,6 +3,7 @@
 package supervise
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -43,14 +44,67 @@ func Launch(self []string, dir string, s contract.Spec) (contract.Proc, error) {
 		return contract.Proc{}, err
 	}
 	defer logf.Close()
+	argv, unit, off := wrap(self, dir, s.Contain)
+	if v := os.Getenv(containOffEnv); v != "" {
+		argv, unit, off = append(slices.Clone(self), dir), "", v
+	}
+	if off == "" {
+		start := logSize(logf)
+		p, err := launch(argv, dir, logf, unit, "")
+		if err == nil {
+			return p, nil
+		}
+		// systemd-run refused and nothing ran: start the supervisor as before. Its refusal
+		// is printed; a supervisor that failed in silence is not retried.
+		if logSize(logf) == start {
+			return contract.Proc{}, err
+		}
+		if _, serr := os.Stat(filepath.Join(dir, contract.SupervisorLock)); serr == nil {
+			return contract.Proc{}, err
+		}
+		off = "systemd-run failed: " + lastLines(logf, start)
+		fmt.Fprintf(logf, "containment: off (%s)\n", off)
+		argv = append(slices.Clone(self), dir)
+	}
+	return launch(argv, dir, logf, "", off)
+}
+
+func logSize(f *os.File) int64 {
+	fi, err := f.Stat()
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}
+
+// lastLines is what was written to f after offset from, on one line.
+func lastLines(f *os.File, from int64) string {
+	b, err := os.ReadFile(f.Name())
+	if err != nil || int64(len(b)) <= from {
+		return "no output"
+	}
+	return strings.Join(strings.Fields(string(b[from:])), " ")
+}
+
+// launch starts argv as a supervisor in its own session and waits for its proc.json.
+// unit, when set, is the scope wrap made for the run; off, when set, is passed on as
+// the reason the run is not contained.
+func launch(argv []string, dir string, logf *os.File, unit, off string) (contract.Proc, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return contract.Proc{}, err
 	}
 	defer r.Close()
-
-	cmd := exec.Command(self[0], append(slices.Clone(self[1:]), dir)...)
-	cmd.Env = append(os.Environ(), readyEnv+"=3")
+	cmd := exec.Command(argv[0], argv[1:]...)
+	// A scope named in this process's own environment belongs to another run.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, scopeEnv+"=") })
+	cmd.Env = append(cmd.Env, readyEnv+"=3")
+	if unit != "" {
+		cmd.Env = append(cmd.Env, scopeEnv+"="+unit)
+	}
+	if off != "" {
+		cmd.Env = append(cmd.Env, containOffEnv+"="+off)
+	}
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.ExtraFiles = []*os.File{w}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -68,6 +122,14 @@ func Launch(self []string, dir string, s contract.Spec) (contract.Proc, error) {
 	}
 	return p, nil
 }
+
+// containOffEnv carries from Launch to the supervisor the reason the run is not in a
+// scope. Set in Launch's own environment, it also turns containment off.
+const containOffEnv = "BERIMBAU_CONTAIN_OFF"
+
+// scopeEnv carries from Launch to the supervisor the unit name of the scope wrap made
+// for the run: the only cgroup the supervisor may empty.
+const scopeEnv = "BERIMBAU_CONTAIN_SCOPE"
 
 // Main is the supervisor (`berimbau __run <dir>`). It returns 0 once exit.json is
 // written, and 1 when it started nothing: LaunchBy has passed, another supervisor
@@ -107,6 +169,13 @@ func Main(dir string) int {
 	signal.Notify(stop, syscall.SIGTERM)
 
 	self := proc.Self()
+	cgroup, off := ownCgroup(os.Getenv(scopeEnv))
+	if cgroup != "" {
+		logf("containment: on cgroup=%s tasks_max=%d", cgroup, s.Contain.Tasks)
+	} else {
+		off = cmp.Or(os.Getenv(containOffEnv), off)
+		logf("containment: off (%s)", off)
+	}
 	// Read before the agent exists: the supervisor can be scheduled again long after the
 	// agent began to run, and that time belongs to the run.
 	started := time.Now()
@@ -116,7 +185,7 @@ func Main(dir string) int {
 		werr := contract.WriteExit(dir, contract.Exit{Code: contract.CodeExecFailed, Err: err.Error(), EndedAt: stamp.Of(started),
 			DurationMs: new(int64), EndedMono: endedMono(logf)})
 		if werr == nil {
-			werr = contract.CreateProc(dir, contract.Proc{Supervisor: self, StartedAt: stamp.Of(started)})
+			werr = contract.CreateProc(dir, contract.Proc{Supervisor: self, StartedAt: stamp.Of(started), Cgroup: cgroup, ContainOff: off})
 		}
 		if werr != nil {
 			logf("%v", werr)
@@ -126,7 +195,7 @@ func Main(dir string) int {
 	}
 	pgid := cmd.Process.Pid
 	tok, _ := proc.OS{}.Token(pgid)
-	p := contract.Proc{Supervisor: self, Agent: event.ProcID{PID: pgid, Start: tok}, StartedAt: stamp.Of(started)}
+	p := contract.Proc{Supervisor: self, Agent: event.ProcID{PID: pgid, Start: tok}, StartedAt: stamp.Of(started), Cgroup: cgroup, ContainOff: off}
 	if s.Timeout > 0 {
 		p.Deadline = stamp.Of(started.Add(s.Timeout))
 	}
@@ -141,6 +210,23 @@ func Main(dir string) int {
 	}
 
 	ex := wait(cmd, s, stop)
+	if cgroup != "" {
+		// Everything the run started, even past setsid, is in the scope: kill it all
+		// but this supervisor before exit.json says the run is over.
+		killed, err := sweep(cgroup, os.Getpid())
+		for _, pid := range killed {
+			if pid != pgid {
+				ex.Reaped++
+			}
+		}
+		logf("contain: killed %d process(es) at end of run", ex.Reaped)
+		if err != nil {
+			logf("%v", err)
+		}
+		if ex.TaskLimit = taskLimitHit(cgroup, s.Contain.Tasks); ex.TaskLimit > 0 && ex.Code != 0 && ex.Err == "" {
+			ex.Err = fmt.Sprintf("run hit its task limit (run_tasks_max = %d)", ex.TaskLimit)
+		}
+	}
 	// Both reads carry a monotonic reading, so Sub uses it: a wall-clock step
 	// between them changes EndedAt but not the duration.
 	ended := time.Now()
@@ -292,6 +378,16 @@ func Signal(dir string, p contract.Proc) error {
 			}
 		}
 	}
-	_, err := proc.KillGroup(sys, p.Agent, syscall.SIGKILL)
-	return err
+	return Reap(p)
+}
+
+// Reap kills what is left of a run whose supervisor is gone: everything in its
+// cgroup when it had one, and its agent group under proc.KillGroup's guard.
+func Reap(p contract.Proc) error {
+	var cerr error
+	if p.Cgroup != "" {
+		_, cerr = sweep(p.Cgroup, 0)
+	}
+	_, err := proc.KillGroup(proc.OS{}, p.Agent, syscall.SIGKILL)
+	return errors.Join(cerr, err)
 }

@@ -2,6 +2,9 @@ usage: berimbau stop <card> [<reason>] [--json]
 
 Pauses a card where it is. If an agent or check of the card runs in this
 checkout, its process group gets TERM, then KILL after kill_grace (config).
+Where the run lives in a systemd scope (Linux with a user systemd; see
+`berimbau help config`, run_tasks_max), everything left in the scope is killed
+too; otherwise only the process group is, and the card shows "containment: off".
 The card stays in its step with status stopped, and tick leaves it alone.
 
 To continue: `berimbau take <card>` (or `berimbau move`). A run that was

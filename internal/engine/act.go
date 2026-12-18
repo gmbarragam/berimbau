@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -283,6 +282,7 @@ func (t *ticker) prepare(c state.Card, dir string, params map[string]any, in con
 		Argv: argv, Dir: cmp.Or(in.Workspace, t.e.d.Root), Env: contract.Env(in, os.LookupEnv),
 		Timeout: timeout, Grace: t.e.d.Config.KillGrace, LaunchBy: stamp.Of(t.now().Add(launchWindow)), LaunchByMono: mono.Add(launchWindow),
 		Stdout: stdoutLog, Stderr: stderrLog,
+		Contain: contract.Contain{Tasks: t.e.d.Config.RunTasksMax, CPUPercent: t.e.d.Config.RunCPUPercent},
 	}, nil
 }
 
@@ -370,6 +370,9 @@ func (t *ticker) runEnded(card string, r state.Run, outcome string, ex *contract
 		"changes":   capText(meta.Text.Changes, maxRunText),
 		"card":      capText(meta.Text.Card, maxCardText),
 	}
+	if ex != nil && ex.Err != "" && text["summary"] == "" {
+		text["summary"] = ex.Err // a failure the supervisor named, such as the task limit
+	}
 	maps.DeleteFunc(text, func(_, v string) bool { return v == "" })
 	return d, text
 }
@@ -435,8 +438,7 @@ func textOf(name, s string) map[string]string {
 // killGroup kills what is left of p's agent group, under the guard against a reused
 // pid. A zero Proc kills nothing.
 func killGroup(p contract.Proc) error {
-	_, err := proc.KillGroup(proc.OS{}, p.Agent, syscall.SIGKILL)
-	return err
+	return supervise.Reap(p)
 }
 
 func (t *ticker) runCheck(c state.Card, a RunCheck) error {

@@ -23,13 +23,16 @@ import (
 )
 
 type Config struct {
-	Path       string // absolute path of the file Load read; agents and checks get it as BERIMBAU_CONFIG
-	Identity   string // github:login; the actor id of every command
-	Machine    string
-	Consent    string        // card | step: how long a take holds (state.Card.ConsentFor)
-	KillGrace  time.Duration // TERM → KILL
-	InlineWait time.Duration // per tick, total wait for checks before yielding
-	WIP        int           // capacity of a checkout in step weight units; more than 1 needs a workspace hook
+	Path      string // absolute path of the file Load read; agents and checks get it as BERIMBAU_CONFIG
+	Identity  string // github:login; the actor id of every command
+	Machine   string
+	Consent   string        // card | step: how long a take holds (state.Card.ConsentFor)
+	KillGrace time.Duration // TERM → KILL
+	// RunTasksMax and RunCPUPercent limit each run's cgroup scope; 0 is no limit.
+	RunTasksMax   int
+	RunCPUPercent int
+	InlineWait    time.Duration // per tick, total wait for checks before yielding
+	WIP           int           // capacity of a checkout in step weight units; more than 1 needs a workspace hook
 	// ReserveAfter is how long a card waits for room before it holds newer cards back
 	// (engine.Env.Reserved): nil never (pure backfill), 0 at once (strict FIFO).
 	// Load defaults it to 10 minutes.
@@ -80,15 +83,17 @@ func (s Store) ID() string {
 
 // File is the shape of config.toml.
 type File struct {
-	Identity     string `toml:"identity"`
-	Machine      string `toml:"machine"`
-	Consent      string `toml:"consent"`
-	KillGrace    string `toml:"kill_grace"`
-	InlineWait   string `toml:"inline_wait"`
-	WIP          *int   `toml:"wip"`
-	ReserveAfter string `toml:"reserve_after"`
-	AutoTake     bool   `toml:"auto_take"`
-	Store        struct {
+	Identity      string `toml:"identity"`
+	Machine       string `toml:"machine"`
+	Consent       string `toml:"consent"`
+	KillGrace     string `toml:"kill_grace"`
+	InlineWait    string `toml:"inline_wait"`
+	RunTasksMax   *int   `toml:"run_tasks_max"`
+	RunCPUPercent *int   `toml:"run_cpu_percent"`
+	WIP           *int   `toml:"wip"`
+	ReserveAfter  string `toml:"reserve_after"`
+	AutoTake      bool   `toml:"auto_take"`
+	Store         struct {
 		Kind      string `toml:"kind"`
 		Root      string `toml:"root"`
 		URL       string `toml:"url"`
@@ -187,6 +192,20 @@ func Load(path, project string) (*Config, error) {
 			add("%s %q is not a duration such as \"10s\"", d.name, d.raw)
 		}
 		*d.out = v
+	}
+	c.RunTasksMax = 4096
+	for _, n := range []struct {
+		key string
+		v   *int
+		out *int
+	}{{"run_tasks_max", f.RunTasksMax, &c.RunTasksMax}, {"run_cpu_percent", f.RunCPUPercent, &c.RunCPUPercent}} {
+		if n.v == nil {
+			continue
+		}
+		if *n.v < 0 {
+			add("%s %d must be 0 (no limit) or more", n.key, *n.v)
+		}
+		*n.out = *n.v
 	}
 	c.WIP = 1
 	if f.WIP != nil {

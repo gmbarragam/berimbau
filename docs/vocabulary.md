@@ -273,6 +273,14 @@ several roles has one row that lists them in `kind`.
 | `machine` | `config.toml` key; JSON key of `status --all --json` | the name of this machine; in the JSON, `{"used", "wip"}`: the units the boards use of the machine's `wip`, and `error` when the machine config does not load; `service status --json` has `machine_error` for the same |
 | `consent` | `config.toml` key | whether a take covers a card or one step |
 | `kill_grace` | `config.toml` key | time between TERM and KILL |
+| `run_tasks_max` | `config.toml` key | the most tasks one run's cgroup scope may hold; 0 is no limit |
+| `run_cpu_percent` | `config.toml` key | the scope's CPU quota in percent of one CPU; 0 is off |
+| `containment` | concept; line of `status <card>` and of supervisor.log | whether a run lives in its own systemd scope, `on` or `off (<reason>)` |
+| `contain_off` | JSON key of proc.json | why containment is off |
+| `reaped` | JSON key of exit.json | processes besides the agent the end-of-run kill found in the run's scope |
+| `task_limit` | JSON key of exit.json | the `run_tasks_max` a run hit; absent when it did not |
+| `BERIMBAU_CONTAIN_OFF` | variable of the command that starts runs; of the supervisor | set, it turns containment off; Launch also passes the reason to the supervisor in it |
+| `BERIMBAU_CONTAIN_SCOPE` | variable of the supervisor | the unit name of the systemd scope Launch made for this run: the only cgroup the supervisor empties at the run's end |
 | `inline_wait` | `config.toml` key | how long a tick waits for checks |
 | `wip` | `config.toml` key | capacity of a checkout, in step weights; in the machine config, of the whole machine |
 | `reserve_after` | `config.toml` key | how long a card waits for room before it holds newer ones back |
