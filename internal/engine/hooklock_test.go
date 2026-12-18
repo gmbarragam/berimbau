@@ -18,8 +18,10 @@ import (
 )
 
 // hookBound is how long a test waits for something that must happen at once, or for a
-// hook to start. A hook that never starts is a failure, not a hang.
-const hookBound = 10 * time.Second
+// hook to start. A hook that never starts is a failure, not a hang. What it catches is a wait
+// with no end (the hook is held until the test releases it), so it is long: a busy machine
+// took more than 10 s.
+const hookBound = time.Minute
 
 // gatedHook is a workspace hook whose prepare touches $OUT/started, appends the card to
 // $OUT/starts and waits for $OUT/release (a hook of FAIL=prepare then exits 1).
