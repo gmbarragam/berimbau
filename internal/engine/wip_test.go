@@ -102,10 +102,18 @@ func (b *bench) moveToPR(card string) {
 // checkExited waits until n check jobs of card have left exit.json.
 func (b *bench) checkExited(card string, n int) {
 	b.t.Helper()
-	eventually(b.t, "the check's exit.json", func() bool {
+	last, since := "", time.Now()
+	for ; ; time.Sleep(10 * time.Millisecond) {
 		exits, err := filepath.Glob(filepath.Join(b.root, ".berimbau", "runs", card, "jobs", "*", "*", contract.ExitFile))
-		return err == nil && len(exits) == n
-	})
+		if err == nil && len(exits) == n {
+			return
+		}
+		if s := b.stallState(card); s != last { // the supervisor starting is progress
+			last, since = s, time.Now()
+		} else if time.Since(since) > stallWindow {
+			b.t.Fatalf("the check's exit.json (%d of %d) never came, and nothing changed for %v: %s", len(exits), n, stallWindow, last)
+		}
+	}
 }
 
 func (b *bench) wantStatus(card string, s state.Status) {

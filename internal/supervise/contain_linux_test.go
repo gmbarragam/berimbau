@@ -134,6 +134,12 @@ func TestSweepSurvivorsReported(t *testing.T) {
 	}
 }
 
+// sweepLaunchWindow is the launch deadline of TestMainSweepsItsCgroup. The test is not about
+// the deadline (TestNoStartAfterLaunchByMono is), so it is far past any stall of the test
+// process: a stalled process once took about 3 minutes, and Main then rightly refused to
+// start. Main only compares against the deadline once; it never waits for it.
+const sweepLaunchWindow = time.Hour
+
 // TestMainSweepsItsCgroup runs the supervisor over a fake cgroup tree: a process the
 // agent left behind is killed and counted, and a pids.events max line fails the run
 // with the limit named.
@@ -160,8 +166,8 @@ func TestMainSweepsItsCgroup(t *testing.T) {
 	}
 	dir := t.TempDir()
 	if err := contract.WriteSpec(dir, contract.Spec{
-		Argv: []string{"/bin/sh", "-c", "exit 3"}, Dir: dir, LaunchByMono: mono.Add(30 * time.Second),
-		LaunchBy: stamp.Of(time.Now().Add(30 * time.Second)), Contain: contract.Contain{Tasks: 3},
+		Argv: []string{"/bin/sh", "-c", "exit 3"}, Dir: dir, LaunchByMono: mono.Add(sweepLaunchWindow),
+		LaunchBy: stamp.Of(time.Now().Add(sweepLaunchWindow)), Contain: contract.Contain{Tasks: 3},
 	}); err != nil {
 		t.Fatal(err)
 	}

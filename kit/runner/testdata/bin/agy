@@ -126,9 +126,13 @@ def main(argv):
 
     def read_more():
         for more in raw:
+            # The results printed when the line arrived: taken before `got.append`, which is what
+            # lets the main thread (blocked in wait_lines) go on and print the next result.
+            after = list(seen)
             got.append(more)
+            time.sleep(float(os.environ.get("FAKE_AGY_SNAPSHOT_DELAY") or 0))  # a slow reader, for the tests
             with open(os.environ["FAKE_AGY_LOG"] + ".stdin", "a") as f:
-                f.write(json.dumps({"line": json.loads(more), "after": list(seen)}) + "\n")
+                f.write(json.dumps({"line": json.loads(more), "after": after}) + "\n")
 
     reader = threading.Thread(target=read_more, daemon=True)
     if live:

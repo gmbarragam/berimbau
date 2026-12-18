@@ -274,16 +274,34 @@ func (b *bench) view(card string) engine.View {
 	return v
 }
 
-// until ticks until the card meets cond.
+// stallWindow is how long a test waits for a card that makes no progress, where progress is
+// any change in what stallState sees. A slow machine makes slow progress and never reaches
+// it; only a card that stands still this long is stuck.
+const stallWindow = 20 * time.Second
+
+// stallState fingerprints a card's progress: its status, step, event count and the files of
+// its runs and jobs.
+func (b *bench) stallState(card string) string {
+	b.t.Helper()
+	v := b.view(card)
+	files, _ := filepath.Glob(filepath.Join(b.root, ".berimbau", "runs", card, "*", "*", "*"))
+	more, _ := filepath.Glob(filepath.Join(b.root, ".berimbau", "runs", card, "*", "*", "*", "*"))
+	return fmt.Sprintf("%+v events %d files %d", v.Card, len(v.Records), len(files)+len(more))
+}
+
+// until ticks until the card meets cond, for as long as it makes progress.
 func (b *bench) until(card, what string, cond func(state.Card) bool) state.Card {
 	b.t.Helper()
-	for end := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	last, since := "", time.Now()
+	for ; ; time.Sleep(20 * time.Millisecond) {
 		b.tick()
 		if c := b.view(card).Card; cond(c) {
 			return c
 		}
-		if time.Now().After(end) {
-			b.t.Fatalf("card never got %s: %+v", what, b.view(card).Card)
+		if s := b.stallState(card); s != last {
+			last, since = s, time.Now()
+		} else if time.Since(since) > stallWindow {
+			b.t.Fatalf("card never got %s, and made no progress for %v: %s", what, stallWindow, last)
 		}
 	}
 }

@@ -16,17 +16,17 @@ import (
 
 // slowTick is a bench whose one tick spends time in every phase it may hold its locks
 // for: counting the other boards (300 ms), the workspace hook (300 ms) and an enter
-// check of check seconds that the tick waits for.
-func slowTick(t *testing.T, check string) *bench {
+// check that the tick waits for until the test releases it ($OUT/check).
+func slowTick(t *testing.T) *bench {
 	t.Helper()
 	b := newBench(t, wsBoard, map[string]string{
 		"ws":          "[ \"$1\" = prepare ] && sleep 0.3\n" + wsHook,
 		"agents/work": `while [ ! -f "$OUT/go" ]; do sleep 0.02; done`,
 		"checks/made": "exit 0",
-		"checks/look": "sleep " + check,
+		"checks/look": slowCheck,
 	})
 	release(t, b)
-	b.deps.Config.InlineWait = 10 * time.Second
+	b.deps.Config.InlineWait = 2 * time.Minute // a hang guard: the test releases the check itself
 	b.deps.Machine = &engine.Machine{WIP: 2, LockPath: filepath.Join(b.out, "launch.lock"),
 		Elsewhere: func(context.Context) (int, error) { time.Sleep(300 * time.Millisecond); return 0, nil }}
 	return b
@@ -38,12 +38,17 @@ func slowTick(t *testing.T, check string) *bench {
 // back under the locks. TestNewDuringInlineCheckWait is the guard.
 func TestTickLockHoldPerPhase(t *testing.T) {
 	t.Parallel()
-	b := slowTick(t, "3")
+	b := slowTick(t)
 	b.newCard("")
+	started := b.waitSeen() // before the engine, which takes the hook when it is made
 	e := b.engine()
-	if _, err := e.Tick(ctx); err != nil {
-		t.Fatal(err)
-	}
+	done := tickInBackground(e)
+	<-started
+	waitFrom := time.Now()
+	time.Sleep(200 * time.Millisecond) // a wait the check is still unreleased for, to measure
+	b.releaseCheck()
+	released := time.Now()
+	(<-done).must(t)
 	held := engine.LastHeld(e)
 	phases := make([]string, 0, len(held))
 	for p := range held {
@@ -53,22 +58,43 @@ func TestTickLockHoldPerPhase(t *testing.T) {
 	for _, p := range phases {
 		t.Logf("%-10s %v", p, held[p].Round(time.Millisecond))
 	}
-	if held["waitCheck"] < 2*time.Second {
-		t.Fatalf("the tick waited %v for a 3 s check; did it wait at all?", held["waitCheck"])
+	// The tick returned after the release, so it waited at least from the hook to then.
+	if min := released.Sub(waitFrom); held["waitCheck"] < min-50*time.Millisecond {
+		t.Fatalf("the tick waited %v for a check held for %v; did it wait at all?", held["waitCheck"], min)
 	}
 }
 
-// waitBench is a bench with one card at pr whose enter check sleeps secs seconds.
-func waitBench(t *testing.T, secs string) (*bench, string) {
+// waitBench is a bench with one card at pr whose enter check blocks until the test writes
+// $OUT/check (releaseCheck), so the test, not the speed of the machine, decides when the
+// check ends. The check then fails, which is a check_result.
+func waitBench(t *testing.T) (*bench, string) {
 	t.Helper()
-	return waitBenchSaying(t, "sleep "+secs+"; exit 1") // a failed check is a check_result
+	return waitBenchSaying(t, slowCheck+"; exit 1")
+}
+
+// releaseCheck ends the blocked enter check of waitBench.
+func (b *bench) releaseCheck() { write(b.t, filepath.Join(b.out, "check"), "") }
+
+// waitSeen runs a check-wait hook that closes the returned channel, once, per tick that waits.
+func (b *bench) waitSeen() <-chan struct{} {
+	started := make(chan struct{})
+	var once sync.Once
+	b.hook = func(point string) {
+		if point == "check wait" {
+			once.Do(func() { close(started) })
+		}
+	}
+	return started
 }
 
 func waitBenchSaying(t testing.TB, check string) (*bench, string) {
 	t.Helper()
 	b := newBench(t, slowPR, map[string]string{"agents/wait": waiting, "checks/slow": check})
 	release(t, b)
-	b.deps.Config.InlineWait = 5 * time.Second
+	// Only a hang guard: every test here ends the check itself, so the wait is as long as the
+	// test needs to reach its condition, however slow the machine; a check that is never
+	// released ends the tick after this and fails the test's count.
+	b.deps.Config.InlineWait = 2 * time.Minute
 	b.deps.LockWait = time.Second
 	c := b.newCard("")
 	b.moveToPR(c.ID)
@@ -107,23 +133,22 @@ func (te tickEnd) must(t *testing.T) engine.TickResult {
 
 func TestNewDuringInlineCheckWait(t *testing.T) {
 	t.Parallel()
-	b, card := waitBench(t, "3")
-	started := make(chan struct{})
-	var once sync.Once
-	b.hook = func(point string) {
-		if point == "check wait" {
-			once.Do(func() { close(started) })
-		}
-	}
+	b, card := waitBench(t)
+	started := b.waitSeen()
 	done := tickInBackground(b.engine())
 	<-started
-	began := time.Now()
+	// The check is still unreleased, so the tick is still in its wait: New must not need the
+	// lock the wait dropped. A New that waited for the tick would block here until the
+	// 2 minute budget and the check marker below would be missing.
 	if _, err := engine.Open(b.deps).New(ctx, "during the wait", ""); err != nil {
 		t.Fatalf("new during the check wait: %v", err)
 	}
-	if d := time.Since(began); d > 2*time.Second {
-		t.Fatalf("new took %v, near the 3 s check it should not wait for", d)
+	select {
+	case te := <-done:
+		t.Fatalf("the tick ended before its check was released: %+v, %v", te.res, te.err)
+	default:
 	}
+	b.releaseCheck()
 	res := (<-done).must(t)
 	if res.Busy {
 		t.Fatalf("the tick was busy: %+v", res)
@@ -204,19 +229,24 @@ func TestWaitCheckRecheckAfterReacquire(t *testing.T) {
 
 func TestTwoTicksDuringCheckWaitRecordOnce(t *testing.T) {
 	t.Parallel()
-	b, card := waitBench(t, "1")
-	started := make(chan struct{})
-	var once sync.Once
-	b.hook = func(point string) {
-		if point == "check wait" {
-			once.Do(func() { close(started) })
-		}
-	}
+	b, card := waitBench(t)
+	started := b.waitSeen()
 	first := tickInBackground(b.engine())
 	<-started
-	b.hook = nil
+	secondWaits := b.waitSeen() // a second tick either waits on the same check or finds the board busy
 	second := tickInBackground(b.engine())
-	r1, r2 := (<-first).must(t), (<-second).must(t)
+	var late tickEnd
+	var secondEnded bool
+	select {
+	case late = <-second:
+		secondEnded = true
+	case <-secondWaits:
+	}
+	b.releaseCheck()
+	if !secondEnded {
+		late = <-second
+	}
+	r1, r2 := (<-first).must(t), late.must(t)
 	b.tick()
 	if n := b.checkResults(card); n != 1 {
 		t.Fatalf("%d check results (ticks: %+v, %+v), want exactly 1", n, r1, r2)
@@ -225,7 +255,7 @@ func TestTwoTicksDuringCheckWaitRecordOnce(t *testing.T) {
 
 func TestWaitCheckContextCancel(t *testing.T) {
 	t.Parallel()
-	b, _ := waitBench(t, "3")
+	b, _ := waitBench(t)
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	b.hook = func(point string) {
@@ -243,6 +273,7 @@ func TestWaitCheckContextCancel(t *testing.T) {
 	}
 	// Both locks are free again, each released once.
 	b.hook = nil
+	b.releaseCheck() // the check outlived the cancelled tick; let it end
 	if res, err := b.engine().Tick(ctx); err != nil || res.Busy {
 		t.Fatalf("the next tick = %+v, %v; the cancelled one kept a lock", res, err)
 	}
