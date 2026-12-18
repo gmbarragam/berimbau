@@ -484,6 +484,11 @@ scenarios:
                 a machine config with an ai-memory store (closed port, dummy
                 key, wip = 2) and no [store] project: status --all shows
                 machine (wip 0/2) and service status shows no config error.
+  flow-edited-during-wait  takes about 7 s. The control: an agent file edited
+                before tick holds the card flow_dirty. Then tick runs in the
+                background waiting for a 5 s enter check, the agent file is edited
+                meanwhile: the card is held flow_dirty, has no claimed event and the
+                agent did not run.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -1752,6 +1757,64 @@ def lock_during_check(w):
     if "launch ok" not in shown:
         raise Failure("tick", "the card launched after its check", one_line(shown))
     say(f"[{w.name}] the tick went on after the wait: {one_line(shown)}")
+
+
+def flow_edited_during_wait(w):
+    """An agent file edited while a tick waits for a check holds the card flow_dirty, not run."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    ran = os.path.join(w.dir, "agent-ran")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nenter = [{ check = "slow" }]\nagents = [{ name = "ok" }]\n')
+    agent = os.path.join(w.repo, ".berimbau", "agents", "ok")
+    for kind, name, body in (("agents", "ok", "true"), ("checks", "slow", f"sleep {CHECK_SLEEP}")):
+        os.makedirs(os.path.join(w.repo, ".berimbau", kind), exist_ok=True)
+        write(os.path.join(w.repo, ".berimbau", kind, name), f"#!/bin/sh\n{body}\n", 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    edited = f"#!/bin/sh\ntouch {shlex.quote(ran)}\n"
+
+    def seen(card):
+        view = w.json("card", card, "--json")
+        claims = sum(e.get("kind") == "claimed" for e in view.get("events", []))
+        return (view.get("hold") or {}).get("reason"), claims
+
+    # The control: the tree is dirty before the tick starts.
+    control = w.json("add", "a card on a dirty tree", "--json").get("id")
+    write(agent, edited, 0o755)
+    say(f"[{w.name}] $ berimbau tick  (the agent file was edited before it started)")
+    w.berimbau("tick")
+    expect("control: hold and claims", ("flow_dirty", 0), seen(control))
+    w.git("checkout", "--", ".berimbau/agents/ok")
+    w.berimbau("stop", control, want=None)
+
+    card = w.json("add", "a card whose agent is edited meanwhile", "--json").get("id")
+    say(f"[{w.name}] $ berimbau tick  (a child, waiting for a {CHECK_SLEEP}s check; the agent file is edited meanwhile)")
+    out_path = os.path.join(w.dir, "tick.out")
+    out = open(out_path, "w", encoding="utf-8")
+    child = subprocess.Popen([w.binary, "tick"], cwd=w.repo, env=w.env(), stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=subprocess.STDOUT)
+    try:
+        jobs = os.path.join(w.repo, ".berimbau", "runs")
+        deadline = time.monotonic() + 20
+        while not glob.glob(os.path.join(jobs, card, "jobs", "*", "*")):
+            if time.monotonic() > deadline or child.poll() is not None:
+                raise Failure("tick", "a check job while it waits", one_line(open(out_path, encoding="utf-8").read()))
+            time.sleep(0.02)
+        time.sleep(0.5)  # into the wait
+        write(agent, edited, 0o755)
+        if child.wait(timeout=30) != 0:
+            raise Failure("tick", "exit 0", one_line(open(out_path, encoding="utf-8").read()))
+    finally:
+        if child.poll() is None:
+            child.terminate()  # the pid this scenario started, never a pattern
+            child.wait()
+        out.close()
+    say(f"[{w.name}] the tick ended: {one_line(open(out_path, encoding='utf-8').read())}")
+    expect("hold and claims after the edit during the wait", ("flow_dirty", 0), seen(card))
+    if os.path.exists(ran):
+        raise Failure("agent", "it did not run", "it ran")
+    say(f"[{w.name}] the card is held flow_dirty, no claimed event, the edited agent did not run")
 
 
 def workspace_moved(w):
@@ -6307,6 +6370,7 @@ SCENARIOS = {
     "stale-exit-pass": stale_exit_pass,
     "deleted-page": deleted_page,
     "machine-config-ai-memory": machine_config_ai_memory,
+    "flow-edited-during-wait": flow_edited_during_wait,
 }
 
 

@@ -178,6 +178,10 @@ FLOW VERSIONS AND UPDATE
                       move it first or restore the agent (help cards)
     engine_too_old    the board's min_engine is above this binary: install a
                       newer berimbau
+  A tick looks again after any wait it makes (an inline check wait, a workspace
+  hook), so a change to .berimbau/ made during the wait holds the card
+  flow_dirty in that same tick, and a claim always records the flow the run
+  uses.
   `update` fetches the upstream, shows the .berimbau/ diff and min_engine,
   asks y/N (or --yes), fast-forwards, and makes that tree the active version.
   The engine never pulls on its own. Each card keeps the flow it was taken on,

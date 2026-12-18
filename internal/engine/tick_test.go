@@ -68,7 +68,7 @@ func TestMain(m *testing.M) {
 // with OUT set to a directory where it can leave what it saw. Its flow is a fake git
 // checkout, already active on the board.
 type bench struct {
-	t     *testing.T
+	t     testing.TB
 	root  string
 	out   string
 	files *filestore.Store
@@ -153,7 +153,7 @@ func TestBenchEventTimesGoForwardWhenTheClockStepsBack(t *testing.T) {
 	}
 }
 
-func newBench(t *testing.T, boardTOML string, scripts map[string]string) *bench {
+func newBench(t testing.TB, boardTOML string, scripts map[string]string) *bench {
 	t.Helper()
 	root := t.TempDir()
 	b := &bench{t: t, root: root, out: t.TempDir()}
@@ -222,7 +222,7 @@ func (b *bench) checkout() engine.Deps {
 	return d
 }
 
-func write(t *testing.T, path, data string) {
+func write(t testing.TB, path, data string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
@@ -306,7 +306,7 @@ func kinds(v engine.View) []event.Kind {
 	return out
 }
 
-func dataOf[T any](t *testing.T, v engine.View, k event.Kind) []T {
+func dataOf[T any](t testing.TB, v engine.View, k event.Kind) []T {
 	t.Helper()
 	var out []T
 	for _, r := range v.Records {
@@ -322,7 +322,7 @@ func dataOf[T any](t *testing.T, v engine.View, k event.Kind) []T {
 	return out
 }
 
-func outcomes(t *testing.T, v engine.View) []string {
+func outcomes(t testing.TB, v engine.View) []string {
 	var out []string
 	for _, d := range dataOf[event.RunEndedData](t, v, event.RunEnded) {
 		out = append(out, d.Outcome)
@@ -344,7 +344,7 @@ func (b *bench) waitFor(name string) {
 	eventually(b.t, name, func() bool { _, err := os.Stat(filepath.Join(b.out, name)); return err == nil })
 }
 
-func eventually(t *testing.T, what string, cond func() bool) bool {
+func eventually(t testing.TB, what string, cond func() bool) bool {
 	t.Helper()
 	for end := time.Now().Add(10 * time.Second); !cond(); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(end) {
@@ -364,7 +364,7 @@ func groupLeft(leader event.ProcID) bool {
 	return tok == "" || tok == leader.Start
 }
 
-func pidAlive(t *testing.T, b *bench, name string) bool {
+func pidAlive(t testing.TB, b *bench, name string) bool {
 	pids := strings.Fields(b.read(name))
 	if len(pids) == 0 {
 		t.Fatalf("%s: no pid", name)

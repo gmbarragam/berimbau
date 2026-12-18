@@ -55,7 +55,7 @@ func (b *bench) runDirOf(c state.Card) string {
 	return filepath.Join(b.root, ".berimbau", "runs", c.ID, c.Active.ID)
 }
 
-func parkedRecords(t *testing.T, b *bench, card string) []event.ParkedData {
+func parkedRecords(t testing.TB, b *bench, card string) []event.ParkedData {
 	t.Helper()
 	return dataOf[event.ParkedData](t, b.view(card), event.Parked)
 }
