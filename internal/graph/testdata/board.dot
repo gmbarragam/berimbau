@@ -15,7 +15,7 @@ digraph berimbau {
   "plan" -> "build" [label="✓"];
   "plan" -> "@human" [label="✗ exhausted", style=dotted];
   "build" -> "pr" [label="✓"];
-  "build" -> "build" [label="✗ retry, up to 2x", style=dotted];
+  "build" -> "build" [label="✗ retry, up to 3x", style=dotted];
   "build" -> "@human" [label="✗ exhausted", style=dotted];
   "pr" -> "review" [label="✓"];
   "pr" -> "pr" [label="✗ retry, up to 2x", style=dotted];
