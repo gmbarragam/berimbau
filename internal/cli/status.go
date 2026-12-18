@@ -42,6 +42,7 @@ var reasonWords = map[string]string{
 	engine.ReasonGate:               "waits for your approval",
 	engine.ReasonBoardChanged:       "the board changed under it",
 	engine.ReasonWorkspaceFailed:    "its workspace could not be prepared",
+	engine.ReasonRunFileRefused:     "a file of its run directory was not a regular file",
 	engine.ReasonTooHeavy:           "weighs more than this checkout's wip",
 	engine.ReasonNotYetRepeated:     "said not_yet 3 times with no new commit",
 	state.ReasonLogTampered:         "a page of its log cannot be read",

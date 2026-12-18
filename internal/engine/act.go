@@ -47,7 +47,10 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		if err := killGroup(a.Proc); err != nil {
 			return err
 		}
-		d, text := t.runEnded(c.ID, a.Run, a.Outcome, a.Exit, ct)
+		d, text, err := t.runEnded(c.ID, a.Run, a.Outcome, a.Exit, ct)
+		if err != nil {
+			return err
+		}
 		c, err := t.delivered(ctx, c, a.Run.ID, &d)
 		if err != nil {
 			return err
@@ -60,7 +63,10 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		d := event.InterruptedData{Reason: "launch_lost", Agent: a.Run.Agent, ResumeHex: opaque(a.Run.ID, "resume_token", token, ct)}
 		return t.append(ctx, t.event(c, event.Interrupted, &a.Run.ID, d, textOf("resume", hint)))
 	case Finish:
-		d, text := t.runEnded(c.ID, a.Run, a.Outcome, &a.Exit, ct)
+		d, text, err := t.runEnded(c.ID, a.Run, a.Outcome, &a.Exit, ct)
+		if err != nil {
+			return err
+		}
 		d.SameHead = t.sameHead(ctx, c.ID, a.Run.ID, ct)
 		c, err := t.delivered(ctx, c, a.Run.ID, &d)
 		if err != nil {
@@ -210,11 +216,7 @@ func (t *ticker) sameHead(ctx context.Context, card, run string, ct *CardTick) b
 func (t *ticker) feedback(c state.Card, limit time.Duration) ([]byte, bool) {
 	var out []byte
 	if f := c.Feedback; f != nil {
-		b, err := os.ReadFile(feedbackFile(t.runs, c.ID, f.From))
-		if err != nil {
-			b = []byte(f.Text)
-		}
-		out = b
+		out = feedbackText(t.runs, c.ID, *f)
 	}
 	if len(c.Steers) > 0 {
 		if len(out) > 0 {
@@ -319,7 +321,10 @@ func (t *ticker) interrupt(ctx context.Context, c state.Card, a Interrupt, ct *C
 	if err := killGroup(a.Proc); err != nil {
 		return err
 	}
-	meta := t.meta(c.ID, a.Run, ct)
+	meta, err := t.meta(c.ID, a.Run, ct)
+	if err != nil {
+		return err
+	}
 	token, hint := meta.ResumeToken, meta.Resume
 	if token == "" {
 		token, hint = resumedFrom(c, a.Run)
@@ -338,8 +343,11 @@ func resumedFrom(c state.Card, r state.Run) (token, hint string) {
 }
 
 // runEnded is the run record of r, from its exit (nil when it left none) and meta.json.
-func (t *ticker) runEnded(card string, r state.Run, outcome string, ex *contract.Exit, ct *CardTick) (event.RunEndedData, map[string]string) {
-	meta := t.meta(card, r, ct)
+func (t *ticker) runEnded(card string, r state.Run, outcome string, ex *contract.Exit, ct *CardTick) (event.RunEndedData, map[string]string, error) {
+	meta, err := t.meta(card, r, ct)
+	if err != nil {
+		return event.RunEndedData{}, nil, err
+	}
 	d := event.RunEndedData{Outcome: outcome, Agent: r.Agent, Attempt: r.Attempt, EndedAt: stamp.Of(t.now())}
 	if s := r.Started; s != nil {
 		d.AgentSHA256, d.StartedAt = s.AgentSHA256, s.StartedAt
@@ -374,7 +382,7 @@ func (t *ticker) runEnded(card string, r state.Run, outcome string, ex *contract
 		text["summary"] = ex.Err // a failure the supervisor named, such as the task limit
 	}
 	maps.DeleteFunc(text, func(_, v string) bool { return v == "" })
-	return d, text
+	return d, text, nil
 }
 
 // Caps on the free text a run leaves in meta.json, in bytes.
@@ -411,13 +419,18 @@ func safeUsage(u event.Usage) event.Usage {
 
 // meta is the run's meta.json. One that cannot be read is reported and left out of
 // the record, since the agent's run itself is over.
-func (t *ticker) meta(card string, r state.Run, ct *CardTick) contract.Meta {
+//
+// A meta.json that is not a regular file is an error: the card parks (see refused).
+func (t *ticker) meta(card string, r state.Run, ct *CardTick) (contract.Meta, error) {
 	m, err := contract.ReadMeta(t.runDir(card, r.ID))
+	if errors.Is(err, contract.ErrNotRegular) {
+		return contract.Meta{}, err
+	}
 	if err != nil {
 		ct.warn("run %s: %v; recorded without it", r.ID, err)
-		return contract.Meta{}
+		return contract.Meta{}, nil
 	}
-	return m
+	return m, nil
 }
 
 func opaque(run, name, raw string, ct *CardTick) string {
@@ -601,8 +614,18 @@ func removeJob(dir string) error {
 	return nil
 }
 
+// feedbackText is the local file of why the card came back, or the text its event
+// stored when there is none, or none that can be read.
+func feedbackText(runs, card string, f state.Feedback) []byte {
+	b, err := contract.ReadRegular(feedbackFile(runs, card, f.From), contract.MaxLog)
+	if err != nil {
+		return []byte(f.Text)
+	}
+	return b
+}
+
 func readLog(path string) ([]byte, error) {
-	b, err := os.ReadFile(path)
+	b, err := contract.ReadRegular(path, contract.MaxLog)
 	if errors.Is(err, fs.ErrNotExist) {
 		return []byte{}, nil
 	}

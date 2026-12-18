@@ -45,7 +45,7 @@ ON: what moves the card
                 above 1 has this edge
 
 `move` and `cancel` are a person overriding the flow and are not edges, and
-neither are the parks board_changed and workspace_failed.
+neither are the parks board_changed, workspace_failed and run_file_refused.
 
 example:
   berimbau flow --json > flow.json

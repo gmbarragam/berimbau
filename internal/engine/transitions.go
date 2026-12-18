@@ -103,7 +103,7 @@ func (es *edges) add(from, to, on, note string) {
 
 // Transitions is every way a card moves on b, as Decide, `ok`, `back` and
 // `stop` do it. It is pure. `move` and `cancel` are a person overriding
-// the flow, and board_changed and workspace_failed are the checkout failing: none of
+// the flow, and board_changed, workspace_failed and run_file_refused are the checkout failing: none of
 // them is an edge. A change to a Decide rule changes this in the same commit; the
 // Decide table tests check it.
 func Transitions(b *board.Board) []Edge {

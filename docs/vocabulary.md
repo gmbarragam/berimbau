@@ -48,6 +48,8 @@ several roles has one row that lists them in `kind`.
 | `head.json` | file | in a run directory: where the run started and the HEAD it had there |
 | `same_head` | field of `run_ended` | the run finished with the HEAD it started with |
 | `not_yet_repeated` | card reason | the agent said `not_yet` 3 times in a row with no new commit |
+| `run_file_refused` | card reason | a file the engine reads from a run directory was not a regular file; the detail names it |
+| `run-file-fifo` | value of `--scenario` | an agent leaves a FIFO as meta.json: the card parks, and tick, stop and cancel return |
 | `not-yet-stall` | value of `--scenario` | an agent that always says 75 runs 3 times, then its card parks |
 | `notify-board` | value of `--scenario` | one notifier serves two boards, learns which one each event came from and approves it there |
 | `landed` | exit class (77), check outcome, flow edge, JSON key of `card_done` | the card's work is already delivered, so the card is done |

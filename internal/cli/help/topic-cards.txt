@@ -137,6 +137,13 @@ REASONS (the reason of awaiting_human, or of failed)
       and tick printed its stderr. Neither goes to the store.
       Do: fix the hook or what it needs, then move <card> <its step>.
 
+  run_file_refused
+      A file the engine reads from a run directory was not a regular file
+      (a FIFO, device, socket, directory or symlink), so nothing was read
+      and nothing blocked. The detail names the file.
+      Do: remove the file, then move <card> <its step>; a new run uses a
+      new run directory.
+
   log_tampered
       A page of the card's history in the store has more than one version and
       its first version cannot be read. The detail names the page; berimbau
