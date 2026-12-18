@@ -38,6 +38,7 @@ const (
 	UsageFile      = "usage.json"
 	SupervisorLog  = "supervisor.log"
 	SupervisorLock = "supervisor.lock"
+	LaunchErrFile  = "launch_error.txt" // local: why the launch stopped before proc.json, for the interrupted event
 	HomeDir        = "home"
 	HeadFile       = "head.json" // local: written by tick at launch, never read by the supervisor
 )

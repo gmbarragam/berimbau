@@ -60,8 +60,15 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		return t.adopt(ctx, c, a, ct)
 	case LoseLaunch:
 		token, hint := resumedFrom(c, a.Run)
-		d := event.InterruptedData{Reason: "launch_lost", Agent: a.Run.Agent, ResumeHex: opaque(a.Run.ID, "resume_token", token, ct)}
-		return t.append(ctx, t.event(c, event.Interrupted, &a.Run.ID, d, textOf("resume", hint)))
+		d := event.InterruptedData{Reason: event.LaunchLost, Agent: a.Run.Agent, ResumeHex: opaque(a.Run.ID, "resume_token", token, ct)}
+		text := textOf("resume", hint)
+		if why := t.launchError(c.ID, a.Run.ID); why != "" {
+			if text == nil {
+				text = map[string]string{}
+			}
+			text["detail"] = why
+		}
+		return t.append(ctx, t.event(c, event.Interrupted, &a.Run.ID, d, text))
 	case Finish:
 		d, text, err := t.runEnded(c.ID, a.Run, a.Outcome, &a.Exit, ct)
 		if err != nil {
@@ -178,6 +185,7 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch, ct *CardTic
 	}
 	t.at("materialized")
 	if _, err := supervise.Launch(t.e.d.Supervisor, dir, spec); err != nil {
+		t.recordLaunchError(dir, err)
 		return err
 	}
 	if t.ranHere[c.ID] == nil {
@@ -186,6 +194,22 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch, ct *CardTic
 	t.ranHere[c.ID][run] = true
 	t.at("launched")
 	return nil
+}
+
+// recordLaunchError keeps why the supervisor did not start, for the interrupted event a
+// later tick writes when it finds the claim lost. It is best effort: without the file the
+// event has no detail.
+func (t *ticker) recordLaunchError(dir string, err error) {
+	_ = os.WriteFile(filepath.Join(dir, contract.LaunchErrFile), []byte(err.Error()), 0o600)
+}
+
+// launchError is what recordLaunchError kept for run, or "".
+func (t *ticker) launchError(card, run string) string {
+	b, err := os.ReadFile(filepath.Join(t.runDir(card, run), contract.LaunchErrFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // headOf is the HEAD commit at dir, "" without one or when git fails, which warns.

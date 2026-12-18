@@ -80,6 +80,7 @@ type Card struct {
 	Launches        int    // claims accepted in this epoch
 	Attempts        int    // attempts used in this epoch
 	Resumes         int    // resumes used in the current attempt
+	LostResumes     int    // resumes of the current attempt that were lost before they started
 	Stalls          int    // consecutive not_yet runs of this visit that left HEAD where it was
 	StallSummary    string // first line of the last of those runs' summary
 	Feedback        *Feedback
@@ -430,7 +431,7 @@ func (c *Card) enterStep(r eventlog.Record, step, owner string, dropLeft bool) {
 	c.Visited = append(c.Visited, step)
 	c.set(Idle, Enter)
 	c.Epoch = r.ID
-	c.Launches, c.Attempts, c.Resumes, c.Burned = 0, 0, 0, 0
+	c.Launches, c.Attempts, c.Resumes, c.LostResumes, c.Burned = 0, 0, 0, 0, 0
 	c.Stalls, c.StallSummary = 0, ""
 	c.Feedback, c.ExitPassed, c.LastRun, c.Active = nil, nil, nil, nil
 	c.StepAssignee, c.AssigneeSet, c.GateApproved, c.StoppedRun, c.StoppedFrom = "", Stamp{}, false, "", nil
@@ -496,10 +497,20 @@ func interrupted(c *Card, r eventlog.Record, d any) string {
 	if !c.isActive(r.Run) {
 		return "not the active run"
 	}
-	if why := c.closeActive(r, nil, d.(*event.InterruptedData).ResumeHex); why != "" {
+	data := d.(*event.InterruptedData)
+	// A resume that was lost before it started never reaches its resumed event, so
+	// it is counted here: otherwise a launch that always fails never uses up max_resumes.
+	// It is counted apart from Resumes: no agent ran, so the first lost resume still
+	// leaves the card its resumes (a crash of the engine is not the agent's failure).
+	lostResume := data.Reason == event.LaunchLost && c.Active.ResumeOf != nil
+	if why := c.closeActive(r, nil, data.ResumeHex); why != "" {
 		return why
 	}
 	c.set(Interrupted, Enter)
+	if lostResume {
+		c.LostResumes++
+	}
+	c.Detail = r.Text["detail"]
 	return ""
 }
 
@@ -697,7 +708,7 @@ func taken(c *Card, r eventlog.Record, d any) string {
 		// The run's directory, token and exit-check jobs live in its checkout, so the
 		// agent runs again here, on the same attempt.
 		c.set(Idle, Enter)
-		c.ExitPassed, c.Resumes = nil, 0
+		c.ExitPassed, c.Resumes, c.LostResumes = nil, 0, 0
 	}
 	return ""
 }
@@ -718,7 +729,7 @@ func (c *Card) unstop(checkout string) {
 		c.set(from.Status, from.Phase)
 		c.Reason, c.Detail = from.Reason, from.Detail
 	}
-	c.Resumes = 0
+	c.Resumes, c.LostResumes = 0, 0
 	c.StoppedRun, c.StoppedFrom = "", nil
 }
 
@@ -816,7 +827,7 @@ func (c *Card) set(s Status, p Phase) {
 
 func (c *Card) useAttempt() {
 	c.Attempts++
-	c.Resumes = 0
+	c.Resumes, c.LostResumes = 0, 0
 }
 
 func (c *Card) isActive(run *string) bool {

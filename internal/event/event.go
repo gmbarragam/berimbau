@@ -206,6 +206,10 @@ type CheckResultData struct {
 	CheckRun
 }
 
+// LaunchLost is the Reason of an interrupted event for a claimed run that never got
+// its proc.json.
+const LaunchLost = "launch_lost"
+
 type InterruptedData struct {
 	Reason    string `json:"reason"`
 	Agent     string `json:"agent"`
@@ -286,7 +290,7 @@ var specs = map[Kind]spec{
 	Resumed:     {func() any { return new(RunStartedData) }, nil},
 	RunEnded:    {func() any { return new(RunEndedData) }, []string{"resume", "summary", "decisions", "changes", "card"}},
 	CheckResult: {func() any { return new(CheckResultData) }, []string{"output"}},
-	Interrupted: {func() any { return new(InterruptedData) }, []string{"resume"}},
+	Interrupted: {func() any { return new(InterruptedData) }, []string{"resume", "detail"}},
 	Parked:      {func() any { return new(ParkedData) }, []string{"detail"}},
 	CardDone:    {func() any { return new(CardDoneData) }, []string{"output"}},
 	Stopped:     {func() any { return new(StoppedData) }, []string{"reason"}},
