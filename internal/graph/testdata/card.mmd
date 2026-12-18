@@ -13,7 +13,7 @@ flowchart LR
   s0 -->|"✓ · 1x"| s1
   s0 -.->|"✗ exhausted"| nhuman
   s1 -->|"✓ · 1x"| s2
-  s1 -.->|"✗ retry, up to 2x"| s1
+  s1 -.->|"✗ retry, up to 3x"| s1
   s1 -.->|"✗ exhausted"| nhuman
   s2 -->|"✓ · 1x"| s3
   s2 -.->|"✗ retry, up to 2x"| s2

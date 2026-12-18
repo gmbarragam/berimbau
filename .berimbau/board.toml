@@ -23,6 +23,7 @@ id = "build"
 role = "execution"
 agents = [{ name = "builder" }]
 exit = [{ check = "tests" }]
+max_attempts = 3               # the builder leaves the full suite to this check, so a red suite costs an attempt
 next = "pr"
 
 [[step]]                       # pushes and opens the PR; never in the same call as a check (brief §3)
