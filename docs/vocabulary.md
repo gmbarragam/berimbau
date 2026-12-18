@@ -282,6 +282,7 @@ several roles has one row that lists them in `kind`.
 | `reaped` | JSON key of exit.json | processes besides the agent the end-of-run kill found in the run's scope |
 | `task_limit` | JSON key of exit.json | the `run_tasks_max` a run hit; absent when it did not |
 | `BERIMBAU_CONTAIN_OFF` | variable of the command that starts runs; of the supervisor | set, it turns containment off; Launch also passes the reason to the supervisor in it |
+| `BERIMBAU_CONTAIN_SCOPE` | variable of the supervisor | the unit name of the systemd scope Launch made for this run: the only cgroup the supervisor empties at the run's end |
 | `inline_wait` | `config.toml` key | how long a tick waits for checks |
 | `wip` | `config.toml` key | capacity of a checkout, in step weights; in the machine config, of the whole machine |
 | `reserve_after` | `config.toml` key | how long a card waits for room before it holds newer ones back |
