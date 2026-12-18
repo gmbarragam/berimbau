@@ -486,7 +486,7 @@ func (e *Engine) weight(step string) int {
 func (e *Engine) wip() int {
 	c := max(e.d.Config.WIP, 1)
 	if e.d.MaxWIP > 0 {
-		c = e.d.MaxWIP
+		c = min(c, e.d.MaxWIP)
 	}
 	if m := e.machineWIP(); m > 0 {
 		c = min(c, m)

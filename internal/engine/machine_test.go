@@ -70,6 +70,15 @@ func TestMaxWIPCapsBelowTheMachine(t *testing.T) {
 	}
 }
 
+func TestMaxWIPNeverRaisesTheBoardWIP(t *testing.T) {
+	t.Parallel()
+	b, _ := machineBench(t, 3, 1)
+	b.deps.MaxWIP = 2
+	if o, err := b.engine().Overview(ctx, false); err != nil || o.WIP != 1 {
+		t.Fatalf("overview wip = %d, %v; want 1 (the board's wip)", o.WIP, err)
+	}
+}
+
 func TestElsewhereErrorMeansNoRoom(t *testing.T) {
 	t.Parallel()
 	b, _ := machineBench(t, 1, 1)

@@ -932,7 +932,7 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 	maxWIP := entry.MaxWIP
 	capacity := cfg.WIP
 	if maxWIP > 0 {
-		capacity = maxWIP
+		capacity = min(capacity, maxWIP)
 	}
 	if mach != nil {
 		capacity = min(capacity, mach.WIP)
