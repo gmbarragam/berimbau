@@ -48,6 +48,11 @@ type Repo struct {
 
 var repoName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
+// Unloaded is the placeholder for a board.toml that did not load: only Root is set, with
+// no steps, no repositories and no workspace. It is never ticked; the engine refuses every
+// write that needs the board's contents, and reads that only look at cards go on.
+func Unloaded(root string) *Board { return &Board{Root: root} }
+
 // ValidRepoName reports whether name can be an entry of [repos].
 func ValidRepoName(name string) bool {
 	return name != "default" && repoName.MatchString(name) && page.SafeName(name) == nil

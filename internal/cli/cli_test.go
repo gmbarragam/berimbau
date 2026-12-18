@@ -639,8 +639,8 @@ func TestWIPAboveOneNeedsAWorkspaceHook(t *testing.T) {
 	if code != 1 || !strings.Contains(errOut, "wip = 2 needs a workspace hook: board.toml has no `workspace`") {
 		t.Fatalf("tick: exit %d\n%s", code, errOut)
 	}
-	if _, errOut, code := p.run("status"); code != 0 || !strings.Contains(errOut, "warning: no card advances") {
-		t.Fatalf("status: exit %d\n%s", code, errOut)
+	if out, errOut, code := p.run("status"); code != 0 || !strings.Contains(out, "the board does not load, so no card advances") {
+		t.Fatalf("status: exit %d\n%s%s", code, out, errOut)
 	}
 	write(t, filepath.Join(p.root, ".berimbau", "board.toml"), "workspace = \".berimbau/ws\"\n"+plainSteps, 0o644)
 	if _, errOut, code := p.run("tick"); code != 0 {

@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -405,7 +406,8 @@ func TestStopAndCancelWithoutABoard(t *testing.T) {
 
 	sig := &signals{p: p, t: t}
 	noBoard := p.deps
-	noBoard.Board, noBoard.Signaler, noBoard.LockWait = nil, sig, 100*time.Millisecond
+	noBoard.Board, noBoard.BoardErr = board.Unloaded(noBoard.Root), errors.New("board.toml does not load")
+	noBoard.Signaler, noBoard.LockWait = sig, 100*time.Millisecond
 	e := engine.Open(noBoard)
 
 	if cards, err := e.Status(ctx); err != nil || len(cards) != 1 || cards[0].Card.ID != c.ID || cards[0].Card.Status != state.Running {

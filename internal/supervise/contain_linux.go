@@ -49,19 +49,19 @@ var (
 )
 
 // wrap is the command that starts the supervisor inside its own transient systemd
-// scope, so everything the run starts stays in one cgroup. When that is not possible
-// it returns the plain command and off says why.
-func wrap(self []string, dir string, c contract.Contain) (argv []string, off string) {
+// scope, so everything the run starts stays in one cgroup, and the scope's unit name.
+// When that is not possible it returns the plain command and off says why.
+func wrap(self []string, dir string, c contract.Contain) (argv []string, unit, off string) {
 	plain := append(slices.Clone(self), dir)
 	sd, err := exec.LookPath("systemd-run")
 	switch {
 	case err != nil:
-		return plain, "no systemd-run on PATH"
+		return plain, "", "no systemd-run on PATH"
 	case os.Getenv("XDG_RUNTIME_DIR") == "":
-		return plain, "XDG_RUNTIME_DIR is not set"
+		return plain, "", "XDG_RUNTIME_DIR is not set"
 	}
 	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.controllers")); err != nil {
-		return plain, "no cgroup v2 at " + cgroupRoot
+		return plain, "", "no cgroup v2 at " + cgroupRoot
 	}
 	var rnd [4]byte
 	rand.Read(rnd[:])
@@ -71,19 +71,24 @@ func wrap(self []string, dir string, c contract.Contain) (argv []string, off str
 		}
 		return '-'
 	}, filepath.Base(dir))
-	argv = []string{sd, "--user", "--scope", "--quiet", "--collect", "--unit", scopePrefix + base + "-" + hex.EncodeToString(rnd[:])}
+	unit = scopePrefix + base + "-" + hex.EncodeToString(rnd[:]) + ".scope"
+	argv = []string{sd, "--user", "--scope", "--quiet", "--collect", "--unit", unit}
 	if c.Tasks > 0 {
 		argv = append(argv, "-p", "TasksMax="+strconv.Itoa(c.Tasks))
 	}
 	if c.CPUPercent > 0 {
 		argv = append(argv, "-p", "CPUQuota="+strconv.Itoa(c.CPUPercent)+"%")
 	}
-	return append(append(argv, "--"), plain...), ""
+	return append(append(argv, "--"), plain...), unit, ""
 }
 
-// ownCgroup is the cgroup path of this process when wrap put it in a scope of its
-// own; otherwise off says why not.
-func ownCgroup() (path, off string) {
+// ownCgroup is the cgroup path of this process when it lives in unit, the scope wrap
+// made for this run; otherwise off says why not. A supervisor that another run's
+// process started without a scope lives in that run's scope, which is not its own.
+func ownCgroup(unit string) (path, off string) {
+	if unit == "" {
+		return "", "not started in a scope of its own"
+	}
 	b, err := os.ReadFile(selfCgroupFile)
 	if err != nil {
 		return "", err.Error()
@@ -93,10 +98,10 @@ func ownCgroup() (path, off string) {
 		if !ok {
 			continue
 		}
-		if n := filepath.Base(p); strings.HasPrefix(n, scopePrefix) && strings.HasSuffix(n, ".scope") {
+		if filepath.Base(p) == unit {
 			return p, ""
 		}
-		return "", "not in a berimbau scope"
+		return "", "not in its scope " + unit
 	}
 	return "", "no cgroup v2"
 }
@@ -108,7 +113,8 @@ func sweep(cgroup string, self int) ([]int, error) {
 	end := time.Now().Add(sweepLimit)
 	for {
 		pids, err := readProcs(cgroup)
-		if errors.Is(err, fs.ErrNotExist) {
+		// A scope systemd is removing reads as ENODEV, one already gone as ENOENT.
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENODEV) {
 			return killed, nil
 		}
 		if err != nil {

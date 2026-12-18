@@ -24,6 +24,10 @@ The first says the upstream's .berimbau/ has changes the board's flow lacks
 ("1 commit changes" for one). status makes no network call: it shows what the
 last fetch saw, serve's or your own, and whether serve's last one failed.
 
+With a board.toml that does not load (or wip above 1 with no workspace hook),
+status still lists every card, and ends with a line saying why the board does
+not load; with --json that line goes to stderr.
+
 The groups, each shown only when it has cards:
   waits for you      awaiting_human
   running            running
