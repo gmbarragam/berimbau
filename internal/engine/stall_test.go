@@ -67,7 +67,6 @@ func TestAgentSaying75RunsOncePerTick(t *testing.T) {
 	c := b.newCard("")
 	for tick, want := range []int{1, 2, 3, 3} {
 		b.tick()
-		b.until(c.ID, "no run in flight", func(c state.Card) bool { return len(c.Open) == 0 })
 		if got := strings.Count(b.read("invocations"), "run\n"); got != want {
 			t.Errorf("after tick %d the agent ran %d times, want %d", tick+1, got, want)
 		}

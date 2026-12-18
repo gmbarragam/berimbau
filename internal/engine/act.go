@@ -176,6 +176,10 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch, ct *CardTic
 	if _, err := supervise.Launch(t.e.d.Supervisor, dir, spec); err != nil {
 		return err
 	}
+	if t.ranHere[c.ID] == nil {
+		t.ranHere[c.ID] = map[string]bool{}
+	}
+	t.ranHere[c.ID][run] = true
 	t.at("launched")
 	return nil
 }

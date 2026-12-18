@@ -74,13 +74,15 @@ type Env struct {
 	// Without it, a stream of light cards that fit would keep a heavy one out for
 	// ever. Work already under way is never held: a checking card held back would
 	// keep its units, and the reserver would never fit.
-	Reserved   bool
-	Launched   map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
-	Workspaces bool           // the board has a workspace hook: each card's jobs run in a directory of its own
-	InlineLeft time.Duration  // what this tick may still spend waiting for checks
-	KillGrace  time.Duration
-	Flow       FlowFacts
-	Paused     bool // the board is paused: no new run starts (rows 11 and 14)
+	Reserved bool
+	Launched map[JobID]bool // the card's check jobs this tick started: a 75 from one waits for the next tick
+	// LaunchedRuns: the card's agent runs this tick started: a 75 from one waits for the next tick.
+	LaunchedRuns map[string]bool
+	Workspaces   bool          // the board has a workspace hook: each card's jobs run in a directory of its own
+	InlineLeft   time.Duration // what this tick may still spend waiting for checks
+	KillGrace    time.Duration
+	Flow         FlowFacts
+	Paused       bool // the board is paused: no new run starts (rows 11 and 14)
 }
 
 type CheckPhase string
@@ -126,8 +128,8 @@ type Nothing struct{}
 // reservation holds it.
 type NoRoom struct{ Short bool }
 
-// Yield: a check job is still running past the inline budget, or a job this tick
-// started said 75.
+// Yield: a check job is still running past the inline budget, or a job or agent run
+// this tick started said 75.
 type Yield struct{}
 
 // CloseOrphan ends an Open run that is no longer Active: kill what is left of Proc's
@@ -673,8 +675,22 @@ func idle(c state.Card, st board.Step, lim board.Resolved, f Facts, env Env) Act
 			// Short of room, or else it fits and a reservation holds it.
 			return NoRoom{Short: !env.fits(lim.Units())}
 		}
+		// Row 14a: a 75 from a run this tick started waits for the next tick.
+		if rerunsThisTick(c, x, env) {
+			return Yield{}
+		}
 	}
 	return a
+}
+
+// rerunsThisTick: a is a fresh launch of the agent whose last run, started by this
+// tick, said not_yet. A resume (an interrupted run) is not that.
+func rerunsThisTick(c state.Card, a Action, env Env) bool {
+	l, ok := a.(Launch)
+	if !ok || l.ResumeOf != nil || c.LastRun == nil || c.LastRun.Ended == nil {
+		return false
+	}
+	return c.LastRun.Ended.Outcome == outcomeNotYet && env.LaunchedRuns[c.LastRun.ID]
 }
 
 // enterAndRoute is rows 15 to 18.
@@ -796,6 +812,7 @@ const (
 	outcomeFail       = "fail"
 	outcomeNeedsHuman = "needs_human"
 	outcomeLanded     = "landed"
+	outcomeNotYet     = "not_yet" // a run's outcome, as run_ended records it
 )
 
 type checker struct {
