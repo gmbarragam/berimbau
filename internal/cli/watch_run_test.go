@@ -15,6 +15,7 @@ import (
 
 	"berimbau/internal/cli"
 	"berimbau/internal/flow"
+	"berimbau/internal/testenv"
 )
 
 const gated = "[[step]]\nid = \"plan\"\nagents = [{ name = \"ok\" }]\nnext = \"review\"\n\n[[step]]\nid = \"review\"\ngate = \"human\"\n"
@@ -289,11 +290,7 @@ func idleWatch(t *testing.T) (p *project, out, errb *syncBuf, done chan int) {
 	go func() {
 		done <- cli.Main([]string{"tick", "--watch", "--forever", "--interval", "10s"}, strings.NewReader(""), out, errb, func(string) flow.Repo { return p.fake })
 	}()
-	for end := time.Now().Add(20 * time.Second); !strings.Contains(errb.String(), idleSays); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("the watch never went idle:\n%s\n%s", out.String(), errb.String())
-		}
-	}
+	testenv.Eventually(t, "the watch to go idle", func() bool { return strings.Contains(errb.String(), idleSays) })
 	return p, out, errb, done
 }
 
@@ -346,12 +343,8 @@ func TestTickWatchSignalLeavesAgentsRunning(t *testing.T) {
 	go func() {
 		done <- cli.Main([]string{"tick", "--watch", "--interval", "1s"}, strings.NewReader(""), &out, &errb, func(string) flow.Repo { return p.fake })
 	}()
-	for end := time.Now().Add(20 * time.Second); !strings.Contains(out.String(), "launch sleeper"); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("the watch never launched the agent:\n%s\n%s", out.String(), errb.String())
-		}
-	}
-	time.Sleep(300 * time.Millisecond) // the watch is asleep now
+	testenv.Eventually(t, "the watch to launch the agent", func() bool { return strings.Contains(out.String(), "launch sleeper") })
+	time.Sleep(300 * time.Millisecond) // the watch is asleep now: the time passing is what is under test
 	if manual, _, code := p.run("tick"); code != 0 || strings.Contains(manual, "already running") {
 		t.Errorf("a tick while the watch sleeps: exit %d, %q", code, manual)
 	}

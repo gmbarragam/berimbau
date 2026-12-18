@@ -18,12 +18,7 @@ func initProject(t *testing.T, args ...string) (*board, string) {
 		t.Skipf("needs git: %v", err)
 	}
 	tmp := t.TempDir()
-	b := &board{t: t, dir: filepath.Join(tmp, "proj"), bin: filepath.Join(tmp, "berimbau")}
-	build := exec.Command("go", "build", "-o", b.bin, "./cmd/berimbau")
-	build.Dir = filepath.Join("..", "..")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
+	b := &board{t: t, dir: filepath.Join(tmp, "proj"), bin: sharedBinary(t)}
 	cfg := filepath.Join(tmp, "config.toml")
 	mustWrite(t, cfg, "identity = \"github:ana\"\nmachine = \"test\"\ninline_wait = \"0s\"\n[store]\nkind = \"file\"\nroot = \""+filepath.Join(tmp, "store")+"\"\n")
 	ghRan := filepath.Join(tmp, "gh-ran")

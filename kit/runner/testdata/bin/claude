@@ -185,9 +185,12 @@ def main():
 
     def read_more():
         for more in raw:
+            # Taken before got.append, which lets the main thread (blocked in wait_lines) go on
+            # and print the result.
+            after = list(seen)
             got.append(more)
             with open((log or os.devnull) + ".stdin" if log else os.devnull, "a") as f:
-                f.write(json.dumps({"line": json.loads(more), "after": list(seen)}) + "\n")
+                f.write(json.dumps({"line": json.loads(more), "after": after}) + "\n")
 
     reader = threading.Thread(target=read_more, daemon=True)
     if live:

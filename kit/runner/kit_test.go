@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -226,6 +227,36 @@ type cardEvent struct {
 	Text map[string]string `json:"text"`
 }
 
+var (
+	binaryOnce sync.Once
+	binaryDir  string // set once by sharedBinary, removed by TestMain
+	binaryPath string
+	binaryErr  error
+)
+
+// sharedBinary builds cmd/berimbau once for the whole test run: no test changes the binary,
+// and one build per test cost more than the rest of the test.
+func sharedBinary(t *testing.T) string {
+	t.Helper()
+	binaryOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "berimbau-kit-bin")
+		if err != nil {
+			binaryErr = err
+			return
+		}
+		binaryDir, binaryPath = dir, filepath.Join(dir, "berimbau")
+		build := exec.Command("go", "build", "-o", binaryPath, "./cmd/berimbau")
+		build.Dir = filepath.Join("..", "..")
+		if out, err := build.CombinedOutput(); err != nil {
+			binaryErr = fmt.Errorf("go build: %w\n%s", err, out)
+		}
+	})
+	if binaryErr != nil {
+		t.Fatal(binaryErr)
+	}
+	return binaryPath
+}
+
 func newBoard(t *testing.T, agentMD string) *board {
 	t.Helper()
 	return newProject(t, map[string]string{
@@ -247,12 +278,7 @@ func newProject(t *testing.T, files map[string]string) *board {
 		t.Fatal(err)
 	}
 	tmp := t.TempDir()
-	b := &board{t: t, dir: filepath.Join(tmp, "proj"), bin: filepath.Join(tmp, "berimbau")}
-	build := exec.Command("go", "build", "-o", b.bin, "./cmd/berimbau")
-	build.Dir = filepath.Join(kit, "..", "..")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
+	b := &board{t: t, dir: filepath.Join(tmp, "proj"), bin: sharedBinary(t)}
 	cfg := filepath.Join(tmp, "config.toml")
 	mustWrite(t, cfg, "identity = \"github:ana\"\nmachine = \"test\"\ninline_wait = \"0s\"\n[store]\nkind = \"file\"\nroot = \""+filepath.Join(tmp, "store")+"\"\n")
 	fakeBin := filepath.Join(kit, "testdata", "bin")
