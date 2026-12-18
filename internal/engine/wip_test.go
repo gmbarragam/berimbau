@@ -19,7 +19,7 @@ import (
 const waiting = `while [ ! -f "$OUT/go" ]; do sleep 0.02; done`
 
 // release lets every waiting agent and slowCheck of b end, also when the test fails first.
-func release(t *testing.T, b *bench) {
+func release(t testing.TB, b *bench) {
 	t.Cleanup(func() {
 		os.WriteFile(filepath.Join(b.out, "go"), nil, 0o644)
 		os.WriteFile(filepath.Join(b.out, "check"), nil, 0o644)

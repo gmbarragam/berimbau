@@ -171,6 +171,26 @@ func TestFlowReadErrorAfterAWaitStopsTheCard(t *testing.T) {
 	})
 }
 
+// BenchmarkAfterWait times a tick whose card waits for an inline enter check: the
+// tick's path through waitCheck and afterWait (the refold and the flow read). Setting
+// the bench up is outside the timer.
+func BenchmarkAfterWait(b *testing.B) {
+	for b.Loop() {
+		b.StopTimer()
+		bn, card := waitBenchSaying(b, "exit 0")
+		e := bn.engine()
+		b.StartTimer()
+		if _, err := e.Tick(ctx); err != nil {
+			b.Fatal(err)
+		}
+		b.StopTimer()
+		if n := len(claims(bn, card)); n != 1 {
+			b.Fatalf("%d claims, want the tick to pass the wait and claim once", n)
+		}
+		b.StartTimer()
+	}
+}
+
 // TestFlowIsReadOncePerWait counts the tick's reads of the checkout's flow: one at the
 // start, and one more after each wait.
 func TestFlowIsReadOncePerWait(t *testing.T) {
