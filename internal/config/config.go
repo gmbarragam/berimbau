@@ -65,7 +65,7 @@ type Store struct {
 	Kind               string // file | ai-memory
 	Root               string // file: absolute
 	URL                string // ai-memory: the server, with no trailing slash
-	Workspace, Project string // ai-memory: the board's scope; default berimbau and the project's directory name
+	Workspace, Project string // ai-memory: the board's scope; default berimbau and the project's directory name (empty when loaded with no project)
 	KeyFile            string // ai-memory: absolute path of the file that holds the person's aim_ key
 }
 
@@ -134,8 +134,20 @@ func UserPath() (string, error) {
 	return filepath.Join(home, ".config", "berimbau", "config.toml"), nil
 }
 
+// defaultStoreProject is set when set, else the project's directory name made a safe
+// id; with no project there is nothing to derive it from and it stays empty.
+func defaultStoreProject(set, project string) string {
+	if set != "" || project == "" {
+		return set
+	}
+	return MachineFromHostname(filepath.Base(project))
+}
+
 // Load reads path; a missing file is an empty one. A relative store root is relative
-// to project, a relative key_file to the directory of path.
+// to project, a relative key_file to the directory of path. With an empty project (the
+// machine config read with no board) the store keys that derive from the project are
+// neither defaulted nor checked: a relative file root stays relative and an ai-memory
+// project stays empty unless [store] sets it, and then it is checked.
 func Load(path, project string) (*Config, error) {
 	var f File
 	md, err := toml.DecodeFile(path, &f)
@@ -232,7 +244,7 @@ func Load(path, project string) (*Config, error) {
 			add(`store: url, workspace, project and key_file are for kind = "ai-memory"`)
 		}
 		s.Root = cmp.Or(s.Root, filepath.Join(".berimbau", "store"))
-		if !filepath.IsAbs(s.Root) {
+		if project != "" && !filepath.IsAbs(s.Root) {
 			s.Root = filepath.Join(project, s.Root)
 		}
 	case "ai-memory":
@@ -247,8 +259,11 @@ func Load(path, project string) (*Config, error) {
 			add("store: url %q must be http://host:port or https://host, with an optional base path", s.URL)
 		}
 		s.Workspace = cmp.Or(s.Workspace, "berimbau")
-		s.Project = cmp.Or(s.Project, MachineFromHostname(filepath.Base(project)))
+		s.Project = defaultStoreProject(s.Project, project)
 		for _, n := range []struct{ key, v string }{{"workspace", s.Workspace}, {"project", s.Project}} {
+			if n.key == "project" && n.v == "" {
+				continue // no board: the project is chosen per board
+			}
 			if !event.SafeID(n.v) {
 				add("store: %s %q must match ^[a-z0-9][a-z0-9_.:-]{0,63}$; set it in [store]", n.key, n.v)
 			}

@@ -480,6 +480,10 @@ scenarios:
                 reads it through the cache, then the page is deleted from the
                 store. status --json still lists both cards, and card on the
                 forged one lists the page under skipped pages with the reason.
+  machine-config-ai-memory
+                a machine config with an ai-memory store (closed port, dummy
+                key, wip = 2) and no [store] project: status --all shows
+                machine (wip 0/2) and service status shows no config error.
 
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
@@ -6036,6 +6040,22 @@ def deleted_page(w):
     say(f"[{w.name}] card {forged}:\n{text}")
 
 
+def machine_config_ai_memory(w):
+    """A machine config with an ai-memory store and no [store] project loads with no board."""
+    # No board: a board would read this config with its project and reach for the closed port.
+    first_commit(w)
+    write(os.path.join(os.path.dirname(w.config), "aim.key"), "aim_dummy\n")
+    write(w.config, 'identity = "github:verify"\nmachine = "verify"\nwip = 2\n'
+                    '[store]\nkind = "ai-memory"\nurl = "http://127.0.0.1:1"\nkey_file = "aim.key"\n')
+    for args in (("status", "--all"), ("service", "status")):
+        shown = w.berimbau(*args).stdout
+        say(f"[{w.name}] {' '.join(args)}:\n{shown.rstrip()}")
+        if "must match" in shown or "error" in shown:
+            raise Failure(" ".join(args), "no config error", one_line(shown))
+    if "machine (wip 0/2)" not in w.berimbau("status", "--all").stdout:
+        raise Failure("status --all", "the line machine (wip 0/2)", "not shown")
+
+
 def template_trailer(w):
     """scripts/template-trailer in a throwaway repository: a board commit needs its trailer."""
     script = os.path.join(CHECKOUT, "scripts", "template-trailer")
@@ -6286,6 +6306,7 @@ SCENARIOS = {
     "template-trailer": template_trailer,
     "stale-exit-pass": stale_exit_pass,
     "deleted-page": deleted_page,
+    "machine-config-ai-memory": machine_config_ai_memory,
 }
 
 
