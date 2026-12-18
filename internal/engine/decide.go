@@ -605,7 +605,7 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 	}
 	// Row 12: the resumes are used up. Rows 11 and 12 ignore the WIP.
 	if c.Resumes >= lim.MaxResumes {
-		return Park{Status: state.AwaitingHuman, Reason: ReasonResumesExhausted}
+		return Park{Status: state.AwaitingHuman, Reason: ReasonResumesExhausted, Detail: c.Detail}
 	}
 	// Row 11: resume the run, in the checkout that ran it, unless the board is paused.
 	r := c.LastRun

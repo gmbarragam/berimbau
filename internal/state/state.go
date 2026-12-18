@@ -425,10 +425,18 @@ func interrupted(c *Card, r eventlog.Record, d any) string {
 	if !c.isActive(r.Run) {
 		return "not the active run"
 	}
-	if why := c.closeActive(r, nil, d.(*event.InterruptedData).ResumeHex); why != "" {
+	data := d.(*event.InterruptedData)
+	// A resume that was lost before it started never reaches its resumed event, so
+	// it is counted here: otherwise a launch that always fails never uses up max_resumes.
+	lostResume := data.Reason == event.LaunchLost && c.Active.ResumeOf != nil
+	if why := c.closeActive(r, nil, data.ResumeHex); why != "" {
 		return why
 	}
 	c.set(Interrupted, Enter)
+	if lostResume {
+		c.Resumes++
+	}
+	c.Detail = r.Text["detail"]
 	return ""
 }
 
