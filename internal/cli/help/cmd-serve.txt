@@ -6,8 +6,9 @@ registered later joins without a restart, and ticks each board in file order
 with the config.toml the board names (config key) or the machine's. A board that
 fails (no .berimbau/ there, a board.toml that does not load, a flow held, a card
 that failed) is written to stderr as 'berimbau serve: <path>: <error>' and
-skipped; the others still tick. A registry that does not load, or is empty, is
-logged and the pass sleeps.
+skipped; the others still tick. A board whose board.toml does not load is
+counted by its running cards, 1 unit each, in the machine's wip. A registry that
+does not load, or is empty, is logged and the pass sleeps.
 
 serve also fetches each board's upstream, when it first sees the board and then
 every 5 minutes (--once always fetches). It fetches refs only: it never pulls

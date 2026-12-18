@@ -148,7 +148,12 @@ scenarios:
                 error naming identity, its config is byte for byte as it was, and gh
                 is never called.
 
-  idle-cost     about 15 s. A board with 31 cards and about 200 event pages,
+  broken-neighbour-board  a few seconds. Two boards, a typo appended to the
+                first one's board.toml: add on the second, serve --once three times
+                (each exits 1 naming the first), and the second's agent ran and its
+                status does not say "waiting for room".
+
+  idle-cost    about 15 s. A board with 31 cards and about 200 event pages,
                 one card's fake agent sleeping. serve --interval 1h: after the
                 first serve-tick it prints what the process read (rchar and syscr
                 of /proc/<pid>/io) with the card and page counts and the bytes of
@@ -1442,6 +1447,49 @@ def neighbour(w):
     if os.path.exists(ghlog):
         raise Failure("gh calls", "none", one_line(open(ghlog, encoding="utf-8").read()))
     say(f"[{w.name}] the second board's config is unchanged and gh was never called")
+
+
+def broken_neighbour_board(w):
+    """A board whose board.toml does not parse leaves the other boards launching."""
+    repos = [w.repo, os.path.join(w.dir, "repo2")]
+    os.makedirs(repos[1])
+    env = w.env()
+    marker = os.path.join(w.dir, "b-agent-ran")
+
+    def at(repo, *args, **kw):
+        return run(w.name, [w.binary, *args], repo, env, **kw)
+
+    for repo in repos:
+        run(w.name, ["git", "init", "-q", "-b", "main"], repo, env)
+        write(os.path.join(repo, "README.md"), "a throwaway project of scripts/verify\n")
+        run(w.name, ["git", "add", "README.md"], repo, env)
+        run(w.name, ["git", "commit", "-q", "-m", "first commit"], repo, env)
+        at(repo, "init", "--runner", "none")
+    # B's flow has one step and an agent that leaves a marker.
+    write(os.path.join(repos[1], ".berimbau", "board.toml"), '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\n')
+    os.makedirs(os.path.join(repos[1], ".berimbau", "agents"), exist_ok=True)
+    write(os.path.join(repos[1], ".berimbau", "agents", "ok"), f"#!/bin/sh\ntouch {shlex.quote(marker)}\n", 0o755)
+    run(w.name, ["git", "add", ".berimbau", ".gitignore"], repos[1], env)
+    run(w.name, ["git", "commit", "-q", "-m", "add berimbau board"], repos[1], env)
+    at(repos[1], "update", "--yes")
+    # A's board.toml gets a typo appended.
+    with open(os.path.join(repos[0], ".berimbau", "board.toml"), "a", encoding="utf-8") as f:
+        f.write("\nthis is not toml [[\n")
+    at(repos[1], "add", "card in b")
+    for _ in range(3):
+        served = at(repos[1], "serve", "--once", want=None)
+        if served.returncode != 1 or repos[0] not in served.stderr:
+            raise Failure("serve --once", "exit 1 naming the broken board", one_line(served.stderr))
+    for _ in range(100):
+        if os.path.exists(marker):
+            break
+        time.sleep(0.1)
+    if not os.path.exists(marker):
+        raise Failure("the agent of the board next to the broken one", "it ran", "it never ran")
+    shown = at(repos[1], "status").stdout
+    if "waiting for room" in shown:
+        raise Failure("status of the other board", "no 'waiting for room'", one_line(shown))
+    say(f"[{w.name}] B's agent ran; status of B:\n{shown}")
 
 
 WAKE_INTERVAL = 10  # seconds: far longer than the wake is allowed to take
@@ -5656,6 +5704,7 @@ SCENARIOS = {
     "weight-zero": weight_zero,
     "merged-pr-lands": merged_pr_lands,
     "neighbour": neighbour,
+    "broken-neighbour-board": broken_neighbour_board,
     "idle-cost": idle_cost,
     "quiet-tick": quiet_tick,
     "boards-symlink": boards_symlink,

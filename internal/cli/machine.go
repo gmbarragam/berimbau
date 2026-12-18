@@ -71,7 +71,8 @@ func loadNamed(p, root string) (*config.Config, error) {
 }
 
 // machineUsed sums the units the registered boards other than self (a real path) use. It
-// writes nothing. A missing board counts 0; one that does not read is an error.
+// writes nothing. A missing board counts 0; one that does not read is an error. A board
+// whose board.toml does not load counts the runs it has, 1 unit each.
 func machineUsed(ctx context.Context, self string, newRepo NewRepo) (int, error) {
 	reg, err := boards.LoadDefault()
 	if err != nil {
@@ -82,7 +83,10 @@ func machineUsed(ctx context.Context, self string, newRepo NewRepo) (int, error)
 		if b.Path == self || !hasBoard(b.Path) {
 			continue
 		}
-		e, err := openChecked(b.Path, b.Config, newRepo, false)
+		// A board.toml that does not load (the ignored boardErr) does not stop the count:
+		// it needs the log fold and the run directories, not the flow, and a run is then
+		// weighed at 1 unit. Only a board whose count cannot be read is an error.
+		e, _, err := openBoard(b.Path, b.Config, newRepo, false)
 		if err != nil {
 			return 0, err
 		}
