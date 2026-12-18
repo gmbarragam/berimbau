@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -23,17 +24,44 @@ type cli struct {
 	configPath string
 }
 
+var (
+	buildOnce sync.Once
+	buildDir  string // removed by TestMain
+	buildBin  string
+	buildErr  error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if buildDir != "" {
+		os.RemoveAll(buildDir)
+	}
+	os.Exit(code)
+}
+
+// build returns the binary, built once for the whole run: no test changes it, and a
+// build per test cost more than most of the tests.
 func build(t *testing.T) string {
 	t.Helper()
 	gobin, err := exec.LookPath("go")
 	if err != nil {
 		t.Skip("no go toolchain on PATH")
 	}
-	bin := filepath.Join(t.TempDir(), "berimbau")
-	if out, err := exec.Command(gobin, "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
+	buildOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "berimbau-main-bin")
+		if err != nil {
+			buildErr = err
+			return
+		}
+		buildDir, buildBin = dir, filepath.Join(dir, "berimbau")
+		if out, err := exec.Command(gobin, "build", "-o", buildBin, ".").CombinedOutput(); err != nil {
+			buildErr = fmt.Errorf("go build: %w\n%s", err, out)
+		}
+	})
+	if buildErr != nil {
+		t.Fatal(buildErr)
 	}
-	return bin
+	return buildBin
 }
 
 func newCLI(t *testing.T, bin, config string) *cli {

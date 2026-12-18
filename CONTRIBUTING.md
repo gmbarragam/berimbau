@@ -180,6 +180,11 @@ the TSV rows are written as they finish. Run it niced beside live boards:
 nice -n 19 env GOMAXPROCS=2 go run ./scripts/test-value --sample 30 ./internal/board
 ```
 
+To see where the `tests` job's time goes, save `go test -race -count=1 -trimpath -json ./... > t.json`
+and sort the `pass` events (the ones with `Elapsed`) by `Elapsed`: those without a `Test` are
+packages, the rest tests. Packages run side by side, so a package's seconds
+overstate its share.
+
 ## Release builds
 
 A plain `go build` reports `dev (commit unknown)` as its version. `make build`

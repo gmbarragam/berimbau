@@ -32,9 +32,7 @@ all:
 	fi
 	GOOS=linux go vet ./...
 	GOOS=darwin go vet ./...
-	$(MAKE) test
-	$(MAKE) rules
-	$(MAKE) verify
+	$(MAKE) -j4 --output-sync=target verify test-py test-uncached test-then-rules
 
 quick:
 	$(MAKE) all TEST_RACE= TEST_COUNT=
@@ -47,20 +45,32 @@ build:
 	commit=$$(git rev-parse HEAD) && \
 	go build -ldflags "-X berimbau/internal/engine.Version=$${v#v} -X berimbau/internal/engine.Commit=$$commit" -o "$(BIN)" ./cmd/berimbau
 
-# The runner's Python unit tests run beside go test: nothing else runs them.
+# The runner's Python unit tests and the uncached packages run beside the other packages'
+# go test, so the slowest of them (kit/runner) does not start only after the rest ends.
+# The Python tests are run by nothing else. The parts, and in `all` verify too, are parallel
+# jobs of one sub-make: make waits for every job, so a failure leaves no process of the run
+# behind, and --output-sync prints each part's output whole when the part ends.
 # -trimpath keeps the checkout's directory out of the build ID, so one card's worktree
 # uses what another's left in Go's cache.
+.PHONY: test-go test-py test-uncached test-then-rules
 test:
+	$(MAKE) -j3 --output-sync=target test-go test-py test-uncached
+
+test-go:
 	all=$$(go list ./...) || exit 1; \
 	apart=$$(go list $(RULE_PKGS) $(UNCACHED_PKGS)) || exit 1; \
 	pkgs=$$(echo "$$all" | grep -vxF "$$apart") || exit 1; \
-	py=$$(mktemp) || exit 1; \
-	trap 'rm -f "$$py"' EXIT; \
-	python3 -I -m unittest discover -s kit/runner -p test_runner.py >"$$py" 2>&1 & \
-	pypid=$$!; \
-	go test $(TEST_RACE) $(TEST_COUNT) -trimpath $$pkgs || { kill "$$pypid" 2>/dev/null; exit 1; }; \
-	go test $(TEST_RACE) -count=1 -trimpath $(UNCACHED_PKGS) || { kill "$$pypid" 2>/dev/null; exit 1; }; \
-	wait "$$pypid" || { echo "kit/runner/test_runner.py failed:"; cat "$$py"; exit 1; }
+	go test $(TEST_RACE) $(TEST_COUNT) -trimpath $$pkgs
+
+test-py:
+	python3 -I -m unittest discover -s kit/runner -p test_runner.py
+
+test-uncached:
+	go test $(TEST_RACE) -count=1 -trimpath $(UNCACHED_PKGS)
+
+# The gate's test part: the packages, then the rule tests, as one job beside the others.
+test-then-rules:
+	$(MAKE) test-go && $(MAKE) rules
 
 # Never cached: these tests list packages and files with go and git, and run scripts.
 rules:

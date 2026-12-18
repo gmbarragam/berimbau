@@ -1951,6 +1951,25 @@ class AgySteer(AgyKit):
         self.assertEqual([g["after"].count("result") for g in steer_lines(log)], [0, 2])
         self.assertEqual(listed(run_dir, "delivered"), ["0001.txt", "0002.txt"])
 
+    def test_agy_delivers_one_steer_line_per_turn_whatever_the_reader_speed(self):
+        # "Never queued together": the runner writes one steer line, and the next one only once the
+        # turn that had it has ended. Line 1 comes before any result, line 2 after the two turns
+        # (the prompt's and message one's); a slow fake reader must not see the later result.
+        os.makedirs(next_run(self)[1]["BERIMBAU_STEER"])
+        p, run_dir, log, _ = self.start("steer_two", extra={"BERIMBAU_STEER": "<RUN>/steer",
+                                                           "FAKE_AGY_SNAPSHOT_DELAY": "1.5"})
+        p.wait(timeout=60)
+        self.assertEqual(p.returncode, 0)
+        lines = steer_lines(log)
+        self.assertEqual([g["after"].count("result") for g in lines], [0, 2])
+        self.assertGreaterEqual(lines[1]["after"].count("result"), 1)
+
+    def test_agy_with_no_message_writes_no_stdin_log(self):
+        p, run_dir, log, _ = self.start("done")
+        p.wait(timeout=60)
+        self.assertEqual(p.returncode, 0)
+        self.assertFalse(os.path.exists(log + ".stdin"))
+
     def test_a_run_cut_before_the_second_turn_keeps_the_message(self):
         os.makedirs(next_run(self)[1]["BERIMBAU_STEER"])
         _, run_dir, _ = self.steer_run("steer_cut")

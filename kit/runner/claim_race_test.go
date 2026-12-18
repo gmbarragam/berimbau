@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,7 +37,11 @@ func TestMain(m *testing.M) {
 	if os.Getenv(superviseEnv) == "1" {
 		os.Exit(supervise.Main(os.Args[len(os.Args)-1]))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if binaryDir != "" {
+		os.RemoveAll(binaryDir)
+	}
+	os.Exit(code)
 }
 
 const (
@@ -45,6 +50,9 @@ const (
 	staleClaim   = "the claim was stale, so nothing was launched"
 	raceRounds   = 50
 	raceDeadline = 60 * time.Second
+	// raceStall is how long one run may stand still (no change in its files or processes)
+	// before waitRunsEnded gives up on it; each run has its own window.
+	raceStall = 60 * time.Second
 )
 
 // claimGate holds the Create of a claim page until release is closed, and says on
@@ -107,6 +115,9 @@ func TestTwoCheckoutsRaceToLaunch(t *testing.T) {
 
 	for _, variant := range []string{"together", "ordered"} {
 		t.Run(variant, func(t *testing.T) {
+			// The variants share only the environment set above, which they do not change;
+			// every round has its own directories and supervisors.
+			t.Parallel()
 			var wins [2]int
 			launches, stale := 0, 0
 			for round := range raceRounds {
@@ -295,21 +306,75 @@ func runDirsOf(root string) []string {
 // nor its agent's process group is left.
 func waitRunsEnded(t *testing.T, roots []string) {
 	t.Helper()
-	end := time.Now().Add(raceDeadline)
+	if err := runsEnded(roots, raceStall); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runsEnded gives each run its own window: it ends the wait on a run only when that run
+// has stood still for stall, so a slow round never starves the runs after it. The state a
+// run is waited on is what its files and its processes show, so any change is progress.
+func runsEnded(roots []string, stall time.Duration) error {
 	for _, root := range roots {
 		for _, dir := range runDirsOf(root) {
-			for ; ; time.Sleep(5 * time.Millisecond) {
+			_, err := waitProgress(stall, 5*time.Millisecond, func() (string, string) {
 				_, exitErr := contract.ReadExit(dir)
 				p, procErr := contract.ReadProc(dir)
-				if exitErr == nil && procErr == nil && !proc.Alive(proc.OS{}, p.Supervisor) &&
-					errors.Is(syscall.Kill(-p.PGID(), 0), syscall.ESRCH) {
-					break
+				state := fmt.Sprintf("run %s: exit.json %v, proc.json %v", dir, exitErr, procErr)
+				if exitErr == nil && procErr == nil {
+					super := proc.Alive(proc.OS{}, p.Supervisor)
+					group := !errors.Is(syscall.Kill(-p.PGID(), 0), syscall.ESRCH)
+					state += fmt.Sprintf(", supervisor alive %v, agent group alive %v", super, group)
+					if !super && !group {
+						return "ended", state
+					}
 				}
-				if time.Now().After(end) {
-					t.Fatalf("run %s did not end: exit.json %v, proc.json %v", dir, exitErr, procErr)
-				}
+				return "", state
+			})
+			if err != nil {
+				return fmt.Errorf("run did not end: %w", err)
 			}
 		}
+	}
+	return nil
+}
+
+// TestRunsEndedWaitsOnProgress: a run whose exit.json comes later than the stall window
+// of the run before it is waited on; one that never gets an exit.json fails within its window.
+func TestRunsEndedWaitsOnProgress(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".berimbau", "runs", "c", "1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "spec.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	begin := time.Now()
+	if err := runsEnded([]string{root}, 150*time.Millisecond); err == nil ||
+		!strings.Contains(err.Error(), "exit.json") || time.Since(begin) > 5*time.Second {
+		t.Fatalf("a run with no exit.json: err %v after %v, want a failure naming exit.json within its window", err, time.Since(begin))
+	}
+}
+
+// TestWaitProgressOutlastsItsWindowWhileProgressing: a wait that makes a step every
+// 40 ms for far longer than its 150 ms window passes; one that stands still fails naming
+// its last state.
+func TestWaitProgressOutlastsItsWindowWhileProgressing(t *testing.T) {
+	n, begin := 0, time.Now()
+	v, err := waitProgress(150*time.Millisecond, 5*time.Millisecond, func() (string, string) {
+		n = int(time.Since(begin) / (40 * time.Millisecond))
+		if n >= 20 {
+			return "done", ""
+		}
+		return "", fmt.Sprint("step ", n)
+	})
+	if err != nil || v != "done" || time.Since(begin) < 600*time.Millisecond {
+		t.Fatalf("slow progress: %q, %v after %v", v, err, time.Since(begin))
+	}
+	_, err = waitProgress(100*time.Millisecond, 5*time.Millisecond, func() (string, string) { return "", "stuck at step 7" })
+	if err == nil || !strings.Contains(err.Error(), "stuck at step 7") {
+		t.Fatalf("no progress: err %v, want the last state named", err)
 	}
 }
 
