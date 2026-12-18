@@ -378,6 +378,9 @@ var rows = []row{
 			if c.Feedback == nil || c.Feedback.From != b.head || c.Feedback.Text != "fix X" {
 				t.Errorf("Feedback = %+v", c.Feedback)
 			}
+			if c.Reason != state.ReasonExitCheckNeedsHuman || c.Detail != "fix X" {
+				t.Errorf("Reason %q, Detail %q", c.Reason, c.Detail)
+			}
 		}},
 	{"exit check needs a human outside phase exit", func() *hist { return newHist().running() },
 		func(b *hist, _ state.Card) ev { return check("exit", "needs_human", 0, strp(b.run)) }, nil},
@@ -492,8 +495,8 @@ func usedAttempt(outcome string) func(*testing.T, *hist, state.Card, state.Card)
 func heldBy(reason string) func(*testing.T, *hist, state.Card, state.Card) {
 	return func(t *testing.T, b *hist, _, c state.Card) {
 		is(t, c, state.AwaitingHuman, state.Held)
-		if c.Reason != reason || c.Feedback == nil || c.Feedback.From != b.head || c.Feedback.Text != "fix X" {
-			t.Errorf("Reason %q, Feedback %+v", c.Reason, c.Feedback)
+		if c.Reason != reason || c.Detail != "fix X" || c.Feedback == nil || c.Feedback.From != b.head || c.Feedback.Text != "fix X" {
+			t.Errorf("Reason %q, Detail %q, Feedback %+v", c.Reason, c.Detail, c.Feedback)
 		}
 	}
 }
