@@ -54,6 +54,29 @@ func TestValidRejectsUppercase(t *testing.T) {
 	}
 }
 
+func TestValidRefusesAnIDNoNewIDCouldFollow(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		valid    bool
+	}{
+		{"largest time", "7zzzzzzzzzzzzzzzzzzzzzzzzz", false},
+		{"largest time, zero entropy", "7zzzzzzzzz0000000000000000", false},
+		{"one millisecond below the largest", "7zzzzzzzzy0000000000000000", true},
+		{"ordinary", "01ma42yv0x1v7m4w0pr79nwwe2", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ids.Valid(tc.id); got != tc.valid {
+				t.Fatalf("Valid(%q) = %v, want %v", tc.id, got, tc.valid)
+			}
+			if tc.valid {
+				if next := ids.New().New(tc.id); next <= tc.id {
+					t.Fatalf("New(%q) = %q, not greater", tc.id, next)
+				}
+			}
+		})
+	}
+}
+
 func TestTimeIsTheMintingMillisecond(t *testing.T) {
 	now := time.Date(2026, 12, 3, 14, 0, 0, 123_000_000, time.UTC)
 	got, err := ids.Time(idstest.NewSeeded(idstest.NewFakeClock(now), 1).New(""))

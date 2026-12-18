@@ -125,7 +125,12 @@ scenarios:
                 and a temporary unit directory (the unit holds the PATH); last,
                 help start must name serve and service install.
 
-  capacity      takes about 40 s. Two boards, a card in each with
+  largest-id    A board whose store holds an event page with the largest valid
+                id (7zzzzzzzzzzzzzzzzzzzzzzzzz), a copy of a real event page
+                under that id. card --json lists it as skipped, undecodable;
+                add and serve --once still work, and neither prints a panic.
+
+  capacity     takes about 40 s. Two boards, a card in each with
                 an agent that sleeps. serve runs under machine wip = 1: the cards run
                 one after the other, never at once, and status --all shows the machine
                 line used/wip. Then wip = 2: both run together. A card made while serve
@@ -148,7 +153,12 @@ scenarios:
                 error naming identity, its config is byte for byte as it was, and gh
                 is never called.
 
-  idle-cost     about 15 s. A board with 31 cards and about 200 event pages,
+  broken-neighbour-board  a few seconds. Two boards, a typo appended to the
+                first one's board.toml: add on the second, serve --once three times
+                (each exits 1 naming the first), and the second's agent ran and its
+                status does not say "waiting for room".
+
+  idle-cost    about 15 s. A board with 31 cards and about 200 event pages,
                 one card's fake agent sleeping. serve --interval 1h: after the
                 first serve-tick it prints what the process read (rchar and syscr
                 of /proc/<pid>/io) with the card and page counts and the bytes of
@@ -881,6 +891,42 @@ def serve(w):
     say(f"[{w.name}] help start names serve and service install")
 
 
+LARGEST_ID = "7" + "z" * 25  # the largest id ids.Valid accepts: no id can follow it
+
+
+def largest_id(w):
+    """A page with the largest id is skipped as undecodable; add and serve --once go on, with no panic."""
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "before the largest id", "--json").get("id")
+    if not card:
+        raise Failure("add --json", "the id of the new card", "none")
+
+    w.berimbau("take", card)  # a second event page: card_created's id is the card's, the donor's must not be
+    events = glob.glob(os.path.join(w.dir, "store", "pages", "cards", card, "events", "*.md"))
+    donor = next((d for d in sorted(events) if os.path.basename(d) != card + ".md"), None)
+    if donor is None:
+        raise Failure("take", "an event page besides card_created", one_line(events))
+    with open(os.path.join(donor, "v000001.json"), encoding="utf-8") as f:
+        text = f.read().replace(os.path.basename(donor)[:-len(".md")], LARGEST_ID)
+    planted = os.path.join(os.path.dirname(donor), LARGEST_ID + ".md")
+    os.makedirs(planted)
+    write(os.path.join(planted, "v000001.json"), text)
+
+    skipped = w.json("card", card, "--json").get("skipped")
+    path = f"cards/{card}/events/{LARGEST_ID}.md"
+    expect("card --json: skipped", [{"path": path, "why": "undecodable"}], skipped)
+
+    for args in (("add", "after the largest id", "--json"), ("serve", "--once")):
+        done = w.berimbau(*args)
+        if "panic" in done.stdout + done.stderr or "goroutine" in done.stderr:
+            raise Failure(shlex.join(args), "no panic", one_line(done.stderr))
+        say(f"[{w.name}] {shlex.join(args)}: stdout {one_line(done.stdout, 120)!r}, stderr {one_line(done.stderr, 120)!r}")
+    expect("cards after add", 2, len(w.cards()))
+
+
 CAPACITY_INTERVAL = 10  # seconds between serve's passes: a wake must beat it by far
 CAPACITY_AGENT = 3  # seconds a card's agent sleeps
 
@@ -1453,6 +1499,49 @@ def neighbour(w):
     if os.path.exists(ghlog):
         raise Failure("gh calls", "none", one_line(open(ghlog, encoding="utf-8").read()))
     say(f"[{w.name}] the second board's config is unchanged and gh was never called")
+
+
+def broken_neighbour_board(w):
+    """A board whose board.toml does not parse leaves the other boards launching."""
+    repos = [w.repo, os.path.join(w.dir, "repo2")]
+    os.makedirs(repos[1])
+    env = w.env()
+    marker = os.path.join(w.dir, "b-agent-ran")
+
+    def at(repo, *args, **kw):
+        return run(w.name, [w.binary, *args], repo, env, **kw)
+
+    for repo in repos:
+        run(w.name, ["git", "init", "-q", "-b", "main"], repo, env)
+        write(os.path.join(repo, "README.md"), "a throwaway project of scripts/verify\n")
+        run(w.name, ["git", "add", "README.md"], repo, env)
+        run(w.name, ["git", "commit", "-q", "-m", "first commit"], repo, env)
+        at(repo, "init", "--runner", "none")
+    # B's flow has one step and an agent that leaves a marker.
+    write(os.path.join(repos[1], ".berimbau", "board.toml"), '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\n')
+    os.makedirs(os.path.join(repos[1], ".berimbau", "agents"), exist_ok=True)
+    write(os.path.join(repos[1], ".berimbau", "agents", "ok"), f"#!/bin/sh\ntouch {shlex.quote(marker)}\n", 0o755)
+    run(w.name, ["git", "add", ".berimbau", ".gitignore"], repos[1], env)
+    run(w.name, ["git", "commit", "-q", "-m", "add berimbau board"], repos[1], env)
+    at(repos[1], "update", "--yes")
+    # A's board.toml gets a typo appended.
+    with open(os.path.join(repos[0], ".berimbau", "board.toml"), "a", encoding="utf-8") as f:
+        f.write("\nthis is not toml [[\n")
+    at(repos[1], "add", "card in b")
+    for _ in range(3):
+        served = at(repos[1], "serve", "--once", want=None)
+        if served.returncode != 1 or repos[0] not in served.stderr:
+            raise Failure("serve --once", "exit 1 naming the broken board", one_line(served.stderr))
+    for _ in range(100):
+        if os.path.exists(marker):
+            break
+        time.sleep(0.1)
+    if not os.path.exists(marker):
+        raise Failure("the agent of the board next to the broken one", "it ran", "it never ran")
+    shown = at(repos[1], "status").stdout
+    if "waiting for room" in shown:
+        raise Failure("status of the other board", "no 'waiting for room'", one_line(shown))
+    say(f"[{w.name}] B's agent ran; status of B:\n{shown}")
 
 
 WAKE_INTERVAL = 10  # seconds: far longer than the wake is allowed to take
@@ -5757,10 +5846,12 @@ SCENARIOS = {
     "suite-runs": suite_runs,
     "store-switch": store_switch,
     "serve": serve,
+    "largest-id": largest_id,
     "capacity": capacity,
     "weight-zero": weight_zero,
     "merged-pr-lands": merged_pr_lands,
     "neighbour": neighbour,
+    "broken-neighbour-board": broken_neighbour_board,
     "idle-cost": idle_cost,
     "quiet-tick": quiet_tick,
     "boards-symlink": boards_symlink,

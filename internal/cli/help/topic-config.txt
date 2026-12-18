@@ -60,7 +60,9 @@ TOP-LEVEL KEYS
                whole machine, shared by every registered board: a board's
                launches fit in wip minus what the other boards use (a tick
                counts them under the machine lock; one it cannot read means
-               no room). A board's own config (config =) wip and its max_wip
+               no room). A board whose board.toml does not load is counted by
+               its running cards, 1 unit each, and never blocks the others.
+               A board's own config (config =) wip and its max_wip
                only cap that board. A machine config that exists but does
                not load stops serve from launching and is shown by status
                --all and service status; a missing one means the defaults.

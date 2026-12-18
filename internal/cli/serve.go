@@ -111,7 +111,7 @@ func serveLoop(ctx context.Context, interval time.Duration, once bool,
 			fmt.Fprintln(stderr, "berimbau serve: no boards registered (berimbau init registers one)")
 		default:
 			for _, b := range reg.Boards {
-				if err := tickBoard(b); err != nil {
+				if err := tickRecovered(tickBoard, b); err != nil {
 					fmt.Fprintf(stderr, "berimbau serve: %s: %v\n", b.Path, err)
 					failed = true
 				}
@@ -126,6 +126,17 @@ func serveLoop(ctx context.Context, interval time.Duration, once bool,
 		return exitOK, once
 	}
 	return runLoop(ctx, interval, pass, sleep, func() int { return exitOK })
+}
+
+// tickRecovered ticks one board and turns a panic into that board's error, so one
+// board's bug cannot stop serve ticking the others.
+func tickRecovered(tickBoard func(boards.Board) error, b boards.Board) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	return tickBoard(b)
 }
 
 // runLoop is the skeleton of serve and tick --watch: pass, sleep, until a pass says it is
