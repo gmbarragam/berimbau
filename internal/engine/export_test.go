@@ -33,5 +33,11 @@ func Change(ctx context.Context, e *Engine, ref string, build func(*eventlog.Log
 	return e.change(ctx, ref, build)
 }
 
+// ReadLog is readLog: a job's stdout or stderr log.
+var ReadLog = readLog
+
+// FeedbackText is what a card's check feedback reads as in runs.
+func FeedbackText(runs, card string, f state.Feedback) []byte { return feedbackText(runs, card, f) }
+
 // LastHeld is how long e's last tick spent in each phase while holding its locks.
 func LastHeld(e *Engine) map[string]time.Duration { return maps.Clone(e.lastTick.held) }

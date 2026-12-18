@@ -239,6 +239,11 @@ scenarios:
                 not_yet_repeated with the summary as detail, shown by status,
                 card and report, and nothing more runs; back runs it again.
 
+  run-file-fifo an agent that leaves a FIFO as meta.json: tick parks the card as
+                run_file_refused naming the file, shown by status and card; stop and
+                cancel then tick each return (every command ends within 20 s) with an
+                error naming meta.json.
+
   lessons      a board whose markdown check fails with a known line and three cards that
                 park for a person: two are sent back with reasons that differ only
                 in a card id and a sha, one with a line of the check's output:
@@ -2211,6 +2216,45 @@ def containment(w):
         say(f"[{w.name}] no user systemd scope here (systemd-run --user --scope fails or is absent): "
             "the contained half is skipped")
     one("systemd-run hidden", {"PATH": nobin}, False)
+
+
+def run_file_fifo(w):
+    """An agent that leaves a FIFO as meta.json parks its card; no command blocks on it."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nagents = [{ name = "fifo" }]\n')
+    os.makedirs(os.path.join(w.repo, ".berimbau", "agents"), exist_ok=True)
+    write(os.path.join(w.repo, ".berimbau", "agents", "fifo"),
+          '#!/bin/sh\nmkfifo "$BERIMBAU_RUN_DIR/meta.json"\n', 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "poison the run", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the new card", "none")
+
+    def now():
+        return next(c for c in w.cards() if c.get("id") == card)
+
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while now().get("status") != "awaiting_human":
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"card {card} parked within {DONE_TIMEOUT}s", one_line(now()))
+        w.berimbau("tick", timeout=20)
+        time.sleep(0.2)
+    w.berimbau("tick", timeout=20)  # returns, and parks no second time
+    view = w.json("card", card, "--json", timeout=20)
+    expect("card --json: reason", "run_file_refused", view.get("reason", "(absent)"))
+    if "meta.json" not in str(view.get("detail", "")):
+        raise Failure("card --json", "a detail naming meta.json", one_line(view))
+    status = w.berimbau("status", timeout=20).stdout
+    if "a file of its run directory was not a regular file" not in status:
+        raise Failure("status", "the reason in words", one_line(status))
+    for command in ("stop", "cancel"):
+        w.berimbau(command, card, timeout=20)
+        done = w.berimbau("tick", timeout=20, want=None)
+        if "meta.json" not in done.stdout + done.stderr:
+            raise Failure(f"tick after {command}", "an error naming meta.json", one_line(done.stdout + done.stderr))
 
 
 def not_yet_stall(w):
@@ -5804,6 +5848,7 @@ SCENARIOS = {
     "containment": containment,
     "card-runs": card_runs,
     "not-yet-stall": not_yet_stall,
+    "run-file-fifo": run_file_fifo,
     "lessons": lessons,
     "board-config": board_config,
     "newer-engine": newer_engine,

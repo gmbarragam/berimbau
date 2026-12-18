@@ -110,6 +110,7 @@ const (
 	ReasonGate              = state.ReasonGate
 	ReasonBoardChanged      = "board_changed"
 	ReasonWorkspaceFailed   = "workspace_failed"
+	ReasonRunFileRefused    = "run_file_refused"
 	ReasonTooHeavy          = "too_heavy"
 	ReasonNotYetRepeated    = "not_yet_repeated"
 )
