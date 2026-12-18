@@ -440,6 +440,12 @@ scenarios:
                 changed (no go test), with a change in leaf (leaf alone) and with
                 one in internal/state (it and its importers, direct or not).
 
+  concurrent-checkouts
+                needs bash, git and python3. Two checkouts of one board on one
+                file store, through internal/engine/testdata/concurrency: after
+                `ok` at a gate in one, `take` in the other runs the agent no
+                second time and the card ends done (f2.sh); a card whose
+                checkout is gone is taken over and ticked (dead-checkout.sh).
   help-examples
                 a board with a human gate and a `berimbau` shim on PATH. It reads
                 every `example:` line of every command's help (berimbau <name>
@@ -5835,6 +5841,22 @@ def examples_of(text):
     return found
 
 
+def concurrent_checkouts(w):
+    """Two checkouts, one store: a take after an ok, and a take of a card whose checkout is gone."""
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "internal", "engine", "testdata", "concurrency")
+    env = without(w.env(), "BERIMBAU_")
+    env["BB"] = w.binary
+    env["TMPDIR"] = w.dir
+    env["PATH"] = os.environ.get("PATH", "")
+    f2 = run(w.name, ["bash", os.path.join(here, "f2.sh")], w.dir, env, timeout=120).stdout
+    for want in ("runs before ok: 1", "runs after take+tick on B: 1", "status: done"):
+        if want not in f2:
+            raise Failure("f2.sh", want, one_line(f2))
+    dead = run(w.name, ["sh", os.path.join(here, "dead-checkout.sh")], w.dir, env, timeout=120).stdout
+    if dead.count("launch a (attempt 1)") != 2 or "already taken here" not in dead:
+        raise Failure("dead-checkout.sh", "the card taken over after its checkout's stop, then launched here", one_line(dead))
+
+
 def help_examples(w):
     """Every `example:` line of every command's help runs as written, on a card made for it."""
     def helped(*args, want=0):  # help texts and card lists are long: read them without the transcript
@@ -6204,6 +6226,7 @@ SCENARIOS = {
     "copy-store": copy_store,
     "help-groups": help_groups,
     "changed": changed,
+    "concurrent-checkouts": concurrent_checkouts,
     "help-examples": help_examples,
     "template-trailer": template_trailer,
     "stale-exit-pass": stale_exit_pass,

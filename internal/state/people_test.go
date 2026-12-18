@@ -151,6 +151,7 @@ var peopleRows = []row{
 				t.Errorf("Consent %+v, FlowPin %q", c.Consent, c.FlowPin)
 			}
 			c.Consent, c.FlowPin, c.Head, before.Head = nil, "", "", ""
+			c.Seen, before.Seen = 0, 0
 			if !reflect.DeepEqual(before, c) {
 				t.Errorf("taken an idle card changed more than the consent:\n%+v\n%+v", before, c)
 			}
