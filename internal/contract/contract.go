@@ -60,6 +60,15 @@ type Spec struct {
 	LaunchByMono proc.Instant `json:"launch_by_mono,omitzero"`
 	Stdout       string       `json:"stdout"` // relative to the run directory unless absolute
 	Stderr       string       `json:"stderr"`
+	// Contain is what the run may use, on top of the cgroup scope it lives in. Zero
+	// asks for no limit.
+	Contain Contain `json:"contain,omitzero"`
+}
+
+// Contain is the limits of one run's cgroup scope; zero is no limit.
+type Contain struct {
+	Tasks      int `json:"tasks,omitempty"`       // run_tasks_max
+	CPUPercent int `json:"cpu_percent,omitempty"` // run_cpu_percent
 }
 
 // Proc is what the supervisor started. Agent is the zero ProcID when nothing could
@@ -69,6 +78,10 @@ type Proc struct {
 	Agent      event.ProcID `json:"agent"`
 	StartedAt  stamp.Wall   `json:"started_at"`
 	Deadline   stamp.Wall   `json:"deadline"` // zero without a timeout
+	// Cgroup is the supervisor's cgroup path when the run lives in its own scope;
+	// ContainOff is why it does not. Both are empty in a proc.json from before.
+	Cgroup     string `json:"cgroup,omitempty"`
+	ContainOff string `json:"contain_off,omitempty"`
 }
 
 // PGID is the agent's process group: the agent leads its own group.
@@ -90,6 +103,10 @@ type Exit struct {
 	// that EndedAt cannot: the wall clock can step backwards. It is zero in an
 	// exit.json written before the field existed.
 	EndedMono proc.Instant `json:"ended_mono,omitzero"`
+	// Reaped is how many processes besides the agent the end-of-run kill found in the
+	// run's cgroup. TaskLimit is the run_tasks_max the run hit, 0 when it did not.
+	Reaped    int `json:"reaped,omitempty"`
+	TaskLimit int `json:"task_limit,omitempty"`
 }
 
 // Ms is how long the run took: DurationMs, or without it the wall-clock time from

@@ -130,8 +130,11 @@ type View struct {
 	Mine     bool            // taken here: the consent is valid in this checkout
 	RunsHere bool            // running, with the active run in this checkout
 	Progress json.RawMessage // a JSON object, or nil
-	Records  []eventlog.Record
-	Skipped  []eventlog.Skip
+	// Containment is "on" or "off (<reason>)" for the active run here, from its
+	// proc.json; empty when there is none.
+	Containment string
+	Records     []eventlog.Record
+	Skipped     []eventlog.Skip
 	// ReservedSince is when the card began to hold newer cards back in this checkout.
 	// Only Overview sets it, on at most one card.
 	ReservedSince *stamp.Wall
@@ -158,7 +161,14 @@ func (e *Engine) view(c state.Card, env Env) View {
 	v.AutoTakeable = !e.d.Paused && e.autoTakes(c, env.Flow) && e.weight(c.Step) <= e.wip()
 	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {
 		v.RunsHere = c.Status == state.Running
-		v.Progress = contract.ReadProgress(filepath.Join(runsDir(e.d.Root), c.ID, r.ID))
+		dir := filepath.Join(runsDir(e.d.Root), c.ID, r.ID)
+		v.Progress = contract.ReadProgress(dir)
+		if p, err := contract.ReadProc(dir); err == nil {
+			v.Containment = "on"
+			if p.Cgroup == "" {
+				v.Containment = "off (" + cmp.Or(p.ContainOff, "not recorded") + ")"
+			}
+		}
 	}
 	return v
 }
