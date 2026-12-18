@@ -617,7 +617,9 @@ func interrupted(c state.Card, st board.Step, lim board.Resolved, env Env) Actio
 		return stepGone(c)
 	}
 	// Row 12: the resumes are used up. Rows 11 and 12 ignore the WIP.
-	if c.Resumes >= lim.MaxResumes {
+	// A resume lost before it started counts too, but only once the lost ones outnumber
+	// max_resumes: no agent ran in them.
+	if c.Resumes >= lim.MaxResumes || c.LostResumes > lim.MaxResumes {
 		return Park{Status: state.AwaitingHuman, Reason: ReasonResumesExhausted, Detail: c.Detail}
 	}
 	// Row 11: resume the run, in the checkout that ran it, unless the board is paused.

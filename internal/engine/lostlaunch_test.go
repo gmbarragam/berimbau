@@ -49,8 +49,8 @@ func TestLostLaunchesParkTheCardAtMaxResumes(t *testing.T) {
 		t.Fatalf("status %s reason %q resumes %d after %d claims; want awaiting_human %s",
 			v.Card.Status, v.Card.Reason, v.Card.Resumes, claimsOf(v), engine.ReasonResumesExhausted)
 	}
-	if got := claimsOf(v); got != 2 {
-		t.Errorf("%d claims; want the first launch and one resume", got)
+	if got := claimsOf(v); got != 3 {
+		t.Errorf("%d claims; want the first launch and max_resumes+1 lost resumes", got)
 	}
 }
 
