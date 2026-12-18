@@ -3022,6 +3022,20 @@ def board_config(w):
         raise Failure("take", "two different checkouts", f"{laptop_checkout!r} and {pc_checkout!r}")
     say(f"[{w.name}] board config: laptop {laptop_checkout}; BERIMBAU_CONFIG: pc {pc_checkout}")
 
+    # max_wip caps the board config's wip, never raises it: wip = 1 with max_wip = 2 is wip 1, which
+    # needs no workspace hook, so tick runs (exit 0) instead of refusing a wip above 1.
+    # The board has no workspace hook, so only wip 1 may run.
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\n')
+    write(os.path.join(w.repo, ".berimbau", "agents", "ok"), "#!/bin/sh\ntrue\n", 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    w.write_config("store", wip=3)  # the machine allows 3, so only the board config's wip holds it to 1
+    capped = os.path.join(w.dir, "capped.toml")
+    write(capped, f'identity = "github:verify"\nmachine = "laptop"\nwip = 1\n\n[store]\nkind = "file"\nroot = {store}\n')
+    write(boards_file, f"[[board]]\npath = {json.dumps(os.path.realpath(w.repo))}\nconfig = {json.dumps(capped)}\nmax_wip = 2\n")
+    ticked = run(w.name, [w.binary, "tick"], w.repo, unset)
+    say(f"[{w.name}] tick with board config wip = 1 and max_wip = 2: exit {ticked.returncode}")
+
 
 def two_people(w):
     """On one shared store, each person's auto_take takes only their own cards."""
