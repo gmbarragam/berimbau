@@ -19,6 +19,7 @@ import (
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/flow"
+	"berimbau/internal/proc"
 	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 )
@@ -57,7 +58,7 @@ var (
 	supervisor = event.ProcID{PID: 4100, Start: "boot:100"}
 	agentProc  = event.ProcID{PID: 4101, Start: "boot:101"}
 	proc0      = contract.Proc{Supervisor: supervisor, Agent: agentProc, StartedAt: stamp.Of(now.Add(-2 * time.Minute)),
-		Deadline: stamp.Of(now.Add(28 * time.Minute))}
+		Deadline: stamp.Of(now.Add(28 * time.Minute)), DeadlineMono: monoNow.Add(28 * time.Minute), TimeoutMs: 30 * 60 * 1000}
 )
 
 func slot(n int) string { return fmt.Sprintf("%s-%d", epoch, n) }
@@ -189,7 +190,7 @@ type in struct {
 
 func at(c state.Card) in {
 	return in{card: c, step: routed, lim: limits, env: machine,
-		facts: engine.Facts{Now: now, Runs: map[string]engine.RunFacts{}, Jobs: map[engine.JobID]engine.RunFacts{}}}
+		facts: engine.Facts{Now: now, Mono: monoNow, Runs: map[string]engine.RunFacts{}, Jobs: map[engine.JobID]engine.RunFacts{}}}
 }
 
 func (x in) inStep(st board.Step) in { x.step = st; return x }
@@ -384,8 +385,8 @@ func TestRow05Finish(t *testing.T) {
 		{"timed out", at(agentCard(a)).run(runA, exited(timedOut)), engine.Finish{Run: a, Outcome: "timeout", Exit: timedOut}},
 		{"stopped by hand before its deadline", at(agentCard(a)).run(runA, exited(stoppedEarly)),
 			engine.Finish{Run: a, Outcome: "stopped", Exit: stoppedEarly}},
-		{"stopped by the backstop after its deadline", at(agentCard(overdue)).run(runA, exited(stoppedEarly)),
-			engine.Finish{Run: overdue, Outcome: "timeout", Exit: stoppedEarly}},
+		{"stopped with no duration_ms stays stopped, however late the wall clock says", at(agentCard(overdue)).run(runA, exited(stoppedEarly)),
+			engine.Finish{Run: overdue, Outcome: "stopped", Exit: stoppedEarly}},
 		{"another checkout's run", at(agentCard(started(run(runA, other)))).run(runA, exited(exitWith(0))), engine.Nothing{}},
 		{"near miss: dead without exit.json falls to row 6", at(agentCard(a)).run(runA, dead()),
 			engine.Interrupt{Run: a, Proc: proc0}},
@@ -410,14 +411,12 @@ func TestRow06Interrupt(t *testing.T) {
 
 func TestRow07Backstop(t *testing.T) {
 	limit := machine.KillGrace + 60*time.Second
-	past := deadline(started(run(runA, me)), now.Add(-limit-time.Second))
-	onEdge := deadline(started(run(runA, me)), now.Add(-limit))
-	noTimeout := deadline(started(run(runA, me)), time.Time{})
+	a := started(run(runA, me))
 	decide(t, []row{
-		{"alive past deadline, kill grace and a minute", at(agentCard(past)).run(runA, alive()),
-			engine.Backstop{Run: past, Proc: proc0}},
-		{"near miss: exactly at the limit falls to row 8", at(agentCard(onEdge)).run(runA, alive()), engine.Nothing{}},
-		{"near miss: no deadline falls to row 8", at(agentCard(noTimeout)).run(runA, alive()), engine.Nothing{}},
+		{"alive past deadline, kill grace and a minute", at(agentCard(a)).run(runA, aliveWithDeadline(monoNow.Add(-limit-time.Second))),
+			engine.Backstop{Run: a, Proc: procWithDeadline(monoNow.Add(-limit - time.Second))}},
+		{"near miss: just before the limit falls to row 8", at(agentCard(a)).run(runA, aliveWithDeadline(monoNow.Add(-limit+time.Second))), engine.Nothing{}},
+		{"near miss: no deadline falls to row 8", at(agentCard(a)).run(runA, aliveWithDeadline(proc.Instant{})), engine.Nothing{}},
 	})
 }
 

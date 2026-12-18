@@ -34,7 +34,12 @@ ON: what moves the card
   enter_fail    an enter or when check did not let the step start
   exit_fail     an exit check failed (a new attempt), or a check or the agent
                 asked for a person
-  timeout       the run failed, timed out or was interrupted: it runs again
+  timeout       the run failed, timed out or was interrupted: it runs again.
+                A run's timeout, and the tick's backstop for a run that
+                outlives it, are judged on the monotonic clock, so a step of
+                the wall clock never stops a run. A run past its timeout ends
+                as a timeout and uses an attempt; `stopped` is only a person's
+                stop.
   exhausted     attempts or resumes used up, or the agent said not yet (75)
                 too many times in a row with no new commit
   landed        an enter or exit check said the work is already delivered

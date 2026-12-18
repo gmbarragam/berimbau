@@ -23,8 +23,6 @@ var wallClockUses = map[string]string{
 	"internal/cli/status.go:stateAge":          "the age of a card's state, shown and kept to a day by --done, never ordered",
 	"internal/contract/contract.go:WallMs":     "duration fallback without duration_ms, clamped at 0",
 	"internal/engine/decide.go:lifeOf":         "launch_by fallback for a spec.json without launch_by_mono",
-	"internal/engine/decide.go:agentRun":       "the deadline backstop; no stored monotonic deadline exists",
-	"internal/engine/decide.go:finishOutcome":  "fallback for an exit.json without duration_ms",
 	"internal/supervise/supervise.go:Main":     "launch_by fallback for a spec.json without launch_by_mono",
 	"internal/engine/reserve.go:recordWaiting": "reserve_after is a wall-clock wait across ticks",
 	"internal/engine/reserve.go:reserves":      "reserve_after is a wall-clock wait across ticks",
