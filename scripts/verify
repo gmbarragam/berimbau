@@ -424,6 +424,12 @@ scenarios:
                 to the first commit) exits 1 naming the commit, PR mode exits 0,
                 and with the trailer in the commit --release exits 0.
 
+  deleted-page  a local board with two cards. One card's first event page is
+                overwritten in the file store (a forged second version), status
+                reads it through the cache, then the page is deleted from the
+                store. status --json still lists both cards, and card on the
+                forged one lists the page under skipped pages with the reason.
+
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
 HOME, where the harness keeps its login, and moves only berimbau's own files to
@@ -5504,6 +5510,39 @@ def help_examples(w):
         raise Failure("help examples", "every example to exit 0", "; ".join(failures))
 
 
+def deleted_page(w):
+    """An event page overwritten, read through the cache, then deleted never stops the board."""
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    forged, healthy = (w.json("add", title, "--no-take", "--json")["id"] for title in ("forged", "healthy"))
+    found = glob.glob(os.path.join(w.dir, "store", "**", "cards", forged, "events", forged + ".md"), recursive=True)
+    if len(found) != 1:
+        raise Failure("store", f"the first event page of card {forged}", repr(found))
+    page = found[0]
+    with open(os.path.join(page, "v000001.json"), encoding="utf-8") as f:
+        version = json.load(f)
+    version.update(id="verify-forged", body="# forged\n", supersedes=version["id"],
+                   updated_at=time.strftime("%Y-%m-%dT%H:%M:%S.000000Z", time.gmtime(time.time() + 60)))
+    write(os.path.join(page, "v000002.json"), json.dumps(version))
+    # add cached the first version; a machine that joins later sees the forged one first.
+    shutil.rmtree(os.path.join(w.repo, ".berimbau", "runs", "cache"))
+    expect("status before the delete: cards", 2, len(w.cards()))  # the cache now holds the forged one
+    shutil.rmtree(page)
+    cards = w.cards()
+    expect("status after the delete: card ids", sorted([forged, healthy]), sorted(c.get("id") for c in cards))
+    skipped = w.json("card", forged, "--json").get("skipped")
+    say(f"[{w.name}] card {forged} skipped: {skipped}")
+    path = f"cards/{forged}/events/{forged}.md"
+    if not any(s.get("path") == path for s in skipped or []):
+        raise Failure("card --json: skipped", f"the deleted page {path}", one_line(skipped))
+    text = w.berimbau("card", forged).stdout
+    if "skipped pages:" not in text or path not in text:
+        raise Failure("card", "'skipped pages:' naming the deleted page", one_line(text))
+    say(f"[{w.name}] card {forged}:\n{text}")
+
+
 def template_trailer(w):
     """scripts/template-trailer in a throwaway repository: a board commit needs its trailer."""
     script = os.path.join(CHECKOUT, "scripts", "template-trailer")
@@ -5744,6 +5783,7 @@ SCENARIOS = {
     "changed": changed,
     "help-examples": help_examples,
     "template-trailer": template_trailer,
+    "deleted-page": deleted_page,
 }
 
 
