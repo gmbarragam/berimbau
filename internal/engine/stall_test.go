@@ -2,11 +2,13 @@ package engine_test
 
 import (
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"berimbau/internal/contract"
 	"berimbau/internal/engine"
 	"berimbau/internal/event"
 	"berimbau/internal/state"
@@ -61,9 +63,21 @@ func TestRepeatedNotYetParksTheCard(t *testing.T) {
 }
 
 // A tick starts an agent run at most once per card after a 75, so three in a row take three ticks.
+// Each launch waits for its run's exit.json, so the tick that started the run also sees its 75.
 func TestAgentSaying75RunsOncePerTick(t *testing.T) {
 	t.Parallel()
 	b := stalling(t, "")
+	launches := 0
+	b.hook = func(p string) {
+		if p != "launched" {
+			return
+		}
+		launches++
+		eventually(t, "the launched run's exit.json", func() bool {
+			exits, _ := filepath.Glob(filepath.Join(b.root, ".berimbau", "runs", "*", "*", contract.ExitFile))
+			return len(exits) == launches
+		})
+	}
 	c := b.newCard("")
 	for tick, want := range []int{1, 2, 3, 3} {
 		b.tick()

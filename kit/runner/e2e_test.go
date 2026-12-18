@@ -69,8 +69,8 @@ func TestEndToEnd(t *testing.T) {
 	if len(blocks) != 2 || blocks[0].name != "card" || blocks[1].name != "feedback" {
 		t.Fatalf("second fix prompt blocks %+v, want card then feedback", blocks)
 	}
-	if blocks[0].text != "TASK: build the thing\n" {
-		t.Errorf("card block %q, want the planner's task", blocks[0].text)
+	if blocks[0].text != "card A\n\nTASK: build the thing\n" {
+		t.Errorf("card block %q, want the title and the planner's task", blocks[0].text)
 	}
 	if !strings.Contains(blocks[1].text, finding) || strings.Contains(blocks[0].text, finding) {
 		t.Errorf("feedback block %q, card block %q: want the finding in feedback only", blocks[1].text, blocks[0].text)
