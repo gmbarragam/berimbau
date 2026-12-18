@@ -3,6 +3,7 @@ package engine_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -56,6 +57,23 @@ func TestRepeatedNotYetParksTheCard(t *testing.T) {
 	checkStalled(t, b, c.ID, tooLong)
 	if got := b.read("invocations"); got != "run\nrun\nrun\n" {
 		t.Errorf("the agent ran %q", got)
+	}
+}
+
+// A tick starts an agent run at most once per card after a 75, so three in a row take three ticks.
+func TestAgentSaying75RunsOncePerTick(t *testing.T) {
+	t.Parallel()
+	b := stalling(t, "")
+	c := b.newCard("")
+	for tick, want := range []int{1, 2, 3, 3} {
+		b.tick()
+		b.until(c.ID, "no run in flight", func(c state.Card) bool { return len(c.Open) == 0 })
+		if got := strings.Count(b.read("invocations"), "run\n"); got != want {
+			t.Errorf("after tick %d the agent ran %d times, want %d", tick+1, got, want)
+		}
+	}
+	if got := b.view(c.ID).Card.Status; got != state.AwaitingHuman {
+		t.Errorf("status %s after the fourth tick, want awaiting_human", got)
 	}
 }
 
