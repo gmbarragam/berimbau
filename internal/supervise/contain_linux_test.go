@@ -53,7 +53,7 @@ func TestWrapOff(t *testing.T) {
 				os.Remove(filepath.Join(root, "cgroup.controllers"))
 				t.Cleanup(func() { os.WriteFile(filepath.Join(root, "cgroup.controllers"), nil, 0o644) })
 			}
-			argv, off := wrap([]string{"/x/berimbau", "__run"}, "/runs/r1", contract.Contain{Tasks: 5})
+			argv, _, off := wrap([]string{"/x/berimbau", "__run"}, "/runs/r1", contract.Contain{Tasks: 5})
 			if !strings.Contains(off, tc.want) {
 				t.Errorf("off = %q, want it to name %q", off, tc.want)
 			}
@@ -73,24 +73,24 @@ func TestWrapArgv(t *testing.T) {
 	has := func(argv []string, prefix string) bool {
 		return slices.ContainsFunc(argv, func(a string) bool { return strings.HasPrefix(a, prefix) })
 	}
-	argv, off := wrap(self, "/runs/r1", contract.Contain{})
+	argv, _, off := wrap(self, "/runs/r1", contract.Contain{})
 	if off != "" || has(argv, "TasksMax") || has(argv, "CPUQuota") {
 		t.Errorf("no limits: argv %v, off %q: want neither TasksMax nor CPUQuota", argv, off)
 	}
-	argv, _ = wrap(self, "/runs/r1", contract.Contain{Tasks: 20})
+	argv, unit, _ := wrap(self, "/runs/r1", contract.Contain{Tasks: 20})
 	if !slices.Contains(argv, "TasksMax=20") || has(argv, "CPUQuota") {
 		t.Errorf("tasks only: %v", argv)
 	}
-	argv2, _ := wrap(self, "/runs/r1", contract.Contain{Tasks: 20, CPUPercent: 50})
+	argv2, _, _ := wrap(self, "/runs/r1", contract.Contain{Tasks: 20, CPUPercent: 50})
 	if !slices.Contains(argv2, "TasksMax=20") || !slices.Contains(argv2, "CPUQuota=50%") {
 		t.Errorf("both: %v", argv2)
 	}
 	if tail := argv2[len(argv2)-3:]; !slices.Equal(tail, []string{"/x/berimbau", "__run", "/runs/r1"}) || argv2[len(argv2)-4] != "--" {
 		t.Errorf("command after --: %v", argv2)
 	}
-	unit := func(a []string) string { return a[slices.Index(a, "--unit")+1] }
-	if u := unit(argv); !strings.HasPrefix(u, scopePrefix+"r1-") || u == unit(argv2) {
-		t.Errorf("units %q and %q: want the run dir's base in each and a different one per call", u, unit(argv2))
+	unitArg := func(a []string) string { return a[slices.Index(a, "--unit")+1] }
+	if u := unitArg(argv); u != unit || !strings.HasPrefix(u, scopePrefix+"r1-") || !strings.HasSuffix(u, ".scope") || u == unitArg(argv2) {
+		t.Errorf("units %q (returned %q) and %q: want the returned unit passed, the run dir's base in each and a different one per call", u, unit, unitArg(argv2))
 	}
 }
 
@@ -136,6 +136,7 @@ func TestMainSweepsItsCgroup(t *testing.T) {
 	selfCgroupFile = self
 	killPid = func(int) error { return os.WriteFile(procs, nil, 0o644) }
 	t.Cleanup(func() { selfCgroupFile, killPid = oldSelf, oldKill })
+	t.Setenv(scopeEnv, filepath.Base(cg))
 
 	mono, err := proc.Now()
 	if err != nil {
@@ -160,6 +161,26 @@ func TestMainSweepsItsCgroup(t *testing.T) {
 	}
 	if p, err := contract.ReadProc(dir); err != nil || p.Cgroup != cg || p.ContainOff != "" {
 		t.Errorf("proc = %+v, %v", p, err)
+	}
+}
+
+// TestOwnCgroupIsOnlyTheScopeMadeForTheRun: a supervisor in a berimbau scope that
+// Launch did not name for it (another run's, which started it without a scope) owns
+// no cgroup, so it never empties that run's scope.
+func TestOwnCgroupIsOnlyTheScopeMadeForTheRun(t *testing.T) {
+	self := filepath.Join(t.TempDir(), "cgroup")
+	os.WriteFile(self, []byte("0::/user.slice/berimbau-run-outer-1.scope\n"), 0o644)
+	old := selfCgroupFile
+	selfCgroupFile = self
+	t.Cleanup(func() { selfCgroupFile = old })
+	for _, tc := range []struct{ unit, path, off string }{
+		{"berimbau-run-outer-1.scope", "/user.slice/berimbau-run-outer-1.scope", ""},
+		{"", "", "not started in a scope of its own"},
+		{"berimbau-run-inner-2.scope", "", "not in its scope berimbau-run-inner-2.scope"},
+	} {
+		if path, off := ownCgroup(tc.unit); path != tc.path || off != tc.off {
+			t.Errorf("ownCgroup(%q) = %q, %q; want %q, %q", tc.unit, path, off, tc.path, tc.off)
+		}
 	}
 }
 
