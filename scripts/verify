@@ -125,7 +125,12 @@ scenarios:
                 and a temporary unit directory (the unit holds the PATH); last,
                 help start must name serve and service install.
 
-  capacity      takes about 40 s. Two boards, a card in each with
+  largest-id    A board whose store holds an event page with the largest valid
+                id (7zzzzzzzzzzzzzzzzzzzzzzzzz), a copy of a real event page
+                under that id. card --json lists it as skipped, undecodable;
+                add and serve --once still work, and neither prints a panic.
+
+  capacity     takes about 40 s. Two boards, a card in each with
                 an agent that sleeps. serve runs under machine wip = 1: the cards run
                 one after the other, never at once, and status --all shows the machine
                 line used/wip. Then wip = 2: both run together. A card made while serve
@@ -861,6 +866,42 @@ def serve(w):
         if want not in started:
             raise Failure("help start", f"the guide to name {want!r}", one_line(started, 300))
     say(f"[{w.name}] help start names serve and service install")
+
+
+LARGEST_ID = "7" + "z" * 25  # the largest id ids.Valid accepts: no id can follow it
+
+
+def largest_id(w):
+    """A page with the largest id is skipped as undecodable; add and serve --once go on, with no panic."""
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "before the largest id", "--json").get("id")
+    if not card:
+        raise Failure("add --json", "the id of the new card", "none")
+
+    w.berimbau("take", card)  # a second event page: card_created's id is the card's, the donor's must not be
+    events = glob.glob(os.path.join(w.dir, "store", "pages", "cards", card, "events", "*.md"))
+    donor = next((d for d in sorted(events) if os.path.basename(d) != card + ".md"), None)
+    if donor is None:
+        raise Failure("take", "an event page besides card_created", one_line(events))
+    with open(os.path.join(donor, "v000001.json"), encoding="utf-8") as f:
+        text = f.read().replace(os.path.basename(donor)[:-len(".md")], LARGEST_ID)
+    planted = os.path.join(os.path.dirname(donor), LARGEST_ID + ".md")
+    os.makedirs(planted)
+    write(os.path.join(planted, "v000001.json"), text)
+
+    skipped = w.json("card", card, "--json").get("skipped")
+    path = f"cards/{card}/events/{LARGEST_ID}.md"
+    expect("card --json: skipped", [{"path": path, "why": "undecodable"}], skipped)
+
+    for args in (("add", "after the largest id", "--json"), ("serve", "--once")):
+        done = w.berimbau(*args)
+        if "panic" in done.stdout + done.stderr or "goroutine" in done.stderr:
+            raise Failure(shlex.join(args), "no panic", one_line(done.stderr))
+        say(f"[{w.name}] {shlex.join(args)}: stdout {one_line(done.stdout, 120)!r}, stderr {one_line(done.stderr, 120)!r}")
+    expect("cards after add", 2, len(w.cards()))
 
 
 CAPACITY_INTERVAL = 10  # seconds between serve's passes: a wake must beat it by far
@@ -5543,6 +5584,7 @@ SCENARIOS = {
     "suite-runs": suite_runs,
     "store-switch": store_switch,
     "serve": serve,
+    "largest-id": largest_id,
     "capacity": capacity,
     "weight-zero": weight_zero,
     "merged-pr-lands": merged_pr_lands,

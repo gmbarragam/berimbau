@@ -456,6 +456,37 @@ func TestLoadSkipsBrokenAndForeignPages(t *testing.T) {
 	}
 }
 
+// TestLoadRefusesAnIDNoNewIDCouldFollow: a page whose id is the largest valid ULID is
+// skipped as undecodable, Newest does not offer it, and an event can still be made after
+// what Newest returns, so one page written to a shared store cannot stop the engine.
+func TestLoadRefusesAnIDNoNewIDCouldFollow(t *testing.T) {
+	const largest = "7zzzzzzzzzzzzzzzzzzzzzzzzz"
+	alice, _ := people(t)
+	l := newLog(alice, engine)
+	card := newCard(t, l)
+	donor := l.NewEvent(card.ID, card.ID, event.Moved, "fix", nil, event.MovedData{From: "plan", To: "fix"}, nil)
+	path := page.EventPath(card.ID, largest)
+	must(t, alice.Create(ctx, store.NewPage{Path: path, Body: strings.ReplaceAll(encode(t, donor).Body, donor.ID, largest)}))
+
+	h, err := l.Load(ctx, card.ID)
+	must(t, err)
+	if want := []eventlog.Skip{{Path: path, Why: eventlog.Undecodable}}; !slices.Equal(h.Skipped, want) {
+		t.Errorf("skipped = %+v, want %+v", h.Skipped, want)
+	}
+	if len(h.Records) != 1 || h.Records[0].ID != card.ID {
+		t.Errorf("records = %+v, want only card_created", h.Records)
+	}
+
+	newest, err := l.Newest(ctx)
+	must(t, err)
+	if newest != card.ID {
+		t.Errorf("Newest = %q, want %q: the refused page must not count", newest, card.ID)
+	}
+	if next := l.NewEvent(card.ID, newest, event.Moved, "fix", nil, event.MovedData{From: "plan", To: "fix"}, nil); next.ID <= newest {
+		t.Errorf("new id %q does not follow %q", next.ID, newest)
+	}
+}
+
 func TestLoadMergesEventsAndClaimsByID(t *testing.T) {
 	alice, _ := people(t)
 	l := newLog(alice, engine)
