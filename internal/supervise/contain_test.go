@@ -234,3 +234,30 @@ func TestSystemdRunRefusedFallsBack(t *testing.T) {
 		t.Errorf("supervisor.log:\n%s", log)
 	}
 }
+
+// TestNestedUncontainedSupervisorSparesTheRunAroundIt starts, from inside a contained
+// run, a second supervisor without containment, as an agent's own test does. The
+// inner supervisor lives in the outer run's scope; at its end it must not empty that
+// scope, which would kill the agent that started it.
+func TestNestedUncontainedSupervisorSparesTheRunAroundIt(t *testing.T) {
+	skipUnlessScope(t)
+	inner, innerSpec := newRun(t, sh("exit 0")...)
+	if err := contract.WriteSpec(inner, innerSpec); err != nil {
+		t.Fatal(err)
+	}
+	outer := t.TempDir()
+	dir, s := newRun(t, sh("while [ ! -e "+strconv.Quote(filepath.Join(outer, contract.ProcFile))+" ]; do sleep 0.05; done\n"+
+		// The marker keeps internal/testenv from clearing the variables set here.
+		"BERIMBAU_TEST_HERMETIC="+strconv.Quote(self[0])+" BERIMBAU_TEST_SUPERVISE=1 BERIMBAU_CONTAIN_OFF=nested "+
+		strconv.Quote(self[0])+" "+strconv.Quote(inner)+
+		" && echo survived > survived")...)
+	dir = outer
+	launch(t, dir, s)
+	e := waitExit(t, dir)
+	if _, err := os.Stat(filepath.Join(s.Dir, "survived")); e.Code != 0 || err != nil {
+		t.Fatalf("outer exit = %+v, survived file: %v; want code 0 and the agent alive after the inner run", e, err)
+	}
+	if ie, err := contract.ReadExit(inner); err != nil || ie.Code != 0 || ie.Reaped != 0 {
+		t.Errorf("inner exit = %+v, %v; want code 0 and nothing reaped", ie, err)
+	}
+}

@@ -44,13 +44,13 @@ func Launch(self []string, dir string, s contract.Spec) (contract.Proc, error) {
 		return contract.Proc{}, err
 	}
 	defer logf.Close()
-	argv, off := wrap(self, dir, s.Contain)
+	argv, unit, off := wrap(self, dir, s.Contain)
 	if v := os.Getenv(containOffEnv); v != "" {
-		argv, off = append(slices.Clone(self), dir), v
+		argv, unit, off = append(slices.Clone(self), dir), "", v
 	}
 	if off == "" {
 		start := logSize(logf)
-		p, err := launch(argv, dir, logf, "")
+		p, err := launch(argv, dir, logf, unit, "")
 		if err == nil {
 			return p, nil
 		}
@@ -66,7 +66,7 @@ func Launch(self []string, dir string, s contract.Spec) (contract.Proc, error) {
 		fmt.Fprintf(logf, "containment: off (%s)\n", off)
 		argv = append(slices.Clone(self), dir)
 	}
-	return launch(argv, dir, logf, off)
+	return launch(argv, dir, logf, "", off)
 }
 
 func logSize(f *os.File) int64 {
@@ -87,15 +87,21 @@ func lastLines(f *os.File, from int64) string {
 }
 
 // launch starts argv as a supervisor in its own session and waits for its proc.json.
-// off, when set, is passed on as the reason the run is not contained.
-func launch(argv []string, dir string, logf *os.File, off string) (contract.Proc, error) {
+// unit, when set, is the scope wrap made for the run; off, when set, is passed on as
+// the reason the run is not contained.
+func launch(argv []string, dir string, logf *os.File, unit, off string) (contract.Proc, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return contract.Proc{}, err
 	}
 	defer r.Close()
 	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Env = append(os.Environ(), readyEnv+"=3")
+	// A scope named in this process's own environment belongs to another run.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, scopeEnv+"=") })
+	cmd.Env = append(cmd.Env, readyEnv+"=3")
+	if unit != "" {
+		cmd.Env = append(cmd.Env, scopeEnv+"="+unit)
+	}
 	if off != "" {
 		cmd.Env = append(cmd.Env, containOffEnv+"="+off)
 	}
@@ -120,6 +126,10 @@ func launch(argv []string, dir string, logf *os.File, off string) (contract.Proc
 // containOffEnv carries from Launch to the supervisor the reason the run is not in a
 // scope. Set in Launch's own environment, it also turns containment off.
 const containOffEnv = "BERIMBAU_CONTAIN_OFF"
+
+// scopeEnv carries from Launch to the supervisor the unit name of the scope wrap made
+// for the run: the only cgroup the supervisor may empty.
+const scopeEnv = "BERIMBAU_CONTAIN_SCOPE"
 
 // Main is the supervisor (`berimbau __run <dir>`). It returns 0 once exit.json is
 // written, and 1 when it started nothing: LaunchBy has passed, another supervisor
@@ -159,7 +169,7 @@ func Main(dir string) int {
 	signal.Notify(stop, syscall.SIGTERM)
 
 	self := proc.Self()
-	cgroup, off := ownCgroup()
+	cgroup, off := ownCgroup(os.Getenv(scopeEnv))
 	if cgroup != "" {
 		logf("containment: on cgroup=%s tasks_max=%d", cgroup, s.Contain.Tasks)
 	} else {
