@@ -179,6 +179,10 @@ func Main(dir string) int {
 	// Read before the agent exists: the supervisor can be scheduled again long after the
 	// agent began to run, and that time belongs to the run.
 	started := time.Now()
+	startedMono, monoErr := proc.Now()
+	if monoErr != nil {
+		logf("monotonic clock: %v; the engine will not backstop this run", monoErr)
+	}
 	cmd, err := start(dir, s)
 	if err != nil {
 		logf("%v", err)
@@ -198,6 +202,10 @@ func Main(dir string) int {
 	p := contract.Proc{Supervisor: self, Agent: event.ProcID{PID: pgid, Start: tok}, StartedAt: stamp.Of(started), Cgroup: cgroup, ContainOff: off}
 	if s.Timeout > 0 {
 		p.Deadline = stamp.Of(started.Add(s.Timeout))
+		p.TimeoutMs = s.Timeout.Milliseconds()
+		if monoErr == nil {
+			p.DeadlineMono = startedMono.Add(s.Timeout)
+		}
 	}
 	if err := contract.CreateProc(dir, p); err != nil {
 		logf("%v", err)

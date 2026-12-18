@@ -154,8 +154,8 @@ func TestRowsZeroToEightActUnderEveryHold(t *testing.T) {
 		{"row 4 loses a launch", at(claimedCard(run(runA, me))), engine.LoseLaunch{Run: run(runA, me)}},
 		{"row 5 finishes a run", at(agentCard(a)).run(runA, exited(exitWith(0))), engine.Finish{Run: a, Outcome: "done", Exit: exitWith(0)}},
 		{"row 6 interrupts", at(agentCard(a)).run(runA, dead()), engine.Interrupt{Run: a, Proc: proc0}},
-		{"row 7 backstops", at(agentCard(deadline(a, now.Add(-time.Hour)))).run(runA, alive()),
-			engine.Backstop{Run: deadline(a, now.Add(-time.Hour)), Proc: proc0}},
+		{"row 7 backstops", at(agentCard(a)).run(runA, aliveWithDeadline(monoNow.Add(-time.Hour))),
+			engine.Backstop{Run: a, Proc: procWithDeadline(monoNow.Add(-time.Hour))}},
 	}
 	for name, h := range map[string]func(*in){
 		"taken_elsewhere": takenElsewhere, "needs_take": untaken, "engine_too_old": engineTooOld, "no_active_flow": noActiveFlow,

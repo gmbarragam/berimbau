@@ -85,7 +85,13 @@ type Proc struct {
 	Supervisor event.ProcID `json:"supervisor"`
 	Agent      event.ProcID `json:"agent"`
 	StartedAt  stamp.Wall   `json:"started_at"`
-	Deadline   stamp.Wall   `json:"deadline"` // zero without a timeout
+	Deadline   stamp.Wall   `json:"deadline"` // zero without a timeout; for humans
+	// DeadlineMono is the supervisor's monotonic reading at start plus the timeout: what
+	// the engine's backstop judges. TimeoutMs is the timeout itself, so no one subtracts
+	// two wall stamps to learn it. Both are zero without a timeout, and in a proc.json
+	// from a binary that predates them.
+	DeadlineMono proc.Instant `json:"deadline_mono,omitzero"`
+	TimeoutMs    int64        `json:"timeout_ms,omitempty"`
 	// Cgroup is the supervisor's cgroup path when the run lives in its own scope;
 	// ContainOff is why it does not. Both are empty in a proc.json from before.
 	Cgroup     string `json:"cgroup,omitempty"`

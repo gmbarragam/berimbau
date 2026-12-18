@@ -7,7 +7,7 @@ Usage: scripts/verify [--scenario NAME]... [--keep]
 import sys
 
 try:
-    import argparse, contextlib, copy, fcntl, glob, http.client, http.server, json, os, pty, re, select, shlex, shutil
+    import argparse, calendar, contextlib, copy, fcntl, glob, http.client, http.server, json, os, pty, re, select, shlex, shutil
     import signal, socket, struct, subprocess, tempfile, termios, threading, time, urllib.request
 except ImportError as e:
     sys.exit(f"verify: FAIL setup: python modules: expected the standard library, got {e}")
@@ -226,6 +226,12 @@ scenarios:
   timeout-note  takes about 3 s. A step with a 2s timeout: the first agent writes
                 a file and outlives it; the second prints the file and what
                 BERIMBAU_FEEDBACK holds, the note of the timed-out run.
+
+  clock-step-keeps-run  takes about 6 s. A step with a 1h timeout and an agent
+                that sleeps: every wall stamp proc.json holds is moved 3h into the
+                past, as a forward step of the wall clock would leave them; ticks
+                leave the run going (same agent, no run_ended). A second step with
+                a 2s timeout: the run ends as a timeout.
 
   containment   takes about 4 s. An agent starts a sleeper with setsid and ends:
                 with a user systemd the sleeper is gone after the run, exit.json
@@ -2138,6 +2144,72 @@ def timeout_note(w):
     for want in ("was stopped at its time limit of 2s", "run git status and git diff first", "wip.txt: half of the work"):
         if want not in seen:
             raise Failure("second attempt", f"it to see {want!r}", one_line(seen))
+
+
+def clock_step_keeps_run(w):
+    """A wall-clock step does not stop a run inside its timeout; a run past it ends as a timeout."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    log = os.path.join(w.dir, "agent")
+    os.makedirs(log)
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nagents = [{ name = "sleeper" }]\ntimeout = "1h"\n')
+    os.makedirs(os.path.join(w.repo, ".berimbau", "agents"), exist_ok=True)
+    write(os.path.join(w.repo, ".berimbau", "agents", "sleeper"),
+          f'#!/bin/sh\necho run >> "{log}/runs"\nexec sleep 60\n', 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "sleep", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the new card", "none")
+    runs_dir = os.path.join(w.repo, ".berimbau", "runs", card)
+    proc_file = None
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while proc_file is None:
+        w.berimbau("tick")
+        found = glob.glob(os.path.join(runs_dir, "*", "proc.json"))
+        if found:
+            proc_file = found[0]
+        elif time.monotonic() > deadline:
+            raise Failure("tick", "a proc.json for the run", "none")
+        else:
+            time.sleep(0.2)
+    with open(proc_file, encoding="utf-8") as f:
+        proc = json.load(f)
+    expect("proc.json: timeout_ms", 3600000, proc.get("timeout_ms"))
+    if not proc.get("deadline_mono"):
+        raise Failure("proc.json", "a deadline_mono", one_line(json.dumps(proc)))
+    # What a wall clock stepped 3h forward leaves: every stored wall stamp is 3h behind it.
+    for key in ("started_at", "deadline"):
+        t = time.strptime(proc[key].split(".")[0].rstrip("Z"), "%Y-%m-%dT%H:%M:%S")
+        proc[key] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(calendar.timegm(t) - 3 * 3600))
+    with open(proc_file, "w", encoding="utf-8") as f:
+        json.dump(proc, f)
+    for _ in range(3):
+        w.berimbau("tick")
+        time.sleep(0.3)
+    got = next(c for c in w.cards() if c.get("id") == card)
+    say(f"[{w.name}] after the ticks: status {got.get('status')}, proc.json deadline {proc['deadline']}")
+    expect("card status after the ticks", "running", got.get("status"))
+    expect("agent starts", 1, len(open(os.path.join(log, "runs"), encoding="utf-8").read().split()))
+    if os.path.exists(os.path.join(os.path.dirname(proc_file), "exit.json")):
+        raise Failure("tick", "the run to be left alone", "exit.json exists")
+    # Part two: a run past a short timeout ends as a timeout.
+    w.berimbau("stop", card)
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nagents = [{ name = "sleeper" }]\ntimeout = "2s"\nmax_attempts = 1\n')
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    second = w.json("add", "sleep again", "--json").get("id")
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while next(c for c in w.cards() if c.get("id") == second).get("status") != "awaiting_human":
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"card {second} parked within {DONE_TIMEOUT}s", "not parked")
+        w.berimbau("tick")
+        time.sleep(0.2)
+    runs = w.json("card", second, "--json").get("runs")
+    say(f"[{w.name}] second card runs: {json.dumps(runs)}")
+    expect("second card outcomes", ["timeout"], [r["outcome"] for r in runs])
 
 
 def card_runs(w):
@@ -6000,6 +6072,7 @@ SCENARIOS = {
     "back": back,
     "check-parked-detail": check_parked_detail,
     "timeout-note": timeout_note,
+    "clock-step-keeps-run": clock_step_keeps_run,
     "containment": containment,
     "card-runs": card_runs,
     "not-yet-stall": not_yet_stall,

@@ -547,16 +547,19 @@ func claimedRun(r state.Run, rf RunFacts, f Facts) Action {
 	return Nothing{}
 }
 
-// agentRun is rows 5 to 8.
+// agentRun is rows 5 to 8. Row 7 judges the deadline by the monotonic clock only
+// (proc.json's DeadlineMono against Facts.Mono), so a step of the wall clock never
+// stops a run. A proc.json without deadline_mono, from a supervisor an older binary
+// started, gets no backstop; that supervisor's own timer still enforces the timeout.
 func agentRun(r state.Run, rf RunFacts, f Facts, env Env) Action {
 	switch lifeOf(rf, f) {
 	case exited: // row 5: exit.json
-		return Finish{Run: r, Outcome: finishOutcome(r, *rf.Exit), Exit: *rf.Exit}
+		return Finish{Run: r, Outcome: finishOutcome(rf.Proc, *rf.Exit), Exit: *rf.Exit}
 	case died, lost: // row 6: the supervisor is gone without exit.json
 		return Interrupt{Run: r, Proc: procOf(r, rf)}
 	case alive:
 		// Row 7: alive well past its deadline.
-		if s := r.Started; s != nil && !s.Deadline.IsZero() && f.Now.After(s.Deadline.WallClock().Add(env.KillGrace+backstopAfter)) {
+		if p := rf.Proc; p != nil && !p.DeadlineMono.IsZero() && p.DeadlineMono.Add(env.KillGrace+backstopAfter).Reached(f.Mono) {
 			return Backstop{Run: r, Proc: procOf(r, rf)}
 		}
 	}
@@ -564,21 +567,12 @@ func agentRun(r state.Run, rf RunFacts, f Facts, env Env) Action {
 }
 
 // finishOutcome counts a stop that came after the run's deadline (the backstop's
-// signal) as the timeout it is. It judges by duration_ms, which the supervisor
-// measures on the monotonic clock, against the timeout (Deadline is StartedAt plus
-// it). Only an exit.json without it leaves two wall-clock reads to compare, which a
-// step back misorders.
-func finishOutcome(r state.Run, ex contract.Exit) string {
-	if s := r.Started; ex.Stopped && s != nil && !s.Deadline.IsZero() {
-		var late bool
-		if ex.DurationMs != nil {
-			late = *ex.DurationMs >= contract.WallMs(s.StartedAt, s.Deadline)
-		} else {
-			late = ex.EndedAt.WallClock().After(s.Deadline.WallClock())
-		}
-		if late {
-			return string(contract.ClassTimeout)
-		}
+// signal) as the timeout it is. It compares duration_ms, which the supervisor
+// measures on the monotonic clock, with proc.json's timeout_ms. Without either (or
+// without proc.json) a stop stays a stop: no wall stamps are compared.
+func finishOutcome(p *contract.Proc, ex contract.Exit) string {
+	if ex.Stopped && p != nil && ex.DurationMs != nil && p.TimeoutMs > 0 && *ex.DurationMs >= p.TimeoutMs {
+		return string(contract.ClassTimeout)
 	}
 	// Only a check can say the work is delivered: from an agent, 77 is a failure.
 	if class := ex.Class(); class != contract.ClassLanded {
