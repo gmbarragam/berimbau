@@ -2469,7 +2469,8 @@ def lost_launch(w):
     if "supervisor started nothing" not in str(view.get("detail")):
         raise Failure("card --json: detail", "the launch error: supervisor started nothing", one_line(view.get("detail")))
     runs = [r for r in view.get("runs", []) if r.get("outcome") == "interrupted"]
-    expect("card --json: lost launches before the park (the first and one resume)", 2, len(runs))
+    # The first launch does not count; the card parks once the lost resumes outnumber max_resumes (1).
+    expect("card --json: lost launches before the park (the first and two resumes)", 3, len(runs))
 
 
 def containment(w):
