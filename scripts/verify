@@ -245,6 +245,11 @@ scenarios:
                 runs. The other stays idle while that agent lives, and goes on to
                 done after it ends.
 
+  status-broken-board  two cards, a from_the_future page on one, then a board.toml that does
+                not parse, then wip = 2 with no workspace hook: status exits 0,
+                lists both cards, the newer one held, and says why the board does
+                not load.
+
   harness-chain  the kit runner and the fake claude and pi of kit/runner/testdata/bin, an
                 agent with `harness: claude, pi`, three cards: claude reports a usage
                 limit and the card is done on pi; claude fails the work and the card is
@@ -3380,6 +3385,44 @@ def newer_engine(w):
         raise Failure("inbox -i", "the newer_engine row and no stop action", one_line(footer))
 
 
+def status_broken_board(w):
+    """status lists every card, a newer engine's included, and says why the board does not load."""
+    first_commit(w)
+    init(w, "local")
+    board = os.path.join(w.repo, ".berimbau", "board.toml")
+    write(board, '[[step]]\nid = "work"\n')
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    held = w.json("add", "from a newer one", "--no-take", "--json").get("id")
+    other = w.json("add", "a plain card", "--no-take", "--json").get("id")
+    if not held or not other:
+        raise Failure("add", "the ids of two cards", f"{held!r} and {other!r}")
+    from_the_future(w, held)
+
+    def lists_both(out, why):
+        for title in ("from a newer one", "a plain card"):
+            if title not in out:
+                raise Failure("status", f"the card {title!r} listed", one_line(out))
+        if why not in out:
+            raise Failure("status", f"the reason {why!r}", one_line(out))
+        if "newer_engine" not in out:
+            raise Failure("status", "the newer card's hold newer_engine", one_line(out))
+
+    good = open(board, encoding="utf-8").read()
+    write(board, "[[step\nid = \n")  # does not parse
+    lists_both(w.berimbau("status").stdout, "the board does not load")
+    write(board, good)
+
+    config = open(w.config, encoding="utf-8").read()
+    write(w.config, "wip = 2\n" + config)  # two cards would share one working tree: no workspace hook
+    try:
+        lists_both(w.berimbau("status").stdout, "wip = 2 needs a workspace hook")
+    finally:
+        write(w.config, config)
+    if "does not load" in w.berimbau("status").stdout:
+        raise Failure("status", "no load failure once the board loads again", "it still says so")
+
+
 def inbox_footer(w):
     """One screen of `inbox -i` in a pseudo-terminal, then q."""
     main, side = pty.openpty()
@@ -5564,6 +5607,7 @@ SCENARIOS = {
     "board-config": board_config,
     "newer-engine": newer_engine,
     "newer-slot": newer_slot,
+    "status-broken-board": status_broken_board,
     "harness-chain": harness_chain,
     "steer": steer,
     "agy-harness": agy_harness,

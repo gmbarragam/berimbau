@@ -16,7 +16,9 @@ type FlowFacts struct {
 	Active *state.FlowVersion // the board fold's; nil: never set
 	Local  flow.Local
 	Engine string // Version
-	// Board is this checkout's board; nil: unknown.
+	// Board is this checkout's board. nil: it is not loaded (Deps.BoardErr), so hold rows
+	// about the board's contents are skipped. This is the only nil board in the engine:
+	// it never reaches repoGone, Repo, Step or Limits.
 	Board *board.Board
 }
 
@@ -154,5 +156,9 @@ func (e *Engine) flowFacts(ctx context.Context, h eventlog.History) (FlowFacts, 
 	if err != nil {
 		return FlowFacts{}, err
 	}
-	return FlowFacts{Active: state.FoldBoard(h).Flow, Local: local, Engine: Version, Board: e.d.Board}, nil
+	ff := FlowFacts{Active: state.FoldBoard(h).Flow, Local: local, Engine: Version}
+	if e.d.BoardErr == nil {
+		ff.Board = e.d.Board
+	}
+	return ff, nil
 }
