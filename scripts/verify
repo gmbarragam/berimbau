@@ -233,6 +233,12 @@ scenarios:
                 leave the run going (same agent, no run_ended). A second step with
                 a 2s timeout: the run ends as a timeout.
 
+  lost-launch   takes about 5 s. A step with max_resumes = 1 and a systemd-run
+                on PATH that fails in silence, so no supervisor ever starts: the
+                card is claimed again once, then parks awaiting_human with reason
+                resumes_exhausted and a detail naming the launch error. Skipped
+                without cgroup v2.
+
   containment   takes about 4 s. An agent starts a sleeper with setsid and ends:
                 with a user systemd the sleeper is gone after the run, exit.json
                 says reaped 1 and card shows "containment: on"; with systemd-run
@@ -2322,6 +2328,53 @@ def stale_exit_pass(w):
         ids = [line.rsplit(" ", 1)[1] for line in seen.splitlines() if line.startswith(f"{name} check ran for run ")]
         expect(f"{name} check runs", 2, len(ids))
         expect(f"{name} check run ids differ", 2, len(set(ids)))
+
+
+def lost_launch(w):
+    """A supervisor that never starts is claimed again until max_resumes, then the card parks with the launch error."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\nmax_resumes = 1\n')
+    os.makedirs(os.path.join(w.repo, ".berimbau", "agents"), exist_ok=True)
+    write(os.path.join(w.repo, ".berimbau", "agents", "ok"), "#!/bin/sh\nexit 0\n", 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    # The scope command is the one that fails: it prints nothing and starts no supervisor.
+    write(os.path.join(w.bin, "systemd-run"), "#!/bin/sh\nexit 1\n", 0o755)
+    runtime = os.path.join(w.dir, "runtime")
+    os.makedirs(runtime)
+    w.extra = {"XDG_RUNTIME_DIR": runtime}
+    if not os.path.exists("/sys/fs/cgroup/cgroup.controllers"):
+        say(f"[{w.name}] no cgroup v2 here: the supervisor is started without systemd-run, so it cannot be made to fail; skipped")
+        return
+    card = w.json("add", "never starts", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the new card", "none")
+    now = {}
+    for _ in range(8):
+        w.berimbau("tick", want=None)  # a tick that cannot start a supervisor exits with its error
+        # Let the launch window pass at once: a spec.json without launch_by_mono is judged by the wall clock.
+        for path in glob.glob(os.path.join(w.repo, ".berimbau", "runs", card, "*", "spec.json")):
+            with open(path, encoding="utf-8") as f:
+                spec = json.load(f)
+            spec.pop("launch_by_mono", None)
+            spec["launch_by"] = "2000-01-01T00:00:00Z"
+            write(path, json.dumps(spec))
+        w.berimbau("tick", want=None)
+        now = next(c for c in w.cards() if c.get("id") == card)
+        if now.get("status") == "awaiting_human":
+            break
+    else:
+        raise Failure("tick", f"card {card} parked within 8 rounds", one_line(now))
+    view = w.json("card", card, "--json")
+    say(f"[{w.name}] $ berimbau card {card}: status {view.get('status')}, reason {view.get('reason')}, "
+        f"detail {one_line(view.get('detail'))!r}")
+    expect("card --json: reason", "resumes_exhausted", view.get("reason"))
+    if "supervisor started nothing" not in str(view.get("detail")):
+        raise Failure("card --json: detail", "the launch error: supervisor started nothing", one_line(view.get("detail")))
+    runs = [r for r in view.get("runs", []) if r.get("outcome") == "interrupted"]
+    expect("card --json: lost launches before the park (the first and one resume)", 2, len(runs))
 
 
 def containment(w):
@@ -6081,6 +6134,7 @@ SCENARIOS = {
     "check-parked-detail": check_parked_detail,
     "timeout-note": timeout_note,
     "clock-step-keeps-run": clock_step_keeps_run,
+    "lost-launch": lost_launch,
     "containment": containment,
     "card-runs": card_runs,
     "not-yet-stall": not_yet_stall,
