@@ -314,3 +314,10 @@ several roles has one row that lists them in `kind`.
 | `run` | concept | one execution of one agent for one card |
 | `attempt` | concept | a run that counts against `max_attempts` |
 | `event` | concept | one recorded fact about a card or the board |
+| `BERIMBAU_TRACE` | environment variable | a directory: set, each berimbau process writes one file of timed spans there (`docs/trace.md`); unset or empty, nothing is recorded |
+| `spantrace` | package, concept | the recorder of those spans; a span has a name and integer attributes, both constants |
+| `<unix ns>-<pid>.jsonl` | file name | the trace file of one process, in the `BERIMBAU_TRACE` directory |
+| `command`, `log.list`, `log.cards`, `fold` | span names | one run of a command; the store listing; the reading of the cards; the folding of their records |
+| `store.above.list`, `store.above.list_under`, `store.above.names`, `store.above.create` | span names | the store calls the engine makes, in front of the cache |
+| `store.below.list`, `store.below.list_under`, `store.below.names`, `store.below.create` | span names | the calls the cache passes on to the backend |
+| `pages`, `page_ns`, `below_pages`, `below_page_ns`, `rows`, `cards`, `events` | span attributes | integers: page reads counted on a span and their time (above the cache, below it), rows listed, cards read, records folded |

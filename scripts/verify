@@ -265,6 +265,13 @@ scenarios:
                 not_yet_repeated with the summary as detail, shown by status,
                 card and report, and nothing more runs; back runs it again.
 
+  trace         a few seconds. status and card on a one-card board with
+                BERIMBAU_TRACE unset and empty: no file or directory appears. With
+                it set to a directory: each command writes one 0600 file of spans
+                whose names are printed; status shows one below-the-cache List,
+                card none, and no span holds the card id, its title or the
+                project path.
+
   run-file-fifo an agent that leaves a FIFO as meta.json: tick parks the card as
                 run_file_refused naming the file, shown by status and card; stop and
                 cancel then tick each return (every command ends within 20 s) with an
@@ -2674,6 +2681,73 @@ def run_file_fifo(w):
         done = w.berimbau("tick", timeout=20, want=None)
         if "meta.json" not in done.stdout + done.stderr:
             raise Failure(f"tick after {command}", "an error naming meta.json", one_line(done.stdout + done.stderr))
+
+
+def trace(w):
+    """BERIMBAU_TRACE writes a file of spans only when it names a directory."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "a card to trace", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the new card", "none")
+    traced = os.path.join(w.dir, "trace")
+
+    def files():
+        return sorted(os.listdir(traced)) if os.path.isdir(traced) else []
+
+    for value in (None, ""):  # unset, then empty: nothing is created
+        if value is not None:
+            w.extra["BERIMBAU_TRACE"] = value
+        w.berimbau("status")
+        w.berimbau("card", card)
+        expect(f"trace directory with BERIMBAU_TRACE {'unset' if value is None else 'empty'}", [], files())
+    w.extra["BERIMBAU_TRACE"] = traced
+    names = {}
+    for command in (("status",), ("card", card)):
+        before = set(files())
+        w.berimbau(*command)
+        new = sorted(set(files()) - before)
+        expect(f"trace files after {command[0]}", 1, len(new))
+        with open(os.path.join(traced, new[0]), encoding="utf-8") as f:
+            spans = [json.loads(line) for line in f]
+        names[command[0]] = [s["name"] for s in spans]
+        say(f"[{w.name}] {command[0]} spans: {sorted(set(names[command[0]]))}")
+        if "command" not in names[command[0]] or "log.list" not in names[command[0]] and command[0] == "status":
+            raise Failure(command[0], "a command span and, for status, a log.list", names[command[0]])
+        with open(os.path.join(traced, new[0]), encoding="utf-8") as f:
+            text = f.read()
+        for secret in (card, "a card to trace", w.repo):
+            if secret in text:
+                raise Failure(command[0], "no text of the board in the trace", secret)
+    expect("status backend Lists", 1, names["status"].count("store.below.list"))
+    expect("card backend Lists", 0, names["card"].count("store.below.list"))
+    mode = os.stat(os.path.join(traced, files()[0])).st_mode & 0o777
+    expect("trace file mode", 0o600, mode)
+
+    # Timings, recording off and on, interleaved, on a board of 30 more cards (not echoed).
+    env = w.env()
+    for n in range(30):
+        subprocess.run([w.binary, "add", "--no-take", f"filler {n}"], cwd=w.repo, env=env,
+                       capture_output=True, check=True, timeout=COMMAND_TIMEOUT)
+    runs = {}
+    for _ in range(9):
+        for command in (("status",), ("card", card)):
+            for mode_name, value in (("off", None), ("on", traced)):
+                e = dict(env)
+                if value is None:
+                    e.pop("BERIMBAU_TRACE", None)
+                else:
+                    e["BERIMBAU_TRACE"] = value
+                t0 = time.perf_counter()
+                subprocess.run([w.binary, *command], cwd=w.repo, env=e, capture_output=True,
+                               check=True, timeout=COMMAND_TIMEOUT)
+                runs.setdefault((command[0], mode_name), []).append((time.perf_counter() - t0) * 1000)
+    for (name, mode_name), ms in sorted(runs.items()):
+        ms.sort()
+        say(f"[{w.name}] {name} recording {mode_name}: median {ms[len(ms) // 2]:.1f} ms, "
+            f"min {ms[0]:.1f}, max {ms[-1]:.1f} ({len(ms)} interleaved runs)")
 
 
 def not_yet_stall(w):
@@ -6384,6 +6458,7 @@ SCENARIOS = {
     "containment": containment,
     "card-runs": card_runs,
     "not-yet-stall": not_yet_stall,
+    "trace": trace,
     "run-file-fifo": run_file_fifo,
     "lessons": lessons,
     "board-config": board_config,

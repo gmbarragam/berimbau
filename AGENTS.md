@@ -13,6 +13,7 @@ Stored wall-clock stamps are `stamp.Wall`; never order or compare them: use even
 - One transition is one event: no transition needs two writes to be valid.
 - The permission event comes before the side effect, the result event after it.
 - A new data field that an older fold must not miss needs a new kind or a raised `min_engine`.
+- Trace spans take names and integer attributes only, by type; never record text from a board.
 - A `Decide` row that moves a card differently changes `engine.Transitions` and `graph.Follow` in the same commit.
 
 Merge and deploy are a person's by default. This repository's owner lets the board merge two-way doors

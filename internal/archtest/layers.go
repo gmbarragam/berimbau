@@ -21,6 +21,7 @@ var Layers = []Layer{
 		{"internal/ids", "Mints the lowercase ULIDs every event, path and CLI line uses."},
 		{"internal/atomicfile", "Replaces a file's content in one step, so a reader sees the old or the new."},
 		{"internal/store/internal/linkfile", "Writes a file once: of several writers exactly one wins."},
+		{"internal/spantrace", "The optional recorder of where berimbau's own time goes."},
 		{"kit/runner", "The Claude runner the binary writes into a project."},
 	}},
 	{"records", "The events, how they are stored and the state they fold into.", []Package{
