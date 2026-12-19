@@ -72,27 +72,10 @@ func ScopeOf(p Pages) (Scoper, bool) {
 // returns offers its own Scoper (see Cached). A wrapper that embeds Pages hides the
 // optional methods.
 func Forward(outer, inner Pages) Pages {
-	st, hasStamp := inner.(Stamper)
-	sc, hasScope := inner.(Scoper)
-	switch {
-	case hasStamp && hasScope:
-		return struct {
-			Pages
-			Stamper
-			Scoper
-		}{outer, st, sc}
-	case hasStamp:
-		return struct {
-			Pages
-			Stamper
-		}{outer, st}
-	case hasScope:
-		return struct {
-			Pages
-			Scoper
-		}{outer, sc}
-	}
-	return outer
+	st, _ := inner.(Stamper)
+	sc, _ := inner.(Scoper)
+	ck, _ := inner.(ClosedChecker)
+	return With(outer, st, sc, ck)
 }
 
 // Version is what GET /pages/{path} returns. Supersedes != "" means the page has

@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Time `berimbau status` on a board of closed cards with two binaries, on one store.
+
+  scripts/closed-bench BASE_BINARY NEW_BINARY [--sizes 50,200,800] [--runs 7]
+
+Builds a throwaway board (own HOME, config, store, repository) of cancelled cards, grown
+to each size, and runs status RUNS times with each binary after one warm-up run, as a
+new process each time. Prints min, median and max in ms.
+"""
+import argparse, json, os, shutil, statistics, subprocess, tempfile, time
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("base")
+    ap.add_argument("new")
+    ap.add_argument("--sizes", default="50,200,800")
+    ap.add_argument("--runs", type=int, default=7)
+    args = ap.parse_args()
+    root = tempfile.mkdtemp(prefix="berimbau-closed-bench-")
+    try:
+        bench(root, os.path.abspath(args.base), os.path.abspath(args.new), [int(n) for n in args.sizes.split(",")], args.runs)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def bench(root, base, new, sizes, runs):
+    home, repo, store = (os.path.join(root, d) for d in ("home", "repo", "store"))
+    config = os.path.join(home, "config.toml")
+    os.makedirs(repo)
+    os.makedirs(home)
+    with open(config, "w", encoding="utf-8") as f:
+        f.write(f'identity = "github:bench"\nmachine = "bench"\n\n[store]\nkind = "file"\nroot = {json.dumps(store)}\n')
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("BERIMBAU_", "GIT_"))}
+    env.update(HOME=home, XDG_CONFIG_HOME=home, XDG_STATE_HOME=os.path.join(home, "state"), BERIMBAU_CONFIG=config,
+               GIT_CONFIG_GLOBAL=os.path.join(home, "gitconfig"))
+    with open(env["GIT_CONFIG_GLOBAL"], "w", encoding="utf-8") as f:
+        f.write("[user]\n\tname = bench\n\temail = bench@example.invalid\n[commit]\n\tgpgsign = false\n")
+
+    def run(binary, *a):
+        done = subprocess.run([binary, *a], cwd=repo, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if done.returncode != 0:
+            raise SystemExit(f"{binary} {' '.join(a)}: exit {done.returncode}\n{done.stderr}")
+        return done.stdout
+
+    def git(*a):
+        subprocess.run(["git", *a], cwd=repo, env=env, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    with open(os.path.join(repo, "README.md"), "w", encoding="utf-8") as f:
+        f.write("bench\n")
+    git("add", "README.md")
+    git("commit", "-q", "-m", "first")
+    run(new, "init", "--runner", "none")
+    with open(os.path.join(repo, ".berimbau", "board.toml"), "w", encoding="utf-8") as f:
+        f.write('[[step]]\nid = "work"\n')
+    git("add", ".berimbau", ".gitignore")
+    git("commit", "-q", "-m", "board")
+    run(new, "update", "--yes")
+    have = 0
+    print(f"{'cards':>6}  {'binary':<5} {'min':>8} {'median':>8} {'max':>8}  (ms, {runs} runs)")
+    for size in sizes:
+        for n in range(have, size):
+            run(new, "cancel", json.loads(run(new, "add", "--no-take", f"old work {n}", "--json"))["id"])
+        have = size
+        old = time.time() - 3 * 3600  # past the 2 s the check waits for
+        for top, dirs, files in os.walk(store):
+            for name in dirs + files:
+                os.utime(os.path.join(top, name), (old, old))
+            os.utime(top, (old, old))
+        for name, binary in (("main", base), ("new", new)):
+            run(binary, "status")  # warm-up: the page cache, and for new the file
+            times = []
+            for _ in range(runs):
+                start = time.perf_counter()
+                run(binary, "status")
+                times.append((time.perf_counter() - start) * 1000)
+            print(f"{size:>6}  {name:<5} {min(times):>8.0f} {statistics.median(times):>8.0f} {max(times):>8.0f}")
+
+
+main()

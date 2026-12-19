@@ -968,6 +968,7 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 		Released:   func() { _ = machine.Wake() }, // a tick woken under the lock was turned away
 		Pages:      cached.pages,
 		Memo:       cached.memo,
+		Closed:     cached.closed,
 		IDs:        ids.New(),
 		Clock:      ids.System(),
 		Repo:       newRepo(root),
@@ -1039,10 +1040,16 @@ var kept = struct {
 type keptStore struct {
 	pages store.Pages
 	memo  *eventlog.Memo
+	// closed is the file of folded closed cards, beside the page cache.
+	closed *eventlog.Closed
 }
 
 // underKept sees each store before it is kept: a test counts its reads there.
 var underKept = func(p store.Pages) store.Pages { return p }
+
+// overKept sees each kept store after the page cache: a test counts there the pages the
+// engine asks for, which the cache answers from its own files.
+var overKept = func(p store.Pages) store.Pages { return p }
 
 // cachedPages is pages, the store cfg names, with the wake file and this checkout's cache
 // in front: the same value for the same store, cache, writer and key. An edited config
@@ -1059,7 +1066,7 @@ func cachedPages(root string, cfg *config.Config, pages store.Pages) keptStore {
 	if k, ok := kept.stores[id]; ok {
 		return k
 	}
-	k := keptStore{store.Cached(machine.Wakes(underKept(pages)), dir), &eventlog.Memo{}}
+	k := keptStore{overKept(store.Cached(machine.Wakes(underKept(pages)), dir)), &eventlog.Memo{}, &eventlog.Closed{Path: filepath.Join(dir, "closed.json")}}
 	kept.stores[id] = k
 	return k
 }
@@ -1083,28 +1090,26 @@ type unavailable struct{ store.Pages }
 
 // asUnavailable is p behind unavailable, keeping p's Stamp and Scoper when it has them.
 func asUnavailable(p store.Pages) store.Pages {
-	u := unavailable{p}
-	st, hasStamp := p.(store.Stamper)
-	sc, hasScope := p.(store.Scoper)
-	switch {
-	case hasStamp && hasScope:
-		return struct {
-			unavailable
-			stampedUnavailable
-			scopedUnavailable
-		}{u, stampedUnavailable{st}, scopedUnavailable{sc}}
-	case hasStamp:
-		return struct {
-			unavailable
-			stampedUnavailable
-		}{u, stampedUnavailable{st}}
-	case hasScope:
-		return struct {
-			unavailable
-			scopedUnavailable
-		}{u, scopedUnavailable{sc}}
+	var st store.Stamper
+	var sc store.Scoper
+	var ck store.ClosedChecker
+	if s, ok := p.(store.Stamper); ok {
+		st = stampedUnavailable{s}
 	}
-	return u
+	if s, ok := p.(store.Scoper); ok {
+		sc = scopedUnavailable{s}
+	}
+	if c, ok := p.(store.ClosedChecker); ok {
+		ck = checkedUnavailable{c}
+	}
+	return store.With(unavailable{p}, st, sc, ck)
+}
+
+type checkedUnavailable struct{ checker store.ClosedChecker }
+
+func (u checkedUnavailable) ClosedCheck(ctx context.Context, card string, rows []store.Summary) (string, bool, error) {
+	check, ok, err := u.checker.ClosedCheck(ctx, card, rows)
+	return check, ok, storeErr(err)
 }
 
 type stampedUnavailable struct{ stamper store.Stamper }

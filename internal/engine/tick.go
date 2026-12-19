@@ -82,15 +82,14 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	defer func() { t.finishHeld(); e.lastTick = t }()
 	t.countElsewhere(ctx)
 	// The one read of the whole board. A card is read again only to write for it.
-	snap, err := e.log().Snapshot(ctx)
+	board, hs, err := foldedSnapshot(ctx, e.log(), e.d.Memo)
 	if err != nil {
 		return TickResult{}, err
 	}
 	t.runs = runsDir(e.d.Root)
-	if err := t.readFlow(ctx, snap.Board); err != nil {
+	if err := t.readFlow(ctx, board); err != nil {
 		return TickResult{}, err
 	}
-	hs := snap.Cards
 	t.see(hs)
 	t.at("after snapshot")
 	// A tick that lost a lock stops at once, Busy, with what it did so far.
@@ -110,7 +109,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	var waiting, again []int
 	said := map[int]int64{} // the turn key of each of those in again, as card returns it
 	for i, h := range hs {
-		turns[i].Card = h.Card
+		turns[i].Card = h.ID
 		if t.card(ctx, &turns[i], settle).waits {
 			waiting = append(waiting, i)
 		}
@@ -462,14 +461,13 @@ func (t *ticker) fold(ctx context.Context, card string) (state.Card, error) {
 
 // see takes the folds of hs, a read of the whole board just made, as the ones that
 // are good, and counts each card's slot from them.
-func (t *ticker) see(hs []eventlog.History) {
+func (t *ticker) see(hs []foldedCard) {
 	t.seen = make(map[string]state.Card, len(hs))
 	for _, h := range hs {
 		// The fold of a history read before is shared with that read: nothing changes
 		// a fold in place.
-		c := t.e.d.Memo.Derived(h, func() any { return state.Fold(h) }).(state.Card)
-		t.seen[h.Card] = c
-		t.slots[h.Card] = t.slotOnDisk(c)
+		t.seen[h.ID] = h.Card
+		t.slots[h.ID] = t.slotOnDisk(h.Card)
 	}
 }
 
@@ -528,15 +526,15 @@ func (t *ticker) afterWait(ctx context.Context, machineWait time.Duration) error
 	}
 	t.countElsewhere(ctx)
 	t.seen = nil // the folds from before the wait, also when the read below fails
-	snap, err := t.log.Snapshot(ctx)
+	board, cards, err := foldedSnapshot(ctx, t.log, t.e.d.Memo)
 	if err != nil {
 		return err
 	}
 	// A change to .berimbau/ made during the wait counts as at the start of the tick.
-	if err := t.readFlow(ctx, snap.Board); err != nil {
+	if err := t.readFlow(ctx, board); err != nil {
 		return err
 	}
-	t.see(snap.Cards)
+	t.see(cards)
 	return nil
 }
 

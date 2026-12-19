@@ -36,6 +36,17 @@ func Change(ctx context.Context, e *Engine, ref string, build func(*eventlog.Log
 	return e.change(ctx, ref, build)
 }
 
+// SetFold replaces the fold the file of closed cards stores the output of, and returns
+// what restores it.
+func SetFold(f func(eventlog.History) state.Card) (restore func()) {
+	old := foldFn
+	foldFn = f
+	return func() { foldFn = old }
+}
+
+// FixedFold is what the real fold makes of the history FoldVersion hashes.
+func FixedFold() state.Card { return state.Fold(fixedHistory()) }
+
 // ReadLog is readLog: a job's stdout or stderr log.
 var ReadLog = readLog
 

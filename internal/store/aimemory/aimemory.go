@@ -107,6 +107,14 @@ func (s *Store) List(ctx context.Context) ([]store.Summary, error) {
 	return summaries(rows), err
 }
 
+var _ store.ClosedChecker = (*Store)(nil)
+
+// ClosedCheck is made of the card's rows from the List already made: every path and
+// UpdatedAt. It asks the server nothing.
+func (s *Store) ClosedCheck(_ context.Context, _ string, rows []store.Summary) (string, bool, error) {
+	return store.RowsCheck(rows), true, nil
+}
+
 type author struct {
 	Username string `json:"username"`
 }

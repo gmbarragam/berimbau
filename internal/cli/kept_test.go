@@ -9,6 +9,7 @@ import (
 	"berimbau/internal/eventlog"
 	"berimbau/internal/machine"
 	"berimbau/internal/store"
+	"berimbau/internal/store/aimemory"
 	"berimbau/internal/store/filestore"
 )
 
@@ -19,7 +20,54 @@ func CountReads(wrap func(store.Pages) store.Pages) (restore func()) {
 	return func() { underKept = old }
 }
 
+// ForgetKept makes the next command open its store as a new process would.
+func ForgetKept() {
+	kept.Lock()
+	defer kept.Unlock()
+	clear(kept.stores)
+}
+
+// CountAsked makes every store kept from now on go through wrap above its page cache.
+func CountAsked(wrap func(store.Pages) store.Pages) (restore func()) {
+	old := overKept
+	overKept = func(p store.Pages) store.Pages { return store.Forward(wrap(p), p) }
+	return func() { overKept = old }
+}
+
 type unstamped struct{ store.Pages }
+
+// TestWrappersKeepClosedCheck: every wrapper of the real chain shows the store's check
+// when the store has one, and none when it has not.
+func TestWrappersKeepClosedCheck(t *testing.T) {
+	has := func(p store.Pages) bool { _, ok := p.(store.ClosedChecker); return ok }
+	for name, wrap := range map[string]func(store.Pages) store.Pages{
+		"Cached":      func(p store.Pages) store.Pages { return store.Cached(p, t.TempDir()) },
+		"Waking":      machine.Wakes,
+		"unavailable": asUnavailable,
+		"Forward":     func(p store.Pages) store.Pages { return store.Forward(struct{ store.Pages }{p}, p) },
+		"all":         func(p store.Pages) store.Pages { return store.Cached(machine.Wakes(asUnavailable(p)), t.TempDir()) },
+	} {
+		if has(wrap(unstamped{})) {
+			t.Errorf("%s claims a check over a store without one", name)
+		}
+		if !has(wrap(&filestore.Store{Root: t.TempDir()})) {
+			t.Errorf("%s hides the file store's check", name)
+		}
+		if !has(wrap(&aimemory.Store{})) {
+			t.Errorf("%s hides ai-memory's check", name)
+		}
+	}
+	_, _, err := asUnavailable(failingCheck{}).(store.ClosedChecker).ClosedCheck(context.Background(), "c", nil)
+	if !errors.Is(err, store.ErrUnavailable) {
+		t.Errorf("a failed check = %v, want ErrUnavailable", err)
+	}
+}
+
+type failingCheck struct{ store.Pages }
+
+func (failingCheck) ClosedCheck(context.Context, string, []store.Summary) (string, bool, error) {
+	return "", false, errors.New("disk gone")
+}
 
 type failingStamp struct{ store.Pages }
 

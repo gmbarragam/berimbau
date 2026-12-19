@@ -29,19 +29,19 @@ type InboxItem struct {
 // At orders nothing. It is computed from the log and this checkout's flow, with no lock
 // and no write.
 func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error) {
-	snap, err := e.log().Snapshot(ctx)
+	board, cards, err := foldedSnapshot(ctx, e.log(), e.d.Memo)
 	if err != nil {
 		return nil, err
 	}
-	env, err := e.holdEnv(ctx, snap.Board)
+	env, err := e.holdEnv(ctx, board)
 	if err != nil {
 		return nil, err
 	}
 	items := []InboxItem{}
-	for _, h := range snap.Cards {
-		items = append(items, e.inboxOf(state.Fold(h), h.Records, env)...)
+	for _, c := range cards {
+		items = append(items, e.inboxOf(c.Card, c.Records, env)...)
 	}
-	if it, ok := e.flowBehindItem(ctx, snap.Board); ok {
+	if it, ok := e.flowBehindItem(ctx, board); ok {
 		items = append(items, it)
 	}
 	slices.SortStableFunc(items, func(a, b InboxItem) int {
