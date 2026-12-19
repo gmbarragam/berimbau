@@ -12,7 +12,7 @@ import (
 // summary runs scripts/trace-summary on dir and returns stdout, stderr and the exit code.
 func summary(t *testing.T, dir string) (stdout, stderr string, code int) {
 	t.Helper()
-	cmd := exec.Command("python3", "trace-summary", dir)
+	cmd := exec.Command("./trace-summary", dir)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()
@@ -22,7 +22,7 @@ func summary(t *testing.T, dir string) (stdout, stderr string, code int) {
 	case errors.As(err, &ee):
 		code = ee.ExitCode()
 	default:
-		t.Fatalf("python3 trace-summary: %v", err)
+		t.Fatalf("trace-summary: %v", err)
 	}
 	return out.String(), errb.String(), code
 }

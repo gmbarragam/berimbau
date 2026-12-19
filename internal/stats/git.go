@@ -47,34 +47,35 @@ func Reverts(ctx context.Context, root string, w Window) (merges int, reverts []
 		return 0, nil, errors.New("shallow clone: the history is cut (git fetch --unshallow)")
 	}
 
-	autos, err := g.commits(ctx, "--merges", "--grep="+autoMergeGrep, rev)
+	autos, err := g.log(ctx, "--merges", "--grep="+autoMergeGrep, rev)
 	if err != nil {
 		return 0, nil, err
 	}
-	brought := map[string][]string{}
 	for _, m := range autos {
-		if t, err := g.when(ctx, m); err != nil {
-			return 0, nil, err
-		} else if inWindow(t, w) {
+		if inWindow(m.when, w) {
 			merges++
 		}
-		if brought[m], err = g.commits(ctx, m+"^1.."+m); err != nil {
-			return 0, nil, err
-		}
 	}
-	candidates, err := g.commits(ctx, "--grep="+revertGrep, rev)
+	candidates, err := g.log(ctx, "--grep="+revertGrep, rev)
 	if err != nil {
 		return 0, nil, err
 	}
+	// The commits each auto-merge brought in, read at the first revert in w: it is one
+	// git call per auto-merge, and most windows have no revert.
+	var brought map[string][]string
 	for _, r := range candidates {
-		t, err := g.when(ctx, r)
-		if err != nil {
-			return 0, nil, err
-		}
-		if !inWindow(t, w) {
+		if !inWindow(r.when, w) {
 			continue
 		}
-		msg, err := g.run(ctx, "log", "--no-show-signature", "-1", "--format=%B", r)
+		if brought == nil {
+			brought = map[string][]string{}
+			for _, m := range autos {
+				if brought[m.sha], err = g.broughtBy(ctx, m.sha); err != nil {
+					return 0, nil, err
+				}
+			}
+		}
+		msg, err := g.run(ctx, "log", "--no-show-signature", "-1", "--format=%B", r.sha)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -84,17 +85,13 @@ func Reverts(ctx context.Context, root string, w Window) (merges int, reverts []
 		}
 		for _, m := range autos {
 			// A branch that reverts its own commit before it merges reverts no auto-merge.
-			if contains(brought[m], r) {
+			if contains(brought[m.sha], r.sha) {
 				continue
 			}
-			if !namesAny(brought[m], named) {
+			if !namesAny(brought[m.sha], named) {
 				continue
 			}
-			pr, err := g.prOf(ctx, m)
-			if err != nil {
-				return 0, nil, err
-			}
-			reverts = append(reverts, Revert{Commit: r, Of: m, PR: pr, Date: t})
+			reverts = append(reverts, Revert{Commit: r.sha, Of: m.sha, PR: prOf(m.subject), Date: r.when})
 		}
 	}
 	return merges, reverts, nil
@@ -130,36 +127,45 @@ func (g git) run(ctx context.Context, args ...string) (string, error) {
 	return gitrepo.Run(ctx, g.root, args...)
 }
 
-// commits is the shas git rev-list gives for args, oldest first, never ordered by date.
-func (g git) commits(ctx context.Context, args ...string) ([]string, error) {
-	out, err := g.run(ctx, append([]string{"rev-list", "--reverse", "--topo-order", "--basic-regexp"}, args...)...)
+type commit struct {
+	sha     string
+	when    time.Time // committer time
+	subject string
+}
+
+// log is the commits git log gives for args, oldest first, never ordered by date.
+func (g git) log(ctx context.Context, args ...string) ([]commit, error) {
+	out, err := g.run(ctx, append([]string{"log", "--no-show-signature", "--reverse", "--topo-order",
+		"--basic-regexp", "--format=%H %ct %s"}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	var cs []commit
+	for line := range strings.Lines(out) {
+		sha, rest, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+		secs, subject, _ := strings.Cut(rest, " ")
+		n, err := strconv.ParseInt(secs, 10, 64)
+		if err != nil {
+			return nil, err
+		}
+		cs = append(cs, commit{sha: sha, when: time.Unix(n, 0), subject: subject})
+	}
+	return cs, nil
+}
+
+// broughtBy is the shas the merge commit sha brought in, itself included.
+func (g git) broughtBy(ctx context.Context, sha string) ([]string, error) {
+	out, err := g.run(ctx, "rev-list", sha+"^1.."+sha)
 	if err != nil {
 		return nil, err
 	}
 	return strings.Fields(out), nil
 }
 
-// when is the commit's committer time.
-func (g git) when(ctx context.Context, sha string) (time.Time, error) {
-	out, err := g.run(ctx, "log", "--no-show-signature", "-1", "--format=%ct", sha)
-	if err != nil {
-		return time.Time{}, err
-	}
-	n, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-	if err != nil {
-		return time.Time{}, err
-	}
-	return time.Unix(n, 0), nil
-}
-
 // prOf is the number in GitHub's merge subject as "#n", or "?".
-func (g git) prOf(ctx context.Context, sha string) (string, error) {
-	out, err := g.run(ctx, "log", "--no-show-signature", "-1", "--format=%s", sha)
-	if err != nil {
-		return "", err
+func prOf(subject string) string {
+	if m := prSubject.FindStringSubmatch(subject); m != nil {
+		return "#" + m[1]
 	}
-	if m := prSubject.FindStringSubmatch(strings.TrimSpace(out)); m != nil {
-		return "#" + m[1], nil
-	}
-	return "?", nil
+	return "?"
 }
