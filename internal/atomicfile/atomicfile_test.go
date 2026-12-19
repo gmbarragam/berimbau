@@ -130,3 +130,25 @@ func TestWriteConcurrentSamePath(t *testing.T) {
 		t.Errorf("directory holds %v", got)
 	}
 }
+
+func TestReplacePutsTmpOverPath(t *testing.T) {
+	dir := t.TempDir()
+	tmp, p := filepath.Join(dir, "tmp"), filepath.Join(dir, "f")
+	for path, body := range map[string]string{tmp: "new", p: "old"} {
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := atomicfile.Replace(tmp, p); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "new" || len(names(t, dir)) != 1 {
+		t.Fatalf("content %q, files %v", b, names(t, dir))
+	}
+	if err := atomicfile.Replace(tmp, p); err == nil {
+		t.Fatal("a missing tmp gave no error")
+	}
+	if b, _ := os.ReadFile(p); string(b) != "new" {
+		t.Fatalf("a failed Replace changed the file to %q", b)
+	}
+}

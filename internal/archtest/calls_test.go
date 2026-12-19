@@ -241,3 +241,37 @@ func TestOnlyMainMakesAContext(t *testing.T) {
 		}
 	}
 }
+
+// renames reports each os.Rename in src, unless name may: atomicfile, which syncs the
+// file first, and steer.go, whose message the store keeps until a run read it.
+func renames(t *testing.T, name, src string) (found int, reports []string) {
+	t.Helper()
+	calls(t, name, src, func(line int, fun ast.Expr, _ []ast.Expr) {
+		s, ok := fun.(*ast.SelectorExpr)
+		if !ok || s.Sel.Name != "Rename" {
+			return
+		}
+		if x, ok := s.X.(*ast.Ident); !ok || x.Name != "os" {
+			return
+		}
+		found++
+		if name != "internal/atomicfile/atomicfile.go" && name != "internal/engine/steer.go" {
+			reports = append(reports, fmt.Sprintf("%s:%d: os.Rename: use atomicfile.Replace, which puts the content on the disk first", name, line))
+		}
+	})
+	return found, reports
+}
+
+func TestOnlyAtomicfileRenames(t *testing.T) {
+	total := 0
+	for name, src := range production(t) {
+		n, reports := renames(t, name, src)
+		total += n
+		for _, r := range reports {
+			t.Error(r)
+		}
+	}
+	if total == 0 {
+		t.Fatal("found no os.Rename: the scan sees nothing")
+	}
+}

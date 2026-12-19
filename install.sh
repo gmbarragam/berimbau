@@ -82,6 +82,8 @@ tmp=$bin/.berimbau.new.$$
 trap 'rm -f "$tmp"; rm -rf "$work"' EXIT
 cp "$work/x/berimbau" "$tmp"
 chmod 755 "$tmp"
+# On the disk before the rename: a machine that stops in between must not leave an empty program.
+sync
 mv -f "$tmp" "$bin/berimbau"
 
 hint=berimbau

@@ -17,15 +17,26 @@ func Write(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	_, err = tmp.Write(data)
-	if err == nil {
-		err = tmp.Sync()
-	}
 	err = errors.Join(err, tmp.Chmod(mode), tmp.Close())
 	if err == nil {
-		err = os.Rename(tmp.Name(), path)
+		err = Replace(tmp.Name(), path)
 	}
 	if err != nil {
 		os.Remove(tmp.Name())
 	}
 	return err
+}
+
+// Replace renames tmp, a finished file in path's directory, over path. It first puts
+// tmp's content on the disk: a rename can reach the disk before the content does, and a
+// machine that stops in between is left with a file of zero bytes under path's name.
+func Replace(tmp, path string) error {
+	f, err := os.Open(tmp)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
