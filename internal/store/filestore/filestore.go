@@ -196,7 +196,8 @@ func (s *Store) ListUnder(_ context.Context, prefix string) ([]store.Summary, er
 }
 
 // Names is the names of the directories directly under prefix, sorted: one ReadDir.
-// A directory that holds no page is kept; ListUnder shows it has none.
+// A directory that holds no page is kept: Names reads no page. The caller that needs
+// only cards (eventlog's resolveScoped) drops the empty ones with ListUnder.
 func (s *Store) Names(_ context.Context, prefix string) ([]string, error) {
 	if !fs.ValidPath(strings.TrimSuffix(prefix, "/")) {
 		return nil, fmt.Errorf("filestore: invalid prefix %q", prefix)

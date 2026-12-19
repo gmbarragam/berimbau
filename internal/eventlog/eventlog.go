@@ -319,9 +319,6 @@ func (l *Log) loadCardScoped(ctx context.Context, sc store.Scoper, ref string) (
 	if err != nil {
 		return "", History{}, History{}, err
 	}
-	if len(rows) == 0 { // a directory with no page: the full List shows no such card
-		return "", History{}, History{}, fmt.Errorf("no card %q", cleanRef(ref))
-	}
 	if card, err = l.history(ctx, id, rows); err != nil {
 		return "", History{}, History{}, err
 	}
@@ -339,12 +336,33 @@ func (l *Log) loadBoardScoped(ctx context.Context, sc store.Scoper) (History, er
 	return l.history(ctx, "", rows)
 }
 
+// resolveScoped is resolve over the names of the cards. Names may list a card directory
+// that holds no page (a create that died after its mkdir), which the full List shows as no
+// card: this function drops, among the names that match ref, those with no page under
+// them, so it answers as the full List does. A unique match reads only its own directory.
 func (l *Log) resolveScoped(ctx context.Context, sc store.Scoper, ref string) (string, error) {
+	ref = cleanRef(ref)
+	if ref == "" {
+		return "", errNoCardGiven
+	}
 	names, err := sc.Names(ctx, "cards/")
 	if err != nil {
 		return "", err
 	}
-	return resolveIDs(names, ref)
+	var live []string
+	for _, name := range names {
+		if !strings.HasPrefix(name, ref) || !plainName(name) {
+			continue
+		}
+		rows, err := sc.ListUnder(ctx, "cards/"+name+"/")
+		if err != nil {
+			return "", err
+		}
+		if len(rows) > 0 {
+			live = append(live, name)
+		}
+	}
+	return resolveIDs(live, ref)
 }
 
 // plainName is whether name is one path element, safe to put in a prefix.

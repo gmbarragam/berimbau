@@ -131,6 +131,40 @@ func TestLoadCardEmptyDirIsNoCard(t *testing.T) {
 	}
 }
 
+// TestResolveEmptyDirAgreesWithFullList: Resolve and LoadCard give, scoped and unscoped,
+// the same answer when a card directory holds no page: alone it is no card, and sharing a
+// prefix with a real card it does not make the prefix ambiguous.
+func TestResolveEmptyDirAgreesWithFullList(t *testing.T) {
+	alice, _ := people(t)
+	scoped := newLog(alice, engine)
+	full := newLog(unscoped{alice}, engine)
+	c := newCard(t, scoped)
+	mk := func(id string) {
+		dir, err := alice.PageDir("cards/" + id)
+		must(t, err)
+		must(t, os.MkdirAll(dir, 0o755))
+	}
+	alone := "ffffffffffffffffffffffffff"
+	mk(alone)
+	sibling := c.ID[:len(c.ID)-1] + "~"
+	mk(sibling)
+	for name, l := range map[string]*eventlog.Log{"scoped": scoped, "unscoped": full} {
+		if _, err := l.Resolve(ctx, "ffff"); err == nil || err.Error() != `no card "ffff"` {
+			t.Errorf("%s Resolve(ffff) err = %v", name, err)
+		}
+		if _, _, _, err := l.LoadCard(ctx, "ffff"); err == nil || err.Error() != `no card "ffff"` {
+			t.Errorf("%s LoadCard(ffff) err = %v", name, err)
+		}
+		short := c.ID[:len(c.ID)-2]
+		if id, err := l.Resolve(ctx, short); err != nil || id != c.ID {
+			t.Errorf("%s Resolve(%s) = %q, %v", name, short, id, err)
+		}
+		if id, _, _, err := l.LoadCard(ctx, short); err != nil || id != c.ID {
+			t.Errorf("%s LoadCard(%s) = %q, %v", name, short, id, err)
+		}
+	}
+}
+
 // TestScopedReadIsNotAFullList: a Memo filled by a scoped read is not taken for a full
 // List by a later Snapshot.
 func TestScopedReadIsNotAFullList(t *testing.T) {
