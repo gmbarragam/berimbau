@@ -531,16 +531,7 @@ func (e *Engine) machineWIP() int {
 
 // Card folds one card; ref is its id or a unique prefix of it.
 func (e *Engine) Card(ctx context.Context, ref string) (View, error) {
-	l := e.log()
-	id, err := e.log().Resolve(ctx, ref)
-	if err != nil {
-		return View{}, err
-	}
-	h, err := l.Load(ctx, id)
-	if err != nil {
-		return View{}, err
-	}
-	board, err := l.LoadBoard(ctx)
+	_, h, board, err := e.log().LoadCard(ctx, ref)
 	if err != nil {
 		return View{}, err
 	}

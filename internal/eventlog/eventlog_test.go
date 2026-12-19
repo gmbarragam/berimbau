@@ -28,7 +28,7 @@ var (
 
 // people returns two people's file stores on one root. They redact like ai-memory, and
 // their clock moves a second per write so every version has its own UpdatedAt.
-func people(t *testing.T) (alice, bob *filestoretest.Store) {
+func people(t testing.TB) (alice, bob *filestoretest.Store) {
 	var mu sync.Mutex
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	clock := func() time.Time {

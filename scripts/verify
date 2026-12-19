@@ -490,6 +490,11 @@ scenarios:
                 meanwhile: the card is held flow_dirty, has no claimed event and the
                 agent did not run.
 
+  card-lookup   four cards on the local store: card <full id> and card <prefix>
+                show the same card, card nomatch exits 1 with `no card "nomatch"`
+                and the shared leading characters of two ids exit 1 with
+                `is ambiguous` naming both ids.
+
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
 HOME, where the harness keeps its login, and moves only berimbau's own files to
@@ -6120,6 +6125,31 @@ def deleted_page(w):
     say(f"[{w.name}] card {forged}:\n{text}")
 
 
+def card_lookup(w):
+    """card finds a card by full id or unique prefix, and says so when there is none or several."""
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    made = [w.json("add", f"lookup {n}", "--no-take", "--json")["id"] for n in range(4)]
+    full = w.berimbau("card", made[0]).stdout
+    if "lookup 0" not in full:
+        raise Failure("card <full id>", "the card's title", one_line(full))
+    prefix = next(p for p in (made[2][:n] for n in range(1, len(made[2]) + 1))
+                  if not any(o.startswith(p) for o in made if o != made[2]))
+    short = w.berimbau("card", prefix).stdout
+    if "lookup 2" not in short:
+        raise Failure(f"card {prefix}", "the card's title", one_line(short))
+    gone = w.berimbau("card", "nomatch", want=1)
+    if 'no card "nomatch"' not in gone.stderr + gone.stdout:
+        raise Failure("card nomatch", 'no card "nomatch"', one_line(gone.stderr + gone.stdout))
+    common = os.path.commonprefix(made)
+    both = w.berimbau("card", common, want=1)
+    said = both.stderr + both.stdout
+    if "is ambiguous" not in said or not all(i in said for i in made):
+        raise Failure(f"card {common}", "'is ambiguous' naming every id", one_line(said))
+
+
 def machine_config_ai_memory(w):
     """A machine config with an ai-memory store and no [store] project loads with no board."""
     # No board: a board would read this config with its project and reach for the closed port.
@@ -6388,6 +6418,7 @@ SCENARIOS = {
     "deleted-page": deleted_page,
     "machine-config-ai-memory": machine_config_ai_memory,
     "flow-edited-during-wait": flow_edited_during_wait,
+    "card-lookup": card_lookup,
 }
 
 

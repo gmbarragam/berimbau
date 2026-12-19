@@ -260,6 +260,11 @@ func (l *Log) Load(ctx context.Context, card string) (History, error) {
 	if err != nil {
 		return History{}, err
 	}
+	return l.card(ctx, rows, card)
+}
+
+// card reads one card's history from rows already listed.
+func (l *Log) card(ctx context.Context, rows []store.Summary, card string) (History, error) {
 	prefix := "cards/" + card + "/"
 	var paths []store.Summary
 	for _, r := range rows {
@@ -270,15 +275,49 @@ func (l *Log) Load(ctx context.Context, card string) (History, error) {
 	return l.history(ctx, card, paths)
 }
 
+// LoadCard resolves ref and reads that card's history and the board's with one List.
+// An empty ref fails before any List.
+func (l *Log) LoadCard(ctx context.Context, ref string) (id string, card, board History, err error) {
+	if cleanRef(ref) == "" {
+		return "", History{}, History{}, errNoCardGiven
+	}
+	rows, err := l.list(ctx)
+	if err != nil {
+		return "", History{}, History{}, err
+	}
+	if id, err = resolve(rows, ref); err != nil {
+		return "", History{}, History{}, err
+	}
+	if card, err = l.card(ctx, rows, id); err != nil {
+		return "", History{}, History{}, err
+	}
+	if board, err = l.board(ctx, rows); err != nil {
+		return "", History{}, History{}, err
+	}
+	return id, card, board, nil
+}
+
+var errNoCardGiven = fmt.Errorf("no card given")
+
+func cleanRef(ref string) string { return strings.ToLower(strings.TrimSpace(ref)) }
+
 // Resolve turns a card id, or a unique prefix of one, into the card id.
 func (l *Log) Resolve(ctx context.Context, ref string) (string, error) {
-	ref = strings.ToLower(strings.TrimSpace(ref))
-	if ref == "" {
-		return "", fmt.Errorf("no card given")
+	if cleanRef(ref) == "" {
+		return "", errNoCardGiven
 	}
 	rows, err := l.list(ctx)
 	if err != nil {
 		return "", err
+	}
+	return resolve(rows, ref)
+}
+
+// resolve finds the card id for ref among rows already listed.
+func resolve(rows []store.Summary, ref string) (string, error) {
+	ref = cleanRef(ref)
+	if ref == "" {
+		return "", errNoCardGiven
 	}
 	var found []string
 	for _, r := range rows {
