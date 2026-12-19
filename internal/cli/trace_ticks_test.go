@@ -117,16 +117,29 @@ func TestTraceTickSpansAndParents(t *testing.T) {
 			t.Errorf("no %s span", name)
 		}
 		for _, s := range got {
-			if m[s.Parent].Name == "" && s.Parent != 0 {
-				t.Errorf("%s has an unknown parent", name)
+			if !underAny(m, s, byName(spans, "command")) {
+				t.Errorf("%s (id %d) is not under a command span", name, s.ID)
 			}
 		}
 	}
-	for _, cmd := range byName(spans, "command") {
-		if len(byName(spans, "tick")) > 0 && coverage(spans, cmd.ID) < 0.9 && hasChild(spans, cmd.ID, "tick") {
-			t.Errorf("children of command %d cover %.0f%% of it, want 90%%", cmd.ID, 100*coverage(spans, cmd.ID))
+	for _, s := range byName(spans, "run.settle") {
+		if !hasAny(spans, s.ID) {
+			t.Errorf("run.settle %d has no child: its store writes are elsewhere", s.ID)
 		}
 	}
+	for _, cmd := range byName(spans, "command") {
+		if got := coverage(spans, cmd.ID); got < 0.9 {
+			t.Errorf("children of command %d cover %.0f%% of it, want 90%%", cmd.ID, 100*got)
+		}
+	}
+}
+
+func underAny(m map[uint64]span, s span, roots []span) bool {
+	return slices.ContainsFunc(roots, func(r span) bool { return under(m, s, r.ID) })
+}
+
+func hasAny(spans []span, id uint64) bool {
+	return slices.ContainsFunc(spans, func(s span) bool { return s.Parent == id })
 }
 
 func hasChild(spans []span, id uint64, name string) bool {
@@ -139,8 +152,11 @@ func hasChild(spans []span, id uint64, name string) bool {
 }
 
 func TestTraceTickNeverRecordsText(t *testing.T) {
-	board := "[[step]]\nid = \"plan\"\nagents = [{ name = \"wombat-agent\" }]\nexit = [{ check = \"quokka-check\" }]\n"
-	p := newProject(t, board, map[string]string{"agents/wombat-agent": "true", "checks/quokka-check": "true"})
+	board := "workspace = \".berimbau/numbat-hook\"\n[[step]]\nid = \"plan\"\nagents = [{ name = \"wombat-agent\" }]\nexit = [{ check = \"quokka-check\" }]\n"
+	p := newProject(t, board, map[string]string{"agents/wombat-agent": "true", "checks/quokka-check": "true",
+		"numbat-hook": `case $1 in
+prepare) mkdir -p "$PWD/../wt-echidna-branch"; cd "$PWD/../wt-echidna-branch"; git init -q -b echidna-branch . >&2; pwd ;;
+esac`})
 	p.run("update", "--yes")
 	var c card
 	p.ok(&c, "add", "zebra-title")
@@ -162,10 +178,13 @@ func TestTraceTickNeverRecordsText(t *testing.T) {
 			}
 		}
 	}
+	if len(byName(spans, "hook")) == 0 {
+		t.Error("no hook span: the test would not see a hook's text")
+	}
 	paths, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
 	for _, path := range paths {
 		b, _ := os.ReadFile(path)
-		for _, text := range []string{"wombat-agent", "quokka-check", "zebra-title", c.ID, p.root, "workspace.lock", ".lock", "main"} {
+		for _, text := range []string{"wombat-agent", "quokka-check", "zebra-title", "numbat-hook", "echidna-branch", c.ID, p.root, "workspace.lock", ".lock", "main"} {
 			if strings.Contains(string(b), text) {
 				t.Errorf("%s holds %q", filepath.Base(path), text)
 			}

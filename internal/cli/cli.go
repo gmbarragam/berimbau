@@ -501,10 +501,10 @@ func mainRun(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return exitInvalid
 	}
 	if a.all {
-		return allBoards(name, a, stdout, stderr, newRepo)
+		return allBoards(ctx, name, a, stdout, stderr, newRepo)
 	}
 	if a.interactive {
-		return interactiveInbox(a, stdin, stdout, stderr, newRepo)
+		return interactiveInbox(ctx, a, stdin, stdout, stderr, newRepo)
 	}
 	a.in, a.out = stdin, stdout
 	if a.json {

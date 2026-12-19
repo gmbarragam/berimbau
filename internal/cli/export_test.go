@@ -79,7 +79,7 @@ func TrialSkip(path string) string { return trialSkip(path) }
 
 // InboxSession is `inbox -i` after its terminal checks, on any reader and writer.
 func InboxSession(in io.Reader, out, stderr io.Writer, cols, rows int, newRepo NewRepo) int {
-	return inboxSession(in, out, stderr, func() winSize { return winSize{cols, rows} },
+	return inboxSession(context.Background(), in, out, stderr, func() winSize { return winSize{cols, rows} },
 		func() (*engine.Engine, error, error) { return open(newRepo) })
 }
 

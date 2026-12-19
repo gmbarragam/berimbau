@@ -88,7 +88,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 	case DropJob:
 		return dropJob(t.jobDir(c.ID, a.Job), a.Proc)
 	case CloseOrphan:
-		_, settle := spantrace.Start(ctx, spantrace.RunSettle)
+		ctx, settle := spantrace.Start(ctx, spantrace.RunSettle)
 		defer settle.End()
 		if err := killGroup(a.Proc); err != nil {
 			return err
@@ -116,7 +116,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		}
 		return t.append(ctx, t.event(c, event.Interrupted, &a.Run.ID, d, text))
 	case Finish:
-		_, settle := spantrace.Start(ctx, spantrace.RunSettle)
+		ctx, settle := spantrace.Start(ctx, spantrace.RunSettle)
 		defer settle.End()
 		d, text, err := t.runEnded(c.ID, a.Run, a.Outcome, &a.Exit, ct)
 		if err != nil {
@@ -408,7 +408,7 @@ func (t *ticker) adopt(ctx context.Context, c state.Card, a Adopt, ct *CardTick)
 }
 
 func (t *ticker) interrupt(ctx context.Context, c state.Card, a Interrupt, ct *CardTick) error {
-	_, settle := spantrace.Start(ctx, spantrace.RunSettle)
+	ctx, settle := spantrace.Start(ctx, spantrace.RunSettle)
 	defer settle.End()
 	if err := killGroup(a.Proc); err != nil {
 		return err
@@ -599,8 +599,8 @@ func (t *ticker) waitCheck(ctx context.Context, c state.Card, a WaitCheck) error
 	}
 	t.locks.release()
 	t.at("check wait")
-	_, sp := spantrace.Start(ctx, spantrace.Check)
-	err := t.timed("waitCheck", func() error { return t.pollCheck(ctx, c, a) })
+	waiting, sp := spantrace.Start(ctx, spantrace.Check)
+	err := t.timed("waitCheck", func() error { return t.pollCheck(waiting, c, a) })
 	sp.End()
 	if lerr := t.afterWait(ctx, 0); lerr != nil {
 		return lerr
@@ -622,6 +622,9 @@ func (t *ticker) pollCheck(ctx context.Context, c state.Card, a WaitCheck) error
 			return err
 		}
 		if l := lifeOf(rf, Facts{Now: t.now(), Mono: mono}); l != starting && l != alive {
+			if rf.Exit != nil {
+				spantrace.Current(ctx).Add(spantrace.Exit, int64(rf.Exit.Code))
+			}
 			return nil
 		}
 		select {

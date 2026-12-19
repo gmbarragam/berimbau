@@ -113,7 +113,11 @@ func TestStartOffAllocatesNothing(t *testing.T) {
 	t.Setenv("BERIMBAU_TRACE", "")
 	Reset()
 	ctx := context.Background()
-	if n := testing.AllocsPerRun(100, func() { _, s := Start(ctx, LogList); s.End() }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() {
+		_, s := Start(Detach(ctx), LogList)
+		s.Add(Exit, 1)
+		s.End()
+	}); n != 0 {
 		t.Errorf("allocs = %v, want 0", n)
 	}
 }
