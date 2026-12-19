@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"berimbau/internal/store"
@@ -312,7 +313,40 @@ func (s *Store) Link(dir string, n int, v store.Version) error {
 	if err != nil {
 		return err
 	}
-	return linkfile.Create(filepath.Join(s.base(), "tmp"), VersionPath(dir, n), data)
+	if err := linkfile.Create(filepath.Join(s.base(), "tmp"), VersionPath(dir, n), data); err != nil {
+		return err
+	}
+	return syncUp(dir, filepath.Dir(s.Root))
+}
+
+// syncUp puts the entries of dir, and of each directory above it up to top, on the
+// disk. Syncing a file does not sync its name: without this a power cut can take away a
+// version whose writer was told it is stored. All of them, not only those this write
+// made: another process may have just made one and not synced it yet.
+func syncUp(dir, top string) error {
+	for {
+		if err := syncDir(dir); err != nil {
+			return err
+		}
+		up := filepath.Dir(dir)
+		if dir == top || up == dir {
+			return nil
+		}
+		dir = up
+	}
+}
+
+// syncDir is a variable for the test: no test can cut the power.
+var syncDir = func(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	err = errors.Join(d.Sync(), d.Close())
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, errors.ErrUnsupported) {
+		return nil // a file system that cannot sync a directory
+	}
+	return err
 }
 
 // VersionPath is the file of version n of the page in dir.
