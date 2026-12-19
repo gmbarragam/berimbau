@@ -256,6 +256,13 @@ func canonical(e event.Event) ([]byte, error) {
 
 // Load reads one card's history.
 func (l *Log) Load(ctx context.Context, card string) (History, error) {
+	if sc, ok := store.ScopeOf(l.Pages); ok && plainName(card) {
+		rows, err := sc.ListUnder(ctx, "cards/"+card+"/")
+		if err != nil {
+			return History{}, err
+		}
+		return l.history(ctx, card, rows)
+	}
 	rows, err := l.list(ctx)
 	if err != nil {
 		return History{}, err
@@ -281,6 +288,9 @@ func (l *Log) LoadCard(ctx context.Context, ref string) (id string, card, board 
 	if cleanRef(ref) == "" {
 		return "", History{}, History{}, errNoCardGiven
 	}
+	if sc, ok := store.ScopeOf(l.Pages); ok {
+		return l.loadCardScoped(ctx, sc, ref)
+	}
 	rows, err := l.list(ctx)
 	if err != nil {
 		return "", History{}, History{}, err
@@ -297,6 +307,51 @@ func (l *Log) LoadCard(ctx context.Context, ref string) (id string, card, board 
 	return id, card, board, nil
 }
 
+// loadCardScoped is LoadCard on a store that lists part of itself: the names of the
+// cards, then only that card's pages and the board's. It leaves the Memo's rows, stamp
+// and snapshot alone, since none of them is a full List.
+func (l *Log) loadCardScoped(ctx context.Context, sc store.Scoper, ref string) (id string, card, board History, err error) {
+	id, err = l.resolveScoped(ctx, sc, ref)
+	if err != nil {
+		return "", History{}, History{}, err
+	}
+	rows, err := sc.ListUnder(ctx, "cards/"+id+"/")
+	if err != nil {
+		return "", History{}, History{}, err
+	}
+	if len(rows) == 0 { // a directory with no page: the full List shows no such card
+		return "", History{}, History{}, fmt.Errorf("no card %q", cleanRef(ref))
+	}
+	if card, err = l.history(ctx, id, rows); err != nil {
+		return "", History{}, History{}, err
+	}
+	if board, err = l.loadBoardScoped(ctx, sc); err != nil {
+		return "", History{}, History{}, err
+	}
+	return id, card, board, nil
+}
+
+func (l *Log) loadBoardScoped(ctx context.Context, sc store.Scoper) (History, error) {
+	rows, err := sc.ListUnder(ctx, "board/")
+	if err != nil {
+		return History{}, err
+	}
+	return l.history(ctx, "", rows)
+}
+
+func (l *Log) resolveScoped(ctx context.Context, sc store.Scoper, ref string) (string, error) {
+	names, err := sc.Names(ctx, "cards/")
+	if err != nil {
+		return "", err
+	}
+	return resolveIDs(names, ref)
+}
+
+// plainName is whether name is one path element, safe to put in a prefix.
+func plainName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.Contains(name, "/")
+}
+
 var errNoCardGiven = fmt.Errorf("no card given")
 
 func cleanRef(ref string) string { return strings.ToLower(strings.TrimSpace(ref)) }
@@ -305,6 +360,9 @@ func cleanRef(ref string) string { return strings.ToLower(strings.TrimSpace(ref)
 func (l *Log) Resolve(ctx context.Context, ref string) (string, error) {
 	if cleanRef(ref) == "" {
 		return "", errNoCardGiven
+	}
+	if sc, ok := store.ScopeOf(l.Pages); ok {
+		return l.resolveScoped(ctx, sc, ref)
 	}
 	rows, err := l.list(ctx)
 	if err != nil {
@@ -315,14 +373,25 @@ func (l *Log) Resolve(ctx context.Context, ref string) (string, error) {
 
 // resolve finds the card id for ref among rows already listed.
 func resolve(rows []store.Summary, ref string) (string, error) {
+	var cards []string
+	for _, r := range rows {
+		card, _, _, ok := page.ParsePath(r.Path)
+		if ok {
+			cards = append(cards, card)
+		}
+	}
+	return resolveIDs(cards, ref)
+}
+
+// resolveIDs finds the card id for ref among card ids in order, repeats allowed.
+func resolveIDs(cards []string, ref string) (string, error) {
 	ref = cleanRef(ref)
 	if ref == "" {
 		return "", errNoCardGiven
 	}
 	var found []string
-	for _, r := range rows {
-		card, _, _, ok := page.ParsePath(r.Path)
-		if ok && strings.HasPrefix(card, ref) && (len(found) == 0 || found[len(found)-1] != card) {
+	for _, card := range cards {
+		if strings.HasPrefix(card, ref) && (len(found) == 0 || found[len(found)-1] != card) {
 			found = append(found, card)
 		}
 	}
@@ -364,6 +433,9 @@ func (l *Log) Newest(ctx context.Context) (string, error) {
 
 // LoadBoard reads the board's own events, board/events/, as a History with Card "".
 func (l *Log) LoadBoard(ctx context.Context) (History, error) {
+	if sc, ok := store.ScopeOf(l.Pages); ok {
+		return l.loadBoardScoped(ctx, sc)
+	}
 	rows, err := l.list(ctx)
 	if err != nil {
 		return History{}, err

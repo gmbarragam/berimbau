@@ -48,14 +48,48 @@ func StampOf(ctx context.Context, p Pages) (string, bool, error) {
 	return "", false, nil
 }
 
-// Forward is outer, a wrapper of inner, with inner's Stamp when inner has one. A
-// wrapper that embeds Pages hides the optional method.
+// Scoper is optional on a Pages: a store that lists part of itself without listing all.
+type Scoper interface {
+	// ListUnder is List restricted to the pages whose path starts with prefix (a "/"-ended
+	// path such as "cards/<id>/" or "board/"): the same rows, in the same order, that List
+	// returns for them.
+	ListUnder(ctx context.Context, prefix string) ([]Summary, error)
+	// Names is the names of the directories directly under prefix ("cards/" gives card
+	// ids), sorted, without reading any page. A store may keep a directory that holds no
+	// page; the caller finds that out from ListUnder.
+	Names(ctx context.Context, prefix string) ([]string, error)
+}
+
+// ScopeOf is p's Scoper, or not ok when p has none.
+func ScopeOf(p Pages) (Scoper, bool) {
+	s, ok := p.(Scoper)
+	return s, ok
+}
+
+// Forward is outer, a wrapper of inner, with inner's Stamp and Scoper when inner has
+// them, so the wrapper's own reads are not scoped: a wrapper that changes what List
+// returns offers its own Scoper (see Cached). A wrapper that embeds Pages hides the
+// optional methods.
 func Forward(outer, inner Pages) Pages {
-	if s, is := inner.(Stamper); is {
+	st, hasStamp := inner.(Stamper)
+	sc, hasScope := inner.(Scoper)
+	switch {
+	case hasStamp && hasScope:
 		return struct {
 			Pages
 			Stamper
-		}{outer, s}
+			Scoper
+		}{outer, st, sc}
+	case hasStamp:
+		return struct {
+			Pages
+			Stamper
+		}{outer, st}
+	case hasScope:
+		return struct {
+			Pages
+			Scoper
+		}{outer, sc}
 	}
 	return outer
 }
