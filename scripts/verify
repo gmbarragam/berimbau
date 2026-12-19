@@ -2705,16 +2705,19 @@ def not_yet_stall(w):
         except FileNotFoundError:
             return 0
 
-    # One tick starts one run after a 75: three runs take three ticks, the card still idle.
-    for want in (1, 2, 3):
+    # A tick starts at most one run after a 75, and the third 75 parks the card. A run may
+    # outlive the tick that started it, so the number of ticks is not fixed.
+    ticks = 0
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while now().get("status") != "awaiting_human":
+        if time.monotonic() > deadline:
+            raise Failure("tick", "the card parked after three runs", one_line(now()))
         w.berimbau("tick")
-        deadline = time.monotonic() + DONE_TIMEOUT
-        while runs() < want and time.monotonic() < deadline:
-            time.sleep(0.1)
-        time.sleep(0.5)  # the run ends; the next tick records it
-        expect(f"agent runs after tick {want}", want, runs())
-        # The third tick sees the third 75 end and parks the card in the same tick.
-        expect(f"status after tick {want}", "awaiting_human" if want == 3 else "idle", now().get("status"))
+        ticks += 1
+        if runs() > ticks:
+            raise Failure("tick", f"at most {ticks} agent runs after {ticks} ticks", runs())
+        time.sleep(0.2)
+    expect("agent runs when parked", 3, runs())
     for _ in range(3):  # nothing more is launched
         w.berimbau("tick")
         time.sleep(0.2)
