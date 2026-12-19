@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 
+	"berimbau/internal/atomicfile"
 	"berimbau/internal/flow/gitrepo"
 )
 
@@ -136,7 +137,7 @@ func Run(ctx context.Context, opts Options) (res Result, err error) {
 	if line := strings.TrimSpace(string(got)); !strings.Contains(line, version) || !strings.Contains(line, commit) {
 		return res, fmt.Errorf("the new build says %q, not version %s commit %s", line, version, commit)
 	}
-	if err = os.Rename(tmp, opts.Installed); err != nil {
+	if err = atomicfile.Replace(tmp, opts.Installed); err != nil {
 		return res, err
 	}
 	res = Result{Version: version, Commit: commit, Installed: opts.Installed, Checkout: dir}
@@ -179,7 +180,7 @@ func record(path, checkout string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(checkout+"\n"), 0o644)
+	return atomicfile.Write(path, []byte(checkout+"\n"), 0o644)
 }
 
 // git runs git in dir; gitrepo is the only package that runs it.

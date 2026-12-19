@@ -40,5 +40,6 @@ sets `enabled = false`.
 | Only `update` moves the board: the engine never pulls | `TestOnlyUpdateFastForwards` |
 | Only `internal/proc` and `internal/supervise` signal a process (`internal/cli/inbox.go` signals itself) | `TestOnlyProcAndSuperviseSignal` |
 | A command in `internal/cli` works under the context it is given; only `Main` makes one | `TestOnlyMainMakesAContext` |
+| A file is replaced through `internal/atomicfile`, which syncs it before the rename | `TestOnlyAtomicfileRenames` |
 | An agent's transcript and stderr never reach the store | `TestAgentOutputStaysLocal` |
 | Every commit that touches the board since fb7b93e has a Template trailer at release; the per-PR job only warns | scripts/release-check (scripts/template-trailer --release), `TestTemplateTrailerReleaseSeesMergedBranch`, `TestReleaseCheckRunsTemplateTrailerRelease` |

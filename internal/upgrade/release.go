@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"berimbau/internal/atomicfile"
 )
 
 // DefaultReleaseURL is the directory the latest release is served from.
@@ -87,7 +89,7 @@ func fromRelease(ctx context.Context, opts Options, out io.Writer) (res Result, 
 	if m == nil {
 		return res, fmt.Errorf("the downloaded build does not run: its version says %q", line)
 	}
-	if err = os.Rename(tmp, opts.Installed); err != nil {
+	if err = atomicfile.Replace(tmp, opts.Installed); err != nil {
 		return res, err
 	}
 	return Result{Version: m[1], Commit: m[2], Installed: opts.Installed}, nil
