@@ -5901,9 +5901,9 @@ def changed(w):
                                 ("internal/report", "internal/state"), ("cmd/app", "internal/report")):
         os.makedirs(os.path.join(w.repo, directory))
         name = os.path.basename(directory)
-        code = f"package {name}\n\n"
+        code = f"package {name}\n"
         if imported:
-            code += f'import _ "example/{imported}"\n'
+            code += f'\nimport _ "example/{imported}"\n'
         write(os.path.join(w.repo, directory, name + ".go"), code)
         write(os.path.join(w.repo, directory, name + "_test.go"),
               f'package {name}\n\nimport "testing"\n\nfunc Test(t *testing.T) {{}}\n')

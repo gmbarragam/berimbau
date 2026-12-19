@@ -13,7 +13,9 @@
 package testenv
 
 import (
+	"crypto/rand"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -21,6 +23,17 @@ const (
 	prefix = "BERIMBAU_"
 	marker = prefix + "TEST_HERMETIC"
 )
+
+// state is the state directory this process chose; "" in a helper it re-executes.
+var state string
+
+// RemoveState deletes the state directory, if a test made it. A TestMain of a package
+// whose tests do calls it after m.Run.
+func RemoveState() {
+	if state != "" {
+		os.RemoveAll(state)
+	}
+}
 
 func init() {
 	exe, err := os.Executable()
@@ -38,10 +51,8 @@ func init() {
 		}
 	}
 	// The state directory (launch.lock, wake) is a fresh one, so no test touches the real one.
-	state, err := os.MkdirTemp("", "berimbau-state-")
-	if err != nil {
-		panic("testenv: " + err.Error())
-	}
+	// It is only named here: most packages never write to it, and nothing would remove it.
+	state = filepath.Join(os.TempDir(), "berimbau-state-"+rand.Text())
 	if err := os.Setenv("XDG_STATE_HOME", state); err != nil {
 		panic("testenv: " + err.Error())
 	}

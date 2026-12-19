@@ -22,6 +22,9 @@ TEST_COUNT = -count=1
 # - internal/store/aimemory: its tests run whatever ai-memory binary is on PATH.
 UNCACHED_PKGS = ./kit/runner ./internal/store/aimemory
 
+# Where the tests put temporary files, the sub-makes' too.
+export TMPDIR := $(shell scripts/test-tmp)
+
 # A recipe, not prerequisites, so the order holds under -j.
 all:
 	@unformatted=$$(gofmt -l .) || exit 1; \

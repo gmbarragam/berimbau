@@ -54,20 +54,9 @@ func isolate(t *testing.T) {
 	t.Setenv("GOTOOLCHAIN", "local")
 	t.Setenv("GOFLAGS", "")
 	t.Setenv("HOME", t.TempDir())
-	// go leaves a telemetry process writing under the config dir after it exits, so
-	// the directory is removed with retries, not by t.TempDir.
-	xdg, err := os.MkdirTemp("", "berimbau-upgrade-xdg-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		for range 20 {
-			if os.RemoveAll(xdg) == nil {
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-	})
+	xdg := t.TempDir()
+	// Else go leaves a process writing here after it exits, and the directory comes back.
+	write(t, filepath.Join(xdg, "go", "telemetry", "mode"), "off")
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)

@@ -30,6 +30,7 @@ import (
 	"berimbau/internal/state"
 	"berimbau/internal/store/filestore"
 	"berimbau/internal/supervise"
+	"berimbau/internal/testenv"
 )
 
 var (
@@ -61,6 +62,7 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	os.RemoveAll(home)
+	testenv.RemoveState()
 	os.Exit(code)
 }
 

@@ -26,6 +26,7 @@ import (
 	"berimbau/internal/ids"
 	"berimbau/internal/proc"
 	"berimbau/internal/store/filestore"
+	"berimbau/internal/testenv"
 )
 
 // TestMain makes the test binary the `berimbau __run` supervisor that tick launches.
@@ -33,7 +34,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "__run" {
 		os.Exit(cli.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, nil))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	testenv.RemoveState()
+	os.Exit(code)
 }
 
 // project is a temp project the test runs berimbau in, in-process, with a fake git

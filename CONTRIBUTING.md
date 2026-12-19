@@ -18,10 +18,16 @@ packages. Both need make, Go and python3.
 - `make verify`: every scenario of `scripts/verify`.
 - `make changed`: for use while working, not the gate. It takes the files that
   differ from where the branch left `origin/main` (committed or not), prints the
-  packages they belong to and the packages that import those, and runs `go test`
-  on them with Go's test cache: no `-race`, vet, rule tests or verify, and a test
+  packages they belong to and the packages that import those, names the changed
+  `.go` files gofmt would change (that fails it), and runs `go test` on the
+  packages with Go's test cache: no `-race`, vet, rule tests or verify, and a test
   that reads files outside its package is left to the gate. It fetches nothing.
   Without `make`: `go run ./scripts/changed`.
+
+The tests' temporary files go to memory (`/dev/shm/berimbau-tests-<uid>`) when it
+has 2 GB free, else to `/tmp`: `scripts/test-tmp` chooses and the Makefile
+exports it as `TMPDIR`. They flush many small files, and waiting for a slow disk
+failed timing tests at random. `TMPDIR=/tmp make quick` uses the disk.
 
 Two product packages never come from the cache (`UNCACHED_PKGS`): `kit/runner`,
 whose tests build `cmd/berimbau` in a subprocess and run the Python runner and

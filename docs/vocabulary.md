@@ -197,6 +197,7 @@ several roles has one row that lists them in `kind`.
 | `quick` | target of `Makefile` | `make all` without `-race`, unchanged packages from Go's test cache; the board's `tests` check |
 | `changed` | target of `Makefile`, value of `--scenario` | `go test` with its cache on the packages that differ from `origin/main` and their importers, for use while working, not the gate; the scenario runs the target in a small module |
 | `scripts/changed` | file | the program of `make changed` |
+| `scripts/test-tmp` | file | prints where the tests put temporary files: in memory when `/dev/shm` has room |
 | `test` | target of `Makefile` | the product's tests and the runner's Python unit tests |
 | `rules` | target of `Makefile` | the tests of the repository's own rules (`AGENTS.md`) |
 | `verify` | target of `Makefile` | runs `scripts/verify` |
