@@ -398,6 +398,40 @@ func TestClosedAiMemoryCheck(t *testing.T) {
 	}
 }
 
+// TestClosedMemoHeldCardsStayInFile: a process that reads twice, as serve and update do,
+// takes the cards from its Memo the second time; they stay in the file, and a closed card
+// the file lacks gets an entry.
+func TestClosedMemoHeldCardsStayInFile(t *testing.T) {
+	for name, wrap := range map[string]func(*rig){
+		"stamped": func(*rig) {},
+		"rows":    func(r *rig) { r.l.Pages = &rowsStore{Pages: r.alice} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, 3)
+			wrap(r)
+			r.l.Memo = &eventlog.Memo{}
+			r.warm()
+			for range 2 {
+				r.same()
+				if got := r.entries(); got != 3 {
+					t.Fatalf("a repeated read left %d entries, want 3", got)
+				}
+			}
+			must(t, os.Remove(r.closed.Path))
+			r.reload()
+			r.same()
+			if got := r.entries(); got != 3 {
+				t.Fatalf("cards held by the Memo got %d entries, want 3", got)
+			}
+			r.l.Memo = nil // another process
+			r.reload()
+			if served := r.same(); len(served) != 3 {
+				t.Errorf("another process was served %v, want all 3", served)
+			}
+		})
+	}
+}
+
 // warm2 reads once so the file holds every card again.
 func (r *rig) warm2() { r.same() }
 

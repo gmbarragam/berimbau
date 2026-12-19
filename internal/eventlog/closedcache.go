@@ -241,6 +241,10 @@ func (l *Log) snapshotRows(ctx context.Context, f Fold, rows []store.Summary) (F
 				return FoldedSnapshot{}, err
 			}
 			out.Cards = append(out.Cards, FoldedCard{Card: id, History: h})
+			if err := l.keepHeld(ctx, r, id, crow, h); err != nil {
+				r.c.mu.Unlock()
+				return FoldedSnapshot{}, err
+			}
 			continue
 		}
 		// The check is made before the pages are read, so a change during the read is
@@ -262,6 +266,35 @@ func (l *Log) snapshotRows(ctx context.Context, f Fold, rows []store.Summary) (F
 	}
 	r.finish()
 	return out, nil
+}
+
+// keepHeld keeps in the file a card taken from the Memo, as h. Its entry stays when the
+// check still matches. A closed card with no matching entry is read again from the store:
+// the Memo's pages are older than a check made now, so they cannot be stored with it.
+func (l *Log) keepHeld(ctx context.Context, r *closedRun, id string, rows []store.Summary, h History) error {
+	e, have := r.c.cards[id]
+	if !have {
+		// An open card costs no check.
+		if _, keep := r.f.Closed(h); !keep {
+			return nil
+		}
+	}
+	check, ok, err := store.ClosedCheckOf(ctx, l.Pages, id, rows)
+	if !ok || err != nil {
+		return nil
+	}
+	if have && e.Check == check {
+		r.next[id] = e
+		return nil
+	}
+	fresh := *l
+	fresh.Memo = nil
+	read, err := fresh.history(ctx, id, rows)
+	if err != nil {
+		return err
+	}
+	r.keep(id, check, ok, rows, read)
+	return nil
 }
 
 // snapshotScoped is SnapshotFolded with no full List. A card directory that holds no page
