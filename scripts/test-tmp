@@ -1,0 +1,21 @@
+#!/bin/sh
+# test-tmp [dir in memory, default /dev/shm]: prints the directory for the tests' temporary files; the Makefile exports it as TMPDIR.
+# The tests flush many small files, and on a slow disk the waits fail timing tests at random.
+# So it is in memory (/dev/shm) where that has 2 GB free, else the system's own. A TMPDIR already
+# set wins: TMPDIR=/tmp make quick. The path is the same each time, or Go's test cache,
+# which records TMPDIR, would never match.
+if [ -n "${TMPDIR:-}" ]; then
+	echo "$TMPDIR"
+	exit
+fi
+shm=${1:-/dev/shm}
+dir=$shm/berimbau-tests-$(id -u)
+free=$(df -Pk "$shm" 2>/dev/null | awk 'NR == 2 { print $4 }')
+if [ "${free:-0}" -lt 2097152 ] || ! mkdir -p -m 700 "$dir" 2>/dev/null ||
+	[ -L "$dir" ] || [ ! -O "$dir" ] || [ ! -w "$dir" ]; then
+	echo /tmp
+	exit
+fi
+# What a killed run left. No run lasts four hours.
+find "$dir" -mindepth 1 -maxdepth 1 -mmin +240 -exec rm -rf {} + 2>/dev/null
+echo "$dir"

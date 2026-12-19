@@ -234,6 +234,9 @@ func (r *runner) goTest(ctx context.Context, overlay string, limit time.Duration
 		return nil, false, false, err
 	}
 	defer os.RemoveAll(home)
+	if err := os.Mkdir(filepath.Join(home, "tmp"), 0o755); err != nil {
+		return nil, false, false, err
+	}
 	before, err := listFiles(r.dir)
 	if err != nil {
 		return nil, false, false, err
@@ -283,18 +286,19 @@ var errLeak = errors.New("a test run wrote files into the package directory")
 // sandboxEnv is env with HOME and the XDG dirs moved under home, so a mutant
 // that defeats a test's isolation writes there and not in the person's real
 // config, state or user units (seen 2026-12-09: a systemd mutant rewrote the real
-// ~/.config/systemd/user/berimbau.service). The go caches stay where go env put
+// ~/.config/systemd/user/berimbau.service). TMPDIR is there too: a go test killed at a
+// limit leaves its build directory. The go caches stay where go env put
 // them, so builds stay warm.
 func sandboxEnv(env []string, home string, goEnv []string) []string {
 	out := make([]string, 0, len(env)+8)
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
-		if k == "HOME" || strings.HasPrefix(k, "XDG_") || k == "GOCACHE" || k == "GOMODCACHE" || k == "GOPATH" {
+		if k == "HOME" || k == "TMPDIR" || k == "GOTMPDIR" || strings.HasPrefix(k, "XDG_") || k == "GOCACHE" || k == "GOMODCACHE" || k == "GOPATH" {
 			continue
 		}
 		out = append(out, kv)
 	}
-	out = append(out, "HOME="+home,
+	out = append(out, "HOME="+home, "TMPDIR="+filepath.Join(home, "tmp"),
 		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
 		"XDG_STATE_HOME="+filepath.Join(home, ".local", "state"),
 		"XDG_DATA_HOME="+filepath.Join(home, ".local", "share"),

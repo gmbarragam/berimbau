@@ -20,6 +20,7 @@ import (
 	"berimbau/internal/proc"
 	"berimbau/internal/stamp"
 	"berimbau/internal/supervise"
+	"berimbau/internal/testenv"
 )
 
 const launchEnv = "BERIMBAU_TEST_LAUNCH"
@@ -43,7 +44,9 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("BERIMBAU_TEST_SUPERVISE", "1")
 	os.Setenv("BERIMBAU_CONTAIN_OFF", "1") // the containment tests ask for a scope themselves
-	os.Exit(m.Run())
+	code := m.Run()
+	testenv.RemoveState()
+	os.Exit(code)
 }
 
 func launchOnce(dir string) int {

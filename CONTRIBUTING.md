@@ -24,6 +24,11 @@ packages. Both need make, Go and python3.
   that reads files outside its package is left to the gate. It fetches nothing.
   Without `make`: `go run ./scripts/changed`.
 
+The tests' temporary files go to memory (`/dev/shm/berimbau-tests-<uid>`) when it
+has 2 GB free, else to `/tmp`: `scripts/test-tmp` chooses and the Makefile
+exports it as `TMPDIR`. They flush many small files, and waiting for a slow disk
+failed timing tests at random. `TMPDIR=/tmp make quick` uses the disk.
+
 Two product packages never come from the cache (`UNCACHED_PKGS`): `kit/runner`,
 whose tests build `cmd/berimbau` in a subprocess and run the Python runner and
 import none of `internal/`, so a cached pass would survive an engine change; and

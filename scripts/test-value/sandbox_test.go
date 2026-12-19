@@ -39,9 +39,9 @@ func TestALeakIntoTheCheckoutStopsTheRun(t *testing.T) {
 }
 
 func TestSandboxEnvMovesHomeAndKeepsGoCaches(t *testing.T) {
-	env := sandboxEnv([]string{"HOME=/real", "XDG_CONFIG_HOME=/real/.config", "GOCACHE=/old", "PATH=/bin"}, "/sb", []string{"GOCACHE=/cache"})
+	env := sandboxEnv([]string{"HOME=/real", "XDG_CONFIG_HOME=/real/.config", "GOCACHE=/old", "TMPDIR=/real/tmp", "GOTMPDIR=/real/tmp", "PATH=/bin"}, "/sb", []string{"GOCACHE=/cache"})
 	got := strings.Join(env, " ")
-	for _, want := range []string{"HOME=/sb", "XDG_CONFIG_HOME=/sb/.config", "XDG_STATE_HOME=/sb/.local/state", "GOCACHE=/cache", "PATH=/bin"} {
+	for _, want := range []string{"HOME=/sb", "TMPDIR=/sb/tmp", "XDG_CONFIG_HOME=/sb/.config", "XDG_STATE_HOME=/sb/.local/state", "GOCACHE=/cache", "PATH=/bin"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("env %q lacks %s", got, want)
 		}
