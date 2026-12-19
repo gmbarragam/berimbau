@@ -12,6 +12,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"sync"
@@ -155,43 +156,8 @@ func openNew() *recorder {
 	return &recorder{proc: proc, start: now, f: f, bw: bufio.NewWriterSize(f, bufSize)}
 }
 
-// isTraceName tells a file this package wrote: <unix ns>-<pid>.jsonl.
-func isTraceName(name string) bool {
-	stem, ok := cutSuffix(name, ".jsonl")
-	if !ok {
-		return false
-	}
-	a, b, ok := cut(stem, '-')
-	return ok && digits(a) && digits(b)
-}
-
-func cutSuffix(s, suf string) (string, bool) {
-	if len(s) >= len(suf) && s[len(s)-len(suf):] == suf {
-		return s[:len(s)-len(suf)], true
-	}
-	return s, false
-}
-
-func cut(s string, c byte) (string, string, bool) {
-	for i := 0; i < len(s); i++ {
-		if s[i] == c {
-			return s[:i], s[i+1:], true
-		}
-	}
-	return s, "", false
-}
-
-func digits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
-}
+// traceName matches a file this package wrote: <unix ns>-<pid>.jsonl.
+var traceName = regexp.MustCompile(`^\d+-\d+\.jsonl$`)
 
 // prune removes trace files older than a day, then the oldest while the rest is over the
 // size cap. Only files with the trace name are touched; errors are ignored.
@@ -208,7 +174,7 @@ func prune(dir string) {
 	var files []file
 	var total int64
 	for _, e := range entries {
-		if !e.Type().IsRegular() || !isTraceName(e.Name()) {
+		if !e.Type().IsRegular() || !traceName.MatchString(e.Name()) {
 			continue
 		}
 		fi, err := e.Info()
