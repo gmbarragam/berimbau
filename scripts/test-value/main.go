@@ -237,6 +237,14 @@ func (r *runner) goTest(ctx context.Context, overlay string, limit time.Duration
 	if err := os.Mkdir(filepath.Join(home, "tmp"), 0o755); err != nil {
 		return nil, false, false, err
 	}
+	// Else go leaves a process writing under home after it exits, and the directory comes back.
+	telemetry := filepath.Join(home, ".config", "go", "telemetry")
+	if err := os.MkdirAll(telemetry, 0o755); err != nil {
+		return nil, false, false, err
+	}
+	if err := os.WriteFile(filepath.Join(telemetry, "mode"), []byte("off"), 0o644); err != nil {
+		return nil, false, false, err
+	}
 	before, err := listFiles(r.dir)
 	if err != nil {
 		return nil, false, false, err
