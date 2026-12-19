@@ -63,7 +63,8 @@ func serveCmd(ctx context.Context, args []string, stdout, stderr io.Writer, newR
 	return serveLoop(ctx, a.interval, a.once,
 		func() (*boards.Registry, error) { seen = machine.WakeStamp(); return boards.LoadReal(file) },
 		func(ctx context.Context, b boards.Board) error {
-			e, err := serveBoard(ctx, b, newRepo, stderr)
+			// The tick runs to its end through a signal; only the fetch after it stops.
+			e, err := serveBoard(context.WithoutCancel(ctx), b, newRepo, stderr)
 			// A tick that failed does not skip the fetch: update may be its cure.
 			if e != nil {
 				serveUpstream(ctx, b.Path, e, fetches, stderr)

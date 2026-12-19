@@ -55,15 +55,18 @@ func watch(ctx context.Context, a call, stdout, stderr io.Writer, newRepo NewRep
 	// Each tick is a root span, not a child of the command: a watch has no end to a trace.
 	ctx, stop := signal.NotifyContext(spantrace.Detach(ctx), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// A signal ends the watch between passes, never inside one: a cancelled tick could
+	// do a side effect and fail to record its result.
+	running := context.WithoutCancel(ctx)
 	pass := func() (string, tickPass) {
 		var out bytes.Buffer
-		p := tickOnce(ctx, a.json, true, a.forever, &out, stderr, newRepo)
+		p := tickOnce(running, a.json, true, a.forever, &out, stderr, newRepo)
 		if p.quiet {
 			out.Reset()
 		}
 		return out.String(), p
 	}
-	poll := func() tickPass { return pollOnce(ctx, newRepo, stderr) }
+	poll := func() tickPass { return pollOnce(running, newRepo, stderr) }
 	one := watchPass(ctx, a.interval, a.forever, pass, poll, stdout, stderr)
 	var seen int64 // read before each pass: a write during it wakes the next sleep
 	return runLoop(ctx, a.interval, func() (int, bool) { seen = machine.WakeStamp(); return one() },
