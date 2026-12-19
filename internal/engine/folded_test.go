@@ -10,19 +10,17 @@ import (
 	"time"
 
 	"berimbau/internal/engine"
+	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/state"
 )
 
 // pinnedFoldVersion is FoldVersion for the fold and file format as reviewed.
-const pinnedFoldVersion = "c9a62f68105c81cb"
+const pinnedFoldVersion = "c6172a399f5dd8a5"
 
 // TestFoldVersionChangesWithFold: the version is the hash of what the fold makes of a
 // fixed history, so a changed fold changes it with no number to bump.
 func TestFoldVersionChangesWithFold(t *testing.T) {
-	if c := engine.FixedFold(); c.Phase != state.Closed || len(c.Warnings) != 0 {
-		t.Fatalf("the fixed history no longer folds cleanly to a closed card: %+v", c)
-	}
 	got := engine.FoldVersion()
 	if got != pinnedFoldVersion {
 		t.Errorf("FoldVersion = %q, pinned %q. The fold, or the file format, changed: review that change, then set pinnedFoldVersion to the new value.", got, pinnedFoldVersion)
@@ -39,6 +37,38 @@ func TestFoldVersionChangesWithFold(t *testing.T) {
 	restore()
 	if engine.FoldVersion() != got {
 		t.Errorf("the version is not a function of the fold alone")
+	}
+}
+
+// TestFixedHistoryHasEveryKind: a card kind the fixed history lacks, or that the fold
+// refuses there, could change its meaning with the same FoldVersion, and a closed card
+// would keep the old fold.
+func TestFixedHistoryHasEveryKind(t *testing.T) {
+	h := engine.FixedHistory()
+	if c := state.Fold(h); c.Phase != state.Closed || len(c.Warnings) != 0 {
+		t.Fatalf("the fixed history no longer folds cleanly to a closed card: %+v", c)
+	}
+	has := map[event.Kind]bool{}
+	for _, r := range h.Records {
+		has[r.Kind] = true
+	}
+	for _, k := range event.Kinds() {
+		if !k.Board() && !has[k] {
+			t.Errorf("fixedHistory has no %s: add one", k)
+		}
+	}
+}
+
+// TestFoldVersionSeesAStateALaterEventHides: the version covers the fold after each event.
+func TestFoldVersionSeesAStateALaterEventHides(t *testing.T) {
+	real := engine.FoldVersion()
+	defer engine.SetFold(func(h eventlog.History) state.Card {
+		c := state.Fold(h)
+		c.Steers = nil // a closed card of the fixed history has none
+		return c
+	})()
+	if engine.FoldVersion() == real {
+		t.Error("a fold that drops the pending steers has the same version")
 	}
 }
 

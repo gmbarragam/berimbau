@@ -44,8 +44,8 @@ func SetFold(f func(eventlog.History) state.Card) (restore func()) {
 	return func() { foldFn = old }
 }
 
-// FixedFold is what the real fold makes of the history FoldVersion hashes.
-func FixedFold() state.Card { return state.Fold(fixedHistory()) }
+// FixedHistory is the history FoldVersion hashes the folds of.
+func FixedHistory() eventlog.History { return fixedHistory() }
 
 // ReadLog is readLog: a job's stdout or stderr log.
 var ReadLog = readLog

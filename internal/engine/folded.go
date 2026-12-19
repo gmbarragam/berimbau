@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strconv"
 
 	"berimbau/internal/event"
@@ -25,39 +26,65 @@ type foldedCard struct {
 // foldFn is the fold the file of closed cards stores the output of; a test changes it.
 var foldFn = state.Fold
 
-// FoldVersion names the fold: a hash of what it makes of a fixed history (open, claim,
-// run, a check, back, close) and of the file's format. A changed fold changes it with no
+// FoldVersion names the fold: a hash of the file's format and of what the fold makes of a
+// fixed history after each of its events. A later event hides much of what an earlier one
+// set, so the last state alone would miss most changes. A changed fold changes it with no
 // number to bump; the file of another version is ignored and rewritten.
 func FoldVersion() string {
-	out, _ := json.Marshal(foldFn(fixedHistory()))
-	sum := sha256.Sum256(append(out, []byte("\nformat "+strconv.Itoa(eventlog.ClosedFormat))...))
-	return hex.EncodeToString(sum[:8])
+	h := fixedHistory()
+	sum := sha256.New()
+	fmt.Fprintf(sum, "format %d\n", eventlog.ClosedFormat)
+	for n := range h.Records {
+		c, _ := json.Marshal(foldFn(eventlog.History{Card: h.Card, Records: h.Records[:n+1]}))
+		sum.Write(append(c, '\n'))
+	}
+	return hex.EncodeToString(sum.Sum(nil)[:8])
 }
 
-// fixedHistory is a card that is opened, claimed, run, checked, moved on and back, and
-// cancelled, with every guard of the fold met.
+// fixedHistory is a card that meets every kind of card event once or more, each one
+// accepted by the fold.
 func fixedHistory() eventlog.History {
-	card := "01fold00000000000000000000"
-	at := func(i int) string { return "01fold0000000000000000" + strconv.Itoa(1000+i) }
-	run := at(2) // the claim's id names the run
-	human := event.Actor{Kind: event.ActorHuman, ID: "ana", Machine: "m"}
+	human := event.Actor{Kind: event.ActorHuman, ID: "ana", Machine: "m", Checkout: "c"}
 	eng := event.Actor{Kind: event.ActorEngine, ID: "tick", Machine: "m", Checkout: "c"}
-	var h eventlog.History
-	h.Card = card
-	add := func(k event.Kind, step string, actor event.Actor, r *string, data any) {
+	h := eventlog.History{Card: "01fold00000000000000000000"}
+	// add appends an event and returns its id.
+	add := func(k event.Kind, step string, run *string, data any, text map[string]string) string {
+		id := "01fold0000000000000000" + strconv.Itoa(1000+len(h.Records))
+		if k == event.Claimed {
+			run = &id // the claim's id names the run
+		}
+		actor := eng
+		if k == event.CardCreated || k.People() {
+			actor = human
+		}
 		raw, _ := json.Marshal(data)
-		h.Records = append(h.Records, eventlog.Record{Event: event.Event{ID: at(len(h.Records)), Card: card, Kind: k, Step: step, Run: r, Actor: actor, Data: raw}, Author: actor.ID})
+		h.Records = append(h.Records, eventlog.Record{
+			Event:  event.Event{ID: id, Card: h.Card, Kind: k, Step: step, Run: run, Actor: actor, Data: raw, Text: text},
+			Author: actor.ID,
+		})
+		return id
 	}
-	add(event.CardCreated, "build", human, nil, event.CardCreatedData{Step: "build", StepOwner: "ana"})
-	add(event.StepEntered, "build", eng, nil, event.StepEnteredData{From: "", Cause: "created"})
-	add(event.Claimed, "build", eng, &run, event.ClaimedData{Slot: at(1) + "-1", Agent: "a", Entry: 1, Attempt: 1})
-	add(event.RunStarted, "build", eng, &run, event.RunStartedData{Agent: "a", Attempt: 1})
-	add(event.RunEnded, "build", eng, &run, event.RunEndedData{Outcome: "done", Agent: "a", Attempt: 1})
-	add(event.CheckResult, "build", eng, &run, event.CheckResultData{Phase: "exit", Entry: 1, ForRun: &run, CheckRun: event.CheckRun{Check: "t", Outcome: "pass"}})
-	add(event.Moved, "plan", human, nil, event.MovedData{From: "build", To: "plan"})
-	add(event.Moved, "build", human, nil, event.MovedData{From: "plan", To: "build"})
-	add(event.CardDone, "build", eng, nil, event.CardDoneData{})
-	add(event.Cancelled, "build", human, nil, event.CancelledData{})
+	visit := add(event.CardCreated, "build", nil, event.CardCreatedData{Step: "build", StepOwner: "ana"}, map[string]string{"title": "t", "body": "b"})
+	add(event.Assigned, "build", nil, event.AssignedData{To: "ana", Scope: "card", Epoch: visit}, nil)
+	add(event.Taken, "build", nil, event.TakenData{Scope: "card", Flow: "f", Epoch: visit}, nil)
+	steer := add(event.Steered, "build", nil, event.SteeredData{}, map[string]string{"message": "s"})
+
+	lost := add(event.Claimed, "build", nil, event.ClaimedData{Slot: visit + "-1", Agent: "a", Entry: 1, Attempt: 1}, nil)
+	add(event.RunStarted, "build", &lost, event.RunStartedData{Agent: "a", Attempt: 1}, nil)
+	add(event.Interrupted, "build", &lost, event.InterruptedData{Reason: "lost", Agent: "a", ResumeHex: "ab"}, map[string]string{"detail": "d"})
+	run := add(event.Claimed, "build", nil, event.ClaimedData{Slot: visit + "-2", Agent: "a", Entry: 1, Attempt: 1, ResumeOf: &lost, Steers: []string{steer}}, nil)
+	add(event.Resumed, "build", &run, event.RunStartedData{Agent: "a", Attempt: 1, ResumeOf: &lost}, nil)
+	add(event.RunEnded, "build", &run, event.RunEndedData{Outcome: "needs_human", Agent: "a", Attempt: 1}, map[string]string{"summary": "q"})
+	add(event.Approved, "build", nil, event.ApprovedData{Epoch: visit, Run: &run, FingerprintHex: "ab"}, map[string]string{"note": "n"})
+	add(event.CheckResult, "build", &run, event.CheckResultData{Phase: "exit", Entry: 1, ForRun: &run, CheckRun: event.CheckRun{Check: "t", Outcome: "pass"}}, nil)
+
+	visit = add(event.StepEntered, "review", nil, event.StepEnteredData{From: "build", StepOwner: "ana"}, nil)
+	add(event.Parked, "review", nil, event.ParkedData{Status: string(state.AwaitingHuman), Reason: "r"}, map[string]string{"detail": "d"})
+	add(event.Rejected, "review", nil, event.RejectedData{Epoch: visit, From: "review", To: "build"}, map[string]string{"reason": "r"})
+	add(event.Stopped, "build", nil, event.StoppedData{}, nil)
+	add(event.Moved, "build", nil, event.MovedData{From: "build", To: "review"}, nil)
+	add(event.CardDone, "review", nil, event.CardDoneData{}, nil)
+	add(event.Cancelled, "review", nil, event.CancelledData{}, nil)
 	return h
 }
 
