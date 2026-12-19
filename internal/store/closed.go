@@ -13,6 +13,10 @@ import (
 // List already made. Two equal checks, both with ok true, mean the card's pages are the
 // same; ok false, or an error, vouches for nothing and the caller reads the pages. A
 // store that cannot answer truthfully does not implement it.
+//
+// A store that is also a Scoper makes its check from the file system alone, from the
+// paths of rows and nothing else of them: the caller may then hold no List, and pass rows
+// that carry only a Path (the pages an entry was written with).
 type ClosedChecker interface {
 	ClosedCheck(ctx context.Context, card string, rows []Summary) (check string, ok bool, err error)
 }

@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,31 +15,54 @@ import (
 	"berimbau/internal/state"
 )
 
-// pinnedFoldVersion is FoldVersion for the fold and file format as reviewed.
-const pinnedFoldVersion = "41142d5ed6ad7ea0"
-
-// TestFoldVersionChangesWithFold: the version is the hash of what the fold makes of a
-// fixed history, so a changed fold changes it with no number to bump.
-func TestFoldVersionChangesWithFold(t *testing.T) {
-	if c := engine.FixedFold(); c.Phase != state.Closed || len(c.Warnings) != 0 {
-		t.Fatalf("the fixed history no longer folds cleanly to a closed card: %+v", c)
-	}
+// TestFoldVersionIsTheBinary: the version is made of the running binary and the file's
+// format, so it is the same in one process, and a file of another version (the closed
+// file of another build) is ignored and rewritten, which the log's tests show.
+func TestFoldVersionIsTheBinary(t *testing.T) {
 	got := engine.FoldVersion()
-	if got != pinnedFoldVersion {
-		t.Errorf("FoldVersion = %q, pinned %q. The fold, or the file format, changed: review that change, then set pinnedFoldVersion to the new value.", got, pinnedFoldVersion)
+	if len(got) != 16 || got != engine.FoldVersion() || got != engine.VersionOf(engine.BinaryID()) {
+		t.Errorf("FoldVersion = %q: want 16 hex digits, the same on every call, made of the binary's identity", got)
 	}
-	restore := engine.SetFold(func(h eventlog.History) state.Card {
-		c := state.Fold(h)
-		c.Title += "!"
-		return c
-	})
-	defer restore()
-	if changed := engine.FoldVersion(); changed == got {
-		t.Errorf("a different fold gives the same version %q", changed)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	restore()
-	if engine.FoldVersion() != got {
-		t.Errorf("the version is not a function of the fold alone")
+	fi, err := os.Stat(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id := engine.BinaryID(); !strings.Contains(id, exe) || !strings.Contains(id, strconv.FormatInt(fi.Size(), 10)) {
+		t.Errorf("the binary's identity %q holds neither its path %q nor its size %d", id, exe, fi.Size())
+	}
+	for _, other := range []string{exe + " 1 2", exe + " 1 3", exe + "x 1 2"} {
+		if engine.VersionOf(other) == engine.VersionOf(exe+" 1 2") && other != exe+" 1 2" {
+			t.Errorf("identities %q and %q give one version", other, exe+" 1 2")
+		}
+	}
+}
+
+// TestClosedFileOfOtherBuildIsRewritten: a file made by another binary is read as empty
+// and replaced by one of this binary's version.
+func TestClosedFileOfOtherBuildIsRewritten(t *testing.T) {
+	b := newBench(t, twoSteps, map[string]string{"agents/ok": `true`})
+	card := b.newCard("")
+	if _, err := engine.Open(b.deps).Cancel(ctx, card.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	ageTree(t, b.files.Root)
+	file := filepath.Join(t.TempDir(), "closed.json")
+	stale := `{"fold":"another-build","entries":{"` + card.ID + `":{"card":"` + card.ID + `","check":"x","fold":"another-build","folded":{}}}}`
+	if err := os.WriteFile(file, []byte(stale), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d := b.deps
+	d.Closed = &eventlog.Closed{Path: file}
+	if _, err := engine.Open(d).Status(ctx); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil || strings.Contains(string(data), "another-build") || !strings.Contains(string(data), engine.FoldVersion()) {
+		t.Errorf("the file of another build was kept: %v %s", err, data)
 	}
 }
 

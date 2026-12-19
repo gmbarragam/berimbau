@@ -20,6 +20,14 @@ func CountReads(wrap func(store.Pages) store.Pages) (restore func()) {
 	return func() { underKept = old }
 }
 
+// SetBelow makes every store kept from now on go through wrap, which keeps the optional
+// methods of the store it is given that it wants kept (store.With).
+func SetBelow(wrap func(store.Pages) store.Pages) (restore func()) {
+	old := underKept
+	underKept = wrap
+	return func() { underKept = old }
+}
+
 // ForgetKept makes the next command open its store as a new process would.
 func ForgetKept() {
 	kept.Lock()

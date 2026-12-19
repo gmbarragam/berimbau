@@ -187,6 +187,8 @@ repository; `status` shows which. Auto-merge covers the hub only. The format of
   with `berimbau back <card> "the usage limit reset"`; `ok` would skip it.
 - Agents run commands on your machine, within the allow lists in `.berimbau/agents/*.md`.
 - Nothing runs until a card is taken.
+- `BERIMBAU_TRACE=<dir>` turns on a local recorder of berimbau's own time (names and
+  numbers only, never text from a board; `docs/trace.md`). Off by default.
 
 ## Learn more
 

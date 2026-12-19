@@ -16,6 +16,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/ids"
 	"berimbau/internal/page"
+	"berimbau/internal/spantrace"
 	"berimbau/internal/stamp"
 	"berimbau/internal/store"
 )
@@ -536,6 +537,14 @@ func (s Snapshot) clone() Snapshot {
 // the last List while the store's stamp is the one read before that List. A Stamp that
 // fails vouches for nothing.
 func (l *Log) list(ctx context.Context) ([]store.Summary, error) {
+	ctx, sp := spantrace.Start(ctx, spantrace.LogList)
+	defer sp.End()
+	rows, err := l.listRows(ctx)
+	sp.Add(spantrace.Rows, int64(len(rows)))
+	return rows, err
+}
+
+func (l *Log) listRows(ctx context.Context) ([]store.Summary, error) {
 	m := l.Memo
 	if m == nil {
 		return l.Pages.List(ctx)
@@ -559,6 +568,15 @@ func (l *Log) list(ctx context.Context) ([]store.Summary, error) {
 }
 
 func (l *Log) cards(ctx context.Context, rows []store.Summary) ([]History, error) {
+	ctx, sp := spantrace.Start(ctx, spantrace.LogCards)
+	defer sp.End()
+	hs, err := l.readCards(ctx, rows)
+	sp.Add(spantrace.Cards, int64(len(hs)))
+	sp.Add(spantrace.Rows, int64(len(rows)))
+	return hs, err
+}
+
+func (l *Log) readCards(ctx context.Context, rows []store.Summary) ([]History, error) {
 	byCard, cards := groupByCard(rows)
 	hs := make([]History, 0, len(cards))
 	for _, c := range cards {

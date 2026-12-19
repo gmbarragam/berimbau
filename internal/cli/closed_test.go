@@ -96,6 +96,86 @@ func TestStatusOpensSamePagesAt20And100(t *testing.T) {
 	}
 }
 
+// tally counts what the store below the page cache is asked: full Lists, listings of one
+// directory (ListUnder and Names), and page files opened.
+type tally struct {
+	store.Pages
+	lists, dirs, files *atomic.Int64
+}
+
+func (t tally) List(ctx context.Context) ([]store.Summary, error) {
+	t.lists.Add(1)
+	return t.Pages.List(ctx)
+}
+
+func (t tally) Latest(ctx context.Context, path string) (store.Version, error) {
+	t.files.Add(1)
+	return t.Pages.Latest(ctx, path)
+}
+
+func (t tally) First(ctx context.Context, path string) (store.Version, error) {
+	t.files.Add(1)
+	return t.Pages.First(ctx, path)
+}
+
+type tallyScope struct {
+	store.Scoper
+	dirs *atomic.Int64
+}
+
+func (t tallyScope) ListUnder(ctx context.Context, prefix string) ([]store.Summary, error) {
+	t.dirs.Add(1)
+	return t.Scoper.ListUnder(ctx, prefix)
+}
+
+func (t tallyScope) Names(ctx context.Context, prefix string) ([]string, error) {
+	t.dirs.Add(1)
+	return t.Scoper.Names(ctx, prefix)
+}
+
+func tallied(lists, dirs, files *atomic.Int64) func(store.Pages) store.Pages {
+	return func(p store.Pages) store.Pages {
+		st, _ := p.(store.Stamper)
+		ck, _ := p.(store.ClosedChecker)
+		var sc store.Scoper
+		if s, ok := p.(store.Scoper); ok {
+			sc = tallyScope{s, dirs}
+		}
+		return store.With(tally{p, lists, dirs, files}, st, sc, ck)
+	}
+}
+
+// warmStatus is what a status, as a new process with the file warm, asked of the store.
+func warmStatus(t *testing.T, n int) (lists, dirs, files int64) {
+	var l, d, f atomic.Int64
+	defer cli.SetBelow(tallied(&l, &d, &f))()
+	r := closedBoard(t, n)
+	t.Chdir(r.root)
+	cli.ForgetKept()
+	r.ok("status")
+	closedFile(t, r.root)
+	cli.ForgetKept()
+	l.Store(0)
+	d.Store(0)
+	f.Store(0)
+	r.ok("status")
+	return l.Load(), d.Load(), f.Load()
+}
+
+// TestWarmStatusMakesNoFullList: with the file warm, status lists no whole store, and
+// opens the same directories and page files at twenty closed cards as at a hundred.
+func TestWarmStatusMakesNoFullList(t *testing.T) {
+	l20, d20, f20 := warmStatus(t, 20)
+	l100, d100, f100 := warmStatus(t, 100)
+	t.Logf("a warm status asks the store below the cache: 20 closed cards: %d Lists, %d directories listed, %d page files; 100: %d, %d, %d", l20, d20, f20, l100, d100, f100)
+	if l20 != 0 || l100 != 0 {
+		t.Errorf("a warm status made %d and %d full Lists, want none", l20, l100)
+	}
+	if d20 != d100 || f20 != f100 {
+		t.Errorf("a warm status listed %d directories and opened %d files at 20 closed cards, %d and %d at 100", d20, f20, d100, f100)
+	}
+}
+
 // TestGoldenBoardsSameBytesWithAndWithoutFile: status, inbox and tick print the same
 // bytes cold, warm and with the file deleted.
 func TestGoldenBoardsSameBytesWithAndWithoutFile(t *testing.T) {

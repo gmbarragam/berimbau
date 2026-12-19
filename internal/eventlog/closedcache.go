@@ -10,11 +10,12 @@ import (
 	"sync"
 
 	"berimbau/internal/atomicfile"
+	"berimbau/internal/spantrace"
 	"berimbau/internal/store"
 )
 
 // ClosedFormat is the number of the file's layout; the fold version hashes it in.
-const ClosedFormat = 1
+const ClosedFormat = 2
 
 // Closed is the local file that keeps the folded state of each closed card, beside the
 // page cache. It is derived: deleting it costs one full read. It is never written to the
@@ -32,9 +33,12 @@ type Closed struct {
 }
 
 type closedEntry struct {
-	Card   string          `json:"card"`
-	Check  string          `json:"check"`
-	Fold   string          `json:"fold"`
+	Card  string `json:"card"`
+	Check string `json:"check"`
+	Fold  string `json:"fold"`
+	// Pages are the paths of the card's pages the check was made of: a store that checks
+	// from its file system repeats the check from them, with no List.
+	Pages  []string        `json:"pages"`
 	Folded json.RawMessage `json:"folded"`
 }
 
@@ -102,7 +106,32 @@ type FoldedSnapshot struct {
 // SnapshotFolded is Snapshot, except that a closed card whose entry in l.Closed matches
 // the store's check of it is not read. Without Closed, or on a store with no check, it
 // reads every card.
+//
+// On a store that lists part of itself (store.Scoper) and checks from its file system, it
+// makes no full List: the card ids are the names under cards/, an entry is checked from
+// the pages it holds, and only a card with no matching entry is listed and read. A Memo
+// whose stamp still vouches for its rows has the full List for free, and keeps it.
 func (l *Log) SnapshotFolded(ctx context.Context, f Fold) (FoldedSnapshot, error) {
+	_, hasCheck := l.Pages.(store.ClosedChecker)
+	if l.Closed == nil || !hasCheck || f.Closed == nil {
+		return l.snapshotFull(ctx)
+	}
+	if sc, ok := store.ScopeOf(l.Pages); ok {
+		rows, vouched := l.vouchedRows(ctx)
+		if !vouched {
+			return l.snapshotScoped(ctx, sc, f)
+		}
+		return l.snapshotRows(ctx, f, rows)
+	}
+	rows, err := l.list(ctx)
+	if err != nil {
+		return FoldedSnapshot{}, err
+	}
+	return l.snapshotRows(ctx, f, rows)
+}
+
+// snapshotFull reads every card, as Snapshot does.
+func (l *Log) snapshotFull(ctx context.Context) (FoldedSnapshot, error) {
 	rows, err := l.list(ctx)
 	if err != nil {
 		return FoldedSnapshot{}, err
@@ -111,25 +140,96 @@ func (l *Log) SnapshotFolded(ctx context.Context, f Fold) (FoldedSnapshot, error
 	if err != nil {
 		return FoldedSnapshot{}, err
 	}
-	_, hasCheck := l.Pages.(store.ClosedChecker)
-	if l.Closed == nil || !hasCheck || f.Closed == nil {
-		hs, err := l.cards(ctx, rows)
-		if err != nil {
-			return FoldedSnapshot{}, err
-		}
-		out := FoldedSnapshot{Board: board, Cards: make([]FoldedCard, len(hs))}
-		for i, h := range hs {
-			out.Cards[i] = FoldedCard{Card: h.Card, History: h}
-		}
-		return out, nil
+	hs, err := l.cards(ctx, rows)
+	if err != nil {
+		return FoldedSnapshot{}, err
 	}
-	byCard, ids := groupByCard(rows)
+	out := FoldedSnapshot{Board: board, Cards: make([]FoldedCard, len(hs))}
+	for i, h := range hs {
+		out.Cards[i] = FoldedCard{Card: h.Card, History: h}
+	}
+	return out, nil
+}
+
+// vouchedRows is the Memo's rows when its stamp is still the one read before them: a
+// List that costs nothing.
+func (l *Log) vouchedRows(ctx context.Context) ([]store.Summary, bool) {
+	m := l.Memo
+	if m == nil {
+		return nil, false
+	}
+	m.mu.Lock()
+	had := m.stamped
+	m.mu.Unlock()
+	if !had {
+		return nil, false
+	}
+	stamp, ok, err := store.StampOf(ctx, l.Pages)
+	if !ok || err != nil {
+		return nil, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stamped && stamp == m.stamp {
+		return m.rows, true
+	}
+	return nil, false
+}
+
+// closedRun is the entries of one SnapshotFolded: those kept from the file, and those new.
+type closedRun struct {
+	c       *Closed
+	f       Fold
+	next    map[string]closedEntry
+	changed bool
+}
+
+func (l *Log) startRun(f Fold) *closedRun {
 	c := l.Closed
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.load(f.Version)
-	next := make(map[string]closedEntry, len(c.cards))
-	changed := c.bad
+	return &closedRun{c: c, f: f, next: make(map[string]closedEntry, len(c.cards)), changed: c.bad}
+}
+
+// finish writes the file if it changed, and lets go of it.
+func (r *closedRun) finish() {
+	defer r.c.mu.Unlock()
+	if len(r.next) != len(r.c.cards) {
+		r.changed = true
+	}
+	if r.changed {
+		r.c.write(r.f.Version, r.next)
+		r.c.cards, r.c.bad = r.next, false
+	}
+}
+
+// keep adds the entry of h, read after check was made, unless the card may not be kept.
+func (r *closedRun) keep(id, check string, ok bool, rows []store.Summary, h History) {
+	if !ok || len(h.Skipped) > 0 || slices.ContainsFunc(h.Records, func(r Record) bool { return r.Tampered }) {
+		return
+	}
+	if folded, keep := r.f.Closed(h); keep {
+		pages := make([]string, len(rows))
+		for i, row := range rows {
+			pages[i] = row.Path
+		}
+		r.next[id] = closedEntry{Card: id, Check: check, Fold: r.f.Version, Pages: pages, Folded: folded}
+		r.changed = true
+	}
+}
+
+// snapshotRows is SnapshotFolded over rows from a List: the check is made from the card's rows.
+func (l *Log) snapshotRows(ctx context.Context, f Fold, rows []store.Summary) (FoldedSnapshot, error) {
+	board, err := l.board(ctx, rows)
+	if err != nil {
+		return FoldedSnapshot{}, err
+	}
+	byCard, ids := groupByCard(rows)
+	ctx, sp := spantrace.Start(ctx, spantrace.LogCards)
+	defer sp.End()
+	sp.Add(spantrace.Cards, int64(len(ids)))
+	sp.Add(spantrace.Rows, int64(len(rows)))
+	r := l.startRun(f)
 	out := FoldedSnapshot{Board: board, Cards: make([]FoldedCard, 0, len(ids))}
 	for _, id := range ids {
 		crow := byCard[id]
@@ -137,6 +237,7 @@ func (l *Log) SnapshotFolded(ctx context.Context, f Fold) (FoldedSnapshot, error
 		if l.memoHolds(id, crow) {
 			h, err := l.history(ctx, id, crow)
 			if err != nil {
+				r.c.mu.Unlock()
 				return FoldedSnapshot{}, err
 			}
 			out.Cards = append(out.Cards, FoldedCard{Card: id, History: h})
@@ -146,31 +247,94 @@ func (l *Log) SnapshotFolded(ctx context.Context, f Fold) (FoldedSnapshot, error
 		// seen by the next check.
 		check, ok, err := store.ClosedCheckOf(ctx, l.Pages, id, crow)
 		ok = ok && err == nil
-		if e, have := c.cards[id]; have && ok && e.Check == check {
-			next[id] = e
+		if e, have := r.c.cards[id]; have && ok && e.Check == check {
+			r.next[id] = e
 			out.Cards = append(out.Cards, FoldedCard{Card: id, Cached: e.Folded})
 			continue
 		}
 		h, err := l.history(ctx, id, crow)
 		if err != nil {
+			r.c.mu.Unlock()
 			return FoldedSnapshot{}, err
 		}
 		out.Cards = append(out.Cards, FoldedCard{Card: id, History: h})
-		if !ok || len(h.Skipped) > 0 || slices.ContainsFunc(h.Records, func(r Record) bool { return r.Tampered }) {
+		r.keep(id, check, ok, crow, h)
+	}
+	r.finish()
+	return out, nil
+}
+
+// snapshotScoped is SnapshotFolded with no full List. A card directory that holds no page
+// is no card, as in the full List.
+func (l *Log) snapshotScoped(ctx context.Context, sc store.Scoper, f Fold) (FoldedSnapshot, error) {
+	names, err := sc.Names(ctx, "cards/")
+	if err != nil {
+		return FoldedSnapshot{}, err
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	r := l.startRun(f)
+	if len(r.c.cards)*2 < len(names) {
+		// Most cards have no entry (a first read, or a board of open cards): they are all
+		// read, and one List is cheaper than a listing of each.
+		r.c.mu.Unlock()
+		rows, err := l.list(ctx)
+		if err != nil {
+			return FoldedSnapshot{}, err
+		}
+		return l.snapshotRows(ctx, f, rows)
+	}
+	brows, err := sc.ListUnder(ctx, "board/")
+	if err == nil {
+		var board History
+		if board, err = l.history(ctx, "", brows); err == nil {
+			return l.scopedCards(ctx, sc, r, names, board)
+		}
+	}
+	r.c.mu.Unlock()
+	return FoldedSnapshot{}, err
+}
+
+// scopedCards is the cards of snapshotScoped, with r's lock held; it lets go of it.
+func (l *Log) scopedCards(ctx context.Context, sc store.Scoper, r *closedRun, names []string, board History) (FoldedSnapshot, error) {
+	out := FoldedSnapshot{Board: board, Cards: make([]FoldedCard, 0, len(names))}
+	for _, id := range names {
+		if !plainName(id) {
 			continue
 		}
-		if folded, keep := f.Closed(h); keep {
-			next[id] = closedEntry{Card: id, Check: check, Fold: f.Version, Folded: folded}
-			changed = true
+		if e, have := r.c.cards[id]; have {
+			rows := make([]store.Summary, len(e.Pages))
+			for i, p := range e.Pages {
+				rows[i].Path = p
+			}
+			check, ok, err := store.ClosedCheckOf(ctx, l.Pages, id, rows)
+			if ok && err == nil && e.Check == check {
+				r.next[id] = e
+				out.Cards = append(out.Cards, FoldedCard{Card: id, Cached: e.Folded})
+				continue
+			}
 		}
+		rows, err := sc.ListUnder(ctx, "cards/"+id+"/")
+		if err != nil {
+			r.c.mu.Unlock()
+			return FoldedSnapshot{}, err
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		// The check is made before the pages are read, so a change during the read is
+		// seen by the next check.
+		check, ok, err := store.ClosedCheckOf(ctx, l.Pages, id, rows)
+		ok = ok && err == nil
+		h, err := l.history(ctx, id, rows)
+		if err != nil {
+			r.c.mu.Unlock()
+			return FoldedSnapshot{}, err
+		}
+		out.Cards = append(out.Cards, FoldedCard{Card: id, History: h})
+		r.keep(id, check, ok, rows, h)
 	}
-	if len(next) != len(c.cards) {
-		changed = true
-	}
-	if changed {
-		c.write(f.Version, next)
-		c.cards, c.bad = next, false
-	}
+	r.finish()
 	return out, nil
 }
 

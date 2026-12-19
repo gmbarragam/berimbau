@@ -5,9 +5,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"os"
 	"strconv"
+	"sync"
+	"time"
 
-	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/state"
 )
@@ -22,43 +25,26 @@ type foldedCard struct {
 	Records []eventlog.Record
 }
 
-// foldFn is the fold the file of closed cards stores the output of; a test changes it.
-var foldFn = state.Fold
+// FoldVersion names the fold the file of closed cards was made with: the identity of the
+// running binary (its path, size and mtime) with the file's format. The fold is part of
+// the binary, so no change to it can leave a stale fold in the file; every build and
+// upgrade costs one full read. A binary that cannot be told gets a version of its own run.
+var FoldVersion = sync.OnceValue(func() string { return versionOf(binaryID()) })
 
-// FoldVersion names the fold: a hash of what it makes of a fixed history (open, claim,
-// run, a check, back, close) and of the file's format. A changed fold changes it with no
-// number to bump; the file of another version is ignored and rewritten.
-func FoldVersion() string {
-	out, _ := json.Marshal(foldFn(fixedHistory()))
-	sum := sha256.Sum256(append(out, []byte("\nformat "+strconv.Itoa(eventlog.ClosedFormat))...))
-	return hex.EncodeToString(sum[:8])
+// binaryID is the path, size and mtime of the running binary.
+func binaryID() string {
+	if exe, err := os.Executable(); err == nil {
+		if fi, err := os.Stat(exe); err == nil {
+			return fmt.Sprintf("%s %d %d", exe, fi.Size(), fi.ModTime().UnixNano())
+		}
+	}
+	return fmt.Sprintf("run %d %d", os.Getpid(), time.Now().UnixNano())
 }
 
-// fixedHistory is a card that is opened, claimed, run, checked, moved on and back, and
-// cancelled, with every guard of the fold met.
-func fixedHistory() eventlog.History {
-	card := "01fold00000000000000000000"
-	at := func(i int) string { return "01fold0000000000000000" + strconv.Itoa(1000+i) }
-	run := at(2) // the claim's id names the run
-	human := event.Actor{Kind: event.ActorHuman, ID: "ana", Machine: "m"}
-	eng := event.Actor{Kind: event.ActorEngine, ID: "tick", Machine: "m", Checkout: "c"}
-	var h eventlog.History
-	h.Card = card
-	add := func(k event.Kind, step string, actor event.Actor, r *string, data any) {
-		raw, _ := json.Marshal(data)
-		h.Records = append(h.Records, eventlog.Record{Event: event.Event{ID: at(len(h.Records)), Card: card, Kind: k, Step: step, Run: r, Actor: actor, Data: raw}, Author: actor.ID})
-	}
-	add(event.CardCreated, "build", human, nil, event.CardCreatedData{Step: "build", StepOwner: "ana"})
-	add(event.StepEntered, "build", eng, nil, event.StepEnteredData{From: "", Cause: "created"})
-	add(event.Claimed, "build", eng, &run, event.ClaimedData{Slot: at(1) + "-1", Agent: "a", Entry: 1, Attempt: 1})
-	add(event.RunStarted, "build", eng, &run, event.RunStartedData{Agent: "a", Attempt: 1})
-	add(event.RunEnded, "build", eng, &run, event.RunEndedData{Outcome: "done", Agent: "a", Attempt: 1})
-	add(event.CheckResult, "build", eng, &run, event.CheckResultData{Phase: "exit", Entry: 1, ForRun: &run, CheckRun: event.CheckRun{Check: "t", Outcome: "pass"}})
-	add(event.Moved, "plan", human, nil, event.MovedData{From: "build", To: "plan"})
-	add(event.Moved, "build", human, nil, event.MovedData{From: "plan", To: "build"})
-	add(event.CardDone, "build", eng, nil, event.CardDoneData{})
-	add(event.Cancelled, "build", human, nil, event.CancelledData{})
-	return h
+// versionOf is the hash of a binary's identity and the file's format.
+func versionOf(id string) string {
+	sum := sha256.Sum256([]byte(id + "\nformat " + strconv.Itoa(eventlog.ClosedFormat)))
+	return hex.EncodeToString(sum[:8])
 }
 
 // closedFold is what the log's file of closed cards needs of the fold: a card is kept
@@ -66,7 +52,7 @@ func fixedHistory() eventlog.History {
 // ask for records.
 func closedFold() eventlog.Fold {
 	return eventlog.Fold{Version: FoldVersion(), Closed: func(h eventlog.History) (json.RawMessage, bool) {
-		c := foldFn(h)
+		c := state.Fold(h)
 		if c.Phase != state.Closed || c.NewerEvent != "" {
 			return nil, false
 		}
@@ -98,7 +84,7 @@ func foldedSnapshot(ctx context.Context, l *eventlog.Log, memo *eventlog.Memo) (
 		}
 		h := fc.History
 		cards[i].Records = h.Records
-		cards[i].Card = memo.Derived(h, func() any { return foldFn(h) }).(state.Card)
+		cards[i].Card = memo.Derived(h, func() any { return state.Fold(h) }).(state.Card)
 	}
 	return snap.Board, cards, nil
 }

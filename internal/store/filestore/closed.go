@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"berimbau/internal/store"
@@ -21,8 +20,9 @@ var _ store.ClosedChecker = (*Store)(nil)
 // now: older than stampSlack and not ahead of now.
 func Settled(mtime, now time.Time) bool { return now.Sub(mtime) > stampSlack }
 
-// ClosedCheck is the size and mtime of the card's events and claims directories, of the
-// directory of every page in rows, and of the first version file in each. A directory
+// ClosedCheck is the size and mtime of the card's own, events and claims directories, of
+// the directory of every page in rows, and of the first version file in each. It reads
+// only the paths of rows, so it needs no List. A directory
 // catches a version added or a page that appears or goes; the file catches v000001
 // edited in place. It costs two stats a page, against a read and a decode. Not ok when a
 // page directory or first version is missing, a stat fails, or any of them is younger
@@ -45,21 +45,19 @@ func (s *Store) ClosedCheck(_ context.Context, card string, rows []store.Summary
 		ok = ok && Settled(fi.ModTime(), now)
 		h.Write([]byte(strconv.FormatInt(fi.ModTime().UnixNano(), 36) + " " + strconv.FormatInt(fi.Size(), 36) + "\n"))
 	}
-	for _, kind := range []string{"events", "claims"} {
-		dir, err := s.PageDir("cards/" + card + "/" + kind)
+	for _, sub := range []string{"", "/events", "/claims"} {
+		dir, err := s.PageDir("cards/" + card + sub)
 		if err != nil {
 			return "", false, nil
 		}
-		stat(dir, false)
+		stat(dir, sub == "") // the card's own directory sees a page of another kind appear
 	}
 	for _, r := range rows {
 		dir, err := s.PageDir(r.Path)
 		if err != nil {
 			return "", false, nil
 		}
-		var b strings.Builder
-		b.WriteString(r.Path + " " + strconv.FormatInt(r.UpdatedAt.UnixNano(), 36) + "\n")
-		h.Write([]byte(b.String()))
+		h.Write([]byte(r.Path + "\n"))
 		stat(dir, true)
 		stat(filepath.Join(dir, "v000001.json"), true)
 		if !ok {

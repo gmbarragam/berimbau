@@ -30,6 +30,7 @@ import (
 	"berimbau/internal/ids"
 	"berimbau/internal/machine"
 	"berimbau/internal/report"
+	"berimbau/internal/spantrace"
 	"berimbau/internal/state"
 	"berimbau/internal/store"
 	"berimbau/internal/store/aimemory"
@@ -427,6 +428,14 @@ func isTerminal(stream any) bool {
 // Main runs one command and returns the process exit code. newRepo opens the
 // project's git checkout.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
+	ctx, span := spantrace.Start(context.Background(), spantrace.Command)
+	defer spantrace.Flush()
+	defer span.End()
+	return mainRun(ctx, args, stdin, stdout, stderr, newRepo)
+}
+
+// mainRun is Main inside the command's span: ctx carries it to the engine.
+func mainRun(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
 	if len(args) == 0 {
 		fmt.Fprint(stderr, usage)
 		return exitInvalid
@@ -503,7 +512,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 	}
 	if err == nil {
 		var out any
-		if out, err = cmd.run(context.Background(), e, a); err == nil {
+		if out, err = cmd.run(ctx, e, a); err == nil {
 			err = showStatus(stdout, out, a)
 		}
 		if err == nil && name == "status" && boardErr != nil {
@@ -1066,7 +1075,8 @@ func cachedPages(root string, cfg *config.Config, pages store.Pages) keptStore {
 	if k, ok := kept.stores[id]; ok {
 		return k
 	}
-	k := keptStore{overKept(store.Cached(machine.Wakes(underKept(pages)), dir)), &eventlog.Memo{}, &eventlog.Closed{Path: filepath.Join(dir, "closed.json")}}
+	below := store.Traced(underKept(pages), spantrace.Below)
+	k := keptStore{overKept(store.Traced(store.Cached(machine.Wakes(below), dir), spantrace.Above)), &eventlog.Memo{}, &eventlog.Closed{Path: filepath.Join(dir, "closed.json")}}
 	kept.stores[id] = k
 	return k
 }
