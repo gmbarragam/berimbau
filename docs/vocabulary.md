@@ -320,4 +320,10 @@ several roles has one row that lists them in `kind`.
 | `command`, `log.list`, `log.cards`, `fold` | span names | one run of a command; the store listing; the reading of the cards; the folding of their records |
 | `store.above.list`, `store.above.list_under`, `store.above.names`, `store.above.create` | span names | the store calls the engine makes, in front of the cache |
 | `store.below.list`, `store.below.list_under`, `store.below.names`, `store.below.create` | span names | the calls the cache passes on to the backend |
-| `pages`, `page_ns`, `below_pages`, `below_page_ns`, `rows`, `cards`, `events` | span attributes | integers: page reads counted on a span and their time (above the cache, below it), rows listed, cards read, records folded |
+| `pages`, `page_ns`, `below_pages`, `below_page_ns`, `rows`, `cards`, `events`, `exit` | span attributes | integers: page reads counted on a span and their time (above the cache, below it), rows listed, cards read, records folded, the exit code of a process |
+| `tick`, `poll`, `sleep` | span names | one tick of `tick`, `tick --watch` or `serve`; an idle poll of `tick --watch --forever`; the wait between two passes |
+| `lock.wait.project`, `lock.held.project`, `lock.wait.machine`, `lock.held.machine`, `lock.wait.hook`, `lock.held.hook`, `lock.wait.notify`, `lock.held.notify` | span names | the wait for a lock and the time it is held; the kind of lock is in the name, never its path |
+| `git`, `hook`, `check`, `notify.process` | span names | a process the engine starts or waits for: each call of git, workspace hook, check and notifier; each carries `exit` |
+| `run.launch`, `run.settle` | span names | the claim to the supervisor start of a run; settling a run |
+| `act.drop_job`, `act.close_orphan`, `act.adopt`, `act.lose_launch`, `act.finish`, `act.interrupt`, `act.backstop`, `act.run_check`, `act.prepare_workspace`, `act.release_workspace`, `act.wait_check`, `act.record_check`, `act.advance`, `act.done`, `act.land`, `act.park`, `act.launch` | span names | one per act of a tick, named for its action |
+| `trace-summary` | script | `scripts/trace-summary <dir>`: per-name count, total and self time of a trace directory, and the share of each root that no child explains |

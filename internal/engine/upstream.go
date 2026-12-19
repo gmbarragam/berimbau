@@ -209,7 +209,7 @@ func (e *Engine) NotifyFlowBehind(ctx context.Context) (warnings []string, err e
 		return nil, nil
 	}
 	dir := notifyDir(e.d.Root)
-	unlock, err := lock(filepath.Join(dir, ".lock"), 0)
+	unlock, err := lock(ctx, notifyLock, filepath.Join(dir, ".lock"), 0)
 	if errors.Is(err, errLockHeld) {
 		return nil, nil
 	}
@@ -245,7 +245,7 @@ func (e *Engine) NotifyFlowBehind(ctx context.Context) (warnings []string, err e
 		return nil, err
 	}
 	for _, s := range wanting {
-		if err := e.send(d, s); err != nil {
+		if err := e.send(ctx, d, s); err != nil {
 			warnings = append(warnings, e.notifyFailed(dir, s.n.Name, id, err))
 		}
 	}

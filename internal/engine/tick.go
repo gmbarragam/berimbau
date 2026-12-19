@@ -70,7 +70,7 @@ func (e *Engine) Tick(ctx context.Context) (TickResult, error) {
 	// Lock order is always the project lock, then the machine lock. The tick drops both
 	// while it waits for a check (see waitCheck) and while a workspace hook runs (see
 	// hookUnlocked).
-	locks, err := e.acquire()
+	locks, err := e.acquire(ctx)
 	if errors.Is(err, errLockHeld) {
 		return TickResult{Busy: true}, nil
 	}
@@ -519,7 +519,7 @@ func (t *ticker) countElsewhere(ctx context.Context) {
 // and boards did while it had none: the other boards' count, and every card's slot.
 // When a lock is held the tick is over: lost is set.
 func (t *ticker) afterWait(ctx context.Context, machineWait time.Duration) error {
-	if err := t.locks.reacquire(machineWait); err != nil {
+	if err := t.locks.reacquire(ctx, machineWait); err != nil {
 		if errors.Is(err, errLockHeld) {
 			t.lost = true
 			return errLockLost

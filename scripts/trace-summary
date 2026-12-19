@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Sums a trace directory (BERIMBAU_TRACE, see docs/trace.md) into where the time went.
+
+usage: scripts/trace-summary <dir>
+
+Reads every *.jsonl of <dir> and joins the spans of one process, which can span several
+files, by (proc, id). Prints one row per span name, longest total first:
+
+  name  count  total  self  self%
+
+total and self are in ms. A span's self time is its duration minus the union (not the
+sum: locks held overlap acts) of its children's intervals, clipped to the span. Under the
+table, one line per root name (a root is a span whose parent is 0 or not found):
+
+  unexplained: <name> <n>% of <total>
+
+is the share of the roots' duration that no descendant covers. A last line cut off
+mid-write (a process killed) is skipped with a note on stderr.
+
+exit 0: printed. exit 2: usage, or <dir> is not a directory.
+"""
+import glob
+import json
+import os
+import sys
+
+
+def union_len(ivs, lo, hi):
+    """Length of the union of the intervals ivs, clipped to [lo, hi]."""
+    total, end = 0, lo
+    for a, b in sorted((max(a, lo), min(b, hi)) for a, b in ivs):
+        if b <= a:
+            continue
+        a = max(a, end)
+        if b > a:
+            total += b - a
+            end = b
+    return total
+
+
+def load(d):
+    spans = {}
+    for path in sorted(glob.glob(os.path.join(d, "*.jsonl"))):
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        for i, line in enumerate(lines):
+            try:
+                s = json.loads(line)
+                spans[(s["proc"], s["id"])] = s
+            except (ValueError, KeyError, TypeError):
+                where = "last line" if i == len(lines) - 1 else f"line {i + 1}"
+                print(f"trace-summary: {os.path.basename(path)}: skipped {where}: not a whole span", file=sys.stderr)
+    return spans
+
+
+def main(argv):
+    if len(argv) != 2 or argv[1] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0 if len(argv) == 2 else 2
+    d = argv[1]
+    if not os.path.isdir(d):
+        print(f"trace-summary: {d}: not a directory", file=sys.stderr)
+        return 2
+    spans = load(d)
+    kids = {}
+    roots = []
+    for key, s in spans.items():
+        pkey = (key[0], s["parent"])
+        if s["parent"] and pkey in spans:
+            kids.setdefault(pkey, []).append(key)
+        else:
+            roots.append(key)
+
+    def iv(key):
+        s = spans[key]
+        return (s["start"], s["start"] + s["dur"])
+
+    rows = {}  # name -> [count, total, self]
+    for key, s in spans.items():
+        lo, hi = iv(key)
+        self_ns = s["dur"] - union_len([iv(k) for k in kids.get(key, [])], lo, hi)
+        r = rows.setdefault(s["name"], [0, 0, 0])
+        r[0] += 1
+        r[1] += s["dur"]
+        r[2] += self_ns
+
+    def descendants(key):
+        stack, out = list(kids.get(key, [])), []
+        while stack:
+            k = stack.pop()
+            out.append(k)
+            stack.extend(kids.get(k, []))
+        return out
+
+    unexplained = {}  # root name -> [dur, unexplained]
+    for key in roots:
+        s = spans[key]
+        lo, hi = iv(key)
+        covered = union_len([iv(k) for k in descendants(key)], lo, hi)
+        u = unexplained.setdefault(s["name"], [0, 0])
+        u[0] += s["dur"]
+        u[1] += s["dur"] - covered
+
+    ms = lambda ns: f"{ns / 1e6:.3f}"
+    table = [("name", "count", "total", "self", "self%")]
+    for name, (n, total, self_ns) in sorted(rows.items(), key=lambda kv: (-kv[1][1], kv[0])):
+        pct = f"{100 * self_ns / total:.1f}" if total else "0.0"
+        table.append((name, str(n), ms(total), ms(self_ns), pct))
+    widths = [max(len(r[i]) for r in table) for i in range(5)]
+    for r in table:
+        print("  ".join(c.ljust(widths[0]) if i == 0 else c.rjust(widths[i]) for i, c in enumerate(r)).rstrip())
+    for name, (dur, un) in sorted(unexplained.items(), key=lambda kv: (-kv[1][0], kv[0])):
+        pct = f"{100 * un / dur:.0f}" if dur else "0"
+        print(f"unexplained: {name} {pct}% of {ms(dur)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

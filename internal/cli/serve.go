@@ -18,6 +18,7 @@ import (
 	"berimbau/internal/boards"
 	"berimbau/internal/engine"
 	"berimbau/internal/machine"
+	"berimbau/internal/spantrace"
 )
 
 const serveUsage = "usage: berimbau serve [--interval <duration>] [--once]"
@@ -30,7 +31,7 @@ const serveTickFile = "serve-tick"
 const serveJSONFile = "serve.json"
 
 // serveCmd is `serve`: tick every registered board in turn, forever (or once).
-func serveCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
+func serveCmd(ctx context.Context, args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	a, err := parse("serve", ownSpecs["serve"], args)
 	switch {
 	case err != nil:
@@ -50,7 +51,8 @@ func serveCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	if err != nil {
 		return exitCode(stderr, "serve", err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// Each board's tick is a root span, not a child of the command: serve has no end to a trace.
+	ctx, stop := signal.NotifyContext(spantrace.Detach(ctx), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// The stamp is read before each pass (load starts it), so a command that wrote
 	// during the pass wakes the next sleep at once.
@@ -60,8 +62,8 @@ func serveCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	stderr = lockedOf(stderr) // boards tick at the same time: their lines stay whole
 	return serveLoop(ctx, a.interval, a.once,
 		func() (*boards.Registry, error) { seen = machine.WakeStamp(); return boards.LoadReal(file) },
-		func(b boards.Board) error {
-			e, err := serveBoard(b, newRepo, stderr)
+		func(ctx context.Context, b boards.Board) error {
+			e, err := serveBoard(ctx, b, newRepo, stderr)
 			// A tick that failed does not skip the fetch: update may be its cure.
 			if e != nil {
 				serveUpstream(ctx, b.Path, e, fetches, stderr)
@@ -103,7 +105,7 @@ func writeAtomic(path string, data []byte) error {
 // ended. With once it is one pass that waits for every tick: 0 when every board
 // ticked, 1 when any failed.
 func serveLoop(ctx context.Context, interval time.Duration, once bool,
-	load func() (*boards.Registry, error), tickBoard func(boards.Board) error,
+	load func() (*boards.Registry, error), tickBoard func(context.Context, boards.Board) error,
 	sleep func(context.Context, time.Duration), stderr io.Writer) int {
 	log := lockedOf(stderr)
 	var (
@@ -123,7 +125,7 @@ func serveLoop(ctx context.Context, interval time.Duration, once bool,
 		inFlight.Add(1)
 		go func() {
 			defer inFlight.Done()
-			err := tickRecovered(tickBoard, b)
+			err := tickRecovered(ctx, tickBoard, b)
 			mu.Lock()
 			delete(ticking, b.Path)
 			if err != nil {
@@ -194,13 +196,16 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 
 // tickRecovered ticks one board and turns a panic into that board's error, so one
 // board's bug cannot stop serve ticking the others.
-func tickRecovered(tickBoard func(boards.Board) error, b boards.Board) (err error) {
+func tickRecovered(ctx context.Context, tickBoard func(context.Context, boards.Board) error, b boards.Board) (err error) {
+	ctx, sp := spantrace.Start(ctx, spantrace.Tick)
+	defer spantrace.Flush() // after the span ends
+	defer sp.End()
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("panic: %v", r)
 		}
 	}()
-	return tickBoard(b)
+	return tickBoard(ctx, b)
 }
 
 // runLoop is the skeleton of serve and tick --watch: pass, sleep, until a pass says it is
@@ -211,7 +216,10 @@ func runLoop(ctx context.Context, interval time.Duration, pass func() (code int,
 		if code, done := pass(); done {
 			return code
 		}
+		_, sp := spantrace.Start(ctx, spantrace.Sleep)
 		sleep(ctx, interval)
+		sp.End()
+		spantrace.Flush()
 		if ctx.Err() != nil {
 			return onStop()
 		}
@@ -231,11 +239,11 @@ func intervalFlag(a *call) error {
 
 // serveBoard ticks one board and leaves the result in its serve-tick file.
 // The engine it returns is the one the tick ran on, nil when none opened.
-func serveBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) (*engine.Engine, error) {
+func serveBoard(ctx context.Context, b boards.Board, newRepo NewRepo, stderr io.Writer) (*engine.Engine, error) {
 	if !hasBoard(b.Path) {
 		return nil, errors.New("missing (no .berimbau/ there)")
 	}
-	e, err := tickBoard(b, newRepo, stderr)
+	e, err := tickBoard(ctx, b, newRepo, stderr)
 	line := "ok\n"
 	if err != nil {
 		line = "error: " + strings.ReplaceAll(err.Error(), "\n", "; ") + "\n"
@@ -299,7 +307,7 @@ func serveUpstream(ctx context.Context, path string, e *engine.Engine, fetches *
 // tickBoard is one tick of the board at b.Path, with the config the registry gives it.
 // A board that does not load, and any card that failed, is an error. It acts on that
 // board's own checkout, so it keeps filling a missing identity (fill).
-func tickBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) (*engine.Engine, error) {
+func tickBoard(ctx context.Context, b boards.Board, newRepo NewRepo, stderr io.Writer) (*engine.Engine, error) {
 	e, boardErr, err := openBoard(b.Path, b.Config, newRepo, true)
 	switch {
 	case err != nil:
@@ -308,8 +316,8 @@ func tickBoard(b boards.Board, newRepo NewRepo, stderr io.Writer) (*engine.Engin
 		// It does not tick, but its upstream is still fetched.
 		return e, boardErr
 	}
-	res, err := e.Tick(context.Background())
-	notifyPass(stderr, "serve", e)
+	res, err := e.Tick(ctx)
+	notifyPass(ctx, stderr, "serve", e)
 	if err != nil {
 		return e, err
 	}

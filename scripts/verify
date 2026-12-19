@@ -482,6 +482,11 @@ scenarios:
                 a step with exit checks lint and tests: the first run is done and
                 tests fails it, the second exits 76; after ok, both checks run
                 again, each logged for two different run ids.
+  trace-ticks   with BERIMBAU_TRACE set to a directory: berimbau tick on a board
+                with no cards, and ticks of a board whose card starts an agent and a
+                check. The trace files are whole (every line parses) and hold the
+                names tick, lock.wait.project, act.launch, run.launch, act.run_check
+                and check; scripts/trace-summary prints each directory.
   deleted-page a local board with two cards. One card's first event page is
                 overwritten in the file store (a forged second version), status
                 reads it through the cache, then the page is deleted from the
@@ -2506,6 +2511,65 @@ def stale_exit_pass(w):
         ids = [line.rsplit(" ", 1)[1] for line in seen.splitlines() if line.startswith(f"{name} check ran for run ")]
         expect(f"{name} check runs", 2, len(ids))
         expect(f"{name} check run ids differ", 2, len(set(ids)))
+
+
+def trace_ticks(w):
+    """BERIMBAU_TRACE records an idle tick and a tick that starts a run and a check, whole, and trace-summary reads them."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\nexit = [{ check = "fine" }]\n')
+    for kind in ("agents", "checks"):
+        os.makedirs(os.path.join(w.repo, ".berimbau", kind), exist_ok=True)
+    write(os.path.join(w.repo, ".berimbau", "agents", "ok"), "#!/bin/sh\nexit 0\n", 0o755)
+    write(os.path.join(w.repo, ".berimbau", "checks", "fine"), "#!/bin/sh\nexit 0\n", 0o755)
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    summarize = os.path.join(os.path.dirname(os.path.abspath(__file__)), "trace-summary")
+
+    def summary(trace):
+        files = sorted(f for f in os.listdir(trace) if f.endswith(".jsonl"))
+        names = set()
+        for f in files:
+            with open(os.path.join(trace, f), encoding="utf-8") as fh:
+                text = fh.read()
+            if text and not text.endswith("\n"):
+                raise Failure(f, "a file of whole lines", "it ends mid-line")
+            for line in text.splitlines():
+                names.add(json.loads(line)["name"])  # every line parses
+        say(f"[{w.name}] {len(files)} trace files")
+        run(w.name, ["python3", summarize, trace], w.repo, w.env())
+        return names
+
+    idle = os.path.join(w.dir, "trace-idle")
+    w.extra["BERIMBAU_TRACE"] = idle
+    w.berimbau("tick")
+    names = summary(idle)
+    for want in ("command", "tick", "lock.wait.project", "lock.held.project"):
+        if want not in names:
+            raise Failure("tick on an empty board", f"a {want} span", sorted(names))
+
+    busy = os.path.join(w.dir, "trace-run")
+    w.extra["BERIMBAU_TRACE"] = busy
+    card = w.json("add", "trace me", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the new card", "none")
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while True:
+        w.berimbau("tick")
+        got = set()
+        for f in os.listdir(busy):
+            with open(os.path.join(busy, f), encoding="utf-8") as fh:
+                got |= {json.loads(line)["name"] for line in fh.read().splitlines()}
+        if "check" in got:
+            break
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"a check span within {DONE_TIMEOUT}s", sorted(got))
+        time.sleep(0.2)
+    names = summary(busy)
+    for want in ("tick", "lock.wait.project", "act.launch", "run.launch", "act.run_check", "check"):
+        if want not in names:
+            raise Failure("tick that starts a run", f"a {want} span", sorted(names))
 
 
 def lost_launch(w):
@@ -6493,6 +6557,7 @@ SCENARIOS = {
     "help-examples": help_examples,
     "template-trailer": template_trailer,
     "stale-exit-pass": stale_exit_pass,
+    "trace-ticks": trace_ticks,
     "deleted-page": deleted_page,
     "machine-config-ai-memory": machine_config_ai_memory,
     "flow-edited-during-wait": flow_edited_during_wait,

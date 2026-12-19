@@ -437,7 +437,7 @@ func (s *inbox) write(row inboxRow, a action, do engineCall) error {
 	if err != nil {
 		fmt.Fprintf(&b, "berimbau %s: %v\n", a.name, err)
 	}
-	notifyPass(&b, a.name, e)
+	notifyPass(context.Background(), &b, a.name, e)
 	s.msg = strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
 	return s.load()
 }

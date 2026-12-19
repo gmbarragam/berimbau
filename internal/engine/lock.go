@@ -1,12 +1,15 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"berimbau/internal/spantrace"
 )
 
 var errLockHeld = errors.New("the project lock is held")
@@ -27,9 +30,9 @@ type heldLocks struct {
 
 // acquire takes the project lock and then, when the engine has a machine, the machine
 // lock, neither with a wait: errLockHeld says one is held by someone else.
-func (e *Engine) acquire() (*heldLocks, error) {
+func (e *Engine) acquire(ctx context.Context) (*heldLocks, error) {
 	h := &heldLocks{e: e}
-	if err := h.reacquire(machineLockWait); err != nil {
+	if err := h.reacquire(ctx, machineLockWait); err != nil {
 		return nil, err
 	}
 	return h, nil
@@ -45,16 +48,16 @@ const machineLockWait = 2 * time.Second
 // reacquire takes both locks, project first, the project lock with wait 0 and the
 // machine lock with machineWait. It skips a lock it holds. A check wait (waitCheck) passes
 // 0 as before; the start of a tick and the end of a hook pass machineLockWait.
-func (h *heldLocks) reacquire(machineWait time.Duration) error {
+func (h *heldLocks) reacquire(ctx context.Context, machineWait time.Duration) error {
 	if h.unlockProject == nil {
-		unlock, err := h.e.lock(0)
+		unlock, err := h.e.lock(ctx, 0)
 		if err != nil {
 			return err
 		}
 		h.unlockProject = unlock
 	}
 	if m := h.e.d.Machine; m != nil && h.unlockMach == nil {
-		unlock, err := lock(m.LockPath, machineWait)
+		unlock, err := lock(ctx, machineLock, m.LockPath, machineWait)
 		if err != nil {
 			h.release()
 			return err
@@ -85,7 +88,12 @@ func (h *heldLocks) release() {
 // The returned func releases it with LOCK_UN before closing: a child forked by
 // another goroutine holds a copy of this fd until its exec, and Close alone would
 // leave the lock held through that copy.
-func lock(path string, wait time.Duration) (func(), error) {
+//
+// kind says which lock it is, for the trace: the wait is a span of its own, then the time
+// the lock is held until the returned func runs.
+func lock(ctx context.Context, kind lockKind, path string, wait time.Duration) (func(), error) {
+	_, waitSpan := spantrace.Start(ctx, kind.wait)
+	defer waitSpan.End()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
@@ -98,9 +106,12 @@ func lock(path string, wait time.Duration) (func(), error) {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		switch {
 		case err == nil:
+			waitSpan.End()
+			_, held := spantrace.Start(ctx, kind.held)
 			return func() {
 				syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 				f.Close()
+				held.End()
 			}, nil
 		case !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR):
 			f.Close()
@@ -112,3 +123,13 @@ func lock(path string, wait time.Duration) (func(), error) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// lockKind names the spans of one kind of lock; a lock's kind is in the name, never its path.
+type lockKind struct{ wait, held spantrace.Name }
+
+var (
+	projectLock = lockKind{spantrace.LockWaitProject, spantrace.LockHeldProject}
+	machineLock = lockKind{spantrace.LockWaitMachine, spantrace.LockHeldMachine}
+	hookLock    = lockKind{spantrace.LockWaitHook, spantrace.LockHeldHook}
+	notifyLock  = lockKind{spantrace.LockWaitNotify, spantrace.LockHeldNotify}
+)
