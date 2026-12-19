@@ -202,7 +202,7 @@ func (e *Engine) NewIn(ctx context.Context, title, body, repo string) (state.Car
 	if err != nil {
 		return state.Card{}, err
 	}
-	unlock, err := e.commandLock()
+	unlock, err := e.commandLock(ctx)
 	if err != nil {
 		return state.Card{}, err
 	}
@@ -229,7 +229,7 @@ func (e *Engine) NewKeyed(ctx context.Context, title, body, repo, key string) (c
 	if err := page.CallerText("key", "key", key); err != nil {
 		return state.Card{}, false, err
 	}
-	unlock, err := e.commandLock()
+	unlock, err := e.commandLock(ctx)
 	if err != nil {
 		return state.Card{}, false, err
 	}
@@ -563,7 +563,7 @@ func (e *Engine) holdEnv(ctx context.Context, board eventlog.History) (Env, erro
 // checkout's active run away, it then signals that run; either way it stops the check
 // jobs the card no longer waits on.
 func (e *Engine) change(ctx context.Context, ref string, build func(*eventlog.Log, state.Card) (event.Event, error)) (state.Card, error) {
-	unlock, err := e.commandLock()
+	unlock, err := e.commandLock(ctx)
 	if err != nil {
 		return state.Card{}, err
 	}
@@ -654,18 +654,18 @@ func (e *Engine) writerOn(local flow.Local) *eventlog.Log {
 	return l
 }
 
-func (e *Engine) lock(wait time.Duration) (func(), error) {
+func (e *Engine) lock(ctx context.Context, wait time.Duration) (func(), error) {
 	if e.noLock {
 		return func() {}, nil
 	}
-	return lock(filepath.Join(runsDir(e.d.Root), ".lock"), wait)
+	return lock(ctx, projectLock, filepath.Join(runsDir(e.d.Root), ".lock"), wait)
 }
 
 // commandLock is the project lock as a command that writes takes it: it waits for it, and
 // calls Deps.Released once it is free. A tick does not take it this way, or a watch would
 // wake itself forever.
-func (e *Engine) commandLock() (func(), error) {
-	unlock, err := e.lock(e.d.LockWait)
+func (e *Engine) commandLock(ctx context.Context) (func(), error) {
+	unlock, err := e.lock(ctx, e.d.LockWait)
 	if err != nil {
 		return nil, err
 	}

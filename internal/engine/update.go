@@ -59,7 +59,7 @@ func (e *Engine) leaves(ctx context.Context, l *eventlog.Log, data []byte, tree 
 // checkout that it can (repin). confirm sees the plan, its diff and its min_engine
 // before anything changes: false declines, an error refuses.
 func (e *Engine) Update(ctx context.Context, confirm func(UpdateReport) (bool, error)) (UpdateReport, error) {
-	unlock, err := e.commandLock()
+	unlock, err := e.commandLock(ctx)
 	if err != nil {
 		return UpdateReport{}, err
 	}

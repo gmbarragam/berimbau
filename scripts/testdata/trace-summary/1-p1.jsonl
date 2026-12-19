@@ -1,0 +1,5 @@
+{"name":"command","proc":"p1","id":1,"parent":0,"start":0,"dur":1000000,"attrs":{}}
+{"name":"tick","proc":"p1","id":2,"parent":1,"start":100000,"dur":800000,"attrs":{}}
+{"name":"lock.held.project","proc":"p1","id":3,"parent":2,"start":100000,"dur":700000,"attrs":{}}
+{"name":"act.launch","proc":"p1","id":4,"parent":2,"start":200000,"dur":300000,"attrs":{}}
+{"name":"act.park","proc":"p1","id":5,"parent":2,"start":400000,"dur":200000,"attrs":{}}

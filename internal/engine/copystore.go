@@ -38,7 +38,7 @@ func (p sourcePage) human() bool { return p.event.Actor.Kind == event.ActorHuman
 // refuses the copy, so it may run again after any failure.
 func (e *Engine) CopyStore(ctx context.Context, dest store.Pages, me string) (CopyReport, error) {
 	var report CopyReport
-	unlock, err := e.commandLock()
+	unlock, err := e.commandLock(ctx)
 	if err != nil {
 		return report, err
 	}

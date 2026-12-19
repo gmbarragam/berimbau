@@ -235,25 +235,28 @@ func Failures(hs []eventlog.History, checks []string) []Failure {
 // that check's failed output, normalized, of MinSharedLine characters or more that is
 // not only placeholders.
 func Mark(gs []Group, fs []Failure) {
+	// Once per failure, not per group: normalizing is nearly all the work.
+	quotes := make([][]string, len(fs))
+	for i, f := range fs {
+		quotes[i] = slices.DeleteFunc(Lines(f.Text), func(l string) bool { return !quotable(l) })
+	}
 	for i := range gs {
 		g := &gs[i]
 		g.Checks = nil
-		for _, f := range fs {
-			if slices.Contains(g.Checks, f.Check) {
-				continue
-			}
-			for _, l := range Lines(f.Text) {
-				if !quotable(l) {
-					continue
-				}
-				if slices.ContainsFunc(g.norm, func(n string) bool { return strings.Contains(n, l) }) {
-					g.Checks = append(g.Checks, f.Check)
-					break
-				}
+		for j, f := range fs {
+			if !slices.Contains(g.Checks, f.Check) && g.quotesAny(quotes[j]) {
+				g.Checks = append(g.Checks, f.Check)
 			}
 		}
 		sort.Strings(g.Checks)
 	}
+}
+
+// quotesAny is whether one of the group's reasons holds one of lines.
+func (g Group) quotesAny(lines []string) bool {
+	return slices.ContainsFunc(lines, func(l string) bool {
+		return slices.ContainsFunc(g.norm, func(n string) bool { return strings.Contains(n, l) })
+	})
 }
 
 func quotable(l string) bool {

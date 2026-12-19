@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -279,5 +280,22 @@ func TestFixtureStore(t *testing.T) {
 	}
 	if gs[1].Count != 1 || !reflect.DeepEqual(gs[1].Checks, []string{"tests"}) || !strings.Contains(gs[1].Sample, "TestWidget") {
 		t.Fatalf("caught group: %+v", gs[1])
+	}
+}
+
+// BenchmarkMark is a board with many groups and long check outputs. The cost must follow
+// the failures' text, not that times the groups.
+func BenchmarkMark(b *testing.B) {
+	var rs []lessons.Reason
+	for i := range 100 {
+		word := strings.Repeat(string(rune('a'+i%26)), 4+i/26)
+		rs = append(rs, lessons.Reason{Card: "c", ID: fmt.Sprintf("%03d", i), Kind: event.Rejected, Text: word + " is wrong in " + word + "ly"})
+	}
+	gs := lessons.Cluster(rs)
+	output := strings.Repeat("ok  \tberimbau/internal/engine\t12.3s\n", 200)
+	fs := slices.Repeat([]lessons.Failure{{Check: "tests", Text: output}}, 20)
+	b.ReportMetric(float64(len(gs)), "groups")
+	for b.Loop() {
+		lessons.Mark(gs, fs)
 	}
 }

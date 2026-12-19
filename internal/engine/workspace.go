@@ -17,6 +17,7 @@ import (
 	"berimbau/internal/contract"
 	"berimbau/internal/event"
 	"berimbau/internal/proc"
+	"berimbau/internal/spantrace"
 	"berimbau/internal/state"
 )
 
@@ -145,7 +146,7 @@ func (t *ticker) hookUnlocked(ctx context.Context, c state.Card, verb string, ti
 	if err := os.MkdirAll(t.cardDir(c.ID), 0o755); err != nil {
 		return nil, nil, err
 	}
-	unlock, err := lock(filepath.Join(t.cardDir(c.ID), hookLockName), 0)
+	unlock, err := lock(ctx, hookLock, filepath.Join(t.cardDir(c.ID), hookLockName), 0)
 	switch {
 	case errors.Is(err, errLockHeld):
 		return nil, nil, errHookRunning
@@ -154,7 +155,7 @@ func (t *ticker) hookUnlocked(ctx context.Context, c state.Card, verb string, ti
 	}
 	defer unlock()
 	t.locks.release()
-	t.timed("hook", func() error { stdout, stderr, err = t.runHook(c, verb, timeout); return nil })
+	t.timed("hook", func() error { stdout, stderr, err = t.runHook(ctx, c, verb, timeout); return nil })
 	if lerr := t.afterWait(ctx, machineLockWait); lerr != nil {
 		if errors.Is(lerr, errLockLost) {
 			return stdout, stderr, lerr
@@ -203,7 +204,7 @@ func repoGone(c state.Card, b *board.Board) string {
 // runHook runs `<hook> <verb> <card>` in the project, in a process group of its own,
 // for at most timeout. It is called only by hookUnlocked: it runs with neither the
 // project nor the machine lock held, and two runs for one card never overlap.
-func (t *ticker) runHook(c state.Card, verb string, timeout time.Duration) (stdout, stderr []byte, err error) {
+func (t *ticker) runHook(ctx context.Context, c state.Card, verb string, timeout time.Duration) (stdout, stderr []byte, err error) {
 	if err := os.MkdirAll(t.cardDir(c.ID), 0o755); err != nil {
 		return nil, nil, err
 	}
@@ -213,6 +214,9 @@ func (t *ticker) runHook(c state.Card, verb string, timeout time.Duration) (stdo
 	in.Repo, in.RepoRemote, _ = t.repoOf(c)
 	cmd := &exec.Cmd{Path: hook, Args: []string{hook, verb, c.ID}, Dir: t.e.d.Root, Stdout: &out, Stderr: &errOut,
 		Env: contract.HookEnv(in, os.LookupEnv)}
+	_, sp := spantrace.Start(ctx, spantrace.Hook)
 	err = proc.RunGroup(cmd, timeout, max(t.e.d.Config.KillGrace, time.Second))
+	sp.Add(spantrace.Exit, spantrace.ExitCode(err))
+	sp.End()
 	return out.Bytes(), errOut.Bytes(), err
 }

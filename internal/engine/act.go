@@ -21,6 +21,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/page"
 	"berimbau/internal/proc"
+	"berimbau/internal/spantrace"
 	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 	"berimbau/internal/supervise"
@@ -39,11 +40,56 @@ const (
 	stderrLog = "stderr.log"
 )
 
+// actName is the span name of an Action. An Action it does not know panics, like act.
+func actName(a Action) spantrace.Name {
+	switch a.(type) {
+	case DropJob:
+		return spantrace.ActDropJob
+	case CloseOrphan:
+		return spantrace.ActCloseOrphan
+	case Adopt:
+		return spantrace.ActAdopt
+	case LoseLaunch:
+		return spantrace.ActLoseLaunch
+	case Finish:
+		return spantrace.ActFinish
+	case Interrupt:
+		return spantrace.ActInterrupt
+	case Backstop:
+		return spantrace.ActBackstop
+	case RunCheck:
+		return spantrace.ActRunCheck
+	case PrepareWorkspace:
+		return spantrace.ActPrepareWorkspace
+	case ReleaseWorkspace:
+		return spantrace.ActReleaseWorkspace
+	case WaitCheck:
+		return spantrace.ActWaitCheck
+	case RecordCheck:
+		return spantrace.ActRecordCheck
+	case Advance:
+		return spantrace.ActAdvance
+	case Done:
+		return spantrace.ActDone
+	case Land:
+		return spantrace.ActLand
+	case Park:
+		return spantrace.ActPark
+	case Launch:
+		return spantrace.ActLaunch
+	}
+	panic(fmt.Sprintf("engine: no act name for %T", a))
+}
+
 func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) error {
+	ctx, sp := spantrace.Start(ctx, actName(a))
+	defer sp.End()
 	switch a := a.(type) {
 	case DropJob:
 		return dropJob(t.jobDir(c.ID, a.Job), a.Proc)
 	case CloseOrphan:
+		ctx, settle := spantrace.Start(ctx, spantrace.RunSettle)
+		defer settle.End()
 		if err := killGroup(a.Proc); err != nil {
 			return err
 		}
@@ -70,6 +116,8 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		}
 		return t.append(ctx, t.event(c, event.Interrupted, &a.Run.ID, d, text))
 	case Finish:
+		ctx, settle := spantrace.Start(ctx, spantrace.RunSettle)
+		defer settle.End()
 		d, text, err := t.runEnded(c.ID, a.Run, a.Outcome, &a.Exit, ct)
 		if err != nil {
 			return err
@@ -85,7 +133,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 	case Backstop:
 		return supervise.Signal(t.runDir(c.ID, a.Run.ID), a.Proc)
 	case RunCheck:
-		return t.runCheck(c, a)
+		return t.runCheck(ctx, c, a)
 	case PrepareWorkspace:
 		return t.prepareWorkspace(ctx, c, a, ct)
 	case ReleaseWorkspace:
@@ -127,6 +175,8 @@ func (t *ticker) append(ctx context.Context, ev event.Event) error {
 // launch claims the slot and starts the run, up to the supervisor. The next turn of the card's loop
 // sees proc.json and adopts the run, the same way a tick that crashed here would.
 func (t *ticker) launch(ctx context.Context, c state.Card, a Launch, ct *CardTick) error {
+	ctx, sp := spantrace.Start(ctx, spantrace.RunLaunch)
+	defer sp.End()
 	argv, _, err := t.e.d.Board.Agent(a.Agent.Name)
 	if err != nil {
 		return err
@@ -358,6 +408,8 @@ func (t *ticker) adopt(ctx context.Context, c state.Card, a Adopt, ct *CardTick)
 }
 
 func (t *ticker) interrupt(ctx context.Context, c state.Card, a Interrupt, ct *CardTick) error {
+	ctx, settle := spantrace.Start(ctx, spantrace.RunSettle)
+	defer settle.End()
 	if err := killGroup(a.Proc); err != nil {
 		return err
 	}
@@ -494,7 +546,7 @@ func killGroup(p contract.Proc) error {
 	return supervise.Reap(p)
 }
 
-func (t *ticker) runCheck(c state.Card, a RunCheck) error {
+func (t *ticker) runCheck(ctx context.Context, c state.Card, a RunCheck) error {
 	if a.Stale != nil {
 		if err := killGroup(*a.Stale); err != nil {
 			return err
@@ -521,7 +573,10 @@ func (t *ticker) runCheck(c state.Card, a RunCheck) error {
 	if c.Status == state.Idle {
 		t.slots[c.ID] = slot{checkingSlot, t.e.weight(c.Step)}
 	}
-	if err := t.timed("launch", func() error { _, err := supervise.Launch(t.e.d.Supervisor, dir, spec); return err }); err != nil {
+	_, sp := spantrace.Start(ctx, spantrace.Check)
+	err = t.timed("launch", func() error { _, err := supervise.Launch(t.e.d.Supervisor, dir, spec); return err })
+	sp.End()
+	if err != nil {
 		return err
 	}
 	if t.launched[c.ID] == nil {
@@ -544,7 +599,9 @@ func (t *ticker) waitCheck(ctx context.Context, c state.Card, a WaitCheck) error
 	}
 	t.locks.release()
 	t.at("check wait")
-	err := t.timed("waitCheck", func() error { return t.pollCheck(ctx, c, a) })
+	waiting, sp := spantrace.Start(ctx, spantrace.Check)
+	err := t.timed("waitCheck", func() error { return t.pollCheck(waiting, c, a) })
+	sp.End()
 	if lerr := t.afterWait(ctx, 0); lerr != nil {
 		return lerr
 	}
@@ -565,6 +622,9 @@ func (t *ticker) pollCheck(ctx context.Context, c state.Card, a WaitCheck) error
 			return err
 		}
 		if l := lifeOf(rf, Facts{Now: t.now(), Mono: mono}); l != starting && l != alive {
+			if rf.Exit != nil {
+				spantrace.Current(ctx).Add(spantrace.Exit, int64(rf.Exit.Code))
+			}
 			return nil
 		}
 		select {

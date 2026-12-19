@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"berimbau/internal/event"
+	"berimbau/internal/spantrace"
 	"berimbau/internal/state"
 )
 
@@ -120,7 +121,10 @@ func Show(ctx context.Context, goos, title, body string) error {
 			"-e", "display notification (item 2 of argv) with title (item 1 of argv)",
 			"-e", "end run", title, body}
 	}
+	_, sp := spantrace.Start(ctx, spantrace.NotifyProcess)
 	out, err := exec.CommandContext(ctx, program, args...).CombinedOutput()
+	sp.Add(spantrace.Exit, spantrace.ExitCode(err))
+	sp.End()
 	if err != nil {
 		said, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 		if said != "" {

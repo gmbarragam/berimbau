@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"berimbau/internal/boards"
@@ -119,38 +120,37 @@ func TestServeOnceFailsWhenTheSlowBoardFails(t *testing.T) {
 
 func TestServeSkipsABoardStillTicking(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	block := make(chan struct{})
-	var a, b atomic.Int32
-	passes := 0
-	// A serial loop never leaves /a's tick: the safety below lets it end.
-	unblock := sync.OnceFunc(func() { close(block) })
-	safety := time.AfterFunc(serveBound, unblock)
-	defer safety.Stop()
-	cli.ServeLoop(ctx, time.Second, false, fixed("/a", "/b"),
-		func(bd boards.Board) error {
-			if bd.Path == "/a" {
-				a.Add(1)
-				<-block
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		block := make(chan struct{})
+		var a, b atomic.Int32
+		passes := 0
+		// A serial loop never leaves /a's tick: the safety below lets it end.
+		unblock := sync.OnceFunc(func() { close(block) })
+		safety := time.AfterFunc(serveBound, unblock)
+		defer safety.Stop()
+		cli.ServeLoop(ctx, time.Second, false, fixed("/a", "/b"),
+			func(bd boards.Board) error {
+				if bd.Path == "/a" {
+					a.Add(1)
+					<-block
+					return nil
+				}
+				b.Add(1)
 				return nil
-			}
-			b.Add(1)
-			return nil
-		},
-		func(context.Context, time.Duration) {
-			// Wait for the quick board of this pass to have ticked.
-			for end := time.Now().Add(serveBound); int(b.Load()) <= passes && time.Now().Before(end); {
-				time.Sleep(time.Millisecond)
-			}
-			if passes++; passes == 2 {
-				cancel()
-				unblock()
-			}
-		}, &bytes.Buffer{})
-	if a.Load() != 1 || b.Load() != 2 {
-		t.Fatalf("/a ticked %d times, /b %d; want 1 and 2", a.Load(), b.Load())
-	}
+			},
+			func(context.Context, time.Duration) {
+				synctest.Wait() // the quick board's tick has returned, and /a's is blocked
+				if passes++; passes == 2 {
+					cancel()
+					unblock()
+				}
+			}, &bytes.Buffer{})
+		if a.Load() != 1 || b.Load() != 2 {
+			t.Fatalf("/a ticked %d times, /b %d; want 1 and 2", a.Load(), b.Load())
+		}
+	})
 }
 
 func TestServeStopWaitsForTicksInFlight(t *testing.T) {
