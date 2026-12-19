@@ -447,8 +447,8 @@ func (s *inbox) write(row inboxRow, a action, do engineCall) error {
 const ghTimeout = 10 * time.Second
 
 // gh runs gh in a card's workspace, whose branch is what names the card's PR.
-func gh(dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
+func gh(ctx context.Context, dir string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, ghTimeout)
 	defer cancel()
 	var out, errOut bytes.Buffer
 	cmd := exec.CommandContext(ctx, "gh", args...)
@@ -474,7 +474,7 @@ func (s *inbox) lookupPR() {
 	}
 	p, ok := s.prs[row.item.Card]
 	if !ok {
-		url, err := gh(row.workspace, "pr", "view", "--json", "url", "--jq", ".url")
+		url, err := gh(s.ctx, row.workspace, "pr", "view", "--json", "url", "--jq", ".url")
 		switch {
 		case err != nil:
 			p.problem = "no PR link: " + err.Error()
@@ -497,7 +497,7 @@ func (s *inbox) openPR() {
 	if p.url == "" {
 		return
 	}
-	if _, err := gh(row.workspace, "pr", "view", "--web"); err != nil {
+	if _, err := gh(s.ctx, row.workspace, "pr", "view", "--web"); err != nil {
 		s.msg = []string{"cannot open the PR: " + err.Error()}
 		return
 	}

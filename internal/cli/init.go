@@ -263,7 +263,7 @@ func initArgs(args []string) (initOptions, error) {
 
 // initCmd runs `berimbau init` in the working directory. With no argument at all, on a
 // terminal and outside an agent or a check, it asks (initguide.go).
-func initCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
+func initCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
 	o, err := initArgs(args)
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau init: %v\nusage: %s\n", err, initUsage)
@@ -272,9 +272,9 @@ func initCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo N
 	wd, err := os.Getwd()
 	if err == nil {
 		if len(args) == 0 && isTerminal(stdin) && isTerminal(stdout) && os.Getenv("BERIMBAU_CONTRACT") == "" {
-			err = initGuide(context.Background(), wd, o, newGuide(stdin, stdout), newRepo)
+			err = initGuide(ctx, wd, o, newGuide(stdin, stdout), newRepo)
 		} else {
-			err = initBoard(context.Background(), wd, o, stdout, newRepo)
+			err = initBoard(ctx, wd, o, stdout, newRepo)
 		}
 	}
 	return exitCode(stderr, "init", err)
@@ -287,7 +287,7 @@ func initBoard(ctx context.Context, dir string, o initOptions, stdout io.Writer,
 		return err
 	}
 	o.base = origin.Base
-	o, gitignore, err := writeBoard(dir, origin.URL, o, stdout, nil)
+	o, gitignore, err := writeBoard(ctx, dir, origin.URL, o, stdout, nil)
 	if err != nil {
 		return err
 	}
@@ -315,7 +315,7 @@ func initPreflight(ctx context.Context, dir string, newRepo NewRepo) (flow.Origi
 // all of it on stdout, without the next steps. It returns o with the platform and the
 // test command it settled on. o.base is set; originURL is the origin remote's. offer is
 // initConfig's; nil is plain init.
-func writeBoard(dir, originURL string, o initOptions, stdout io.Writer, offer notifierOffer) (initOptions, ignoreChange, error) {
+func writeBoard(ctx context.Context, dir, originURL string, o initOptions, stdout io.Writer, offer notifierOffer) (initOptions, ignoreChange, error) {
 	none := ignoreChange{}
 	why, warnings := "forced by --platform", []string(nil)
 	if o.platformWhy != "" {
@@ -323,13 +323,13 @@ func writeBoard(dir, originURL string, o initOptions, stdout io.Writer, offer no
 	}
 	switch o.platform {
 	case "":
-		usable, reason := githubUsable(dir, originURL)
+		usable, reason := githubUsable(ctx, dir, originURL)
 		o.platform, why = platformLocal, reason
 		if usable {
 			o.platform = platformGithub
 		}
 	case platformGithub:
-		if usable, reason := githubUsable(dir, originURL); !usable {
+		if usable, reason := githubUsable(ctx, dir, originURL); !usable {
 			warnings = append(warnings, "the pr, review and validate steps need an origin on github.com and gh installed and\n"+
 				"         logged in (gh auth login): "+reason)
 		}
