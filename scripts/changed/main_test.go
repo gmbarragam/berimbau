@@ -227,6 +227,20 @@ func TestRunFailingPackage(t *testing.T) {
 	}
 }
 
+func TestRunUnformattedFile(t *testing.T) {
+	module(t)
+	write(t, "c/c.go", "package c\n\nconst  N = 1\n")
+	write(t, "a/testdata/x.go", "package  x\n")
+	write(t, "b/new.go", "package b\n")
+	out, errs, code := runIt(t)
+	if want := "gofmt -w on them):\na/testdata/x.go\nc/c.go\n"; code != 1 || !strings.Contains(out, want) {
+		t.Errorf("exit %d, want 1 and %q:\n%s%s", code, want, out, errs)
+	}
+	if !strings.Contains(out, "m/c") || !strings.Contains(out, "[no test files]") {
+		t.Errorf("the packages were not tested too:\n%s%s", out, errs)
+	}
+}
+
 // go list itself must report what the selection relies on: the importer of a package
 // that is gone, which then fails to build.
 func TestRunRemovedPackage(t *testing.T) {

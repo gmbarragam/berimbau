@@ -18,8 +18,9 @@ packages. Both need make, Go and python3.
 - `make verify`: every scenario of `scripts/verify`.
 - `make changed`: for use while working, not the gate. It takes the files that
   differ from where the branch left `origin/main` (committed or not), prints the
-  packages they belong to and the packages that import those, and runs `go test`
-  on them with Go's test cache: no `-race`, vet, rule tests or verify, and a test
+  packages they belong to and the packages that import those, names the changed
+  `.go` files gofmt would change (that fails it), and runs `go test` on the
+  packages with Go's test cache: no `-race`, vet, rule tests or verify, and a test
   that reads files outside its package is left to the gate. It fetches nothing.
   Without `make`: `go run ./scripts/changed`.
 
