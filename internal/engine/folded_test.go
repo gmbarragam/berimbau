@@ -42,9 +42,9 @@ func TestFoldVersionChangesWithFold(t *testing.T) {
 	}
 }
 
-// TestClosedFileOfOtherBuildIsRewritten: a file made by another binary is read as empty
-// and replaced by one of this binary's version.
-func TestClosedFileOfOtherBuildIsRewritten(t *testing.T) {
+// TestClosedFileOfOtherFoldIsRewritten: a file made by another fold is read as empty and
+// replaced by one of this fold's version.
+func TestClosedFileOfOtherFoldIsRewritten(t *testing.T) {
 	b := newBench(t, twoSteps, map[string]string{"agents/ok": `true`})
 	card := b.newCard("")
 	if _, err := engine.Open(b.deps).Cancel(ctx, card.ID, ""); err != nil {
@@ -63,7 +63,7 @@ func TestClosedFileOfOtherBuildIsRewritten(t *testing.T) {
 	}
 	data, err := os.ReadFile(file)
 	if err != nil || strings.Contains(string(data), "another-build") || !strings.Contains(string(data), engine.FoldVersion()) {
-		t.Errorf("the file of another build was kept: %v %s", err, data)
+		t.Errorf("the file of another fold was kept: %v %s", err, data)
 	}
 }
 
@@ -80,12 +80,22 @@ func ageTree(t *testing.T, root string) {
 	}
 }
 
-// TestTickSameWithAndWithoutClosedFile: a board with cards in several phases, read and
-// ticked with no file, with a cold one and with a warm one, decides and shows the same.
+// TestTickSameWithAndWithoutClosedFile: a board with cards done, cancelled, stopped, not
+// taken, at a gate, asking for a human and failed, read and ticked with no file, with a
+// cold one and with a warm one, decides and shows the same.
 func TestTickSameWithAndWithoutClosedFile(t *testing.T) {
-	b := newBench(t, twoSteps, map[string]string{"agents/ok": `echo "$BERIMBAU_STEP" >> "$OUT/ran"`})
-	done := b.newCard("")
+	b := newBench(t, gated, map[string]string{
+		"agents/work": `grep -q ask-human "$BERIMBAU_CARD" && exit 76; grep -q always-fails "$BERIMBAU_CARD" && exit 1; exit 0`,
+		"agents/ship": `exit 0`,
+	})
+	done := b.until(b.newCard("").ID, "the gate", atGate)
+	if _, err := b.engine().Approve(ctx, done.ID, ""); err != nil {
+		t.Fatal(err)
+	}
 	b.until(done.ID, "done", is(state.Done))
+	b.until(b.newCard("").ID, "the gate", atGate)
+	b.until(b.newCard("ask-human").ID, "a park", quiet)
+	b.until(b.newCard("always-fails").ID, "a failure", quiet)
 	cancelled, stopped := b.newCard(""), b.newCard("")
 	e := engine.Open(b.deps)
 	if _, err := e.Cancel(ctx, cancelled.ID, ""); err != nil {
