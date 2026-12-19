@@ -430,10 +430,64 @@ func resolveIDs(cards []string, ref string) (string, error) {
 // id only, since its name is a slot. It reads no bodies, and leaves out what is not an
 // id: a foreign page must not stop the board.
 func (l *Log) Newest(ctx context.Context) (string, error) {
+	if sc, ok := store.ScopeOf(l.Pages); ok {
+		return newestScoped(ctx, sc)
+	}
 	rows, err := l.list(ctx)
 	if err != nil {
 		return "", err
 	}
+	return newestOf(rows), nil
+}
+
+// newestScoped is Newest on a store that lists part of itself. The names under a card
+// bound its newest id from above: a name may be of a directory that holds no page. So
+// the cards are listed from the highest bound down, until no bound left is higher than
+// an id found. One card is listed, as a rule.
+func newestScoped(ctx context.Context, sc store.Scoper) (string, error) {
+	rows, err := sc.ListUnder(ctx, "board/")
+	if err != nil {
+		return "", err
+	}
+	newest := newestOf(rows)
+	cards, err := sc.Names(ctx, "cards/")
+	if err != nil {
+		return "", err
+	}
+	type bound struct{ card, id string }
+	var bounds []bound
+	for _, card := range cards {
+		if !plainName(card) {
+			continue
+		}
+		names, err := sc.Names(ctx, "cards/"+card+"/events/")
+		if err != nil {
+			return "", err
+		}
+		b := bound{card: card}
+		for _, id := range append(names, card) {
+			if id = strings.TrimSuffix(id, ".md"); ids.Valid(id) {
+				b.id = max(b.id, id)
+			}
+		}
+		bounds = append(bounds, b)
+	}
+	slices.SortFunc(bounds, func(a, b bound) int { return strings.Compare(b.id, a.id) })
+	for _, b := range bounds {
+		if b.id <= newest {
+			break
+		}
+		rows, err := sc.ListUnder(ctx, "cards/"+b.card+"/")
+		if err != nil {
+			return "", err
+		}
+		newest = max(newest, newestOf(rows))
+	}
+	return newest, nil
+}
+
+// newestOf is the greatest id in the paths of rows, or "".
+func newestOf(rows []store.Summary) string {
 	newest := ""
 	for _, r := range rows {
 		card, claim, name, ok := page.ParsePath(r.Path)
@@ -449,7 +503,7 @@ func (l *Log) Newest(ctx context.Context) (string, error) {
 			}
 		}
 	}
-	return newest, nil
+	return newest
 }
 
 // LoadBoard reads the board's own events, board/events/, as a History with Card "".
