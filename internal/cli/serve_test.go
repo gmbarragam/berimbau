@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"berimbau/internal/boards"
@@ -101,27 +102,26 @@ func TestServeTicksSymlinkedBoardOnce(t *testing.T) {
 }
 
 func TestServeTicksEveryBoardOncePerPass(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	var seen ticks
-	var slept []time.Duration
-	code := cli.ServeLoop(ctx, 7*time.Second, false, fixed("/a", "/b"),
-		func(b boards.Board) error { seen.add(b.Path); return nil },
-		func(_ context.Context, d time.Duration) {
-			// A board still ticking is skipped, so the pass waits for this one's ticks.
-			for end := time.Now().Add(serveBound); len(seen.sorted()) < 2*(len(slept)+1) && time.Now().Before(end); {
-				time.Sleep(time.Millisecond)
-			}
-			slept = append(slept, d)
-			if len(slept) == 2 {
-				cancel()
-			}
-		}, &bytes.Buffer{})
-	if ticked := seen.sorted(); code != 0 || !reflect.DeepEqual(ticked, []string{"/a", "/a", "/b", "/b"}) {
-		t.Fatalf("exit %d, ticked %v", code, ticked)
-	}
-	if !reflect.DeepEqual(slept, []time.Duration{7 * time.Second, 7 * time.Second}) {
-		t.Fatalf("slept %v", slept)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		var seen ticks
+		var slept []time.Duration
+		code := cli.ServeLoop(ctx, 7*time.Second, false, fixed("/a", "/b"),
+			func(b boards.Board) error { seen.add(b.Path); return nil },
+			func(_ context.Context, d time.Duration) {
+				synctest.Wait() // a board whose tick has not returned would be skipped
+				slept = append(slept, d)
+				if len(slept) == 2 {
+					cancel()
+				}
+			}, &bytes.Buffer{})
+		if ticked := seen.sorted(); code != 0 || !reflect.DeepEqual(ticked, []string{"/a", "/a", "/b", "/b"}) {
+			t.Fatalf("exit %d, ticked %v", code, ticked)
+		}
+		if !reflect.DeepEqual(slept, []time.Duration{7 * time.Second, 7 * time.Second}) {
+			t.Fatalf("slept %v", slept)
+		}
+	})
 }
 
 func TestServeReportsAPanickingBoardAndTicksTheOthers(t *testing.T) {
@@ -144,29 +144,28 @@ func TestServeReportsAPanickingBoardAndTicksTheOthers(t *testing.T) {
 }
 
 func TestServeReloadsRegistry(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "boards.toml")
-	if _, err := boards.AddReport(path, "/a"); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	var seen ticks
-	n := 0
-	cli.ServeLoop(ctx, time.Second, false, func() (*boards.Registry, error) { return boards.Load(path) },
-		func(b boards.Board) error { seen.add(b.Path); return nil },
-		func(context.Context, time.Duration) {
-			// The pass's ticks end first: a board still ticking would be skipped.
-			for end := time.Now().Add(serveBound); len(seen.sorted()) < n+1 && time.Now().Before(end); {
-				time.Sleep(time.Millisecond)
-			}
-			if n++; n == 1 {
-				boards.AddReport(path, "/b")
-			} else {
-				cancel()
-			}
-		}, &bytes.Buffer{})
-	if ticked, want := seen.sorted(), []string{"/a", "/a", "/b"}; !reflect.DeepEqual(ticked, want) {
-		t.Fatalf("ticked %v, want %v", ticked, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "boards.toml")
+		if _, err := boards.AddReport(path, "/a"); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		var seen ticks
+		n := 0
+		cli.ServeLoop(ctx, time.Second, false, func() (*boards.Registry, error) { return boards.Load(path) },
+			func(b boards.Board) error { seen.add(b.Path); return nil },
+			func(context.Context, time.Duration) {
+				synctest.Wait() // a board whose tick has not returned would be skipped
+				if n++; n == 1 {
+					boards.AddReport(path, "/b")
+				} else {
+					cancel()
+				}
+			}, &bytes.Buffer{})
+		if ticked, want := seen.sorted(), []string{"/a", "/a", "/b"}; !reflect.DeepEqual(ticked, want) {
+			t.Fatalf("ticked %v, want %v", ticked, want)
+		}
+	})
 }
 
 func TestServeEmptyOrBadRegistry(t *testing.T) {
