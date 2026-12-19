@@ -140,6 +140,9 @@ func within(dir, path string) bool {
 
 // packageCommand is how the package manager that owns exe removes it.
 func packageCommand(ctx context.Context, exe string) string {
+	if strings.Contains(exe, "/Cellar/berimbau/") { // where every Homebrew keeps a formula's files
+		return "brew services stop berimbau; brew uninstall berimbau"
+	}
 	if _, err := exec.LookPath("dpkg"); err == nil && exec.CommandContext(ctx, "dpkg", "-S", exe).Run() == nil {
 		return "sudo apt remove berimbau"
 	}

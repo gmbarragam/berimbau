@@ -2,7 +2,8 @@ usage: berimbau service install|uninstall|status [--json]
 
 Runs 'berimbau serve' as a systemd user unit (berimbau.service), so every
 registered board ticks in the background and after a reboot. Linux only: on
-macOS every subcommand says 'not supported yet' (launchd) and exits 1. A
+macOS every subcommand says 'not supported yet' (launchd) and exits 1; there,
+a berimbau installed with Homebrew has 'brew services start berimbau'. A
 person's command: refused inside an agent or a check.
 
 Stopping, restarting or crashing the service leaves runs in flight running (the

@@ -218,7 +218,7 @@ func TestServiceDarwin(t *testing.T) {
 	defer cli.SetGOOS("darwin")()
 	for _, sub := range []string{"install", "uninstall", "status"} {
 		_, errOut, code := service(sub)
-		if code != 1 || !strings.Contains(errOut, "not supported yet on macOS (launchd)") {
+		if code != 1 || !strings.Contains(errOut, "not supported yet on macOS (launchd); with Homebrew, run: brew services start berimbau") {
 			t.Errorf("%s: exit %d:\n%s", sub, code, errOut)
 		}
 	}

@@ -271,6 +271,20 @@ func TestUninstallKeepsPackageBinary(t *testing.T) {
 	}
 }
 
+func TestUninstallNamesHomebrewsCommand(t *testing.T) {
+	newMachine(t)
+	keg := filepath.Join(t.TempDir(), "Cellar", "berimbau", "0.3.0", "bin", "berimbau")
+	write(t, keg, "binary", 0o755)
+	cli.SetUninstallHooks(keg, func(any) bool { return false })
+	out, errOut, code := uninstall("", "--yes")
+	if code != 0 || !strings.Contains(out, "run: brew services stop berimbau; brew uninstall berimbau\n") {
+		t.Fatalf("exit %d:\n%s%s", code, out, errOut)
+	}
+	if !exists(keg) {
+		t.Error("Homebrew's binary was deleted")
+	}
+}
+
 func TestUninstallTwiceIsFine(t *testing.T) {
 	m := newMachine(t)
 	if _, errOut, code := uninstall("", "--yes"); code != 0 {

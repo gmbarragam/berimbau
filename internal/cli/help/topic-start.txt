@@ -116,8 +116,9 @@ To write a board by hand, this is the smallest one:
       Runs berimbau serve as a systemd user unit that survives reboot, so
       boards keep running with no terminal open. Once per machine: it runs
       every registered board, and init registers the project. It is for Linux
-      and WSL with systemd user services. On macOS (there is no launchd unit
-      yet), or without them (some WSL setups), run berimbau serve in a
+      and WSL with systemd user services. On macOS, if Homebrew
+      installed berimbau, run brew services start berimbau instead. Otherwise,
+      or without those services (some WSL setups), run berimbau serve in a
       terminal instead: it ticks every registered board, forever, and skips a
       board that fails. serve blocks, so run add in another terminal.
       berimbau help service has the rest.
