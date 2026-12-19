@@ -16,7 +16,7 @@ import (
 )
 
 // printVersion is `version`: the version and commit this binary was built with.
-func printVersion(args []string, stdout, stderr io.Writer, _ NewRepo) int {
+func printVersion(_ context.Context, args []string, stdout, stderr io.Writer, _ NewRepo) int {
 	a, err := parse("version", ownSpecs["version"], args)
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau version: %v\nusage: berimbau version [--json]\n", err)
@@ -35,7 +35,7 @@ func printVersion(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 }
 
 // upgradeCmd is `upgrade [--from <checkout>]`.
-func upgradeCmd(args []string, stdout, stderr io.Writer, _ NewRepo) int {
+func upgradeCmd(ctx context.Context, args []string, stdout, stderr io.Writer, _ NewRepo) int {
 	a, err := parse("upgrade", ownSpecs["upgrade"], args)
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau upgrade: %v\nusage: berimbau upgrade [--from <checkout>]\n", err)
@@ -56,7 +56,7 @@ func upgradeCmd(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return exitCode(stderr, "upgrade", err)
 	}
 	oldVersion, oldCommit := engine.Version, engine.Commit
-	res, err := upgrade.Run(context.Background(), upgrade.Options{
+	res, err := upgrade.Run(ctx, upgrade.Options{
 		From:       a.from,
 		Installed:  installed,
 		RecordPath: filepath.Join(filepath.Dir(cfgPath), "upgrade-from"),
@@ -73,7 +73,7 @@ func upgradeCmd(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 	fmt.Fprintf(stdout, "from: %s (commit %s)\n", oldVersion, oldCommit)
 	fmt.Fprintf(stdout, "to:   %s (commit %s)\n", res.Version, res.Commit)
 	fmt.Fprintf(stdout, "installed: %s\n", res.Installed)
-	err = restartService(context.Background(), stdout)
+	err = restartService(ctx, stdout)
 	fmt.Fprintln(stdout, "a running 'tick --watch' keeps the old version until you restart it")
 	return exitCode(stderr, "upgrade", err)
 }

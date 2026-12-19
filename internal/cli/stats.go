@@ -55,7 +55,7 @@ type boardStats struct {
 
 // statsCmd reports each registered board's counts in a window. It writes no event, takes
 // no lock and never runs gh.
-func statsCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
+func statsCmd(ctx context.Context, args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	a, err := parse("stats", ownSpecs["stats"], args)
 	if err != nil {
 		fmt.Fprintf(stderr, "berimbau stats: %v\n%s\n", err, statsUsage)
@@ -72,7 +72,6 @@ func statsCmd(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 		fmt.Fprintln(stdout, "no boards registered (berimbau init registers one)")
 		return exitOK
 	}
-	ctx := context.Background()
 	w := stats.Since(time.Now(), a.since)
 	var reads []boardStats
 	code := exitOK

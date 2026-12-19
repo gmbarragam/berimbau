@@ -21,7 +21,7 @@ var desktop = notify.Desktop
 
 // notifyDesktop is `berimbau notify-desktop`, the program of the notifier init offers.
 // It opens no board, writes no event and runs no notifier pass.
-func notifyDesktop(args []string, stdin io.Reader, stdout, stderr io.Writer, _ NewRepo) int {
+func notifyDesktop(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, _ NewRepo) int {
 	a, err := parse("notify-desktop", ownSpecs["notify-desktop"], args)
 	if err == nil && a.json {
 		err = errors.New("notify-desktop has no --json")
@@ -37,7 +37,7 @@ func notifyDesktop(args []string, stdin io.Reader, stdout, stderr io.Writer, _ N
 		title, body, ok, err = notify.Message(payload)
 	}
 	if err == nil && ok {
-		err = notify.Show(context.Background(), goos, title, body)
+		err = notify.Show(ctx, goos, title, body)
 	}
 	return exitCode(stderr, "notify-desktop", err)
 }

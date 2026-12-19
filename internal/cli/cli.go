@@ -334,25 +334,23 @@ func removedName(name string) string {
 // ownCommands are the commands that do not run on an opened engine as commands do:
 // each reads its own arguments.
 var ownCommands = map[string]ownCommand{
-	"help":           noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int { return help(args, stdout, stderr) }),
-	"init":           withStdin(initCmd),
-	"notify-desktop": withStdin(notifyDesktop),
-	"tick":           noStdinCtx(tick),
-	"report": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
-		return printReport(args, stdout, stderr)
+	"help": noStdin(func(_ context.Context, args []string, stdout, stderr io.Writer, _ NewRepo) int {
+		return help(args, stdout, stderr)
 	}),
-	"stats":     noStdin(statsCmd),
-	"lessons":   noStdin(lessonsCmd),
-	"flow":      noStdin(printFlow),
-	"version":   noStdin(printVersion),
-	"upgrade":   noStdin(upgradeCmd),
-	"uninstall": withStdin(uninstallCmd),
-	"serve":     noStdinCtx(serveCmd),
-	"service":   noStdin(serviceCmd),
-	"graph": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
-		return printGraph(args, stdout, stderr)
-	}),
-	"boards": withStdin(boardsCmd),
+	"init":           initCmd,
+	"notify-desktop": notifyDesktop,
+	"tick":           noStdin(tick),
+	"report":         noStdin(printReport),
+	"stats":          noStdin(statsCmd),
+	"lessons":        noStdin(lessonsCmd),
+	"flow":           noStdin(printFlow),
+	"version":        noStdin(printVersion),
+	"upgrade":        noStdin(upgradeCmd),
+	"uninstall":      uninstallCmd,
+	"serve":          noStdin(serveCmd),
+	"service":        noStdin(serviceCmd),
+	"graph":          noStdin(printGraph),
+	"boards":         boardsCmd,
 }
 
 // ownSpecs is what each of ownCommands takes, for parse; help reads its own arguments.
@@ -377,24 +375,10 @@ var ownSpecs = map[string]command{
 // child of the command in a trace.
 type ownCommand func(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int
 
-// noStdin is run as an ownCommand that reads no input and has no use for the context.
-func noStdin(run func(args []string, stdout, stderr io.Writer, newRepo NewRepo) int) ownCommand {
-	return func(_ context.Context, args []string, _ io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
-		return run(args, stdout, stderr, newRepo)
-	}
-}
-
-// noStdinCtx is run as an ownCommand that reads no input.
-func noStdinCtx(run func(ctx context.Context, args []string, stdout, stderr io.Writer, newRepo NewRepo) int) ownCommand {
+// noStdin is run as an ownCommand that reads no input.
+func noStdin(run func(ctx context.Context, args []string, stdout, stderr io.Writer, newRepo NewRepo) int) ownCommand {
 	return func(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
 		return run(ctx, args, stdout, stderr, newRepo)
-	}
-}
-
-// withStdin is run as an ownCommand that reads input and has no use for the context.
-func withStdin(run func(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int) ownCommand {
-	return func(_ context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
-		return run(args, stdin, stdout, stderr, newRepo)
 	}
 }
 
@@ -674,7 +658,7 @@ func tickOnce(ctx context.Context, asJSON, wantLive, forever bool, stdout, stder
 
 // printReport writes a card's report. It takes no lock, writes nothing, and reads
 // neither the board nor the runs directory, so it also skips the page cache there.
-func printReport(args []string, stdout, stderr io.Writer) int {
+func printReport(ctx context.Context, args []string, stdout, stderr io.Writer, _ NewRepo) int {
 	a, err := parse("report", ownSpecs["report"], args)
 	if err == nil && a.json {
 		err = errors.New("report has no --json")
@@ -683,7 +667,6 @@ func printReport(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "berimbau report: %v\nusage: berimbau report <card> [--pr-body]\n", err)
 		return exitInvalid
 	}
-	ctx := context.Background()
 	err = func() error {
 		root, err := jobProjectRoot() // agents run it in the card's workspace
 		if err != nil {
@@ -721,7 +704,7 @@ func printReport(args []string, stdout, stderr io.Writer) int {
 
 // printFlow writes the loaded board's flow map. It reads board.toml and the
 // checkout's git state and nothing else: no config.toml, no store, no lock.
-func printFlow(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
+func printFlow(ctx context.Context, args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	a, err := parse("flow", ownSpecs["flow"], args)
 	if err == nil && !a.json {
 		err = errors.New("--json is required: flow has no text output")
@@ -739,7 +722,7 @@ func printFlow(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 		if err != nil {
 			return err
 		}
-		local, err := newRepo(root).Local(context.Background())
+		local, err := newRepo(root).Local(ctx)
 		if err != nil {
 			return err
 		}
@@ -756,7 +739,7 @@ var graphFormats = map[string]func(*board.Board, *graph.Trail) []byte{
 // printGraph draws the loaded board, with --card the card's trail on it. It takes no
 // lock and writes nothing; without --card it reads board.toml alone, and with it the
 // store as report does, skipping the page cache.
-func printGraph(args []string, stdout, stderr io.Writer) int {
+func printGraph(ctx context.Context, args []string, stdout, stderr io.Writer, _ NewRepo) int {
 	a, err := parse("graph", ownSpecs["graph"], args)
 	switch {
 	case err != nil:
@@ -771,7 +754,6 @@ func printGraph(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "berimbau graph: %v\nusage: berimbau graph [--card <card>] [--format mermaid|dot|text]\n", err)
 		return exitInvalid
 	}
-	ctx := context.Background()
 	err = func() error {
 		root, err := projectRoot()
 		if err != nil {

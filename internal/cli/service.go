@@ -31,7 +31,7 @@ var serviceActions = map[string]func(ctx context.Context, stdout io.Writer, asJS
 }
 
 // serviceCmd is `service install|uninstall|status`: serve under `systemctl --user`.
-func serviceCmd(args []string, stdout, stderr io.Writer, _ NewRepo) int {
+func serviceCmd(ctx context.Context, args []string, stdout, stderr io.Writer, _ NewRepo) int {
 	a, err := parse("service", ownSpecs["service"], args)
 	var action func(context.Context, io.Writer, bool) error
 	if err == nil {
@@ -54,7 +54,7 @@ func serviceCmd(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		fmt.Fprintln(stderr, "berimbau service: not supported yet on macOS (launchd)")
 		return exitInvalid
 	}
-	return exitCode(stderr, "service", action(context.Background(), stdout, a.json))
+	return exitCode(stderr, "service", action(ctx, stdout, a.json))
 }
 
 func serviceInstall(ctx context.Context, stdout io.Writer) error {

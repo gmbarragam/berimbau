@@ -152,6 +152,27 @@ func TestTraceChildrenOfCommand(t *testing.T) {
 	}
 }
 
+// TestTraceOwnCommandsHaveOneRoot: the commands that open no engine of their own run
+// their work under the command span too.
+func TestTraceOwnCommandsHaveOneRoot(t *testing.T) {
+	b := two(t)[1]
+	for _, args := range [][]string{{"stats"}, {"lessons"}, {"flow", "--json"}, {"boards"}} {
+		t.Run(args[0], func(t *testing.T) {
+			dir := traceFresh(t)
+			b.ok(args...)
+			spans, _ := traceOf(t, dir)
+			if len(spans) < 2 {
+				t.Fatalf("only %+v: the command recorded no work", spans)
+			}
+			for _, s := range spans {
+				if s.Parent == 0 && s.Name != "command" {
+					t.Errorf("%s is a root, not under the command", s.Name)
+				}
+			}
+		})
+	}
+}
+
 func TestTraceStatusUnder10KB(t *testing.T) {
 	p, _ := withCards(t, 200, "plain title")
 	dir := traceFresh(t)

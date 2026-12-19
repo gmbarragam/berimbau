@@ -48,7 +48,7 @@ type scanNoBoard struct {
 var scanSpec = command{max: 1, flags: "interactive depth"}
 
 // scanCmd is `boards scan`. It opens no engine and no store, and without -i writes nothing.
-func scanCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
+func scanCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
 	a, err := parse("boards", scanSpec, args)
 	switch {
 	case err != nil:
@@ -76,7 +76,7 @@ func scanCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo N
 	if len(a.pos) > 0 {
 		dir = a.pos[0]
 	}
-	res, err := scan(context.Background(), dir, a.depth, stderr, newRepo)
+	res, err := scan(ctx, dir, a.depth, stderr, newRepo)
 	if err != nil {
 		return exitCode(stderr, "boards", err)
 	}
@@ -89,7 +89,7 @@ func scanCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo N
 	if !a.interactive {
 		return exitOK
 	}
-	return pickBoards(res, newGuide(stdin, stdout), stderr, newRepo)
+	return pickBoards(ctx, res, newGuide(stdin, stdout), stderr, newRepo)
 }
 
 // scan groups the repositories under dir, at most depth directories down.
@@ -271,7 +271,7 @@ func printScan(w io.Writer, res scanResult) error {
 
 // pickBoards asks what to do with each repository that has no registered board. A pick
 // that fails is said and the next is still asked; the end of the input stops.
-func pickBoards(res scanResult, g guide, stderr io.Writer, newRepo NewRepo) int {
+func pickBoards(ctx context.Context, res scanResult, g guide, stderr io.Writer, newRepo NewRepo) int {
 	code := exitOK
 	// failed reports err and whether to stop.
 	failed := func(path string, err error) (stop bool) {
@@ -315,7 +315,7 @@ func pickBoards(res scanResult, g guide, stderr io.Writer, newRepo NewRepo) int 
 			{"skip", "skip", "leave it"},
 		})
 		if err == nil && pick == "setup" {
-			err = setUp(r.Path, g, newRepo)
+			err = setUp(ctx, r.Path, g, newRepo)
 		}
 		if failed(r.Path, err) {
 			return code
@@ -326,7 +326,7 @@ func pickBoards(res scanResult, g guide, stderr io.Writer, newRepo NewRepo) int 
 
 // setUp runs the guided init in dir. It changes into it, as the guide's update and trial
 // card find the project from the working directory, and changes back.
-func setUp(dir string, g guide, newRepo NewRepo) (err error) {
+func setUp(ctx context.Context, dir string, g guide, newRepo NewRepo) (err error) {
 	o, err := initArgs(nil)
 	if err != nil {
 		return err
@@ -339,7 +339,7 @@ func setUp(dir string, g guide, newRepo NewRepo) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, os.Chdir(wd)) }()
-	return initGuide(context.Background(), dir, o, g, newRepo)
+	return initGuide(ctx, dir, o, g, newRepo)
 }
 
 // addBoard registers the project at or above path, paused when asked, in one write of

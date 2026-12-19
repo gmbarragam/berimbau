@@ -5,6 +5,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -41,7 +42,7 @@ func githubHost(remote string) bool {
 
 // githubUsable says whether the pull request steps can work in dir, and why. gh runs
 // only for a GitHub origin.
-func githubUsable(dir, origin string) (bool, string) {
+func githubUsable(ctx context.Context, dir, origin string) (bool, string) {
 	switch {
 	case origin == "":
 		return false, "there is no origin remote"
@@ -51,7 +52,7 @@ func githubUsable(dir, origin string) (bool, string) {
 	if _, err := exec.LookPath("gh"); err != nil {
 		return false, "origin is on GitHub but gh is not on PATH"
 	}
-	if _, err := gh(dir, "repo", "view", "--json", "name"); err != nil {
+	if _, err := gh(ctx, dir, "repo", "view", "--json", "name"); err != nil {
 		return false, "origin is on GitHub but gh repo view failed: " + err.Error()
 	}
 	return true, "origin is on GitHub and gh works"

@@ -65,12 +65,12 @@ func GuideService(in io.Reader, out io.Writer) error {
 // writes for the answers.
 func GuideBoard(in *bufio.Reader, out io.Writer, dir string) error {
 	g := guide{in: in, out: out}
-	o, err := g.questions(dir, "", initOptions{runner: "claude"})
+	o, err := g.questions(context.Background(), dir, "", initOptions{runner: "claude"})
 	if err != nil {
 		return err
 	}
 	o.base = "main"
-	_, _, err = writeBoard(dir, "", o, out, g.notifier)
+	_, _, err = writeBoard(context.Background(), dir, "", o, out, g.notifier)
 	return err
 }
 

@@ -139,8 +139,8 @@ func (g guide) notifier(bool) (bool, error) {
 }
 
 // questions fills o from the person's answers. o.base is set.
-func (g guide) questions(dir, originURL string, o initOptions) (initOptions, error) {
-	usable, reason := githubUsable(dir, originURL)
+func (g guide) questions(ctx context.Context, dir, originURL string, o initOptions) (initOptions, error) {
+	usable, reason := githubUsable(ctx, dir, originURL)
 	def := platformLocal
 	if usable {
 		def = platformGithub
@@ -230,11 +230,11 @@ func initGuide(ctx context.Context, dir string, o initOptions, g guide, newRepo 
 	if err != nil {
 		return err
 	}
-	if o, err = g.questions(dir, origin.URL, o); err != nil {
+	if o, err = g.questions(ctx, dir, origin.URL, o); err != nil {
 		return err
 	}
 	fmt.Fprintln(stdout)
-	o, gitignore, err := writeBoard(dir, origin.URL, o, stdout, g.notifier)
+	o, gitignore, err := writeBoard(ctx, dir, origin.URL, o, stdout, g.notifier)
 	if err != nil {
 		return err
 	}

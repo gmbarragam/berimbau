@@ -205,3 +205,39 @@ func TestScanReportsSignals(t *testing.T) {
 		}
 	}
 }
+
+// looseContexts reports each call of context.Background or context.TODO in src.
+func looseContexts(t *testing.T, name, src string) (found int, reports []string) {
+	t.Helper()
+	calls(t, name, src, func(line int, fun ast.Expr, _ []ast.Expr) {
+		s, ok := fun.(*ast.SelectorExpr)
+		if !ok {
+			return
+		}
+		if x, ok := s.X.(*ast.Ident); !ok || x.Name != "context" || s.Sel.Name != "Background" && s.Sel.Name != "TODO" {
+			return
+		}
+		found++
+		reports = append(reports, fmt.Sprintf("%s:%d: context.%s: take the command's ctx, so its work is under the command in a trace", name, line, s.Sel.Name))
+	})
+	return found, reports
+}
+
+func TestOnlyMainMakesAContext(t *testing.T) {
+	const main = "internal/cli/cli.go"
+	for name, src := range production(t) {
+		if path.Dir(name) != "internal/cli" {
+			continue
+		}
+		n, reports := looseContexts(t, name, src)
+		if name == main && n == 1 {
+			continue // Main's own
+		}
+		if name == main && n == 0 {
+			t.Error("found no context.Background in cli.go: the scan sees nothing")
+		}
+		for _, r := range reports {
+			t.Error(r)
+		}
+	}
+}

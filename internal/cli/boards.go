@@ -49,9 +49,9 @@ var boardsActions = map[string]boardsAction{"pause": actPause, "resume": actResu
 
 // boardsCmd is `boards`: list the machine's boards, pause, resume, remove or add one, or
 // scan a directory for them.
-func boardsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
+func boardsCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
 	if len(args) > 0 && args[0] == "scan" {
-		return scanCmd(args[1:], stdin, stdout, stderr, newRepo)
+		return scanCmd(ctx, args[1:], stdin, stdout, stderr, newRepo)
 	}
 	a, err := parse("boards", ownSpecs["boards"], args)
 	var act boardsAction
@@ -62,7 +62,7 @@ func boardsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo
 	switch {
 	case err != nil:
 	case len(a.pos) == 0:
-		return listBoards(a.json, stdout, stderr, newRepo)
+		return listBoards(ctx, a.json, stdout, stderr, newRepo)
 	case !known:
 		err = fmt.Errorf("unknown subcommand %q", a.pos[0])
 	case len(a.pos) < 2 && act != actAdd:
@@ -84,14 +84,14 @@ func boardsCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo
 		return exitCode(stderr, "boards", boardsAdd(stdout, path, a.json))
 	}
 	if act == actRemove {
-		return exitCode(stderr, "boards", removeBoard(stdout, newRepo, a.pos[1], a.json))
+		return exitCode(stderr, "boards", removeBoard(ctx, stdout, newRepo, a.pos[1], a.json))
 	}
 	return exitCode(stderr, "boards", setPaused(stdout, a.pos[1], act == actPause, a.json))
 }
 
 // removeBoard is boards remove: it drops the board's table from boards.toml and nothing
 // else, no event and nothing in the project. A running card of the board stops it.
-func removeBoard(w io.Writer, newRepo NewRepo, arg string, asJSON bool) error {
+func removeBoard(ctx context.Context, w io.Writer, newRepo NewRepo, arg string, asJSON bool) error {
 	file, err := boards.DefaultPath()
 	if err != nil {
 		return err
@@ -119,7 +119,7 @@ func removeBoard(w io.Writer, newRepo NewRepo, arg string, asJSON bool) error {
 		return err
 	}
 	name := real.Name(b)
-	if err := refuseRunning(name, b, newRepo); err != nil {
+	if err := refuseRunning(ctx, name, b, newRepo); err != nil {
 		return err
 	}
 	raw, err := boards.Load(file)
@@ -142,14 +142,14 @@ func removeBoard(w io.Writer, newRepo NewRepo, arg string, asJSON bool) error {
 
 // refuseRunning is an error naming every running card of b, or when b does not read. A
 // board without .berimbau/ has no cards.
-func refuseRunning(name string, b boards.Board, newRepo NewRepo) error {
+func refuseRunning(ctx context.Context, name string, b boards.Board, newRepo NewRepo) error {
 	if !hasBoard(b.Path) {
 		return nil
 	}
 	e, err := openChecked(b.Path, b.Config, newRepo, false)
 	var o engine.Overview
 	if err == nil {
-		o, err = e.Overview(context.Background(), false)
+		o, err = e.Overview(ctx, false)
 	}
 	if err != nil {
 		return fmt.Errorf("cannot remove %s: cannot tell whether a card is running: %w", name, err)
@@ -269,7 +269,7 @@ type listedBoard struct {
 }
 
 // listBoards reads every registered board, in file order, as allBoards does.
-func listBoards(asJSON bool, stdout, stderr io.Writer, newRepo NewRepo) int {
+func listBoards(ctx context.Context, asJSON bool, stdout, stderr io.Writer, newRepo NewRepo) int {
 	reg, err := boards.LoadDefault()
 	if err != nil {
 		return exitCode(stderr, "boards", err)
@@ -279,7 +279,7 @@ func listBoards(asJSON bool, stdout, stderr io.Writer, newRepo NewRepo) int {
 	for _, b := range reg.Boards {
 		l := listedBoard{Name: reg.Name(b), Path: b.Path, State: boardState(b), Paused: b.Paused}
 		if l.State != "missing" {
-			if err := l.count(b, newRepo); err != nil {
+			if err := l.count(ctx, b, newRepo); err != nil {
 				l.Error = err.Error()
 				code = codeOfBoard(code, err)
 			}
@@ -301,12 +301,12 @@ func listBoards(asJSON bool, stdout, stderr io.Writer, newRepo NewRepo) int {
 }
 
 // count fills in the counts of the board at b.
-func (l *listedBoard) count(b boards.Board, newRepo NewRepo) error {
+func (l *listedBoard) count(ctx context.Context, b boards.Board, newRepo NewRepo) error {
 	e, err := openChecked(b.Path, b.Config, newRepo, false)
 	if err != nil {
 		return err
 	}
-	o, err := e.Overview(context.Background(), false)
+	o, err := e.Overview(ctx, false)
 	if err != nil {
 		return err
 	}

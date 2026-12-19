@@ -44,7 +44,7 @@ type uninstallPlan struct {
 }
 
 // uninstallCmd is `uninstall [--yes]`.
-func uninstallCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
+func uninstallCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
 	a, err := parse("uninstall", ownSpecs["uninstall"], args)
 	if err == nil && a.json {
 		err = errors.New("--json is not accepted: uninstall prints text")
@@ -56,7 +56,6 @@ func uninstallCmd(args []string, stdin io.Reader, stdout, stderr io.Writer, newR
 	if os.Getenv("BERIMBAU_CONTRACT") != "" {
 		return exitCode(stderr, "uninstall", errors.New("people commands cannot run inside an agent or a check"))
 	}
-	ctx := context.Background()
 	p, err := planUninstall(ctx, newRepo)
 	if err != nil {
 		return exitCode(stderr, "uninstall", err)
