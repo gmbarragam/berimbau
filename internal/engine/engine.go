@@ -24,6 +24,7 @@ import (
 	"berimbau/internal/ids"
 	"berimbau/internal/page"
 	"berimbau/internal/proc"
+	"berimbau/internal/spantrace"
 	"berimbau/internal/stamp"
 	"berimbau/internal/state"
 	"berimbau/internal/store"
@@ -378,10 +379,15 @@ func (e *Engine) status(ctx context.Context) ([]View, Env, eventlog.History, err
 	if err != nil {
 		return nil, Env{}, eventlog.History{}, err
 	}
+	_, sp := spantrace.Start(ctx, spantrace.Fold)
+	defer sp.End()
 	views := make([]View, len(snap.Cards))
+	events := 0
 	for i, h := range snap.Cards {
 		views[i] = e.view(state.Fold(h), env)
+		events += len(h.Records)
 	}
+	sp.Add(spantrace.Events, int64(events))
 	return views, env, snap.Board, nil
 }
 
