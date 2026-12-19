@@ -16,6 +16,8 @@ type span struct {
 	Name   string           `json:"name"`
 	ID     uint64           `json:"id"`
 	Parent uint64           `json:"parent"`
+	Start  int64            `json:"start"`
+	Dur    int64            `json:"dur"`
 	Attrs  map[string]int64 `json:"attrs"`
 }
 

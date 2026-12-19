@@ -16,6 +16,7 @@ import (
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
 	"berimbau/internal/notify"
+	"berimbau/internal/spantrace"
 	"berimbau/internal/state"
 )
 
@@ -36,7 +37,7 @@ func (e *Engine) Notify(ctx context.Context) (warnings []string, err error) {
 		// replay what happened meanwhile.
 		return nil, notify.Remove(dir)
 	}
-	unlock, err := lock(filepath.Join(dir, ".lock"), 0)
+	unlock, err := lock(ctx, notifyLock, filepath.Join(dir, ".lock"), 0)
 	if errors.Is(err, errLockHeld) {
 		return nil, nil
 	}
@@ -80,7 +81,7 @@ func (e *Engine) Notify(ctx context.Context) (warnings []string, err error) {
 		}
 		e.at("before notifier exec")
 		for _, s := range sends {
-			if err := e.send(d, s); err != nil {
+			if err := e.send(ctx, d, s); err != nil {
 				warnings = append(warnings, e.notifyFailed(dir, s.n.Name, d.ID, err))
 			}
 			e.at("after notifier exec")
@@ -198,9 +199,13 @@ type notifyCard struct {
 
 // send hands d to one notifier, telling it which board: the project's real root is in
 // the payload, in BERIMBAU_PROJECT and is where the notifier runs.
-func (e *Engine) send(d candidate, s delivery) error {
+func (e *Engine) send(ctx context.Context, d candidate, s delivery) error {
 	board := boards.Real(e.d.Root)
-	return notify.Run(s.n, board, d.payload(s, board))
+	_, sp := spantrace.Start(ctx, spantrace.NotifyProcess)
+	err := notify.Run(s.n, board, d.payload(s, board))
+	sp.Add(spantrace.Exit, spantrace.ExitCode(err))
+	sp.End()
+	return err
 }
 
 // payload is the JSON object a notifier reads on stdin.

@@ -335,9 +335,9 @@ func removedName(name string) string {
 // each reads its own arguments.
 var ownCommands = map[string]ownCommand{
 	"help":           noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int { return help(args, stdout, stderr) }),
-	"init":           initCmd,
-	"notify-desktop": notifyDesktop,
-	"tick":           noStdin(tick),
+	"init":           withStdin(initCmd),
+	"notify-desktop": withStdin(notifyDesktop),
+	"tick":           noStdinCtx(tick),
 	"report": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printReport(args, stdout, stderr)
 	}),
@@ -346,13 +346,13 @@ var ownCommands = map[string]ownCommand{
 	"flow":      noStdin(printFlow),
 	"version":   noStdin(printVersion),
 	"upgrade":   noStdin(upgradeCmd),
-	"uninstall": uninstallCmd,
-	"serve":     noStdin(serveCmd),
+	"uninstall": withStdin(uninstallCmd),
+	"serve":     noStdinCtx(serveCmd),
 	"service":   noStdin(serviceCmd),
 	"graph": noStdin(func(args []string, stdout, stderr io.Writer, _ NewRepo) int {
 		return printGraph(args, stdout, stderr)
 	}),
-	"boards": boardsCmd,
+	"boards": withStdin(boardsCmd),
 }
 
 // ownSpecs is what each of ownCommands takes, for parse; help reads its own arguments.
@@ -373,12 +373,28 @@ var ownSpecs = map[string]command{
 	"boards":         {max: 2},
 }
 
-type ownCommand func(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int
+// ownCommand takes the command's span context first, so what it opens and runs is a
+// child of the command in a trace.
+type ownCommand func(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int
 
-// noStdin is run as an ownCommand that reads no input.
+// noStdin is run as an ownCommand that reads no input and has no use for the context.
 func noStdin(run func(args []string, stdout, stderr io.Writer, newRepo NewRepo) int) ownCommand {
-	return func(args []string, _ io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
+	return func(_ context.Context, args []string, _ io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
 		return run(args, stdout, stderr, newRepo)
+	}
+}
+
+// noStdinCtx is run as an ownCommand that reads no input.
+func noStdinCtx(run func(ctx context.Context, args []string, stdout, stderr io.Writer, newRepo NewRepo) int) ownCommand {
+	return func(ctx context.Context, args []string, _ io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
+		return run(ctx, args, stdout, stderr, newRepo)
+	}
+}
+
+// withStdin is run as an ownCommand that reads input and has no use for the context.
+func withStdin(run func(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int) ownCommand {
+	return func(_ context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
+		return run(args, stdin, stdout, stderr, newRepo)
 	}
 }
 
@@ -464,7 +480,7 @@ func mainRun(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return supervise.Main(args[1])
 	}
 	if run, ok := ownCommands[name]; ok {
-		return run(args[1:], stdin, stdout, stderr, newRepo)
+		return run(ctx, args[1:], stdin, stdout, stderr, newRepo)
 	}
 	cmd, ok := commands[name]
 	if !ok {
@@ -485,10 +501,10 @@ func mainRun(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return exitInvalid
 	}
 	if a.all {
-		return allBoards(name, a, stdout, stderr, newRepo)
+		return allBoards(ctx, name, a, stdout, stderr, newRepo)
 	}
 	if a.interactive {
-		return interactiveInbox(a, stdin, stdout, stderr, newRepo)
+		return interactiveInbox(ctx, a, stdin, stdout, stderr, newRepo)
 	}
 	a.in, a.out = stdin, stdout
 	if a.json {
@@ -524,7 +540,7 @@ func mainRun(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 			fmt.Fprintf(w, "berimbau status: warning: the board does not load, so no card advances: %v\n", boardErr)
 		}
 		if cmd.writes {
-			notifyPass(stderr, name, e)
+			notifyPass(ctx, stderr, name, e)
 		}
 	}
 	return exitCode(stderr, name, err)
@@ -532,8 +548,8 @@ func mainRun(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 
 // notifyPass runs the notifier pass that ends every writing command and tick. Its
 // failures are warnings: they never change the exit code.
-func notifyPass(stderr io.Writer, name string, e *engine.Engine) {
-	warnings, err := e.Notify(context.Background())
+func notifyPass(ctx context.Context, stderr io.Writer, name string, e *engine.Engine) {
+	warnings, err := e.Notify(ctx)
 	if err != nil {
 		warnings = append(warnings, fmt.Sprintf("notifier pass: %v", err))
 	}
@@ -543,7 +559,7 @@ func notifyPass(stderr io.Writer, name string, e *engine.Engine) {
 }
 
 // tick runs one tick, or with --watch keeps running ticks (see watch.go).
-func tick(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
+func tick(ctx context.Context, args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 	a, err := parse("tick", ownSpecs["tick"], args)
 	if err == nil {
 		err = a.watchFlags()
@@ -553,9 +569,9 @@ func tick(args []string, stdout, stderr io.Writer, newRepo NewRepo) int {
 		return exitInvalid
 	}
 	if a.watch {
-		return watch(a, stdout, stderr, newRepo)
+		return watch(ctx, a, stdout, stderr, newRepo)
 	}
-	return tickOnce(a.json, false, false, stdout, stderr, newRepo).code
+	return tickOnce(ctx, a.json, false, false, stdout, stderr, newRepo).code
 }
 
 // tickPass is what one tick, or one idle poll, saw, for the caller that goes on.
@@ -571,8 +587,8 @@ type tickPass struct {
 // forever a run still going here counts too, so that a held card is still collected,
 // timed out or killed. seen fingerprints every card's id and last record, and is not
 // empty even for a board with no cards.
-func look(e *engine.Engine, forever bool) (live bool, seen string, err error) {
-	views, err := e.Status(context.Background())
+func look(ctx context.Context, e *engine.Engine, forever bool) (live bool, seen string, err error) {
+	views, err := e.Status(ctx)
 	if err != nil {
 		return false, "", err
 	}
@@ -587,14 +603,17 @@ func look(e *engine.Engine, forever bool) (live bool, seen string, err error) {
 
 // pollOnce is the idle watch's look at the project: no tick, no notifier pass, no
 // lock and no event written.
-func pollOnce(newRepo NewRepo, stderr io.Writer) tickPass {
+func pollOnce(ctx context.Context, newRepo NewRepo, stderr io.Writer) tickPass {
+	ctx, sp := spantrace.Start(ctx, spantrace.Poll)
+	defer spantrace.Flush()
+	defer sp.End()
 	e, boardErr, err := open(newRepo)
 	if err == nil {
 		err = boardErr
 	}
 	var p tickPass
 	if err == nil {
-		p.live, p.seen, err = look(e, true)
+		p.live, p.seen, err = look(ctx, e, true)
 	}
 	p.code = exitCode(stderr, "tick", err)
 	return p
@@ -604,7 +623,10 @@ func pollOnce(newRepo NewRepo, stderr io.Writer) tickPass {
 // failed on. With wantLive, which is how a watch calls it, it also looks at the board
 // afterwards (see look); without it, it warns of a card whose turn was cut short, since
 // only a watch is sure to run the next tick.
-func tickOnce(asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo NewRepo) tickPass {
+func tickOnce(ctx context.Context, asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo NewRepo) tickPass {
+	ctx, sp := spantrace.Start(ctx, spantrace.Tick)
+	defer spantrace.Flush() // after the span ends: defers run last in, first out
+	defer sp.End()
 	e, boardErr, err := open(newRepo)
 	if err == nil {
 		err = boardErr
@@ -612,7 +634,7 @@ func tickOnce(asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo 
 	if err != nil {
 		return tickPass{code: exitCode(stderr, "tick", err)}
 	}
-	res, err := e.Tick(context.Background())
+	res, err := e.Tick(ctx)
 	if err == nil {
 		for i := range res.Cards {
 			if c := &res.Cards[i]; c.CutShort && !wantLive {
@@ -621,7 +643,7 @@ func tickOnce(asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo 
 		}
 		err = render(stdout, res, asJSON)
 	}
-	notifyPass(stderr, "tick", e)
+	notifyPass(ctx, stderr, "tick", e)
 	if err != nil {
 		return tickPass{code: exitCode(stderr, "tick", err)}
 	}
@@ -636,7 +658,7 @@ func tickOnce(asJSON, wantLive, forever bool, stdout, stderr io.Writer, newRepo 
 		}
 	}
 	if wantLive && p.code == exitOK {
-		p.live, p.seen, err = look(e, forever)
+		p.live, p.seen, err = look(ctx, e, forever)
 		if err != nil {
 			return tickPass{code: exitCode(stderr, "tick", err)}
 		}

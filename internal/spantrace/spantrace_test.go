@@ -113,7 +113,11 @@ func TestStartOffAllocatesNothing(t *testing.T) {
 	t.Setenv("BERIMBAU_TRACE", "")
 	Reset()
 	ctx := context.Background()
-	if n := testing.AllocsPerRun(100, func() { _, s := Start(ctx, LogList); s.End() }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() {
+		_, s := Start(Detach(ctx), LogList)
+		s.Add(Exit, 1)
+		s.End()
+	}); n != 0 {
 		t.Errorf("allocs = %v, want 0", n)
 	}
 }
@@ -392,16 +396,152 @@ func TestPruneOnlyWhenOn(t *testing.T) {
 	}
 }
 
-func TestSpanCap(t *testing.T) {
-	dir := on(t)
+func capAt(t *testing.T, n int) {
+	t.Helper()
 	was := spanCap
-	spanCap = 50
+	spanCap = n
 	t.Cleanup(func() { spanCap = was })
-	for i := 0; i < 80; i++ {
+}
+
+// readAll decodes every line of every file of dir, by file, in name order.
+func readAll(t *testing.T, dir string) [][]line {
+	t.Helper()
+	Flush()
+	var out [][]line
+	for _, f := range files(t, dir) {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ls []line
+		for _, l := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+			var x line
+			if err := json.Unmarshal([]byte(l), &x); err != nil {
+				t.Fatalf("%s: line %q: %v", f, l, err)
+			}
+			ls = append(ls, x)
+		}
+		out = append(out, ls)
+	}
+	return out
+}
+
+func TestRollsAtCap(t *testing.T) {
+	dir := on(t)
+	capAt(t, 3)
+	for i := 0; i < 10; i++ {
 		_, s := Start(context.Background(), Command)
 		s.End()
 	}
-	if n := len(lines(t, dir)); n != 50 {
-		t.Errorf("%d lines, want 50", n)
+	got := readAll(t, dir)
+	if len(got) != 4 {
+		t.Fatalf("%d files, want 4", len(got))
+	}
+	seen := map[uint64]int{}
+	proc := ""
+	for _, f := range got {
+		if len(f) > 3 {
+			t.Errorf("a file has %d lines, cap is 3", len(f))
+		}
+		for _, l := range f {
+			seen[l.ID]++
+			if proc == "" {
+				proc = l.Proc
+			}
+			if l.Proc != proc {
+				t.Errorf("proc %q, want %q in every file", l.Proc, proc)
+			}
+		}
+	}
+	for id := uint64(1); id <= 10; id++ {
+		if seen[id] != 1 {
+			t.Errorf("span %d is in %d files, want 1", id, seen[id])
+		}
+	}
+	for _, f := range files(t, dir) {
+		if !traceName.MatchString(filepath.Base(f)) {
+			t.Errorf("%s does not match the trace name", f)
+		}
+	}
+}
+
+func TestRollKeepsDirCap(t *testing.T) {
+	dir := on(t)
+	capAt(t, 1)
+	was := maxDirSize
+	maxDirSize = 3000
+	t.Cleanup(func() { maxDirSize = was })
+	On() // creates dir
+	keep := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(keep, make([]byte, 5000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		_, s := Start(context.Background(), Command)
+		s.End()
+		time.Sleep(time.Millisecond) // file names are the clock's nanoseconds
+	}
+	Flush()
+	var total int64
+	for _, f := range files(t, dir) {
+		fi, _ := os.Stat(f)
+		total += fi.Size()
+	}
+	if total > 3000+300 { // the file in use may be past the cap by a line
+		t.Errorf("trace files hold %d bytes, cap 3000", total)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Error("a file without the trace name was removed")
+	}
+}
+
+func TestWholeLinesOnFlushBoundary(t *testing.T) {
+	dir := on(t)
+	capAt(t, 1<<20)
+	// Lines that do not divide the buffer: whenever the file is read, it ends in a newline.
+	for i := 0; i < 2000; i++ {
+		_, s := Start(context.Background(), Command)
+		s.End()
+		if i%250 == 0 {
+			b, _ := os.ReadFile(files(t, dir)[0])
+			if len(b) > 0 && b[len(b)-1] != '\n' {
+				t.Fatalf("after %d spans the file ends mid-line", i)
+			}
+		}
+	}
+	if n := len(readAll(t, dir)[0]); n != 2000 {
+		t.Errorf("%d lines, want 2000", n)
+	}
+}
+
+func TestDetachStartsRoot(t *testing.T) {
+	dir := on(t)
+	ctx, parent := Start(context.Background(), Command)
+	_, child := Start(Detach(ctx), Tick)
+	child.End()
+	parent.End()
+	for _, l := range lines(t, dir) {
+		if l.Name == "tick" && l.Parent != 0 {
+			t.Errorf("tick from Detach has parent %d, want 0", l.Parent)
+		}
+	}
+	t.Setenv("BERIMBAU_TRACE", "")
+	Reset()
+	c := context.WithValue(context.Background(), ctxKey{}, 1)
+	if Detach(c) != c {
+		t.Error("Detach with recording off changed the context")
+	}
+}
+
+func TestExitAttr(t *testing.T) {
+	dir := on(t)
+	_, s := Start(context.Background(), Git)
+	s.Add(Exit, 3)
+	s.End()
+	if got := lines(t, dir)[0].Attrs["exit"]; got != 3 {
+		t.Errorf("exit = %d, want 3", got)
+	}
+	if ExitCode(nil) != 0 || ExitCode(os.ErrNotExist) != -1 {
+		t.Error("ExitCode of nil or a non-exit error")
 	}
 }

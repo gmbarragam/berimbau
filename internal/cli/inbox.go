@@ -173,6 +173,7 @@ type prLookup struct{ url, problem string }
 var errQuit = errors.New("quit")
 
 type inbox struct {
+	ctx  context.Context // the command's, so what a session reads and writes is under it in a trace
 	keys *bufio.Reader
 	out  io.Writer
 	size func() winSize // read at each redraw
@@ -190,8 +191,8 @@ type inbox struct {
 
 // inboxSession runs `inbox -i` until the person quits or the input ends, and returns
 // the exit code. open is read again before each reload and each action, as tick does.
-func inboxSession(in io.Reader, out, stderr io.Writer, size func() winSize, open func() (*engine.Engine, error, error)) int {
-	s := &inbox{keys: bufio.NewReader(in), out: out, size: size, open: open, prs: map[string]prLookup{}}
+func inboxSession(ctx context.Context, in io.Reader, out, stderr io.Writer, size func() winSize, open func() (*engine.Engine, error, error)) int {
+	s := &inbox{ctx: ctx, keys: bufio.NewReader(in), out: out, size: size, open: open, prs: map[string]prLookup{}}
 	err := s.run()
 	if errors.Is(err, errQuit) || errors.Is(err, io.EOF) {
 		err = nil
@@ -222,7 +223,7 @@ func (s *inbox) run() error {
 // load reads the inbox again. The selection stays on the same card and kind, else at
 // the same index.
 func (s *inbox) load() error {
-	ctx := context.Background()
+	ctx := s.ctx
 	e, boardErr, err := s.open()
 	if err != nil {
 		return err
@@ -410,7 +411,7 @@ func (s *inbox) edit(row inboxRow) (text string, send bool, err error) {
 // write calls the engine as the command of the same name does, unless the card changed
 // since the row was drawn, then runs the notifier pass and reloads.
 func (s *inbox) write(row inboxRow, a action, do engineCall) error {
-	ctx := context.Background()
+	ctx := s.ctx
 	e, boardErr, err := s.open()
 	if err != nil {
 		return err
@@ -437,7 +438,7 @@ func (s *inbox) write(row inboxRow, a action, do engineCall) error {
 	if err != nil {
 		fmt.Fprintf(&b, "berimbau %s: %v\n", a.name, err)
 	}
-	notifyPass(&b, a.name, e)
+	notifyPass(ctx, &b, a.name, e)
 	s.msg = strings.Split(strings.TrimRight(b.String(), "\n"), "\n")
 	return s.load()
 }
@@ -679,7 +680,7 @@ func windowSize(f *os.File) winSize {
 
 // interactiveInbox is `inbox -i`: it refuses without a person on a terminal, before it
 // opens anything, and runs the session in raw mode.
-func interactiveInbox(a call, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
+func interactiveInbox(ctx context.Context, a call, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
 	var err error
 	switch {
 	case os.Getenv("BERIMBAU_CONTRACT") != "":
@@ -698,6 +699,6 @@ func interactiveInbox(a call, stdin io.Reader, stdout, stderr io.Writer, newRepo
 		return exitCode(stderr, "inbox", err)
 	}
 	defer restore()
-	return inboxSession(in, out, stderr, func() winSize { return windowSize(out) },
+	return inboxSession(ctx, in, out, stderr, func() winSize { return windowSize(out) },
 		func() (*engine.Engine, error, error) { return open(newRepo) })
 }

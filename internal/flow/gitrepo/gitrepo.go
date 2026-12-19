@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"berimbau/internal/flow"
+	"berimbau/internal/spantrace"
 )
 
 // waitDelay is how long a git that ended or was cancelled may keep its pipes open.
@@ -261,7 +262,15 @@ func (r repo) run(ctx context.Context, args ...string) ([]byte, error) {
 	// not wait for it.
 	cmd.WaitDelay = waitDelay
 	// ErrWaitDelay alone means git itself succeeded.
-	if err := cmd.Run(); err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+	_, sp := spantrace.Start(ctx, spantrace.Git)
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		sp.Add(spantrace.Exit, 0)
+	} else {
+		sp.Add(spantrace.Exit, spantrace.ExitCode(err))
+	}
+	sp.End()
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return nil, fmt.Errorf("git %s: %w: %s", args[0], err, msg)
 		}

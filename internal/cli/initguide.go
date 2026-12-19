@@ -337,7 +337,7 @@ func guideUpdate(ctx context.Context, stdout io.Writer, newRepo NewRepo) error {
 		if err == nil {
 			err = render(&out, report, false)
 		}
-		notifyPass(&warnings, "update", e)
+		notifyPass(ctx, &warnings, "update", e)
 		return err
 	}()
 	if err == nil {

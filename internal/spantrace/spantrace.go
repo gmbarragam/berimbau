@@ -10,7 +10,9 @@ package spantrace
 import (
 	"bufio"
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -37,12 +39,61 @@ const (
 	StoreBelowListUnder Name = "store.below.list_under"
 	StoreBelowNames     Name = "store.below.names"
 	StoreBelowCreate    Name = "store.below.create"
+
+	// One pass of a loop.
+	Tick  Name = "tick"  // one tick of tick, tick --watch, serve
+	Poll  Name = "poll"  // an idle poll of tick --watch --forever
+	Sleep Name = "sleep" // the wait between passes of tick --watch and serve
+
+	// Locks: the wait for it and the time it is held. The kind is in the name, never the path.
+	LockWaitProject Name = "lock.wait.project"
+	LockHeldProject Name = "lock.held.project"
+	LockWaitMachine Name = "lock.wait.machine"
+	LockHeldMachine Name = "lock.held.machine"
+	LockWaitHook    Name = "lock.wait.hook" // the card's workspace.lock
+	LockHeldHook    Name = "lock.held.hook"
+	LockWaitNotify  Name = "lock.wait.notify" // runs/notify/.lock
+	LockHeldNotify  Name = "lock.held.notify"
+
+	// What starts a process. Each carries only Exit.
+	Git           Name = "git"            // each call of gitrepo
+	Hook          Name = "hook"           // each workspace hook
+	Check         Name = "check"          // each check process the engine starts or waits for
+	NotifyProcess Name = "notify.process" // each notifier process
+	RunLaunch     Name = "run.launch"     // the claim to the supervisor start
+	RunSettle     Name = "run.settle"     // settling a run: Finish, CloseOrphan, Interrupt
+
+	// One per Action of a tick.
+	ActDropJob          Name = "act.drop_job"
+	ActCloseOrphan      Name = "act.close_orphan"
+	ActAdopt            Name = "act.adopt"
+	ActLoseLaunch       Name = "act.lose_launch"
+	ActFinish           Name = "act.finish"
+	ActInterrupt        Name = "act.interrupt"
+	ActBackstop         Name = "act.backstop"
+	ActRunCheck         Name = "act.run_check"
+	ActPrepareWorkspace Name = "act.prepare_workspace"
+	ActReleaseWorkspace Name = "act.release_workspace"
+	ActWaitCheck        Name = "act.wait_check"
+	ActRecordCheck      Name = "act.record_check"
+	ActAdvance          Name = "act.advance"
+	ActDone             Name = "act.done"
+	ActLand             Name = "act.land"
+	ActPark             Name = "act.park"
+	ActLaunch           Name = "act.launch"
 )
 
 // Names is every Name, for a test that checks what a trace can hold.
 var Names = []Name{Command, LogList, LogCards, Fold,
 	StoreAboveList, StoreAboveListUnder, StoreAboveNames, StoreAboveCreate,
-	StoreBelowList, StoreBelowListUnder, StoreBelowNames, StoreBelowCreate}
+	StoreBelowList, StoreBelowListUnder, StoreBelowNames, StoreBelowCreate,
+	Tick, Poll, Sleep,
+	LockWaitProject, LockHeldProject, LockWaitMachine, LockHeldMachine, LockWaitHook, LockHeldHook,
+	LockWaitNotify, LockHeldNotify,
+	Git, Hook, Check, NotifyProcess, RunLaunch, RunSettle,
+	ActDropJob, ActCloseOrphan, ActAdopt, ActLoseLaunch, ActFinish, ActInterrupt, ActBackstop,
+	ActRunCheck, ActPrepareWorkspace, ActReleaseWorkspace, ActWaitCheck, ActRecordCheck,
+	ActAdvance, ActDone, ActLand, ActPark, ActLaunch}
 
 // Attr is the key of an integer a span carries. Only the constants below are used.
 type Attr string
@@ -55,10 +106,11 @@ const (
 	Rows           Attr = "rows"          // rows a listing returned
 	Cards          Attr = "cards"         // cards read
 	Events         Attr = "events"        // records folded
+	Exit           Attr = "exit"          // an exit code
 )
 
 // Attrs is every Attr, for a test that checks what a trace can hold.
-var Attrs = []Attr{Pages, PageNanos, BelowPages, BelowPageNanos, Rows, Cards, Events}
+var Attrs = []Attr{Pages, PageNanos, BelowPages, BelowPageNanos, Rows, Cards, Events, Exit}
 
 // Layer says on which side of the cache a store call is.
 type Layer int
@@ -69,11 +121,13 @@ const (
 )
 
 const (
-	maxSpans   = 5000
-	maxAge     = 24 * time.Hour
-	maxDirSize = 16 << 20
-	bufSize    = 32 << 10
+	maxSpans = 5000
+	maxAge   = 24 * time.Hour
+	bufSize  = 32 << 10
 )
+
+// maxDirSize is the size cap of the trace directory; a variable for tests.
+var maxDirSize int64 = 16 << 20
 
 // recorder is the open trace file of this process.
 type recorder struct {
@@ -84,7 +138,8 @@ type recorder struct {
 	mu   sync.Mutex
 	f    *os.File
 	bw   *bufio.Writer
-	n    int // spans written
+	n    int // spans written to the current file
+	dir  string
 	line []byte
 }
 
@@ -153,7 +208,7 @@ func openNew() *recorder {
 	if err != nil {
 		return off
 	}
-	return &recorder{proc: proc, start: now, f: f, bw: bufio.NewWriterSize(f, bufSize)}
+	return &recorder{proc: proc, start: now, dir: dir, f: f, bw: bufio.NewWriterSize(f, bufSize)}
 }
 
 // traceName matches a file this package wrote: <unix ns>-<pid>.jsonl.
@@ -200,6 +255,14 @@ func prune(dir string) {
 	}
 }
 
+// SetSpanCapForTest sets the number of spans a file holds before the next one opens, for
+// tests of other packages, and returns what undoes it.
+func SetSpanCapForTest(n int) (restore func()) {
+	was := spanCap
+	spanCap = n
+	return func() { spanCap = was }
+}
+
 // Flush writes what is buffered. Main calls it as it ends.
 func Flush() {
 	r := cur.Load()
@@ -211,6 +274,29 @@ func Flush() {
 	if r.f != nil && r.bw.Flush() != nil {
 		r.fail()
 	}
+}
+
+// roll flushes and closes the full file and opens the next one, with r.mu held. It
+// reports whether there is a file to write to. The new file has the same proc inside
+// and a new name, so traceName and prune still match it.
+func (r *recorder) roll() bool {
+	if r.bw.Flush() != nil {
+		r.fail()
+		return false
+	}
+	r.f.Close()
+	r.f = nil
+	prune(r.dir)
+	name := strconv.FormatInt(time.Now().UnixNano(), 10) + "-" + strconv.Itoa(os.Getpid()) + ".jsonl"
+	f, err := openFile(filepath.Join(r.dir, name))
+	if err != nil {
+		cur.CompareAndSwap(r, off)
+		return false
+	}
+	r.f = f
+	r.bw.Reset(f)
+	r.n = 0
+	return true
 }
 
 // fail turns recording off for good, with r.mu held.
@@ -250,10 +336,35 @@ func Start(ctx context.Context, name Name) (context.Context, *Span) {
 		}
 	}
 	s := &Span{r: r, name: name, id: r.next.Add(1), start: time.Now()}
-	if p, ok := ctx.Value(ctxKey{}).(*Span); ok {
+	if p, ok := ctx.Value(ctxKey{}).(*Span); ok && p != nil {
 		s.parent = p.id
 	}
 	return context.WithValue(ctx, ctxKey{}, s), s
+}
+
+// ExitCode is the value for the Exit attribute of a process that ended with err: 0 for
+// nil, the exit status of an *exec.ExitError, -1 for any other failure (it did not run).
+func ExitCode(err error) int64 {
+	if err == nil {
+		return 0
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return int64(ee.ExitCode())
+	}
+	return -1
+}
+
+// Detach is ctx without the current span, so the next Start is a root (parent 0).
+// With recording off it returns ctx untouched.
+func Detach(ctx context.Context) context.Context {
+	if cur.Load() == off {
+		return ctx
+	}
+	if p, ok := ctx.Value(ctxKey{}).(*Span); !ok || p == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, ctxKey{}, (*Span)(nil))
 }
 
 // Current is the span in ctx, or nil.
@@ -319,7 +430,10 @@ func (s *Span) End() {
 	r := s.r
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.f == nil || r.n >= spanCap {
+	if r.f == nil {
+		return
+	}
+	if r.n >= spanCap && !r.roll() {
 		return
 	}
 	r.n++
@@ -352,6 +466,10 @@ func (s *Span) End() {
 	}
 	b = append(b, "}}\n"...)
 	r.line = b
+	if len(b) > r.bw.Available() && r.bw.Flush() != nil {
+		r.fail()
+		return
+	}
 	if _, err := r.bw.Write(b); err != nil {
 		r.fail()
 	}

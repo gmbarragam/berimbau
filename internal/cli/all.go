@@ -23,14 +23,14 @@ type boardRead struct {
 
 // allBoards is status --all and inbox --all: it reads every registered board, in file
 // order. A board that is gone or does not read shows as such and never stops the others.
-func allBoards(name string, a call, stdout, stderr io.Writer, newRepo NewRepo) int {
+func allBoards(ctx context.Context, name string, a call, stdout, stderr io.Writer, newRepo NewRepo) int {
 	reg, err := boards.LoadDefault()
 	if err != nil {
 		return exitCode(stderr, name, err)
 	}
 	var reads []boardRead
 	for _, b := range reg.Boards {
-		reads = append(reads, readBoard(name, a, b, newRepo))
+		reads = append(reads, readBoard(ctx, name, a, b, newRepo))
 	}
 	code := exitOK
 	for _, r := range reads {
@@ -69,7 +69,7 @@ func codeOfBoard(code int, err error) int {
 	return code
 }
 
-func readBoard(name string, a call, b boards.Board, newRepo NewRepo) boardRead {
+func readBoard(ctx context.Context, name string, a call, b boards.Board, newRepo NewRepo) boardRead {
 	r := boardRead{path: b.Path}
 	if !hasBoard(b.Path) {
 		r.missing = true
@@ -81,9 +81,9 @@ func readBoard(name string, a call, b boards.Board, newRepo NewRepo) boardRead {
 		return r
 	}
 	if name == "status" {
-		r.out, r.err = e.Overview(context.Background(), a.mine)
+		r.out, r.err = e.Overview(ctx, a.mine)
 	} else {
-		r.out, r.err = inboxOf(context.Background(), e)
+		r.out, r.err = inboxOf(ctx, e)
 	}
 	return r
 }
