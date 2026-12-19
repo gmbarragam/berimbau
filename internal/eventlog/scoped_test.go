@@ -172,12 +172,12 @@ func (c *scopedCounter) List(ctx context.Context) ([]store.Summary, error) {
 	return c.Pages.List(ctx)
 }
 
-func (c *scopedCounter) ListUnder(ctx context.Context,prefix string) ([]store.Summary, error) {
+func (c *scopedCounter) ListUnder(ctx context.Context, prefix string) ([]store.Summary, error) {
 	sc, _ := store.ScopeOf(c.Pages)
 	return sc.ListUnder(ctx, prefix)
 }
 
-func (c *scopedCounter) Names(ctx context.Context,prefix string) ([]string, error) {
+func (c *scopedCounter) Names(ctx context.Context, prefix string) ([]string, error) {
 	sc, _ := store.ScopeOf(c.Pages)
 	return sc.Names(ctx, prefix)
 }
