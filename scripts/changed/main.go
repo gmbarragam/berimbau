@@ -1,5 +1,6 @@
 // Command changed tests the packages that differ from origin/main and the packages that
-// import them, with Go's test cache. It is for use while working; it is not the gate.
+// import them, with Go's test cache, after gofmt -l on the changed files. It is for use while
+// working; it is not the gate.
 //
 //	go run ./scripts/changed
 package main
@@ -72,6 +73,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	code := 0
+	unformatted, err := gofmtList(root, files)
+	if err != nil {
+		fmt.Fprintln(stderr, "changed:", err)
+		code = 1
+	} else if unformatted != "" {
+		fmt.Fprintf(stdout, "changed: these files are not formatted (run gofmt -w on them):\n%s", unformatted)
+		code = 1
+	}
 	// go test with no package would test the current directory: skip an empty call.
 	for _, call := range []struct{ flags, pkgs []string }{
 		{[]string{"test", "-trimpath"}, cached},
@@ -94,6 +103,28 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return code
+}
+
+// gofmtList returns what gofmt -l prints for the .go files that still exist under root.
+func gofmtList(root string, files []string) (string, error) {
+	args := []string{"-l", "--"}
+	for _, f := range files {
+		if !strings.HasSuffix(f, ".go") {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, f)); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return "", err
+		}
+		args = append(args, f)
+	}
+	if len(args) == 2 {
+		return "", nil // gofmt with no file would read stdin
+	}
+	slices.Sort(args[2:])
+	out, err := output(root, "gofmt", args...)
+	return string(out), err
 }
 
 // output runs a command in dir ("" is the current one) and returns its stdout.
