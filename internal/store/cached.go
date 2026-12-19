@@ -104,7 +104,9 @@ func (c *cached) ListUnder(ctx context.Context, prefix string) ([]Summary, error
 	return rows, nil
 }
 
-// Names is the directory names under prefix, in the store and in the cache.
+// Names is the names under prefix, in the store and in the cache. A page counts as a
+// name under its parent, as in the file store where it is a directory: a cached page,
+// the file <name>.md.json, is named <name>.md, so a page gone from the store is named too.
 func (c *cached) Names(ctx context.Context, prefix string) ([]string, error) {
 	names, err := c.scoper.Names(ctx, prefix)
 	if err != nil {
@@ -117,6 +119,8 @@ func (c *cached) Names(ctx context.Context, prefix string) ([]string, error) {
 	for _, e := range entries {
 		if e.IsDir() {
 			names = append(names, e.Name())
+		} else if page, ok := strings.CutSuffix(e.Name(), ".json"); ok && strings.HasSuffix(page, ".md") {
+			names = append(names, page)
 		}
 	}
 	slices.Sort(names)
