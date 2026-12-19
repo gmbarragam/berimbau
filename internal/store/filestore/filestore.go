@@ -84,6 +84,7 @@ type listed struct {
 var (
 	_ store.Pages   = (*Store)(nil)
 	_ store.Stamper = (*Store)(nil)
+	_ store.Scoper  = (*Store)(nil)
 )
 
 var versionName = regexp.MustCompile(`^v\d{6}\.json$`)
@@ -170,6 +171,51 @@ func (s *Store) List(_ context.Context) ([]store.Summary, error) {
 	}
 	slices.SortFunc(rows, func(a, b store.Summary) int { return strings.Compare(a.Path, b.Path) })
 	return rows, err
+}
+
+// ListUnder is List for the pages under prefix. It merges what it read into the per-file
+// memo, and leaves dirs alone: Stamp vouches only for a full List.
+func (s *Store) ListUnder(_ context.Context, prefix string) ([]store.Summary, error) {
+	if !fs.ValidPath(strings.TrimSuffix(prefix, "/")) {
+		return nil, fmt.Errorf("filestore: invalid prefix %q", prefix)
+	}
+	var rows []store.Summary
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[string]listed{}
+	var dirs []string
+	err := s.list(filepath.Join(s.base(), "pages", filepath.FromSlash(prefix)), &rows, seen, &dirs)
+	if s.rows == nil {
+		s.rows = map[string]listed{}
+	}
+	for f, l := range seen {
+		s.rows[f] = l
+	}
+	slices.SortFunc(rows, func(a, b store.Summary) int { return strings.Compare(a.Path, b.Path) })
+	return rows, err
+}
+
+// Names is the names of the directories directly under prefix, sorted: one ReadDir.
+// A directory that holds no page is kept: Names reads no page. The caller that needs
+// only cards (eventlog's resolveScoped) drops the empty ones with ListUnder.
+func (s *Store) Names(_ context.Context, prefix string) ([]string, error) {
+	if !fs.ValidPath(strings.TrimSuffix(prefix, "/")) {
+		return nil, fmt.Errorf("filestore: invalid prefix %q", prefix)
+	}
+	entries, err := os.ReadDir(filepath.Join(s.base(), "pages", filepath.FromSlash(prefix)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	return names, nil
 }
 
 // list adds the row of the page in dir, if dir is one, and of every page below it. A

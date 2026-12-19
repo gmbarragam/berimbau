@@ -65,6 +65,18 @@ func TestWrappersForwardStampOnlyWhenPresent(t *testing.T) {
 			t.Errorf("%s hides the store's Stamp", name)
 		}
 	}
+	for name, wrap := range map[string]func(store.Pages) store.Pages{
+		"Cached":      func(p store.Pages) store.Pages { return store.Cached(p, t.TempDir()) },
+		"Waking":      machine.Wakes,
+		"unavailable": asUnavailable,
+	} {
+		if _, ok := store.ScopeOf(wrap(unstamped{})); ok {
+			t.Errorf("%s claims a Scoper over a store without one", name)
+		}
+		if _, ok := store.ScopeOf(wrap(&filestore.Store{Root: t.TempDir()})); !ok {
+			t.Errorf("%s hides the store's Scoper", name)
+		}
+	}
 	_, _, err := asUnavailable(failingStamp{}).(store.Stamper).Stamp(context.Background())
 	if !errors.Is(err, store.ErrUnavailable) {
 		t.Errorf("a failed Stamp = %v, want ErrUnavailable", err)

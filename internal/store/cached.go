@@ -34,12 +34,31 @@ func Cached(inner Pages, dir string) Pages {
 	c := &cached{inner: inner, dir: dir, listed: map[string]listing{}, fetched: map[string]Version{}, firsts: map[string]Version{}}
 	// inner's stamp covers the rows List adds too: a page gone from the store was in it
 	// once, and leaving it changed the stamp.
-	return Forward(c, inner)
+	st, hasStamp := inner.(Stamper)
+	sc, hasScope := inner.(Scoper)
+	c.scoper = sc
+	// Only a Scoper inner makes a Scoper cached: without one, ai-memory stays on one List.
+	switch {
+	case hasStamp && hasScope:
+		return struct {
+			Pages
+			Stamper
+			Scoper
+		}{c, st, c}
+	case hasScope:
+		return struct {
+			Pages
+			Scoper
+		}{c, c}
+	}
+	// c has the methods itself; the wrapper shows only Pages.
+	return Forward(struct{ Pages }{c}, inner)
 }
 
 type cached struct {
-	inner Pages
-	dir   string
+	inner  Pages
+	scoper Scoper // inner's, set only when inner has one
+	dir    string
 
 	mu      sync.Mutex
 	listed  map[string]listing // from the last List
@@ -63,12 +82,64 @@ func (c *cached) List(ctx context.Context) ([]Summary, error) {
 	if err != nil {
 		return nil, err
 	}
+	listed, rows, err := c.addGone(rows, "")
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	c.listed = listed
+	c.mu.Unlock()
+	return rows, nil
+}
+
+// ListUnder is List for the pages under prefix: inner's rows there, and the pages gone
+// from the store found by walking only the cache directory of prefix. It adds to what
+// List listed, since it is a partial view.
+func (c *cached) ListUnder(ctx context.Context, prefix string) ([]Summary, error) {
+	rows, err := c.scoper.ListUnder(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	listed, rows, err := c.addGone(rows, prefix)
+	if err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	for p, l := range listed {
+		c.listed[p] = l
+	}
+	c.mu.Unlock()
+	return rows, nil
+}
+
+// Names is the directory names under prefix, in the store and in the cache.
+func (c *cached) Names(ctx context.Context, prefix string) ([]string, error) {
+	names, err := c.scoper.Names(ctx, prefix)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(filepath.Join(c.dir, "pages", filepath.FromSlash(prefix)))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names), nil
+}
+
+// addGone adds to rows the cached pages under prefix that the store no longer lists,
+// and returns the listings of all rows, sorted.
+func (c *cached) addGone(rows []Summary, prefix string) (map[string]listing, []Summary, error) {
 	listed := make(map[string]listing, len(rows))
 	for _, r := range rows {
 		listed[r.Path] = listing{updatedAt: r.UpdatedAt}
 	}
 	root := filepath.Join(c.dir, "pages")
-	err = filepath.WalkDir(root, func(file string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(filepath.Join(root, filepath.FromSlash(prefix)), func(file string, d fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -89,13 +160,10 @@ func (c *cached) List(ctx context.Context) ([]Summary, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	slices.SortFunc(rows, func(a, b Summary) int { return strings.Compare(a.Path, b.Path) })
-	c.mu.Lock()
-	c.listed = listed
-	c.mu.Unlock()
-	return rows, nil
+	return listed, rows, nil
 }
 
 func (c *cached) Latest(ctx context.Context, path string) (Version, error) {

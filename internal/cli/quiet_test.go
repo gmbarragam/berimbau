@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,6 +34,39 @@ func (r reads) Latest(ctx context.Context, path string) (store.Version, error) {
 func (r reads) First(ctx context.Context, path string) (store.Version, error) {
 	r.n.Add(1)
 	return r.Pages.First(ctx, path)
+}
+
+type listCount struct {
+	store.Pages
+	n *atomic.Int64
+}
+
+func (l listCount) List(ctx context.Context) ([]store.Summary, error) {
+	l.n.Add(1)
+	return l.Pages.List(ctx)
+}
+
+// TestCardCommandMakesNoFullList: berimbau card on a file store reads the card's pages,
+// not the whole store, through the wrappers the command puts around it.
+func TestCardCommandMakesNoFullList(t *testing.T) {
+	var n atomic.Int64
+	t.Cleanup(cli.CountReads(func(p store.Pages) store.Pages { return listCount{p, &n} }))
+
+	r := activeBoard(t)
+	var id string
+	for _, title := range []string{"one", "two", "three"} {
+		id = newID(t, r, title)
+	}
+	t.Chdir(r.root)
+	out := r.ok("card", id)
+	if !strings.Contains(out, id) {
+		t.Fatalf("card output lacks the id %s:\n%s", id, out)
+	}
+	n.Store(0)
+	r.ok("card", strings.ToUpper(id))
+	if got := n.Load(); got != 0 {
+		t.Errorf("card made %d full Lists of the store, want none", got)
+	}
 }
 
 // quieten sets every directory of root's store back past the stamp's wait.
