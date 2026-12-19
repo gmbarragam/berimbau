@@ -27,6 +27,7 @@ import (
 	"berimbau/internal/store"
 	"berimbau/internal/store/filestore"
 	"berimbau/internal/supervise"
+	"berimbau/internal/testenv"
 )
 
 const superviseEnv = "BERIMBAU_TEST_SUPERVISE"
@@ -41,6 +42,7 @@ func TestMain(m *testing.M) {
 	if binaryDir != "" {
 		os.RemoveAll(binaryDir)
 	}
+	testenv.RemoveState()
 	os.Exit(code)
 }
 

@@ -72,6 +72,7 @@ func freezeTwice(t *testing.T) (a, b string) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		sharedDirs = append(sharedDirs, top)
 		twiceA, twiceB = filepath.Join(top, "a"), filepath.Join(top, "b")
 		if err := os.MkdirAll(twiceB, 0o755); err != nil {
 			t.Fatal(err)

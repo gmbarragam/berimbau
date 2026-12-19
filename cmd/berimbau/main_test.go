@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"berimbau/internal/testenv"
 )
 
 // cli is the built binary, run from a directory below a temp project with
@@ -36,6 +38,7 @@ func TestMain(m *testing.M) {
 	if buildDir != "" {
 		os.RemoveAll(buildDir)
 	}
+	testenv.RemoveState()
 	os.Exit(code)
 }
 

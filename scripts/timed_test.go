@@ -29,6 +29,7 @@ func timedBinary(t *testing.T) string {
 			timedErr = err
 			return
 		}
+		sharedDirs = append(sharedDirs, dir)
 		timedBin = filepath.Join(dir, "timed")
 		if out, err := exec.Command("go", "build", "-o", timedBin, "./timed").CombinedOutput(); err != nil {
 			timedErr = fmt.Errorf("go build: %v\n%s", err, out)
