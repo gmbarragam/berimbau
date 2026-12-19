@@ -59,6 +59,7 @@ several roles has one row that lists them in `kind`.
 | `landed` | exit class (77), check outcome, flow edge, JSON key of `card_done` | the card's work is already delivered, so the card is done |
 | `merged-pr-lands` | value of `--scenario` | a card whose pull request a person merged ends done |
 | `flow-behind` | file | in `.berimbau/runs/notify/`: the upstream tree the notifiers were told about |
+| `claims.json` | file | in `.berimbau/runs/notify/`: the event id of each claim page a notifier pass has read |
 | `service` | command | puts `serve` under `systemctl --user` |
 | `boards` | command; JSON key of `boards`, `status --all` and `inbox --all` | lists the registered boards of this machine |
 | `pause` | `boards` subcommand | stops new runs on one board |

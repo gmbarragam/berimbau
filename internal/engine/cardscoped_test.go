@@ -15,6 +15,7 @@ type scopeCounted struct {
 	store.Pages
 	mu                              sync.Mutex
 	lists, dirs, pages, namesCalled int
+	under                           []string // the prefixes ListUnder was asked for
 }
 
 func (c *scopeCounted) add(n *int, by int) {
@@ -35,6 +36,9 @@ func (c *scopeCounted) ListUnder(ctx context.Context, prefix string) ([]store.Su
 	rows, err := sc.ListUnder(ctx, prefix)
 	c.add(&c.dirs, 1)
 	c.add(&c.pages, len(rows))
+	c.mu.Lock()
+	c.under = append(c.under, prefix)
+	c.mu.Unlock()
 	return rows, err
 }
 

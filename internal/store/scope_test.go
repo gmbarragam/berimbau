@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"slices"
 	"testing"
 
 	"berimbau/internal/store"
@@ -69,6 +70,31 @@ func TestCachedNamesUnion(t *testing.T) {
 	}
 	if got := len(names); got != 3 || names[0] != "a" || names[1] != "b" || names[2] != "c" {
 		t.Fatalf("names = %v, want [a b c] once each", names)
+	}
+}
+
+// TestCachedNamesShowsGonePages: a page is a name under its parent, and stays one when
+// it is gone from the store.
+func TestCachedNamesShowsGonePages(t *testing.T) {
+	alice, _ := stores(t)
+	c := store.Cached(alice, t.TempDir())
+	mustCreate(t, c, "cards/a/events/1.md", "cards/a/claims/s.md", "cards/a/events/2.md")
+	for _, p := range []string{"cards/a/events/1.md", "cards/a/claims/s.md", "cards/a/events/2.md"} {
+		load(t, c, p)
+	}
+	for _, p := range []string{"cards/a/events/1.md", "cards/a/claims/s.md"} {
+		if err := alice.Delete(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for prefix, want := range map[string][]string{"cards/a/events/": {"1.md", "2.md"}, "cards/a/claims/": {"s.md"}} {
+		names, err := scoper(t, c).Names(ctx, prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(names, want) {
+			t.Errorf("Names(%s) = %v, want %v once each", prefix, names, want)
+		}
 	}
 }
 

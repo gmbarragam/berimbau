@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"berimbau/internal/notify"
 	"berimbau/internal/spantrace"
 	"berimbau/internal/state"
+	"berimbau/internal/store"
 )
 
 // passBudget is the most one notifier pass spends; what is left waits for the next.
@@ -115,7 +117,14 @@ type delivery struct {
 
 // dueEvents is every card and board event cur has not delivered, in id order.
 func (e *Engine) dueEvents(ctx context.Context, cur notify.Cursor) ([]candidate, error) {
-	snap, err := e.log().Snapshot(ctx)
+	l := e.log()
+	var snap eventlog.Snapshot
+	var err error
+	if sc, ok := store.ScopeOf(l.Pages); ok {
+		snap, err = e.dueSnapshot(ctx, l, sc, cur)
+	} else {
+		snap, err = l.Snapshot(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +143,28 @@ func (e *Engine) dueEvents(ctx context.Context, cur notify.Cursor) ([]candidate,
 	add(snap.Board, nil)
 	slices.SortFunc(due, func(a, b candidate) int { return strings.Compare(a.ID, b.ID) })
 	return due, nil
+}
+
+// dueSnapshot is Snapshot without a full List: the board's events, and only the cards
+// with an event cur may not have delivered.
+func (e *Engine) dueSnapshot(ctx context.Context, l *eventlog.Log, sc store.Scoper, cur notify.Cursor) (eventlog.Snapshot, error) {
+	board, err := l.LoadBoard(ctx)
+	if err != nil {
+		return eventlog.Snapshot{}, err
+	}
+	dir := notifyDir(e.d.Root)
+	known := notify.ReadClaims(dir)
+	cards, claims, err := l.CardsDue(ctx, sc, cur.Due, known)
+	if err != nil {
+		return eventlog.Snapshot{}, err
+	}
+	if !maps.Equal(known, claims) {
+		// No delivery state, so it may be written before the cursor.
+		if err := notify.WriteClaims(dir, claims); err != nil {
+			return eventlog.Snapshot{}, err
+		}
+	}
+	return eventlog.Snapshot{Board: board, Cards: cards}, nil
 }
 
 // why is the reason n gets the event, or "" when it does not.
