@@ -7,6 +7,7 @@ import (
 
 	"berimbau/internal/event"
 	"berimbau/internal/eventlog"
+	"berimbau/internal/notify"
 	"berimbau/internal/state"
 )
 
@@ -24,6 +25,23 @@ var RunsHere = runsHere
 
 // Fits is Env.fits.
 func (env Env) Fits(units int) bool { return env.fits(units) }
+
+// DueEvent is one event a notifier pass still has to deliver.
+type DueEvent struct {
+	eventlog.Record
+	About string
+	Card  *state.Card
+}
+
+// DueEvents is what a pass of e would take as still to be delivered under cur.
+func DueEvents(ctx context.Context, e *Engine, cur notify.Cursor) ([]DueEvent, error) {
+	due, err := e.dueEvents(ctx, cur)
+	var out []DueEvent
+	for _, d := range due {
+		out = append(out, DueEvent{d.Record, d.about(e.d.Config.Identity), d.card})
+	}
+	return out, err
+}
 
 // DisableLock lets several engines in one test act at once.
 func DisableLock(e *Engine) { e.noLock = true }

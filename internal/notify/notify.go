@@ -73,6 +73,32 @@ func Remove(dir string) error {
 	return err
 }
 
+const claimsFile = "claims.json"
+
+// ReadClaims is what WriteClaims last wrote in dir: by claim page path, the id of the
+// event the page holds. It only spares reads, so a file that is missing or cannot be
+// read is an empty map.
+func ReadClaims(dir string) map[string]string {
+	var m map[string]string
+	data, err := os.ReadFile(filepath.Join(dir, claimsFile))
+	if err != nil || json.Unmarshal(data, &m) != nil || m == nil {
+		return map[string]string{}
+	}
+	return m
+}
+
+// WriteClaims replaces dir's claims with m, as Cursor.Write does the cursor.
+func WriteClaims(dir string, m map[string]string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return atomicfile.Write(filepath.Join(dir, claimsFile), data, 0o600)
+}
+
 // Due reports whether id is still to be delivered: minted after HighWater − Window,
 // and not delivered.
 func (c Cursor) Due(id string) bool {
