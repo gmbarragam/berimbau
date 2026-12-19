@@ -50,7 +50,8 @@ push to main:
   tests do not run on macOS. The test against an ai-memory server is skipped,
   with no `ai-memory` on `PATH`.
 - `release-check`: `scripts/release-check`, on `ubuntu-24.04`.
-- `install-check`: `scripts/install-check`, on `ubuntu-24.04` and `macos-15`.
+- `install-check`: `scripts/install-check`, on `ubuntu-24.04`,
+  `ubuntu-24.04-arm` and `macos-15`.
   macOS is experimental: nobody on the project has a Mac to check a board on,
   so the `macos-15` job is informational. It may fail without blocking a merge,
   and it is not a required check on main.
