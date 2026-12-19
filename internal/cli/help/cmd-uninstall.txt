@@ -29,8 +29,9 @@ The order is the unit, the state directory, then the binary; a failure stops
 the run and says what was already removed. A binary outside your home
 directory was installed by a package manager: it is not deleted, and the
 command to run is printed (sudo apt remove berimbau, sudo dnf remove
-berimbau). Run it twice and the second says "already gone" for each item and
-exits 0. macOS has no service: the unit is reported already gone.
+berimbau, brew uninstall berimbau). Run it twice and the second says "already
+gone" for each item and exits 0. berimbau writes no service on macOS: the unit
+is reported already gone.
 
 It writes no event.
 

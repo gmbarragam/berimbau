@@ -141,8 +141,8 @@ Failures:
 - `install: checksum mismatch`: stop and report it. Do not bypass the check.
 - `install: unsupported`: this OS or CPU has no release. Stop.
 
-A berimbau that a package manager installed (`/usr/bin/berimbau`) is upgraded
-with a newer package, not with `berimbau upgrade`, which refuses it.
+A berimbau that a package manager installed (`/usr/bin/berimbau`, or one under
+Homebrew) is upgraded with that manager, not with `berimbau upgrade`, which refuses it.
 `berimbau upgrade` restarts an active service (the one `berimbau service
 install` wrote) so that it runs the new version: when there is one, ask the
 person before you upgrade.
@@ -474,8 +474,9 @@ after it is merged.
 
 Last, the choice of step 3 to keep the board running: `berimbau service install`
 (once per machine: it ticks every registered board, and agents get the PATH of
-this shell). On macOS, or when the machine has no systemd user services (some
-WSL setups), tell the person to run `berimbau serve` in a terminal instead, and
+this shell). On macOS, when Homebrew installed berimbau, it is
+`brew services start berimbau`. Otherwise there, or when the machine has no
+systemd user services (some WSL setups), tell the person to run `berimbau serve` in a terminal instead, and
 to `add` from another one. Without either, `berimbau tick --watch`, or nothing.
 
 ## 6. Consent

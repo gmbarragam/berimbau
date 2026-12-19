@@ -75,6 +75,15 @@ yourself and not as root.
 A package is upgraded the same way, with a newer package: `berimbau upgrade`
 refuses to replace a binary a package manager owns.
 
+On macOS, [Homebrew](https://brew.sh) installs it and runs it in the background, now and at login:
+
+```sh
+brew install gmbarragam/tap/berimbau
+brew services start berimbau
+```
+
+Upgrade it with `brew upgrade berimbau`, then `brew services restart berimbau`.
+
 To upgrade an `install.sh` install, no checkout needed:
 
 ```sh
@@ -105,7 +114,7 @@ The engine needs only `git`. The rest depends on what you use:
 | the `pi` CLI and `.berimbau/pi/` (its agent dir, with `models.json` for a local model) | agents with `harness: pi`; their guard runs inside pi, on pi's own Node |
 | the `agy` CLI, signed in, and `python3` 3.9+ | agents with `harness: agy` (preview); their guard is a hook that runs on `python3` |
 | `gh`, logged in | the github template only |
-| systemd user services | `berimbau service`; macOS has no service yet (launchd), run boards with `berimbau serve` in a terminal |
+| systemd user services | `berimbau service`; it does not write a launchd unit: on macOS use `brew services start berimbau`, or `berimbau serve` in a terminal |
 | an ai-memory server ([ai-memory](https://github.com/akitaonrails/ai-memory), tested with 3.7.5) | only a board that several people or machines share, which is preview (`[store] kind = "ai-memory"`); the default store is local files; move a board you started alone with `berimbau copy-store` (`berimbau help config`) |
 | [ai-jail](https://github.com/akitaonrails/ai-jail) on `PATH`, tested with 3.8.0, and `bwrap` on Linux | only agents with `sandbox: ai-jail`, which is experimental (`berimbau help agents`, SANDBOX) |
 
@@ -132,9 +141,10 @@ berimbau report <card>                 # what happened, from the events
 ```
 
 The service is once per machine: it runs every registered board, and `init`
-registers the project. It needs systemd user services. On macOS, and without
-them (some WSL setups), run `berimbau serve` in a terminal instead; it blocks,
-so run `add` in another terminal.
+registers the project. It needs systemd user services. On macOS, with
+Homebrew, it is `brew services start berimbau`. Otherwise, and without those
+services (some WSL setups), run `berimbau serve` in a terminal instead; it
+blocks, so run `add` in another terminal.
 
 Your identity comes from `gh api user` on first use. When gh gives no login,
 `init` writes `identity = "local:<user>"` to `~/.config/berimbau/config.toml`;
@@ -155,7 +165,7 @@ see `berimbau help flow`.
 The service is the normal way to keep boards running: `berimbau service
 install` (Linux and WSL) writes a systemd user unit that survives reboot. On
 WSL it also needs `sudo loginctl enable-linger $USER` once: without it the unit
-stops with your last terminal and does not start after a reboot. On macOS, run `berimbau serve`, which runs every registered board in a terminal.
+stops with your last terminal and does not start after a reboot. On macOS, run `brew services start berimbau` if Homebrew installed it, or `berimbau serve`, which runs every registered board in a terminal.
 To watch one board in the foreground, or to try things out without installing a
 service, use `berimbau tick --watch` (with `--forever` it stays when nothing is
 left to do). `serve`, the service and a `--forever` watch pick up new work and
@@ -215,8 +225,8 @@ Version 1 is in use on a real project: more than 30 cards driven end to end
 is known to be missing:
 
 - `berimbau service install` keeps boards running on Linux and WSL (`berimbau
-  serve` under `systemctl --user`); launchd is not supported, so on macOS, or
-  without systemd user services, use `serve` in a terminal. `tick --watch` runs
+  serve` under `systemctl --user`); on macOS Homebrew's service does the
+  same. Without either, use `serve` in a terminal. `tick --watch` runs
   one board, in your terminal.
 - The ai-memory store works but was not measured under load, and it reads the
   whole board on each pass.

@@ -51,7 +51,7 @@ func serviceCmd(ctx context.Context, args []string, stdout, stderr io.Writer, _ 
 		return exitCode(stderr, "service", errors.New("people commands cannot run inside an agent or a check"))
 	}
 	if goos == "darwin" {
-		fmt.Fprintln(stderr, "berimbau service: not supported yet on macOS (launchd)")
+		fmt.Fprintln(stderr, "berimbau service: not supported yet on macOS (launchd); with Homebrew, run: brew services start berimbau")
 		return exitInvalid
 	}
 	return exitCode(stderr, "service", action(ctx, stdout, a.json))
