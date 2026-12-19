@@ -1081,22 +1081,49 @@ func findProject(dir string) (string, error) {
 // ai-memory store reports an unreachable server.
 type unavailable struct{ store.Pages }
 
-// asUnavailable is p behind unavailable, keeping p's Stamp when it has one.
+// asUnavailable is p behind unavailable, keeping p's Stamp and Scoper when it has them.
 func asUnavailable(p store.Pages) store.Pages {
-	if s, ok := p.(store.Stamper); ok {
-		return stampedUnavailable{unavailable{p}, s}
+	u := unavailable{p}
+	st, hasStamp := p.(store.Stamper)
+	sc, hasScope := p.(store.Scoper)
+	switch {
+	case hasStamp && hasScope:
+		return struct {
+			unavailable
+			stampedUnavailable
+			scopedUnavailable
+		}{u, stampedUnavailable{st}, scopedUnavailable{sc}}
+	case hasStamp:
+		return struct {
+			unavailable
+			stampedUnavailable
+		}{u, stampedUnavailable{st}}
+	case hasScope:
+		return struct {
+			unavailable
+			scopedUnavailable
+		}{u, scopedUnavailable{sc}}
 	}
-	return unavailable{p}
+	return u
 }
 
-type stampedUnavailable struct {
-	unavailable
-	stamper store.Stamper
-}
+type stampedUnavailable struct{ stamper store.Stamper }
 
 func (u stampedUnavailable) Stamp(ctx context.Context) (string, bool, error) {
 	stamp, ok, err := u.stamper.Stamp(ctx)
 	return stamp, ok, storeErr(err)
+}
+
+type scopedUnavailable struct{ scoper store.Scoper }
+
+func (u scopedUnavailable) ListUnder(ctx context.Context, prefix string) ([]store.Summary, error) {
+	rows, err := u.scoper.ListUnder(ctx, prefix)
+	return rows, storeErr(err)
+}
+
+func (u scopedUnavailable) Names(ctx context.Context, prefix string) ([]string, error) {
+	names, err := u.scoper.Names(ctx, prefix)
+	return names, storeErr(err)
 }
 
 func (u unavailable) Create(ctx context.Context, p store.NewPage) error {

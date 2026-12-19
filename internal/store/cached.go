@@ -35,7 +35,8 @@ func Cached(inner Pages, dir string) Pages {
 	// inner's stamp covers the rows List adds too: a page gone from the store was in it
 	// once, and leaving it changed the stamp.
 	st, hasStamp := inner.(Stamper)
-	_, hasScope := inner.(Scoper)
+	sc, hasScope := inner.(Scoper)
+	c.scoper = sc
 	// Only a Scoper inner makes a Scoper cached: without one, ai-memory stays on one List.
 	switch {
 	case hasStamp && hasScope:
@@ -55,8 +56,9 @@ func Cached(inner Pages, dir string) Pages {
 }
 
 type cached struct {
-	inner Pages
-	dir   string
+	inner  Pages
+	scoper Scoper // inner's, set only when inner has one
+	dir    string
 
 	mu      sync.Mutex
 	listed  map[string]listing // from the last List
@@ -94,22 +96,9 @@ func (c *cached) List(ctx context.Context) ([]Summary, error) {
 // from the store found by walking only the cache directory of prefix. It adds to what
 // List listed, since it is a partial view.
 func (c *cached) ListUnder(ctx context.Context, prefix string) ([]Summary, error) {
-	var rows []Summary
-	if sc, ok := c.inner.(Scoper); ok {
-		var err error
-		if rows, err = sc.ListUnder(ctx, prefix); err != nil {
-			return nil, err
-		}
-	} else {
-		all, err := c.inner.List(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range all {
-			if strings.HasPrefix(r.Path, prefix) {
-				rows = append(rows, r)
-			}
-		}
+	rows, err := c.scoper.ListUnder(ctx, prefix)
+	if err != nil {
+		return nil, err
 	}
 	listed, rows, err := c.addGone(rows, prefix)
 	if err != nil {
@@ -125,12 +114,9 @@ func (c *cached) ListUnder(ctx context.Context, prefix string) ([]Summary, error
 
 // Names is the directory names under prefix, in the store and in the cache.
 func (c *cached) Names(ctx context.Context, prefix string) ([]string, error) {
-	var names []string
-	if sc, ok := c.inner.(Scoper); ok {
-		var err error
-		if names, err = sc.Names(ctx, prefix); err != nil {
-			return nil, err
-		}
+	names, err := c.scoper.Names(ctx, prefix)
+	if err != nil {
+		return nil, err
 	}
 	entries, err := os.ReadDir(filepath.Join(c.dir, "pages", filepath.FromSlash(prefix)))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
