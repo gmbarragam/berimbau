@@ -245,9 +245,9 @@ this sum.
 `status`, `inbox`, `tick`, `serve` and the other readers of the folded state alone do not read a finished card's
 pages again. Beside the page cache, `.berimbau/runs/cache/<store ID>/closed.json` keeps the fold of each closed card.
 It is local and derived: never written to the shared store, safe to delete (the next read is a full read and writes it
-again), and ignored, then rewritten, when it is unreadable or was written by another build. The fold's version is
-the identity of the running binary (its path, size and mtime) with the file's format number: the fold is part of the
-binary, so no change to it can leave a stale fold, and every build or upgrade costs one full read.
+again), and ignored, then rewritten, when it is unreadable or was written by another fold. The fold's version is a
+hash of what the fold makes of a fixed history with the file's format number, so a changed fold needs no number
+bumped (a test pins the value, and says to review the fold change before updating it).
 
 An entry is written when the card is closed, has no skipped page and no tampered record, and the store can vouch for
 it. It is used only when the store's check of the card is the one written with it; otherwise the card is read.
