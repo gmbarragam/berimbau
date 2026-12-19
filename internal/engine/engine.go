@@ -65,6 +65,8 @@ type Deps struct {
 	Paused     bool          // boards.toml pauses this board: it starts nothing new
 	// Memo is what this process read of Pages before; nil: every read is whole.
 	Memo *eventlog.Memo
+	// Closed is the local file of folded closed cards; nil: closed cards are read like the others.
+	Closed *eventlog.Closed
 }
 
 // Machine is what a board shares with the others on this machine. WIP is the capacity
@@ -371,24 +373,24 @@ func (e *Engine) Status(ctx context.Context) ([]View, error) {
 
 // status is Status with the Env the holds were read from and the board's history.
 func (e *Engine) status(ctx context.Context) ([]View, Env, eventlog.History, error) {
-	snap, err := e.log().Snapshot(ctx)
+	board, cards, err := foldedSnapshot(ctx, e.log(), e.d.Memo)
 	if err != nil {
 		return nil, Env{}, eventlog.History{}, err
 	}
-	env, err := e.holdEnv(ctx, snap.Board)
+	env, err := e.holdEnv(ctx, board)
 	if err != nil {
 		return nil, Env{}, eventlog.History{}, err
 	}
 	_, sp := spantrace.Start(ctx, spantrace.Fold)
 	defer sp.End()
-	views := make([]View, len(snap.Cards))
+	views := make([]View, len(cards))
 	events := 0
-	for i, h := range snap.Cards {
-		views[i] = e.view(state.Fold(h), env)
-		events += len(h.Records)
+	for i, c := range cards {
+		views[i] = e.view(c.Card, env)
+		events += len(c.Records)
 	}
 	sp.Add(spantrace.Events, int64(events))
-	return views, env, snap.Board, nil
+	return views, env, board, nil
 }
 
 func takenHere(views []View) []View {
@@ -636,7 +638,7 @@ func (e *Engine) fold(ctx context.Context, l *eventlog.Log, card string) (state.
 }
 
 func (e *Engine) log() *eventlog.Log {
-	return &eventlog.Log{Pages: e.d.Pages, IDs: e.d.IDs, Clock: e.d.Clock, Actor: e.d.Actor, Engine: Version, Memo: e.d.Memo}
+	return &eventlog.Log{Pages: e.d.Pages, IDs: e.d.IDs, Clock: e.d.Clock, Actor: e.d.Actor, Engine: Version, Memo: e.d.Memo, Closed: e.d.Closed}
 }
 
 // writer is the log commands write with. Its envelope flow is this checkout's tree;

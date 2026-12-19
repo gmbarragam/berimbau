@@ -201,13 +201,13 @@ func othersEvents(pages []sourcePage, me string) error {
 // openRuns refuses while a card runs or has a run that has not ended: its events are
 // still to come.
 func (e *Engine) openRuns(ctx context.Context) error {
-	snap, err := e.log().Snapshot(ctx)
+	_, cards, err := foldedSnapshot(ctx, e.log(), e.d.Memo)
 	if err != nil {
 		return err
 	}
 	var open []string
-	for _, h := range snap.Cards {
-		if c := state.Fold(h); c.Status == state.Running || len(c.Open) > 0 {
+	for _, fc := range cards {
+		if c := fc.Card; c.Status == state.Running || len(c.Open) > 0 {
 			open = append(open, c.ID)
 		}
 	}

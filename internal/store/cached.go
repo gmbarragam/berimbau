@@ -34,25 +34,17 @@ func Cached(inner Pages, dir string) Pages {
 	c := &cached{inner: inner, dir: dir, listed: map[string]listing{}, fetched: map[string]Version{}, firsts: map[string]Version{}}
 	// inner's stamp covers the rows List adds too: a page gone from the store was in it
 	// once, and leaving it changed the stamp.
-	st, hasStamp := inner.(Stamper)
+	st, _ := inner.(Stamper)
 	sc, hasScope := inner.(Scoper)
+	ck, _ := inner.(ClosedChecker)
 	c.scoper = sc
 	// Only a Scoper inner makes a Scoper cached: without one, ai-memory stays on one List.
-	switch {
-	case hasStamp && hasScope:
-		return struct {
-			Pages
-			Stamper
-			Scoper
-		}{c, st, c}
-	case hasScope:
-		return struct {
-			Pages
-			Scoper
-		}{c, c}
+	// c has the methods itself; the wrapper shows only Pages and what is named here.
+	var own Scoper
+	if hasScope {
+		own = c
 	}
-	// c has the methods itself; the wrapper shows only Pages.
-	return Forward(struct{ Pages }{c}, inner)
+	return With(struct{ Pages }{c}, st, own, ck)
 }
 
 type cached struct {

@@ -258,6 +258,14 @@ scenarios:
                 card and card --json list the three runs; on a terminal of 60
                 columns no runs line is longer.
 
+  closed-cards  takes about 3 s. Five cancelled cards and an open one: the first status
+                writes closed.json beside the page cache; with the cache's pages
+                deleted, the second status prints the same bytes and fetches none of
+                the closed cards' pages; with the file deleted too, status prints the
+                same bytes, reads them all and writes the file again; a page added
+                to one closed card makes the next status read that card again,
+                and the file then holds the other four.
+
   not-yet-stall
                 an agent that writes a summary, commits nothing and always exits
                 75: each tick runs it once (1, 2, 3 runs, the card idle until
@@ -2745,6 +2753,82 @@ def run_file_fifo(w):
         done = w.berimbau("tick", timeout=20, want=None)
         if "meta.json" not in done.stdout + done.stderr:
             raise Failure(f"tick after {command}", "an error naming meta.json", one_line(done.stdout + done.stderr))
+
+
+def closed_cards(w):
+    """status does not read finished cards again; the file is derived and a change is seen at once."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "none")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"), '[[step]]\nid = "work"\n')
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    closed = []
+    for n in range(5):
+        card = w.json("add", "--no-take", f"old work {n}", "--json").get("id")
+        w.berimbau("cancel", card)
+        closed.append(card)
+    open_card = w.json("add", "--no-take", "still open", "--json").get("id")
+    # The check trusts nothing younger than 2 s: let the store look as old as a real board's.
+    old = time.time() - 3 * 3600
+    for top, dirs, files in os.walk(os.path.join(w.dir, "store")):
+        for name in dirs + files:
+            os.utime(os.path.join(top, name), (old, old))
+        os.utime(top, (old, old))
+    cache = os.path.join(w.repo, ".berimbau", "runs", "cache")
+
+    def file():
+        found = glob.glob(os.path.join(cache, "*", "closed.json"))
+        return found[0] if found else None
+
+    def fetched():
+        """The page files of cards the cache holds: what a status had to read from the store."""
+        found = glob.glob(os.path.join(cache, "*", "pages", "cards", "*", "*", "*"))
+        return sorted({p.split(os.sep)[-3] for p in found})
+
+    def forget_pages():
+        for d in glob.glob(os.path.join(cache, "*", "pages")):
+            shutil.rmtree(d)
+
+    expect("closed.json before any status", None, file())
+    first = w.berimbau("status").stdout
+    if not file():
+        raise Failure("status", "closed.json beside the page cache", "no file")
+    say(f"[{w.name}] first status: {len(fetched())} cards' pages fetched; closed.json written")
+    forget_pages()  # a status that read a closed card's pages would fetch them again
+    second = w.berimbau("status").stdout
+    expect("second status", first, second)
+    got = [c for c in fetched() if c in closed]
+    say(f"[{w.name}] second status: same bytes; {len(got)} of {len(closed)} closed cards' pages read")
+    expect("closed cards read by the second status", [], got)
+    # Deleting the file costs one full read and nothing else.
+    os.remove(file())
+    forget_pages()
+    third = w.berimbau("status").stdout
+    expect("status without the file", first, third)
+    got = [c for c in fetched() if c in closed]
+    say(f"[{w.name}] file deleted: same bytes; {len(got)} of {len(closed)} closed cards' pages read; closed.json written again")
+    expect("closed cards read without the file", sorted(closed), got)
+    if not file():
+        raise Failure("status", "closed.json written again", "no file")
+    # A new event on a closed card is seen by the next command.
+    # (no command writes to a closed card: another process does, by adding a page the store holds)
+    cards_dir = next(os.path.join(top, "events") for top, dirs, _ in os.walk(os.path.join(w.dir, "store"))
+                     if os.path.basename(top) == closed[0] and "events" in dirs)
+    extra = os.path.join(cards_dir, "01zzzzzzzzzzzzzzzzzzzzzzzz.md")
+    os.makedirs(extra)
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    write(os.path.join(extra, "v000001.json"), json.dumps(
+        {"id": "x", "path": f"cards/{closed[0]}/events/01zzzzzzzzzzzzzzzzzzzzzzzz.md", "title": "junk", "kind": "", "tier": "",
+         "body": "junk", "pinned": False, "author": "verify", "created_at": stamp, "updated_at": stamp}))
+    forget_pages()
+    w.berimbau("status")
+    got = [c for c in fetched() if c in closed]
+    with open(file(), encoding="utf-8") as f:
+        entries = sorted(json.load(f)["entries"])
+    say(f"[{w.name}] a page added to closed card {closed[0][:8]}: the next status read {[c[:8] for c in got]} again; "
+        f"closed.json holds {len(entries)} of {len(closed)} cards")
+    expect("closed cards read after a page was added to one", [closed[0]], got)
+    expect("cards in closed.json (the card with a skipped page has none)", sorted(closed[1:]), entries)
 
 
 def trace(w):
@@ -6521,6 +6605,7 @@ SCENARIOS = {
     "lost-launch": lost_launch,
     "containment": containment,
     "card-runs": card_runs,
+    "closed-cards": closed_cards,
     "not-yet-stall": not_yet_stall,
     "trace": trace,
     "run-file-fifo": run_file_fifo,

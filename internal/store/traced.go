@@ -10,34 +10,19 @@ import (
 // Traced is p that records its calls as spans (see spantrace), on the cache's side
 // layer says. Create, List, ListUnder and Names are spans of their own; a Latest or a
 // First is counted on the span in ctx, as it is read once per page. It keeps p's
-// Stamper (not timed) and Scoper, and passes Changed through. With recording off it
+// Stamper (not timed), Scoper and ClosedChecker, and passes Changed through. With recording off it
 // returns p itself.
 func Traced(p Pages, layer spantrace.Layer) Pages {
 	if !spantrace.On() {
 		return p
 	}
-	t := traced{p, layer}
-	st, hasStamp := p.(Stamper)
-	sc, hasScope := p.(Scoper)
-	switch {
-	case hasStamp && hasScope:
-		return struct {
-			traced
-			Stamper
-			tracedScope
-		}{t, st, tracedScope{sc, layer}}
-	case hasStamp:
-		return struct {
-			traced
-			Stamper
-		}{t, st}
-	case hasScope:
-		return struct {
-			traced
-			tracedScope
-		}{t, tracedScope{sc, layer}}
+	st, _ := p.(Stamper)
+	var sc Scoper
+	if s, ok := p.(Scoper); ok {
+		sc = tracedScope{s, layer}
 	}
-	return t
+	ck, _ := p.(ClosedChecker)
+	return With(traced{p, layer}, st, sc, ck)
 }
 
 type traced struct {

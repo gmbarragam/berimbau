@@ -10,15 +10,8 @@ import (
 	"berimbau/internal/store/filestore"
 )
 
-// ForgetKept drops the cached stores, as a new process starts with none.
-func ForgetKept() {
-	kept.Lock()
-	kept.stores = map[string]keptStore{}
-	kept.Unlock()
-}
-
 // TestCachedPagesKeepStamperAndScoper: the traced store, with recording on or off, offers
-// what the store under it does.
+// what the store under it does, the closed-card check too.
 func TestCachedPagesKeepStamperAndScoper(t *testing.T) {
 	for _, recording := range []bool{false, true} {
 		dir := ""
@@ -33,6 +26,9 @@ func TestCachedPagesKeepStamperAndScoper(t *testing.T) {
 		k := cachedPages(root, cfg, asUnavailable(&filestore.Store{Root: cfg.Store.Root}))
 		if _, ok := k.pages.(store.Stamper); !ok {
 			t.Errorf("recording %v: no Stamper", recording)
+		}
+		if _, ok := k.pages.(store.ClosedChecker); !ok {
+			t.Errorf("recording %v: no ClosedChecker", recording)
 		}
 		sc, ok := store.ScopeOf(k.pages)
 		if !ok {

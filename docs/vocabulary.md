@@ -44,6 +44,7 @@ several roles has one row that lists them in `kind`.
 | `serve-tick` | file | in a board's `.berimbau/runs/`: how the last tick of `serve` went; its mtime is when |
 | `flow_behind` | inbox item kind, notifier kind, JSON key of `status` | the upstream's `.berimbau/` is ahead of the board's active flow |
 | `fetch_failed` | JSON key of `status` | `serve`'s last fetch of the upstream failed |
+| `closed.json` | file | in `.berimbau/runs/cache/<store ID>/`: the folded state of each closed card, local and derived; deleting it costs one full read |
 | `upstream.json` | file | in a board's `.berimbau/runs/`: what the last fetch saw of the upstream |
 | `head.json` | file | in a run directory: where the run started and the HEAD it had there |
 | `same_head` | field of `run_ended` | the run finished with the HEAD it started with |

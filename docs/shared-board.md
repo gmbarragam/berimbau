@@ -240,6 +240,32 @@ this sum.
 - The cache does its part: requests do not grow with the board once warm. What the tick read optimization can
   still save is the list itself, and the repeated lists of a busy tick.
 
+### The closed-card file
+
+`status`, `inbox`, `tick`, `serve` and the other readers of the folded state alone do not read a finished card's
+pages again. Beside the page cache, `.berimbau/runs/cache/<store ID>/closed.json` keeps the fold of each closed card.
+It is local and derived: never written to the shared store, safe to delete (the next read is a full read and writes it
+again), and ignored, then rewritten, when it is unreadable or was written by another fold. The fold's version is a
+hash of what the fold makes of a fixed history with the file's format number, so a changed fold needs no number
+bumped (a test pins the value, and says to review the fold change before updating it).
+
+An entry is written when the card is closed, has no skipped page and no tampered record, and the store can vouch for
+it. It is used only when the store's check of the card is the one written with it; otherwise the card is read.
+
+- File store: the size and mtime of the card's own directory, of its `events/` and `claims/` directories, of every
+  page directory under them and of each page's `v000001.json`; two stats a page instead of a read and a decode. A
+  directory catches a version added or a page that comes or goes, the file an edit in place. Nothing is vouched for
+  while any of them is younger than 2 s (the stamp's slack). The check is made from the page paths the entry holds,
+  so a warm read makes no full `List`: the card ids come from the names under `cards/`, the board's own pages from
+  `board/`, and only a card with no matching entry (an open card, a changed one, or all of them on a first read,
+  when one `List` is cheaper than a listing each) is listed and read. A page deleted from the store under a closed
+  card fails the check, and the card is read from the page cache as before. A process whose `Memo` has a stamp that
+  still vouches for its rows (`serve`) keeps the full `List`, which then costs nothing.
+- ai-memory: the path and `UpdatedAt` of every row of the card in the one `List` already made. No request.
+- Any other store has no check: every card is read.
+
+Stats, lessons, notify, report and `card` need records, so they read in full.
+
 ## Two checkouts, one card
 
 An engine decision (a claim, `step_entered`, `card_done`, a park) lands only on the card as it was read. The

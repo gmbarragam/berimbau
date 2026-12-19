@@ -37,13 +37,13 @@ func (e *Engine) leaves(ctx context.Context, l *eventlog.Log, data []byte, tree 
 	if err != nil {
 		return nil, nil // repin says so once the flow is active
 	}
-	snap, err := l.Snapshot(ctx)
+	_, cards, err := foldedSnapshot(ctx, l, e.d.Memo)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
-	for _, h := range snap.Cards {
-		c := state.Fold(h)
+	for _, fc := range cards {
+		c := fc.Card
 		if c.Phase == state.Closed || c.Consent == nil || c.FlowPin == tree || c.NewerEvent != "" {
 			continue
 		}
@@ -213,20 +213,19 @@ func (e *Engine) publish(ctx context.Context, l *eventlog.Log, local flow.Local,
 // A card it fails to write stays, and does not fail the update: the flow is published.
 func (e *Engine) repin(ctx context.Context, l *eventlog.Log, local flow.Local, data []byte, rep *UpdateReport) error {
 	tree := rep.Plan.To
-	snap, err := l.Snapshot(ctx)
+	boardHist, hs, err := foldedSnapshot(ctx, l, e.d.Memo)
 	if err != nil {
 		return err
 	}
-	ff, err := e.flowFacts(ctx, snap.Board)
+	ff, err := e.flowFacts(ctx, boardHist)
 	if err != nil {
 		return err
 	}
-	hs := snap.Cards
 	b, boardErr := board.Parse(data)
 	w := e.writerOn(local) // the person: the fold takes a consent from nobody else
 	rep.Why = map[string]string{}
-	for _, h := range hs {
-		c := state.Fold(h)
+	for _, fc := range hs {
+		c := fc.Card
 		if c.Phase == state.Closed || c.Consent == nil || c.FlowPin == tree {
 			continue
 		}

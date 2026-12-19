@@ -118,6 +118,8 @@ type Log struct {
 	// Memo, when set, is what earlier reads of the same Pages value decoded. It is nil
 	// for a command that reads once.
 	Memo *Memo
+	// Closed, when set, keeps the fold of each closed card: SnapshotFolded uses it.
+	Closed *Closed
 }
 
 // NewEvent builds an event whose id is greater than after. A card_created event is
@@ -575,22 +577,7 @@ func (l *Log) cards(ctx context.Context, rows []store.Summary) ([]History, error
 }
 
 func (l *Log) readCards(ctx context.Context, rows []store.Summary) ([]History, error) {
-	byCard := map[string][]store.Summary{}
-	for _, r := range rows {
-		rest, ok := strings.CutPrefix(r.Path, "cards/")
-		if !ok {
-			continue
-		}
-		card, _, ok := strings.Cut(rest, "/")
-		if ok && card != "" {
-			byCard[card] = append(byCard[card], r)
-		}
-	}
-	cards := make([]string, 0, len(byCard))
-	for c := range byCard {
-		cards = append(cards, c)
-	}
-	slices.Sort(cards)
+	byCard, cards := groupByCard(rows)
 	hs := make([]History, 0, len(cards))
 	for _, c := range cards {
 		h, err := l.history(ctx, c, byCard[c])
