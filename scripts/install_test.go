@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -113,7 +114,7 @@ func tools(t *testing.T, names ...string) string {
 	return dir
 }
 
-var installTools = []string{"sh", "env", "uname", "mktemp", "tar", "gzip", "cp", "chmod", "mv", "mkdir", "rm", "curl", "wget", "perl"}
+var installTools = []string{"sh", "env", "uname", "mktemp", "tar", "gzip", "cp", "chmod", "sync", "mv", "mkdir", "rm", "curl", "wget", "perl"}
 
 func needSum(t *testing.T) {
 	t.Helper()
@@ -208,6 +209,38 @@ func TestInstallPutsBinaryInPlace(t *testing.T) {
 	}
 	if !strings.Contains(r.stdout, installVersionLine) || !strings.Contains(r.stdout, "berimbau init") {
 		t.Errorf("output lacks the version line or the next step:\n%s", r.stdout)
+	}
+}
+
+// TestInstallSyncsBeforeTheRename: at the sync the new program is whole beside its
+// place, and not yet in it.
+func TestInstallSyncsBeforeTheRename(t *testing.T) {
+	needSum(t)
+	needCurl(t)
+	bin, stub := t.TempDir(), t.TempDir()
+	seen := filepath.Join(stub, "seen")
+	script := "#!/bin/sh\nfor f in " + bin + "/.* " + bin + "/*; do if [ -f \"$f\" ] && [ -x \"$f\" ]; then echo \"${f##*/} $(\"$f\" version)\" >>" + seen + "; fi; done\n"
+	if err := os.WriteFile(filepath.Join(stub, "sync"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := runInstall(t, hostRelease(t, ""), "BERIMBAU_BIN_DIR="+bin, "PATH="+stub+":"+tools(t, append(installTools, "sha256sum", "shasum")...))
+	if r.code != 0 {
+		t.Fatalf("exit %d, want 0", r.code)
+	}
+	b, _ := os.ReadFile(seen)
+	name, version, _ := strings.Cut(strings.TrimSpace(string(b)), " ")
+	if version != installVersionLine || name == "berimbau" {
+		t.Errorf("at the sync: %q, want the new program under another name", b)
+	}
+}
+
+func TestInstallWithoutSyncWarnsAndGoesOn(t *testing.T) {
+	needSum(t)
+	needCurl(t)
+	names := slices.DeleteFunc(append(slices.Clone(installTools), "sha256sum", "shasum"), func(n string) bool { return n == "sync" })
+	r := runInstall(t, hostRelease(t, ""), "PATH="+tools(t, names...))
+	if r.code != 0 || !strings.Contains(r.stderr, "sync failed") {
+		t.Errorf("exit %d, stderr %q, want 0 and a warning", r.code, r.stderr)
 	}
 }
 

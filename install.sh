@@ -83,7 +83,7 @@ trap 'rm -f "$tmp"; rm -rf "$work"' EXIT
 cp "$work/x/berimbau" "$tmp"
 chmod 755 "$tmp"
 # On the disk before the rename: a machine that stops in between must not leave an empty program.
-sync
+sync || echo "warning: sync failed: do not stop the machine in the next minute" >&2
 mv -f "$tmp" "$bin/berimbau"
 
 hint=berimbau
