@@ -164,7 +164,7 @@ func TestReleaseInstallsWhatItPublished(t *testing.T) {
 	for _, line := range lines(t, "../.github/workflows/release.yml") {
 		keys = append(keys, strings.TrimPrefix(strings.TrimSpace(line), "- "))
 	}
-	for _, want := range []string{"needs: release", "os: [ubuntu-24.04, macos-15]", "tag: ${{ steps.version.outputs.tag }}"} {
+	for _, want := range []string{"needs: release", "os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]", "tag: ${{ steps.version.outputs.tag }}"} {
 		if !slices.Contains(keys, want) {
 			t.Errorf("release.yml has no %q", want)
 		}
@@ -173,7 +173,7 @@ func TestReleaseInstallsWhatItPublished(t *testing.T) {
 
 // The install check runs where people install: Linux and macOS.
 func TestInstallCheckRunsOnLinuxAndMacOS(t *testing.T) {
-	if want := "os: [ubuntu-24.04, macos-15]"; !slices.Contains(keys(t), want) {
+	if want := "os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]"; !slices.Contains(keys(t), want) {
 		t.Errorf("the workflow has no %q", want)
 	}
 }
