@@ -55,7 +55,7 @@ type Scoper interface {
 	// returns for them.
 	ListUnder(ctx context.Context, prefix string) ([]Summary, error)
 	// Names is the names of the directories directly under prefix ("cards/" gives card
-	// ids), sorted, without reading any page. A store may keep a directory that holds no
+	// ids, "cards/<id>/events/" the file names of its event pages), sorted, without reading any page. A store may keep a directory that holds no
 	// page: Names reads none, and the caller that cares (eventlog's resolveScoped) drops the
 	// empty ones with ListUnder.
 	Names(ctx context.Context, prefix string) ([]string, error)

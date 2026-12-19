@@ -115,8 +115,10 @@ func (c *cached) Names(ctx context.Context, prefix string) ([]string, error) {
 		return nil, err
 	}
 	for _, e := range entries {
-		if e.IsDir() {
-			names = append(names, e.Name())
+		// A cached page is a file here and a directory in the store.
+		name, page := strings.CutSuffix(e.Name(), ".json")
+		if e.IsDir() || page {
+			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
