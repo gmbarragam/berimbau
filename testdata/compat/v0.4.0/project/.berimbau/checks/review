@@ -1,0 +1,4 @@
+#!/bin/sh
+# An exit check that only echoes: with a model, this is the reviewer.
+echo "review: nothing reviewed in this example, so it passes"
+exit 0
