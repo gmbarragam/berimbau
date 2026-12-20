@@ -475,17 +475,31 @@ def guarded_write(real: str, tree: str, board: str, granted: List[str]) -> str:
     return ""
 
 
-GUARDED_COMMANDS = ("cp", "mv", "rm", "mkdir")
+GUARDED_COMMANDS = ("cp", "mv", "rm", "mkdir", "tee")
 GUARDED_GIT = ("rm", "mv", "restore", "checkout")
+# What follows >, >>, >|, >&, and so also 2> and &>: the file the shell writes.
+REDIRECT = re.compile(r">[>|&]?[ \t]*([^\s;&|<>()`]+)")
+
+
+def unquote(word: str) -> str:
+    return word.replace('"', "").replace("'", "").replace("\\", "")
 
 
 def guarded_command(command: str, tree: str, granted: List[str]) -> str:
-    """Why a Bash command of claude is refused, or "": a part that copies, moves, removes or
-    restores may name, under .berimbau, only granted files and runs/. It reads the words,
-    not the shell: a program the agent writes and runs is not caught."""
+    """Why a Bash command of claude is refused, or "": a redirection, or a part that copies,
+    moves, removes, restores or edits in place, may name, under .berimbau, only granted files
+    and runs/. It reads the words, not the shell: a program the agent writes and runs is not
+    caught."""
+    written = [unquote(w) for w in REDIRECT.findall(command)]
     for part in re.split(r"[;&|\n()`]+", command):
-        words = [w.replace('"', "").replace("'", "").replace("\\", "") for w in part.split()]
-        while words and re.match(r"^\w+=", words[0]):
+        words = [unquote(w) for w in part.split()]
+        # Assignments, env and command (with their options) only precede the program.
+        wrapped = False
+        while words:
+            if os.path.basename(words[0]) in ("env", "command"):
+                wrapped = True
+            elif not (re.match(r"^\w+=", words[0]) or (wrapped and words[0].startswith("-"))):
+                break
             words.pop(0)
         if not words:
             continue
@@ -496,17 +510,21 @@ def guarded_command(command: str, tree: str, granted: List[str]) -> str:
                 i += 2 if words[i] in ("-C", "-c") else 1
             if i >= len(words) or words[i] not in GUARDED_GIT:
                 continue
+        elif name == "sed":
+            if not any(re.match(r"-[nErsz]*i|--in-place", w) for w in words[1:]):
+                continue
         elif name not in GUARDED_COMMANDS:
             continue
-        for word in words[1:]:
-            if ".berimbau" not in word.lower():
-                continue
-            path = word.split("=", 1)[1] if word.startswith("-") and "=" in word else word
-            if os.path.isabs(path) and under(path, tree):
-                path = os.path.relpath(path, tree)
-            clean = posixpath.normpath(path)
-            if clean not in granted and not clean.startswith(".berimbau/runs/"):
-                return ".berimbau is off limits: " + word
+        written += words[1:]
+    for word in written:
+        if ".berimbau" not in word.lower():
+            continue
+        path = word.split("=", 1)[1] if word.startswith("-") and "=" in word else word
+        if os.path.isabs(path) and under(path, tree):
+            path = os.path.relpath(path, tree)
+        clean = posixpath.normpath(path)
+        if clean not in granted and not clean.startswith(".berimbau/runs/"):
+            return ".berimbau is off limits: " + word
     return ""
 
 

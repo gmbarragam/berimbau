@@ -1468,6 +1468,20 @@ class Granted(unittest.TestCase):
                         "cp x .berimbau/checks/tests", "rm .berimbau/runs/bin/berimbau", "git checkout main"):
             self.assertEqual(self.claude("Bash", {"command": command}, self.GRANT), "", command)
 
+    def test_claude_bash_writes(self):
+        def refused(command):
+            return self.runner.guarded_command(command, self.project, [self.GRANT])
+
+        writes = ["go test ./... %s%s{}" % (op, space)
+                  for op in (">", ">>", "2>", "&>", ">|") for space in ("", " ")]
+        writes += ["echo x | tee {}", "sed -i s/a/b/ {}", "env cp a {}", "command cp a {}"]
+        for command in writes:
+            self.assertIn("off limits", refused(command.format(".berimbau/board.toml")), command)
+            self.assertEqual(refused(command.format(self.GRANT)), "", command)
+        for command in ("cat .berimbau/board.toml", "grep x < .berimbau/board.toml", "go test ./... > /tmp/out",
+                        "sed -n 1p .berimbau/board.toml"):
+            self.assertEqual(refused(command), "", command)
+
     def test_claude_hook_fails_closed(self):
         for raw in (b"", b"{", b"{}", b'{"tool_name":"Write","tool_input":{}}'):
             self.assertIn("the guard failed", self.claude("Write", {}, raw=raw), raw)

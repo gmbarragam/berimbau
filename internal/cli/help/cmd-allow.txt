@@ -14,8 +14,9 @@ run of this board (BERIMBAU_RUN_DIR, or on Linux the run's cgroup scope).
 
 This is a guard, not a sandbox. An agent allowed to run arbitrary code (go run,
 go test, a script it writes) can write those files, or the store, past it. The
-claude guard reads the words of a Bash command: it stops cp, mv, rm, mkdir and
-git rm, mv, restore and checkout on other .berimbau/ paths, and nothing else.
+claude guard reads the words of a Bash command: it stops redirections (>, >>,
+2>, &>, >|), cp, mv, rm, mkdir, tee, sed -i and git rm, mv, restore and checkout
+on other .berimbau/ paths, also behind env or command, and nothing else.
 pi agents get no grant, and their guard does not protect .berimbau/.
 
 The guard is in the runner: refresh the project's copy of it (help agents).

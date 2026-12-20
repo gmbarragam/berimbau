@@ -162,6 +162,29 @@ func TestClaudeGuardRunFilesAndBash(t *testing.T) {
 	}
 }
 
+func TestClaudeGuardBashWrites(t *testing.T) {
+	t.Parallel()
+	g := newGuards(t)
+	refused := func(command string) bool { return g.claude("Bash", "command", command, granted, "") != "" }
+	writes := []string{"echo x | tee %s", "sed -i s/a/b/ %s", "env cp a %s", "command cp a %s"}
+	for _, op := range []string{">", ">>", "2>", "&>", ">|"} {
+		writes = append(writes, "go test ./... "+op+"%s", "go test ./... "+op+" %s")
+	}
+	for _, command := range writes {
+		for path, denied := range map[string]bool{".berimbau/board.toml": true, granted: false} {
+			if c := strings.Replace(command, "%s", path, 1); refused(c) != denied {
+				t.Errorf("%q: denied %v", c, !denied)
+			}
+		}
+	}
+	for _, command := range []string{"cat .berimbau/board.toml", "grep x < .berimbau/board.toml",
+		"go test ./... > /tmp/out", "sed -n 1p .berimbau/board.toml"} {
+		if refused(command) {
+			t.Errorf("%q: denied", command)
+		}
+	}
+}
+
 func TestAgyGuardCommandAndBadGrantLines(t *testing.T) {
 	t.Parallel()
 	g := newGuards(t)
