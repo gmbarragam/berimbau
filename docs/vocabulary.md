@@ -195,6 +195,8 @@ several roles has one row that lists them in `kind`.
 | `scripts/verify` | file | builds berimbau from the checkout and takes a card to done in throwaway directories |
 | `--scenario` | flag of `scripts/verify` | what it runs |
 | `--keep` | flag of `scripts/verify` | keep its temporary directory |
+| `--shard` | flag of `scripts/verify` | `K/N`: run part K of N of the chosen scenarios |
+| `--list` | flag of `scripts/verify` | print the chosen scenarios and build nothing |
 | `scripts/test-value` | file | mutates one package and says which tests fail for each mutant: each test's kills and unique kills |
 | `--sample` | flag of `scripts/test-value` | run only this many random mutants |
 | `--seed` | flag of `scripts/test-value` | the seed of `--sample` |
@@ -204,9 +206,10 @@ several roles has one row that lists them in `kind`.
 | `memory` | status of a `scripts/test-value` row | the mutant's test run passed the memory cap and was killed |
 | `interrupted` | status of a `scripts/test-value` row | the run was stopped while this mutant ran |
 | `store-switch` | value of `--scenario` | a card of one store must be gone after `[store] root` changes (#34) |
-| `.github/workflows/ci.yml` | file | runs the tests check on every pull request and on main |
+| `.github/workflows/ci.yml` | file | runs the gate and the release and install checks on every pull request and on main |
 | `ci` | GitHub Actions workflow | the workflow of `.github/workflows/ci.yml` |
-| `tests` | job of the `ci` workflow, check of this repository's board | the job runs `make all`, the check `make quick` |
+| `tests` | job of the `ci` workflow, check of this repository's board | the job is green only when every `gate` part passed, the check runs `make quick` |
+| `scripts/ci-gate` | file | the verdict of the `tests` job on the result of the `gate` parts |
 | `Makefile` | file | this repository's checks, run by the board and CI |
 | `quick` | target of `Makefile` | `make all` without `-race`, unchanged packages from Go's test cache; the board's `tests` check |
 | `changed` | target of `Makefile`, value of `--scenario` | `go test` with its cache on the packages that differ from `origin/main` and their importers, for use while working, not the gate; the scenario runs the target in a small module |
@@ -215,6 +218,8 @@ several roles has one row that lists them in `kind`.
 | `test` | target of `Makefile` | the product's tests and the runner's Python unit tests |
 | `rules` | target of `Makefile` | the tests of the repository's own rules (`AGENTS.md`) |
 | `verify` | target of `Makefile` | runs `scripts/verify` |
+| `static` | target of `Makefile` | gofmt and `go vet` for linux and darwin |
+| `VERIFY_SHARD` | variable of `Makefile` | `K/N`: `make verify` runs that shard only; the environment does not set it |
 | `build` | target of `Makefile` | the binary with its commit's version; `BIN` names the file |
 | `BIN` | variable of `Makefile` | where `make build` writes the binary; `berimbau` by default |
 | `build-versions` | value of `--scenario` | builds commits of a throwaway clone and checks `min_engine` orders their versions |
@@ -269,7 +274,7 @@ several roles has one row that lists them in `kind`.
 | `enter` | `board.toml` key | checks before a step's agent runs |
 | `exit` | `board.toml` key | checks after a step's agent is done |
 | `check` | `board.toml` key, concept | a program that says whether work may move on |
-| `gate` | `board.toml` key, concept | where a card waits for a person's decision |
+| `gate` | `board.toml` key, concept, job of the `ci` workflow | where a card waits for a person's decision; the job is the parts of `make all`, run side by side |
 | `owner` | `board.toml` key, concept | the person who decides a gate or a card |
 | `role` | `board.toml` key | labels a step in reports |
 | `next` | `board.toml` key; JSON key of `copy-store` and `restore` | the step after this one; in `copy-store`, what to do to switch the board to the destination; in `restore`, what to do to go on with the cards |

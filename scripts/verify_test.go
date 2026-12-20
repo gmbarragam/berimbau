@@ -4,6 +4,7 @@ package scripts
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,6 +94,48 @@ func TestVerifyScenarios(t *testing.T) {
 				t.Errorf("exit %d, want 0 and [%s] passed:\n%s", code, name, out)
 			}
 		})
+	}
+}
+
+// The shards of a split share no scenario and together list them all; a command line that
+// would run nothing, or something else than asked, is refused. None of it builds.
+func TestVerifyShardsPartition(t *testing.T) {
+	path, mark := fakeGo(t)
+	all := scenarioNames(t)
+	for _, n := range []int{2, 3} {
+		var union []string
+		for k := 1; k <= n; k++ {
+			out, code := verify(t, []string{path}, "--list", "--shard", fmt.Sprintf("%d/%d", k, n))
+			if code != 0 {
+				t.Fatalf("shard %d/%d: exit %d", k, n, code)
+			}
+			union = append(union, strings.Fields(out)...)
+		}
+		want := slices.Clone(all)
+		slices.Sort(want)
+		slices.Sort(union)
+		if !slices.Equal(union, want) {
+			t.Errorf("the %d shards list %q, want each of %q once", n, union, want)
+		}
+	}
+	for _, args := range [][]string{
+		{"--shard", "0/2"}, {"--shard", "3/2"}, {"--shard", "1/0"}, {"--shard", "x"},
+		{"--shard", "1/2", "--harness", "claude"}, {"--scenario", "local", "--shard", "2/2"},
+	} {
+		if out, code := verify(t, []string{path}, append([]string{"--list"}, args...)...); code != 2 {
+			t.Errorf("%q: exit %d, want 2:\n%s", args, code, out)
+		}
+	}
+	if _, err := os.Stat(mark); err == nil {
+		t.Error("go ran")
+	}
+}
+
+func TestVerifyShardRuns(t *testing.T) {
+	needScenarios(t)
+	out, code := verify(t, nil, "--scenario", "local", "--scenario", "first-run", "--shard", "1/2")
+	if code != 0 || !strings.Contains(out, "[local] passed") || strings.Contains(out, "first-run") {
+		t.Errorf("exit %d, want 0, [local] passed and no first-run:\n%s", code, out)
 	}
 }
 

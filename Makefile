@@ -3,7 +3,7 @@
 # `make quick` is the board's check: the same gate without -race, and with the product
 # packages that did not change taken from Go's test cache.
 # `make changed`, for use while working, tests what differs from origin/main and its importers.
-.PHONY: all quick test rules verify build changed
+.PHONY: all quick static test rules verify build changed
 
 # The tests of the repo's own rules (AGENTS.md): `make rules` runs these packages,
 # `make test` every other one.
@@ -26,7 +26,12 @@ UNCACHED_PKGS = ./kit/runner ./internal/store/aimemory
 export TMPDIR := $(shell scripts/test-tmp)
 
 # A recipe, not prerequisites, so the order holds under -j.
+# CI runs the same targets as parallel parts (.github/workflows/ci.yml).
 all:
+	$(MAKE) static
+	$(MAKE) -j4 --output-sync=target verify test-py test-uncached test-then-rules
+
+static:
 	@unformatted=$$(gofmt -l .) || exit 1; \
 	if [ -n "$$unformatted" ]; then \
 		echo "gofmt -l lists files that are not formatted (run gofmt -w on them):"; \
@@ -35,7 +40,6 @@ all:
 	fi
 	GOOS=linux go vet ./...
 	GOOS=darwin go vet ./...
-	$(MAKE) -j4 --output-sync=target verify test-py test-uncached test-then-rules
 
 quick:
 	$(MAKE) all TEST_RACE= TEST_COUNT=
@@ -81,9 +85,11 @@ rules:
 	go test $(TEST_RACE) -count=1 -trimpath -run '$(CLI_RULES)' ./internal/cli
 	go test $(TEST_RACE) -count=1 -trimpath -run '$(ENGINE_RULES)' ./internal/engine
 
-# The real binary: every scenario.
+# The real binary: every scenario. CI splits them with VERIFY_SHARD=K/N; it is assigned
+# here so an environment variable cannot shrink the local gate.
+VERIFY_SHARD =
 verify:
-	scripts/verify
+	scripts/verify $(if $(VERIFY_SHARD),--shard $(VERIFY_SHARD))
 
 # Not the gate: no -race, vet, rules or verify.
 changed:

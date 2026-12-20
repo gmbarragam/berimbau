@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario NAME]... [--keep]
+Usage: scripts/verify [--scenario NAME]... [--shard K/N] [--list] [--keep]
 `scripts/verify --help` lists the names and describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -29,6 +29,10 @@ without it.
 
 With no --scenario every scenario below runs, in the order listed; --scenario
 picks fewer (repeat it for more).
+
+--shard K/N runs part K of N of those: every Nth name, from the Kth one, so the
+N shards share no scenario and together run them all (CI runs one per job).
+--list prints the names that would run, one per line, and builds nothing.
 
 scenarios:
   plugin-seams  what a plugin leans on, on the v0.2.0 board with its human gate:
@@ -6828,11 +6832,20 @@ SCENARIOS = {
 }
 
 
+def shard(text):
+    m = re.fullmatch(r"([0-9]+)/([0-9]+)", text)
+    if not m or not 1 <= int(m[1]) <= int(m[2]):
+        raise argparse.ArgumentTypeError(f"want K/N with 1 <= K <= N, got {text!r}")
+    return int(m[1]), int(m[2])
+
+
 def arguments(argv):
     p = argparse.ArgumentParser(prog="scripts/verify", description=HELP, allow_abbrev=False,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--scenario", action="append", choices=list(SCENARIOS),
                    help="run this scenario; repeat for more (default: all of them)")
+    p.add_argument("--shard", type=shard, metavar="K/N", help="run part K of N of the chosen scenarios")
+    p.add_argument("--list", action="store_true", help="print the chosen scenarios and exit")
     p.add_argument("--harness", choices=HARNESSES,
                    help="take one card to done on this real harness, keeping HOME (spends tokens)")
     p.add_argument("--sandbox", choices=("ai-jail",), help="with --harness: its agents and checks run in it")
@@ -6844,13 +6857,21 @@ def arguments(argv):
         p.error("--harness runs alone: drop --scenario")
     if args.sandbox and not args.harness:
         p.error("--sandbox goes with --harness")
+    if args.shard and args.harness:
+        p.error("--harness runs alone: drop --shard")
+    if not chosen(args):  # a run of nothing must not pass
+        p.error("this shard has no scenarios")
     return args
 
 
 def chosen(args):
     if args.harness:
         return [f"harness-{args.harness}"]
-    return args.scenario or list(SCENARIOS)
+    names = args.scenario or list(SCENARIOS)
+    if args.shard:
+        k, n = args.shard
+        names = names[k - 1::n]
+    return names
 
 
 def interrupt(signum, frame):
@@ -6870,6 +6891,9 @@ def remove(path):
 def main(argv):
     args = arguments(argv)
     names = chosen(args)
+    if args.list:
+        print("\n".join(names))
+        return 0
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, interrupt)
     tmp, where, failed = None, "setup", None
