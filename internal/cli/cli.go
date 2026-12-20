@@ -35,6 +35,7 @@ import (
 	"berimbau/internal/store"
 	"berimbau/internal/store/aimemory"
 	"berimbau/internal/store/filestore"
+	"berimbau/internal/store/sqlitestore"
 	"berimbau/internal/supervise"
 )
 
@@ -1020,6 +1021,36 @@ func ghLogin() (string, error) {
 // identity gets it from gh first when fill is true (the own checkout); otherwise the
 // config is only read. configPath "" is the machine's config.toml.
 func openStore(root, configPath string, fill bool) (*config.Config, store.Pages, error) {
+	cfg, pages, err := storeOf(root, configPath, fill)
+	if err == nil {
+		err = otherKindThere(cfg.Store)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return cfg, pages, nil
+}
+
+// otherKindThere refuses a store with nothing in it whose root holds a board of the other
+// local kind: after an edit of kind alone, every card would seem gone.
+func otherKindThere(s config.Store) error {
+	holds := func(name string) bool {
+		_, err := os.Stat(filepath.Join(s.Root, name))
+		return err == nil
+	}
+	files, database := holds("pages"), holds(sqlitestore.FileName)
+	move := "set kind back and move the board with berimbau copy-store (berimbau help config, MOVING A BOARD TO SQLITE)"
+	switch {
+	case s.Kind == "sqlite" && files && !database:
+		return fmt.Errorf(`store: kind is "sqlite", and the board in %s is in files: %s`, s.Root, move)
+	case s.Kind == "file" && database && !files:
+		return fmt.Errorf(`store: kind is "file", and the board in %s is in SQLite: %s`, s.Root, move)
+	}
+	return nil
+}
+
+// storeOf is openStore for a store that may still be empty beside the board it replaces.
+func storeOf(root, configPath string, fill bool) (*config.Config, store.Pages, error) {
 	path := configPath
 	if path == "" {
 		var err error
@@ -1042,6 +1073,9 @@ func openStore(root, configPath string, fill bool) (*config.Config, store.Pages,
 			return nil, nil, fmt.Errorf("config: %s: %w", path, err)
 		}
 		return cfg, &aimemory.Store{URL: cfg.Store.URL, Workspace: cfg.Store.Workspace, Project: cfg.Store.Project, Key: key}, nil
+	}
+	if cfg.Store.Kind == "sqlite" {
+		return cfg, asUnavailable(&sqlitestore.Store{Root: cfg.Store.Root, Author: cfg.Identity}), nil
 	}
 	return cfg, asUnavailable(&filestore.Store{Root: cfg.Store.Root, Author: cfg.Identity}), nil
 }

@@ -37,7 +37,7 @@ func copyStore(ctx context.Context, e *engine.Engine, a call) (any, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	cfg, dest, err := openStore(root, path, false)
+	cfg, dest, err := storeOf(root, path, false)
 	if err != nil {
 		return nil, err
 	}
