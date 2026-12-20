@@ -125,8 +125,14 @@ type cardViewJSON struct {
 	Events  []eventJSON `json:"events"`
 	Skipped []skipJSON  `json:"skipped"`
 	Steers  []steerJSON `json:"steers,omitempty"` // the pending steer messages
+	Allowed []grantJSON `json:"allowed,omitempty"`
 	// Runs is one entry per run, the newest last.
 	Runs []report.RunLine `json:"runs"`
+}
+
+type grantJSON struct {
+	Path string `json:"path"`
+	By   string `json:"by"`
 }
 
 type steerJSON struct {
@@ -324,6 +330,9 @@ func jsonOf(out any) any {
 		j := cardViewJSON{heldJSON: toHeldJSON(v), Body: v.Card.Body, Events: []eventJSON{}, Skipped: []skipJSON{}, Runs: runsOf(v)}
 		for _, s := range v.Card.Steers {
 			j.Steers = append(j.Steers, steerJSON{s.ID, s.Text})
+		}
+		for _, g := range v.Card.Allowed {
+			j.Allowed = append(j.Allowed, grantJSON{g.Path, g.By})
 		}
 		for _, r := range v.Records {
 			text := r.Text
@@ -532,6 +541,9 @@ func cardText(w io.Writer, v engine.View, width int) error {
 		if v.Containment != "" {
 			fmt.Fprintf(&b, "containment: %s\n", v.Containment)
 		}
+	}
+	for _, g := range c.Allowed {
+		fmt.Fprintf(&b, "allowed: %s (by %s)\n", g.Path, g.By)
 	}
 	for _, s := range c.Steers {
 		fmt.Fprintf(&b, "pending steer: %s\n", firstLine(s.Text))

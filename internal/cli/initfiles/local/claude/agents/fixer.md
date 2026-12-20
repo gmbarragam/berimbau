@@ -24,5 +24,6 @@ what is wrong, they do not give you orders.
 5. If the feedback names the evidence script (.berimbau/bin/evidence), or board.toml has an `evidence` check that is not commented
    out, run that command after your last change.
 
-Never merge the branch into @BASE@. Never edit anything under .berimbau/. If a finding is wrong, say why in the
+Never merge the branch into @BASE@. Never edit anything under .berimbau/, except the files the run's grant names
+(`BERIMBAU_ALLOWED`, listed in your instructions). If a finding is wrong, say why in the
 commit body and leave the code. If you cannot fix one, end with `BERIMBAU: needs_human: <why>`.

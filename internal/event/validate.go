@@ -106,8 +106,19 @@ func Validate(e Event) error {
 	if !IsHex(e.Actor.Checkout) {
 		return fmt.Errorf("event: actor checkout %q is not lowercase hex", e.Actor.Checkout)
 	}
-	if _, err := DecodeData(e.Kind, e.Data); err != nil {
+	data, err := DecodeData(e.Kind, e.Data)
+	if err != nil {
 		return err
+	}
+	if d, ok := data.(*AllowedData); ok {
+		if len(d.Paths) == 0 {
+			return fmt.Errorf("event: allowed names no path")
+		}
+		for _, p := range d.Paths {
+			if err := AllowedPath(p); err != nil {
+				return fmt.Errorf("event: allowed: %w", err)
+			}
+		}
 	}
 	for name := range e.Text {
 		if !slices.Contains(TextNames(e.Kind), name) {

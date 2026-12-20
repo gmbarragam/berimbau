@@ -376,6 +376,9 @@ func sampleEvent(t *testing.T, gen *ids.Gen, k event.Kind, run, text string) eve
 	if c, ok := data.(*event.ClaimedData); ok {
 		c.Slot = "1-1"
 	}
+	if a, ok := data.(*event.AllowedData); ok {
+		a.Paths = []string{".berimbau/checks/tests"}
+	}
 	raw, err := json.Marshal(data)
 	if err != nil {
 		t.Fatal(err)

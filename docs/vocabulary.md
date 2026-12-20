@@ -22,6 +22,12 @@ several roles has one row that lists them in `kind`.
 | `stop` | command | kills a card's run and pauses the card |
 | `steer` | command, value of `--scenario`, key of `progress.json` | sends a running agent a message without stopping its run; in `progress.json`, when the agent reads one |
 | `steered` | event kind | a person's message to a card's agent |
+| `allow` | command, value of `--scenario` | lets one card's agents edit named files under `.berimbau/` |
+| `allowed` | event kind, JSON key of `card` | a person's grant; the card's granted files |
+| `paths` | field of `allowed` | the files granted |
+| `by` | JSON key of `card` | who first allowed a file |
+| `BERIMBAU_ALLOWED` | environment variable | the granted files, one per line, for agent runs |
+| `guard-claude` | runner subcommand | claude's PreToolUse hook that keeps writes off `.berimbau/` |
 | `BERIMBAU_STEER` | contract variable | the run's directory of messages, one file each |
 | `steers` | field of `claimed`, JSON key of `card` | the pending messages a run was given in its feedback; a card's pending messages |
 | `steer_delivered` | field of `run_ended` | the messages the runner delivered |

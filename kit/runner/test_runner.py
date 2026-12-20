@@ -1381,6 +1381,110 @@ AGY_AGENT = ("---\nharness: %s\nmodel: %s\ntools: Read, Bash\nallow: Read, Bash(
              "max_budget_usd: 0.5\n%s---\nDo it.\n")
 
 
+class Granted(unittest.TestCase):
+    """Writes under .berimbau/: the claude hook and the agy guard, with and without a grant."""
+
+    GRANT = ".berimbau/checks/tests"
+    OFF = (".berimbau/board.toml", ".BERIMBAU/board.toml", ".berimbau/checks/tests2")
+
+    def setUp(self):
+        self.runner = load_runner()
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="kit-grant-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.project = os.path.join(self.tmp, "project")
+        self.run_dir = os.path.join(self.project, ".berimbau", "runs", "c", "r")
+        os.makedirs(self.run_dir)
+        os.makedirs(os.path.join(self.project, ".berimbau", "checks"))
+
+    def claude(self, tool, args, granted="", workspace="", raw=None):
+        env = {"PATH": PATH, "BERIMBAU_PROJECT": self.project}
+        if granted:
+            env["BERIMBAU_ALLOWED"] = granted
+        if workspace:
+            env["BERIMBAU_WORKSPACE"] = workspace
+        call = {"tool_name": tool, "tool_input": args, "cwd": workspace or self.project}
+        p = subprocess.run([RUNNER, "guard-claude", self.run_dir], env=env, timeout=30,
+                           input=raw if raw is not None else json.dumps(call).encode(),
+                           stdout=subprocess.PIPE, check=True)
+        if not p.stdout:
+            return ""
+        out = json.loads(p.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        return out["permissionDecisionReason"]
+
+    def agy(self, name, args, granted=(), tree="", task_md=""):
+        tree = tree or self.project
+        config = {"tools": ["write_to_file", "run_command"], "any_bash": True, "allow": [], "deny": [],
+                  "roots": [tree, self.run_dir], "task_md": task_md,
+                  "board": os.path.join(self.project, ".berimbau"), "allowed": list(granted)}
+        return self.runner.guard_decision(config, name, args, tree)
+
+    def writes(self, path, granted="", workspace=""):
+        """Whether claude's Edit and Write and agy's write of path are refused; they agree."""
+        refused = {bool(self.claude(t, {"file_path": path}, granted, workspace)) for t in ("Edit", "Write")}
+        refused.add(bool(self.agy("write_to_file", {"TargetFile": path}, [p for p in [granted] if p], workspace)))
+        self.assertEqual(len(refused), 1, "the harnesses disagree on " + path)
+        return refused.pop()
+
+    def test_no_grant_denies(self):
+        self.assertTrue(self.writes(self.GRANT))
+        self.assertTrue(self.writes(".agents/hooks.json"))
+        self.assertFalse(self.writes("main.go"))
+
+    def test_grant_opens_exactly_its_path(self):
+        self.assertFalse(self.writes(self.GRANT, self.GRANT))
+        for path in self.OFF:
+            self.assertTrue(self.writes(path, self.GRANT), path)
+
+    def test_link_at_the_granted_path(self):
+        os.symlink("../board.toml", os.path.join(self.project, self.GRANT))
+        self.assertTrue(self.writes(self.GRANT, self.GRANT))
+
+    def test_work_tree_elsewhere(self):
+        ws = os.path.join(self.tmp, "ws")
+        os.makedirs(ws)
+        self.assertTrue(self.writes(os.path.join(self.project, self.GRANT), self.GRANT, ws))
+        self.assertFalse(self.writes(self.GRANT, self.GRANT, ws))
+
+    def test_work_tree_under_berimbau(self):
+        ws = os.path.join(self.project, ".berimbau", "trees", "c")
+        os.makedirs(ws)
+        self.assertFalse(self.writes("main.go", "", ws))
+        self.assertTrue(self.writes(".berimbau/board.toml", "", ws))
+        self.assertTrue(self.writes(os.path.join(self.project, ".berimbau", "board.toml"), "", ws))
+
+    def test_claude_run_directory(self):
+        task = os.path.join(self.run_dir, "task.md")
+        self.assertEqual(self.claude("Write", {"file_path": task}), "")
+        for name in ("settings.json", "meta.json", "steer/x.txt"):
+            self.assertTrue(self.claude("Write", {"file_path": os.path.join(self.run_dir, name)}), name)
+
+    def test_claude_bash(self):
+        for command in ("cp x .berimbau/board.toml", "git rm .berimbau/board.toml", "ls && rm -rf .berimbau",
+                        "git -C . checkout main -- .berimbau/board.toml", "mv .berimbau/runs/../board.toml x"):
+            self.assertTrue(self.claude("Bash", {"command": command}, self.GRANT), command)
+        for command in ("sh .berimbau/checks/tests", "go build -o .berimbau/runs/bin/berimbau ./cmd/berimbau",
+                        ".berimbau/runs/bin/berimbau status", "git add .berimbau/checks/tests",
+                        "cp x .berimbau/checks/tests", "rm .berimbau/runs/bin/berimbau", "git checkout main"):
+            self.assertEqual(self.claude("Bash", {"command": command}, self.GRANT), "", command)
+
+    def test_claude_hook_fails_closed(self):
+        for raw in (b"", b"{", b"{}", b'{"tool_name":"Write","tool_input":{}}'):
+            self.assertIn("the guard failed", self.claude("Write", {}, raw=raw), raw)
+
+    def test_agy_command(self):
+        def run(command):
+            return self.agy("run_command", {"CommandLine": command}, [self.GRANT])
+        self.assertEqual(run("git add .berimbau/checks/tests"), "")
+        for command in ("git add .berimbau/checks/tests .berimbau/board.toml", "cat .berimbau/checks/tests2",
+                        "cat /x/.berimbau/checks/tests", "cat .berimbau/checks/tests/../../board.toml"):
+            self.assertIn("off limits", run(command), command)
+
+    def test_bad_lines_are_dropped(self):
+        env = {"BERIMBAU_ALLOWED": "*\n/etc/passwd\n.berimbau/runs/x\n.berimbau/../x\n.berimbau/*\n\n" + self.GRANT}
+        self.assertEqual(self.runner.granted_paths(env), [self.GRANT])
+
+
 class AgyKit(unittest.TestCase):
     """The runner with `harness: agy`, against the fake agy in testdata/bin."""
 

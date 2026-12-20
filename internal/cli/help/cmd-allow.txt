@@ -1,0 +1,28 @@
+usage: berimbau allow <card> <path>... [--json]
+
+Lets the agents of one card edit and commit the named files under .berimbau/.
+Without a grant, claude and agy agents cannot write there. Grants add up, a
+path already granted writes nothing, and the grant ends when the card is done
+or cancelled. It applies from the card's next run, not to one already running.
+
+A path is relative to the project, clean, under .berimbau/ and names one file,
+which may not exist yet. No directories, no globs, nothing under
+.berimbau/runs/, at most 200 bytes: you read exactly what you allow.
+
+It is a person's command: it refuses inside an agent or a check, and inside any
+run of this board (BERIMBAU_RUN_DIR, or on Linux the run's cgroup scope).
+
+This is a guard, not a sandbox. An agent allowed to run arbitrary code (go run,
+go test, a script it writes) can write those files, or the store, past it. The
+claude guard reads the words of a Bash command: it stops cp, mv, rm, mkdir and
+git rm, mv, restore and checkout on other .berimbau/ paths, and nothing else.
+pi agents get no grant, and their guard does not protect .berimbau/.
+
+The guard is in the runner: refresh the project's copy of it (help agents).
+berimbau card and berimbau report show the grant.
+
+flags:
+  --json  print the card as JSON
+
+example:
+  berimbau allow 01m95ybxn .berimbau/checks/tests

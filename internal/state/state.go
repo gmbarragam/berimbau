@@ -85,6 +85,7 @@ type Card struct {
 	StallSummary    string // first line of the last of those runs' summary
 	Feedback        *Feedback
 	Steers          []Steer // pending steered messages, in event order; step changes keep them
+	Allowed         []Grant // the files under .berimbau/ a person let its agents edit, by path; done and cancel clear it
 	Active          *Run    // the run the card is waiting on
 	LastRun         *Run    // last closed run of this epoch
 	ExitPassed      []int   // exit-check indexes passed for LastRun (a claim clears it), or for the epoch in a checks-only step
@@ -287,6 +288,42 @@ var rules = map[event.Kind]rule{
 	event.Rejected:    rejected,
 	event.Assigned:    assigned,
 	event.Steered:     steered,
+	event.Allowed:     allowed,
+}
+
+// Grant is one file under .berimbau/ the card's agents may edit, and the person who
+// first allowed it.
+type Grant struct {
+	Path, By string
+}
+
+// AllowedPaths is the paths of the card's grants, sorted; nil without one.
+func (c Card) AllowedPaths() []string {
+	var paths []string
+	for _, g := range c.Allowed {
+		paths = append(paths, g.Path)
+	}
+	return paths
+}
+
+// allowed adds a grant. A done card's is ignored, as apply ignores a cancelled one's; a
+// path the writer's rules refuse grants nothing.
+func allowed(c *Card, r eventlog.Record, d any) string {
+	if c.Phase == Closed {
+		return "the card is closed"
+	}
+	list := slices.Clone(c.Allowed)
+	for _, p := range d.(*event.AllowedData).Paths {
+		if err := event.AllowedPath(p); err != nil {
+			return err.Error()
+		}
+		i, found := slices.BinarySearchFunc(list, p, func(g Grant, p string) int { return strings.Compare(g.Path, p) })
+		if !found {
+			list = slices.Insert(list, i, Grant{Path: p, By: r.Actor.ID})
+		}
+	}
+	c.Allowed = list
+	return ""
 }
 
 func steered(c *Card, r eventlog.Record, _ any) string {
@@ -638,6 +675,7 @@ func cardDone(c *Card, _ eventlog.Record, _ any) string {
 		return "the card is closed"
 	}
 	c.set(Done, Closed)
+	c.Allowed = nil
 	return ""
 }
 
@@ -815,7 +853,7 @@ func (c *Card) gateOwner(r eventlog.Record) string {
 
 func cancelled(c *Card, _ eventlog.Record, _ any) string {
 	c.set(Cancelled, Closed)
-	c.Active = nil
+	c.Active, c.Allowed = nil, nil
 	return ""
 }
 
