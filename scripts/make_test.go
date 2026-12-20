@@ -155,6 +155,11 @@ func TestMakeAllRunsTheWholeGate(t *testing.T) {
 	if plain := dryRun(t); plain != all {
 		t.Errorf("make -n:\n%s\nwant what make -n all prints:\n%s", plain, all)
 	}
+	// A variable of the caller's environment cannot shrink the gate to a shard.
+	t.Setenv("VERIFY_SHARD", "1/2")
+	if got := dryRun(t, "all"); strings.Contains(got, "--shard") {
+		t.Errorf("with VERIFY_SHARD in the environment, make -n all runs a shard:\n%s", got)
+	}
 }
 
 func TestMakeChangedRunsTheProgram(t *testing.T) {
