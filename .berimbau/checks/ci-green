@@ -7,6 +7,8 @@
 # A job cut short (cancelled or timed out, no failed step) is no verdict on the change either: its run is
 # run again once, and a second cut exits 76. The count is the run's attempt number on GitHub; this check
 # keeps no file.
+# `tests` is only the verdict of the `gate (...)` parts, so it says FAILURE when a part was cut: the parts of
+# its run and attempt tell which. A part cut and none failed is cut short; any other FAILURE is a failure.
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1   # the card's worktree when the board has one
 # A PR a person already merged: exit 77, landed (berimbau help flow), the card ends done.
 if pr=$(gh pr view --json state,headRefOid --jq '.state + " " + .headRefOid' 2>/dev/null) && [ "${pr%% *}" = MERGED ]; then
@@ -43,7 +45,7 @@ read_run() {
 }
 # $1, when given, is why the job was not run again.
 park() {
-	echo "ci was cut short at $head: job $name ran $ran min, $limit, no step failed, attempt $attempt of run $run"
+	echo "ci was cut short at $head: $cut, $limit, no step failed, attempt $attempt of run $run"
 	[ -z "$1" ] || echo "GitHub refused the rerun: $1"
 	echo "This is no verdict on the change. Run it again (gh run rerun $run --failed) or raise the job's limit; once CI is green, berimbau back ${BERIMBAU_CARD_ID} \"ci was cut short\" resumes the card."
 	exit 76
@@ -58,25 +60,53 @@ job=${url##*/job/}
 why=$(gh api "repos/{owner}/{repo}/check-runs/$job/annotations" --jq '.[].message' 2>/dev/null | grep -m 1 'was not started')
 [ -z "$why" ] || { echo "ci never ran at $head: $why"; exit 76; }
 case "$result" in
-*FAILURE* | *ACTION_REQUIRED*) failed ;;   # *FAILURE* holds STARTUP_FAILURE too
+*STARTUP_FAILURE* | *ACTION_REQUIRED*) failed ;;
 esac
 
-# Cancelled or timed out: run id, run attempt, failed steps, minutes, name (which may hold spaces).
+# Failed, cancelled or timed out. Of the job: run id, run attempt, failed steps, minutes, name (which may
+# hold spaces).
+minutes='if .started_at and .completed_at then (((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) / 6 | round) as $d | "\($d / 10 | floor).\($d % 10)" else "?" end'
+failures='[.steps[]? | select(.conclusion == "failure")] | length'
 line=$(gh api "repos/{owner}/{repo}/actions/jobs/$job" \
-	--jq '(((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) / 6 | round) as $d | "\(.run_id) \(.run_attempt) \([.steps[]? | select(.conclusion == "failure")] | length) \($d / 10 | floor).\($d % 10) \(.name)"' 2>/dev/null) &&
-	[ -n "$line" ] || { echo "ci was cut short at $head ($result): cannot read job $job, checking again"; exit 75; }
+	--jq '"\(.run_id) \(.run_attempt) \('"$failures"') \('"$minutes"') \(.name)"' 2>/dev/null) &&
+	[ -n "$line" ] || { echo "ci did not pass at $head ($result): cannot read job $job, checking again"; exit 75; }
 read -r run tried steps ran name <<EOF
 $line
 EOF
-[ "$steps" = 0 ] || failed
+# The gate parts of the same run and attempt: conclusion, failed steps, minutes, job id, name.
+parts=$(gh api "repos/{owner}/{repo}/actions/runs/$run/attempts/$tried/jobs?per_page=100" \
+	--jq '.jobs[] | select(.name | startswith("gate (")) | "\(.conclusion) \('"$failures"') \('"$minutes"') \(.id) \(.name)"' 2>/dev/null) ||
+	{ echo "ci did not pass at $head ($result): cannot read the gate parts of run $run, checking again"; exit 75; }
+cut= bad= jobs=job
+while read -r conclusion count took id part; do
+	case "$conclusion $count" in
+	" " | "success 0") ;;
+	"cancelled 0" | "timed_out 0")
+		[ -z "$cut" ] || jobs=jobs
+		cut="${cut:+$cut, }$part ran $took min" ;;
+	*) bad=$id ;;
+	esac
+done <<EOF
+$parts
+EOF
+case "$result" in
+*FAILURE*) { [ -z "$bad" ] && [ -n "$cut" ]; } || failed ;;   # tests only reports the parts
+*)
+	[ "$steps" = 0 ] || failed
+	[ -z "$bad" ] || { job=$bad; failed; } ;;
+esac
+# What was cut, and the job of ci.yml that holds its limit: the gate's parts, else tests itself.
+block=gate
+[ -n "$cut" ] || { cut="$name ran $ran min" block=tests; }
+cut="$jobs $cut"
 read_run
 [ "$status" = completed ] || { echo "ci was cut short at $head: run $run is $status, checking again"; exit 75; }
 [ "$attempt" -le "$tried" ] || { echo "ci not finished at $head: the PR still shows attempt $tried of run $run, now at attempt $attempt"; exit 75; }
-limit=$(sed -n '/^  tests:/,/^  [A-Za-z_]/s/^    timeout-minutes: *\([0-9][0-9]*\).*/\1/p' .github/workflows/ci.yml 2>/dev/null)
+limit=$(sed -n "/^  $block:/,/^  [A-Za-z_]/"'s/^    timeout-minutes: *\([0-9][0-9]*\).*/\1/p' .github/workflows/ci.yml 2>/dev/null)
 if [ -n "$limit" ]; then limit="limit $limit min"; else limit="limit unknown"; fi
 [ "$attempt" -lt 2 ] || park
 if err=$(gh run rerun "$run" --failed 2>&1); then
-	echo "ci was cut short at $head: job $name ran $ran min, $limit, no step failed; run $run is being run again"
+	echo "ci was cut short at $head: $cut, $limit, no step failed; run $run is being run again"
 	exit 75
 fi
 read_run

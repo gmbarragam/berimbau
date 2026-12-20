@@ -4256,9 +4256,12 @@ def ci_cut(w):
     write(os.path.join(w.bin, "gh"),  # never the real gh: w.bin is first on PATH
           f'#!/bin/sh\necho "$*" >> {shlex.quote(log)}\nn=$(cat {shlex.quote(attempt)})\ncase "$*" in\n'
           '*state,headRefOid*) echo "OPEN $(git rev-parse HEAD)" ;;\n'
-          '*statusCheckRollup*) echo "$(git rev-parse HEAD) CANCELLED https://x/actions/runs/900/job/11" ;;\n'
+          # a cut gate part, as GitHub shows it: tests, which only reports the parts, says FAILURE
+          '*statusCheckRollup*) echo "$(git rev-parse HEAD) FAILURE https://x/actions/runs/900/job/11" ;;\n'
           '*/annotations*) ;;\n'
-          '*/actions/jobs/11*) echo "900 $n 0 10.2 tests" ;;\n'
+          '*/actions/jobs/11*) echo "900 $n 1 0.1 tests" ;;\n'
+          '*/actions/runs/900/attempts/*) echo "success 0 3.0 21 gate (check)"; '
+          'echo "cancelled 0 10.2 22 gate (test)" ;;\n'
           # after a rerun GitHub shows the run queued on its next attempt
           f'*/actions/runs/900*) if [ -f {shlex.quote(queued)} ]; then echo "queued $((n + 1))"; '
           'else echo "completed $n"; fi ;;\n'
@@ -4271,7 +4274,8 @@ def ci_cut(w):
     for path in (check, workflow):
         os.makedirs(os.path.dirname(path), exist_ok=True)
     shutil.copy(os.path.join(CHECKOUT, ".berimbau", "checks", "ci-green"), check)
-    write(workflow, "jobs:\n  tests:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n")
+    write(workflow, "jobs:\n  gate:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n"
+          "  tests:\n    needs: gate\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n")
     write(os.path.join(w.repo, ".berimbau", "board.toml"),
           '[[step]]\nid = "validate"\nexit = [{ check = "ci-green" }]\n')
     write(os.path.join(w.repo, ".gitignore"), ".berimbau/runs/\n")
@@ -4306,7 +4310,7 @@ def ci_cut(w):
     expect("card --json: status", "awaiting_human", view.get("status"))
     expect("card --json: reason", "exit_check_needs_human", view.get("reason"))
     shown = w.berimbau("card", card).stdout
-    said = "job tests ran 10.2 min, limit 10 min"
+    said = "job gate (test) ran 10.2 min, limit 10 min"
     if said not in shown:
         raise Failure("card", repr(said), one_line(shown))
     expect("run rerun calls", 1, reruns())

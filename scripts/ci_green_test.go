@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -37,6 +38,7 @@ case "$1 $2" in
 	*/check-runs/*/annotations) answer annotations.json ;;
 	*/actions/jobs/*) answer "job.${2##*/}.json" ;;
 	*/actions/runs/900) answer run.json ;;
+	*/actions/runs/900/attempts/*) a=${2#*/attempts/}; answer "parts.${a%%/*}.json" ;;
 	esac ;;
 esac
 echo "fake gh: $*" >&2
@@ -59,12 +61,15 @@ type ciCase struct {
 	refused     string
 	after       string // the run after a refused rerun
 	noLimit     bool
+	parts       []string // the conclusions of the gate parts; "failure" also fails its step
+	noParts     bool     // the parts cannot be read
 	want        int
 	reruns      int
 	output, not []string
 }
 
-// TestCIGreen: a cut tests job is run again once and then parks; a real failure is still a failure.
+// TestCIGreen: a cut gate part or tests job is run again once and then parks; a real failure is still a
+// failure.
 func TestCIGreen(t *testing.T) {
 	if _, err := exec.LookPath("jq"); err != nil {
 		if os.Getenv("CI") != "" {
@@ -74,7 +79,32 @@ func TestCIGreen(t *testing.T) {
 	}
 	tests := func(c string) []ciEntry { return []ciEntry{{"tests", c, "11"}} }
 	cut := tests("CANCELLED")
+	// The shape GitHub gives a cut gate: the parts cancelled with no failed step, the run
+	// cancelled, and tests FAILURE at its own step, `Run sh scripts/ci-gate "cancelled"`.
+	gate := tests("FAILURE")
+	allCut := []string{"cancelled", "cancelled", "cancelled", "cancelled"}
+	oneCut := []string{"success", "cancelled", "success", "success"}
+	shaped := func(c ciCase) ciCase {
+		c.entries, c.failedStep = gate, true
+		return c
+	}
 	cases := []ciCase{
+		shaped(ciCase{name: "gate, all parts cut", parts: allCut, want: 75, reruns: 1,
+			output: []string{"jobs gate (check) ran 1.0 min, gate (test) ran 1.0 min, gate (verify-1) ran 1.0 min, gate (verify-2) ran 1.0 min, limit 1 min"}}),
+		shaped(ciCase{name: "gate, one part cut", parts: oneCut, want: 75, reruns: 1,
+			output: []string{"job gate (test) ran 1.0 min, limit 1 min"}, not: []string{"gate (check)"}}),
+		shaped(ciCase{name: "gate, one part timed out", parts: []string{"success", "timed_out"}, want: 75, reruns: 1}),
+		shaped(ciCase{name: "gate, one cut and one failed", parts: []string{"failure", "cancelled", "success", "success"},
+			want: 1, output: []string{"--- FAIL: TestOfJob11"}}),
+		shaped(ciCase{name: "gate, one cut and one skipped", parts: []string{"skipped", "cancelled"}, want: 1}),
+		shaped(ciCase{name: "gate, every part green", parts: []string{"success", "success"}, want: 1}),
+		shaped(ciCase{name: "gate, cut twice", parts: allCut, jobAttempt: 2, want: 76,
+			output: []string{"gate (verify-2) ran 1.0 min, limit 1 min, no step failed, attempt 2 of run 900"}}),
+		shaped(ciCase{name: "gate, rerun going, old entry", parts: allCut, runAttempt: 2, runStatus: "in_progress", want: 75}),
+		shaped(ciCase{name: "gate, rerun over, old entry", parts: allCut, runAttempt: 2, want: 75}),
+		shaped(ciCase{name: "gate, parts unreadable", noParts: true, want: 75, output: []string{"cannot read the gate parts of run 900"}}),
+		{name: "tests cancelled, a part failed", entries: cut, parts: []string{"failure", "cancelled"},
+			want: 1, output: []string{"--- FAIL: TestOfJob31"}},
 		{name: "cancelled, first attempt", entries: cut, want: 75, reruns: 1, output: []string{"run again"}},
 		{name: "timed out, first attempt", entries: tests("TIMED_OUT"), want: 75, reruns: 1},
 		{name: "cancelled twice", entries: cut, jobAttempt: 2, want: 76,
@@ -136,7 +166,7 @@ func (c ciCase) run(t *testing.T) {
 		limit = ""
 	}
 	put(filepath.Join(dir, ".github", "workflows", "ci.yml"),
-		"jobs:\n  tests:\n    runs-on: x\n"+limit+"    steps:\n      - run: make\n        timeout-minutes: 3\n\n  release-check:\n    timeout-minutes: 7\n")
+		"jobs:\n  gate:\n    timeout-minutes: 1\n    steps:\n      - run: make\n\n  # the verdict\n  tests:\n    runs-on: x\n"+limit+"    steps:\n      - run: make\n        timeout-minutes: 3\n\n  release-check:\n    timeout-minutes: 7\n")
 
 	if c.jobAttempt == 0 {
 		c.jobAttempt = 1
@@ -167,6 +197,20 @@ func (c ciCase) run(t *testing.T) {
 				"steps": []map[string]string{{"conclusion": "success"}, {"conclusion": step}}})
 		}
 		put(filepath.Join(fake, "log."+id), "tests\tRun make all\t2026-12-18T10:00:00.0Z --- FAIL: TestOfJob"+id+"\n")
+	}
+	// Only the job's attempt has parts, so asking for another one reads none.
+	jobs := []map[string]any{{"id": 11, "name": "tests", "conclusion": "failure"}}
+	for i, conclusion := range c.parts {
+		id := 31 + i
+		step := conclusion // a cut part's step is cancelled, not failed
+		jobs = append(jobs, map[string]any{"id": id, "name": "gate (" + []string{"check", "test", "verify-1", "verify-2"}[i] + ")",
+			"conclusion": conclusion, "started_at": "2026-12-18T10:00:00Z", "completed_at": "2026-12-18T10:01:00Z",
+			"steps": []map[string]string{{"conclusion": "success"}, {"conclusion": step}}})
+		n := strconv.Itoa(id)
+		put(filepath.Join(fake, "log."+n), "gate\tRun make\t2026-12-18T10:00:00.0Z --- FAIL: TestOfJob"+n+"\n")
+	}
+	if !c.noParts {
+		fixture("parts."+strconv.Itoa(c.jobAttempt)+".json", map[string]any{"jobs": jobs})
 	}
 	if !c.noRun {
 		fixture("run.json", map[string]any{"status": c.runStatus, "run_attempt": c.runAttempt})
