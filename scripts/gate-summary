@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Run a command of the gate and, when it fails, end its output with the failing lines.
+
+Usage: python3 -I scripts/gate-summary CMD ARG...
+
+The gate's parts print whole and end in any order, and whoever reads a failed check gets
+only its last 32 KB: the summary keeps what failed inside them. The output passes through
+as it arrives, stderr merged into stdout, and the exit status is the command's (128+n for
+signal n). Python 3.9+, standard library only.
+"""
+import os
+import re
+import signal
+import subprocess
+import sys
+
+LINE_CHARS = 1100
+KIND_BYTES = 3000
+
+# (name, lines kept, pattern, pattern of the lines that take the cap first). A line belongs
+# to the first kind that matches it: a Python `FAIL: ` or `FAILED (` is not Go's `^FAIL`.
+KINDS = (
+    ("make", 5, r"\*\*\* \[.*\] Error \d+", None),
+    ("verify", 5, r"^verify: FAIL ", None),
+    ("python", 25, r'^(FAIL|ERROR): |^  File "|^\w*(Error|Exception): |^FAILED \(', r"^(FAIL|ERROR): |^FAILED \("),
+    ("go", 50, r"--- FAIL|^FAIL|^panic:|_test\.go:\d+|\.go:\d+:\d+:", r"--- FAIL|^FAIL|^panic:"),
+)
+
+
+def cut(line):
+    line = line[:LINE_CHARS]
+    if len(line.encode()) >= KIND_BYTES:  # wide characters
+        line = line.encode()[:KIND_BYTES - 1].decode(errors="ignore")
+    return line
+
+
+def summary(output):
+    """The failing lines of output, kind by kind, each kind in the order of the output."""
+    found = {name: [] for name, _, _, _ in KINDS}
+    for number, line in enumerate(output.decode(errors="replace").split("\n")):
+        line = line.rstrip("\r")
+        for name, _, pattern, first in KINDS:
+            if re.search(pattern, line):
+                late = first is not None and not re.search(first, line)
+                found[name].append((late, number, cut(line)))
+                break
+    out = []
+    for name, most, _, _ in KINDS:
+        kept, size = [], 0
+        for _, number, line in sorted(found[name]):
+            length = len(line.encode()) + 1
+            if len(kept) < most and size + length <= KIND_BYTES:
+                kept.append((number, line))
+                size += length
+        out += [line for _, line in sorted(kept)]
+        if len(kept) < len(found[name]):
+            out.append(f"... {len(found[name]) - len(kept)} more lines")
+    return "".join(line + "\n" for line in out)
+
+
+def main(argv):
+    if not argv:
+        sys.exit("usage: gate-summary CMD ARG...")
+    # A handler, not SIG_IGN, which the child would inherit: the child gets the signal too,
+    # and this process waits for its end and its status.
+    for s in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(s, lambda signum, frame: None)
+    # close_fds=False: make's jobserver is a pair of inherited descriptors.
+    child = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, close_fds=False)
+    out, output = sys.stdout.buffer, bytearray()
+    while True:
+        chunk = os.read(child.stdout.fileno(), 65536)
+        if not chunk:
+            break
+        output += chunk
+        out.write(chunk)
+        out.flush()
+    code = child.wait()
+    code = 128 - code if code < 0 else code
+    if code:
+        try:
+            text = summary(bytes(output))
+            if output and not output.endswith(b"\n"):
+                out.write(b"\n")
+            out.write(("gate: failed, the failing lines of every part:\n" + text).encode())
+        except Exception as e:
+            out.write(f"\ngate: failed, and the summary of the failing lines raised {e!r}\n".encode())
+        out.flush()
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -170,11 +170,15 @@ func TestMakeChangedRunsTheProgram(t *testing.T) {
 }
 
 // recipeLines returns the fields of each command in what "make -n" printed, without
-// make's own recursion and directory lines.
+// make's own recursion and directory lines. gate-summary in front of a recursion is part
+// of it: it runs that make and nothing else.
 func recipeLines(out string) [][]string {
 	var lines [][]string
 	for _, line := range strings.Split(out, "\n") {
 		fields := strings.Fields(line)
+		if len(fields) > 3 && slices.Equal(fields[:3], []string{"python3", "-I", "scripts/gate-summary"}) {
+			fields = fields[3:]
+		}
 		if len(fields) == 0 || strings.HasPrefix(path.Base(fields[0]), "make") {
 			continue
 		}

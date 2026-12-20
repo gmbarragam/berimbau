@@ -197,6 +197,8 @@ several roles has one row that lists them in `kind`.
 | `--keep` | flag of `scripts/verify` | keep its temporary directory |
 | `--shard` | flag of `scripts/verify` | `K/N`: run part K of N of the chosen scenarios |
 | `--list` | flag of `scripts/verify` | print the chosen scenarios and build nothing |
+| `--verbose` | flag of `scripts/verify` | print every line of the scenarios that pass, too |
+| `scripts/gate-summary` | file | runs a command of the gate and, when it fails, ends its output with the failing lines |
 | `scripts/test-value` | file | mutates one package and says which tests fail for each mutant: each test's kills and unique kills |
 | `--sample` | flag of `scripts/test-value` | run only this many random mutants |
 | `--seed` | flag of `scripts/test-value` | the seed of `--sample` |
