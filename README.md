@@ -13,7 +13,7 @@ under `.berimbau/`, as code.
 ## Features
 
 - Boards as code: `.berimbau/board.toml` holds the flow, steps, gates and checks.
-- Agents per step in headless sessions: the runner kit in `kit/runner` runs each agent on the first harness of its `harness` list that this machine has (claude, pi with a local model, or Antigravity's agy, which is preview), or `berimbau init --runner none` for agents that only echo.
+- Agents per step in headless sessions: the runner kit in `kit/runner` runs each agent on the first harness of its `harness` list that this machine has (claude, pi with a local model, or Antigravity's agy, which is preview; `auto_take` leaves free a card none of them can run on this machine), or `berimbau init --runner none` for agents that only echo.
 - Checks that stop a card and hand the reason back as feedback: `.berimbau/checks/`.
 - Gates and decisions: `berimbau ok`, `back`, `move`, `stop`, `cancel` and `inbox`.
 - Let one card's agents edit named files under `.berimbau/`: `berimbau allow <card> <path>...`.

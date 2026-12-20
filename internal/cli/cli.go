@@ -991,6 +991,7 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 		Pages:      cached.pages,
 		Memo:       cached.memo,
 		Closed:     cached.closed,
+		CanRun:     cached.canRun,
 		IDs:        ids.New(),
 		Clock:      ids.System(),
 		Repo:       newRepo(root),
@@ -1097,6 +1098,8 @@ type keptStore struct {
 	memo  *eventlog.Memo
 	// closed is the file of folded closed cards, beside the page cache.
 	closed *eventlog.Closed
+	// canRun keeps what the runners answered, so serve asks again only when it is old.
+	canRun *engine.CanRun
 }
 
 // underKept sees each store before it is kept: a test counts its reads there.
@@ -1122,7 +1125,7 @@ func cachedPages(root string, cfg *config.Config, pages store.Pages) keptStore {
 		return k
 	}
 	below := store.Traced(underKept(pages), spantrace.Below)
-	k := keptStore{overKept(store.Traced(store.Cached(machine.Wakes(below), dir), spantrace.Above)), &eventlog.Memo{}, &eventlog.Closed{Path: filepath.Join(dir, "closed.json")}}
+	k := keptStore{overKept(store.Traced(store.Cached(machine.Wakes(below), dir), spantrace.Above)), &eventlog.Memo{}, &eventlog.Closed{Path: filepath.Join(dir, "closed.json")}, engine.NewCanRun(nil)}
 	kept.stores[id] = k
 	return k
 }

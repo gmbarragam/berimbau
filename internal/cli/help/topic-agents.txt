@@ -12,6 +12,15 @@ TWO FORMS
 Checks are the same, run as `<runner> check <file>`. Keep one form per name:
 having both is an error. A .md file without `runner` in board.toml is an error.
 
+A runner may say what this machine can run. Before auto_take or take takes a
+free card, a runner with the line `# berimbau-runner: can-run` in its first
+4 KiB is run as `<runner> can-run agent|check <file.md>`, with the environment
+a run would get (no card). Exit 0: it can run it. Exit 75: it cannot, and
+stdout says why. Any other exit, a timeout (30 s) or a start failure is no
+answer: the card is taken, with a warning. It must start no harness and leave
+nothing behind. A runner without the line is never asked. `berimbau update`
+gives a project the kit's version.
+
 THE CONTRACT (version 1)
 Where it runs: the project root is the working directory, or the card's own
 directory when board.toml names a workspace hook (berimbau help flow). stdin

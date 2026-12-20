@@ -67,6 +67,8 @@ type Deps struct {
 	Memo *eventlog.Memo
 	// Closed is the local file of folded closed cards; nil: closed cards are read like the others.
 	Closed *eventlog.Closed
+	// CanRun keeps what the runners said this machine can run; nil: a private one.
+	CanRun *CanRun
 }
 
 // Machine is what a board shares with the others on this machine. WIP is the capacity
@@ -97,6 +99,9 @@ func Open(d Deps) *Engine {
 		d.Signaler = supervisors{runs: runsDir(d.Root)}
 	}
 	d.Actor.Checkout = checkoutID(d.Actor.Machine, d.Root)
+	if d.CanRun == nil {
+		d.CanRun = NewCanRun(nil)
+	}
 	return &Engine{d: d}
 }
 
@@ -162,7 +167,8 @@ func (e *Engine) view(c state.Card, env Env) View {
 	if b := e.d.Board; len(b.Repos.ByName) > 1 {
 		v.Repo, _, _ = b.Repo(c.Repo)
 	}
-	v.AutoTakeable = !e.d.Paused && e.autoTakes(c, env.Flow) && e.weight(c.Step) <= e.wip()
+	v.AutoTakeable = !e.d.Paused && e.autoTakes(c, env.Flow) && e.weight(c.Step) <= e.wip() &&
+		(v.Hold == nil || v.Hold.Reason != HoldCannotRun)
 	if r := c.Active; r != nil && r.Checkout == e.d.Actor.Checkout {
 		v.RunsHere = c.Status == state.Running
 		dir := filepath.Join(runsDir(e.d.Root), c.ID, r.ID)

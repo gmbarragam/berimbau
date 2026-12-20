@@ -261,7 +261,7 @@ func underLines(v engine.View) []string {
 	}
 	if h := v.Hold; h != nil {
 		out = append(out, "hold: "+h.Reason)
-		if h.Reason == engine.HoldNewerEngine || h.Reason == engine.HoldUsageWait {
+		if h.Reason == engine.HoldNewerEngine || h.Reason == engine.HoldUsageWait || h.Reason == engine.HoldCannotRun {
 			out = append(out, h.Detail)
 		}
 		if v.NotYours {

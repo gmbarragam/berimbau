@@ -7,7 +7,7 @@ Usage: scripts/verify [--scenario NAME]... [--shard K/N] [--list] [--keep] [--ve
 import sys
 
 try:
-    import argparse, calendar, contextlib, copy, fcntl, glob, http.client, http.server, json, os, pty, re, select, shlex, shutil
+    import argparse, calendar, collections, contextlib, copy, fcntl, glob, http.client, http.server, json, os, pty, re, select, shlex, shutil
     import signal, socket, struct, subprocess, tempfile, termios, threading, time, urllib.request
 except ImportError as e:
     sys.exit(f"verify: FAIL setup: python modules: expected the standard library, got {e}")
@@ -322,6 +322,9 @@ scenarios:
                 lists both cards, the newer one held, and says why the board does
                 not load.
 
+  cannot-run    the kit runner with auto_take and no claude on PATH: an idle serve
+                with 20 free cards starts the runner once; status, inbox and take
+                say why; with the fake claude on PATH the card is taken.
   harness-chain  the kit runner and the fake claude and pi of kit/runner/testdata/bin, an
                 agent with `harness: claude, pi`, three cards: claude reports a usage
                 limit and the card is done on pi; claude fails the work and the card is
@@ -3079,6 +3082,95 @@ def lessons(w):
     expect("lessons --since 0", 1, w.berimbau("lessons", "--since", "0", want=None).returncode)
 CHAIN_AGENT = ("---\nharness: claude, pi\nmodel: {claude: sonnet, pi: local/m}\ntools: Read\n"
                "max_budget_usd: 0.5\n---\nDo the card's work in this repository.\n")
+
+
+def cannot_run(w):
+    """auto_take leaves a card no harness of this machine runs: an idle serve with 20 such
+    cards asks the kit runner once, status, inbox and take say why, and installing the
+    harness lets the card be taken."""
+    fakes = os.path.join(CHECKOUT, "kit", "runner", "testdata", "bin")
+    path = w.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
+    starts = os.path.join(w.dir, "starts.log")
+    w.extra["PATH"] = path
+    expect("claude on PATH", None, shutil.which("claude", path=path))
+    first_commit(w)
+    with holding(True):
+        w.berimbau("init", "--runner", "claude", "--platform", "local")
+    with open(w.config, encoding="utf-8") as f:
+        config = "".join(l for l in f if not l.startswith("auto_take"))
+    write(w.config, "auto_take = true\n" + config)
+    runner = os.path.join(w.repo, ".berimbau", "runners", "claude")
+    with open(runner, encoding="utf-8") as f:
+        kit = f.read()
+    head = "def main(argv: List[str]) -> int:\n"
+    expect("the runner's main", 1, kit.count(head))
+    write(runner, kit.replace(head, f"{head}    open({starts!r}, 'a').write(argv[1] + '\\n')\n"), 0o755)
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          'runner = "claude"\n\n[[step]]\nid = "work"\nagents = [{ name = "chain" }]\n')
+    write(os.path.join(w.repo, ".berimbau", "agents", "chain.md"),
+          "---\nharness: claude\nmodel: opus\ntools: Read\nmax_budget_usd: 0.5\n---\nDo the card's work.\n")
+    commit_board(w)
+    with holding(True):  # update prints the whole kit runner
+        w.berimbau("update", "--yes")
+
+    def started():
+        if not os.path.exists(starts):
+            return []
+        with open(starts, encoding="utf-8") as f:
+            return f.read().split()
+
+    with holding(True):
+        cards = [w.json("add", f"card {n}", "--no-take", "--json")["id"] for n in range(20)]
+    say(f"[{w.name}] 20 free cards; $ berimbau serve --interval 1s for 6 s")
+    log = os.path.join(w.dir, "serve.log")
+    if os.path.exists(starts):
+        os.remove(starts)  # each add was a process of its own, and asked once
+    began = time.monotonic()
+    with open(log, "w", encoding="utf-8") as out:
+        serve = subprocess.Popen([w.binary, "serve", "--interval", "1s"], cwd=w.repo, env=w.env(),
+                                 stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+        time.sleep(6)
+        serve.terminate()
+        _, _, used = os.wait4(serve.pid, 0)
+        serve.returncode = 0
+    seen = started()  # before status asks in its own process
+    with holding(True):  # twenty cards of JSON
+        held_cards = w.cards()
+    taken = sum(1 for c in held_cards if (c.get("hold") or {}).get("reason") != "cannot_run")
+    note(f"[{w.name}] serve ran {time.monotonic() - began:.1f}s, cpu {used.ru_utime + used.ru_stime:.2f}s "
+         f"(its runners included); runner starts {dict(collections.Counter(seen))}; "
+         f"cards not held cannot_run: {taken} of 20")
+    expect("runner starts of the idle serve", ["can-run"], seen)
+    expect("cards not held cannot_run", 0, taken)
+
+    card = cards[0]
+    with holding(True):
+        for other in cards[1:]:
+            w.berimbau("cancel", other, "measured")
+    w.berimbau("tick")
+    out = w.berimbau("status").stdout
+    say(out)
+    if "cannot_run" not in out or "claude is not on PATH" not in out:
+        raise Failure("status", "cannot_run and the reason under the card", one_line(out))
+    items = w.json("inbox", "--json")["items"]
+    say(json.dumps(items, indent=1))
+    expect("inbox", [("blocked", "cannot_run", "chain: claude is not on PATH")],
+           [(i["kind"], i["reason"], i["detail"]) for i in items])
+    refused = w.berimbau("take", card, want=None)
+    say(refused.stderr)
+    if refused.returncode == 0 or "claude is not on PATH" not in refused.stderr:
+        raise Failure("take", "a refusal with the reason", f"exit {refused.returncode}: {one_line(refused.stderr)}")
+    with holding(True):  # the card's whole log
+        now = w.json("card", card, "--json")
+    expect("the card's consent", None, now.get("consent"))
+
+    os.symlink(os.path.join(fakes, "claude"), os.path.join(w.bin, "claude"))
+    say(f"[{w.name}] claude is now on PATH")
+    w.berimbau("tick")
+    with holding(True):
+        now = w.json("card", card, "--json")
+    if not now.get("consent"):
+        raise Failure("tick", "the card taken once claude is installed", one_line(now))
 
 
 def harness_chain(w):
@@ -6985,6 +7077,7 @@ SCENARIOS = {
     "newer-engine": newer_engine,
     "newer-slot": newer_slot,
     "status-broken-board": status_broken_board,
+    "cannot-run": cannot_run,
     "harness-chain": harness_chain,
     "usage-limit-wait": usage_limit_wait,
     "allow": allow,

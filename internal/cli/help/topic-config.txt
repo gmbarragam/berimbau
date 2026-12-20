@@ -103,6 +103,11 @@ TOP-LEVEL KEYS
                checkout. Nothing is taken when tick runs inside an agent or a
                check. On a shared board, upgrade every machine first: an older
                berimbau skips an automatic take, or takes any unowned card.
+               A card none of whose step's agents this machine can run (the
+               runner says so: berimbau help agents) is left free for a machine
+               that can: status and inbox show cannot_run with the reasons,
+               and take refuses it. An answer is kept 5 minutes, in memory, so
+               a running serve notices a newly installed tool within that time.
 
 [store]  where the events live. kind = "file" (default), "sqlite" or
          "ai-memory".
