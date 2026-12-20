@@ -9,10 +9,11 @@ The checks live in the `Makefile`. `make all` is what CI runs; the board runs
 packages. Both need make, Go and python3.
 
 - `make` (= `make all`): the whole gate: gofmt, `go vet` for linux and darwin,
-  then the last three targets below.
+  then the `test`, `rules` and `verify` targets below.
 - `make quick`: `make all` without `-race`, and a product package that did not
   change comes from Go's test cache, also one another worktree left there. A test
   that opens files of the repository runs again in a new worktree.
+- `make static`: gofmt and `go vet` for linux and darwin.
 - `make test`: the product's tests with `-race`, and the runner's Python unit tests.
 - `make rules`: the tests of the repo's own rules (`AGENTS.md`).
 - `make verify`: every scenario of `scripts/verify`.
@@ -43,12 +44,18 @@ An agent whose allow list has no `make` runs a target (`test`, `rules` or
 go test -count=1 -v -timeout 20m ./scripts -run 'TestMakeTargets/rules' -args -make
 ```
 
-`.github/workflows/ci.yml` runs three jobs on every pull request and on every
-push to main:
+`.github/workflows/ci.yml` runs on every pull request and on every push to main:
 
-- `tests`: `make all`, on `ubuntu-24.04`. Darwin is vetted there but the
-  tests do not run on macOS. The test against an ai-memory server is skipped,
-  with no `ai-memory` on `PATH`.
+- `gate`: `make all` cut into four parts that run side by side on
+  `ubuntu-24.04`, each calling Makefile targets: `check` (`static rules`),
+  `test` (`test`), `verify-1` and `verify-2` (`verify VERIFY_SHARD=1/2` and
+  `2/2`). Together they are `make all`; `scripts/ci_test.go` holds them to it.
+  Darwin is vetted there but the tests do not run on macOS. The test against an
+  ai-memory server is skipped, with no `ai-memory` on `PATH`. Each part has its
+  own build cache, saved per commit.
+- `tests`: needs every `gate` part and is what the board reads. It runs
+  `scripts/ci-gate`, which is green only when they all passed, and else prints
+  the failing lines of each part's log.
 - `release-check`: `scripts/release-check`, on `ubuntu-24.04`.
 - `install-check`: `scripts/install-check`, on `ubuntu-24.04`,
   `ubuntu-24.04-arm` and `macos-15`.
@@ -111,7 +118,7 @@ gives before and after.
 path a person should see before merge: stored records, `.berimbau/`, `.github/`,
 the files `init` copies into projects (and `embed.go`, which says what some of them
 are), `AGENTS.md` and the `CLAUDE.md`
-that points to it, the gate itself (this script, the `Makefile`, the release and
+that points to it, the gate itself (this script, the `Makefile`, `scripts/ci-gate`, the release and
 install checks and the template-trailer check CI runs, and their tests) and the rule tests `AGENTS.md` names plus `scripts/rules_test.go`.
 It exits 0 when there is none, and 1 when there is one.
 

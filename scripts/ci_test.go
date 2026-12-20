@@ -1,7 +1,11 @@
 package scripts
 
 import (
+	"errors"
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -45,10 +49,182 @@ func TestCIRunsTheWholeGate(t *testing.T) {
 			runs = append(runs, line)
 		}
 	}
-	if want := []string{"run: make all", "run: sh scripts/release-check",
+	if want := []string{"run: make ${{ matrix.targets }}", `run: sh scripts/ci-gate "${{ needs.gate.result }}"`,
+		"run: sh scripts/release-check",
 		`run: sh scripts/template-trailer "origin/${{ github.base_ref }}" HEAD^2`,
 		"run: sh scripts/install-check"}; !slices.Equal(runs, want) {
 		t.Errorf("run lines %q, want %q", runs, want)
+	}
+}
+
+// jobLines returns the lines of one job of the workflow, without indentation.
+func jobLines(t *testing.T, name string) []string {
+	t.Helper()
+	all := lines(t, workflow)
+	start := slices.Index(all, "  "+name+":")
+	if start < 0 {
+		t.Fatalf("the workflow has no %s job", name)
+	}
+	var job []string
+	for _, line := range all[start+1:] {
+		if !strings.HasPrefix(line, "    ") {
+			break
+		}
+		job = append(job, strings.TrimSpace(line))
+	}
+	return job
+}
+
+// gateDryRuns returns what "make -n" prints for each part of the gate job.
+func gateDryRuns(t *testing.T) []string {
+	t.Helper()
+	var out []string
+	for _, line := range jobLines(t, "gate") {
+		if targets, ok := strings.CutPrefix(line, "targets: "); ok {
+			out = append(out, dryRun(t, strings.Fields(targets)...))
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("the gate job has no targets")
+	}
+	return out
+}
+
+// The parts CI runs side by side run the commands of make all, no more and no fewer, and
+// the verify shards among them are all the shards of one split.
+func TestCIPartsAreMakeAll(t *testing.T) {
+	var shards []string
+	commands := func(out string) []string {
+		var cmds []string
+		for _, fields := range recipeLines(out) {
+			if i := slices.Index(fields, "--shard"); i >= 0 && i+1 < len(fields) {
+				shards = append(shards, fields[i+1])
+				fields = slices.Delete(fields, i, i+2)
+			}
+			cmds = append(cmds, strings.Join(fields, " "))
+		}
+		return cmds
+	}
+	all := commands(dryRun(t, "all"))
+	if len(shards) != 0 {
+		t.Fatalf("make -n all runs shards %q", shards)
+	}
+	var parts []string
+	for _, out := range gateDryRuns(t) {
+		parts = append(parts, commands(out)...)
+	}
+	for _, c := range all {
+		if !slices.Contains(parts, c) {
+			t.Errorf("make all runs %q, no part of the gate does", c)
+		}
+	}
+	for _, c := range parts {
+		if !slices.Contains(all, c) {
+			t.Errorf("a part of the gate runs %q, make all does not", c)
+		}
+	}
+	var want []string
+	for k := 1; k <= len(shards); k++ {
+		want = append(want, fmt.Sprintf("%d/%d", k, len(shards)))
+	}
+	slices.Sort(shards)
+	if !slices.Equal(shards, want) {
+		t.Errorf("the parts run verify shards %q, want %q", shards, want)
+	}
+	t.Logf("make -n all:\n%s\nthe parts, shards %q:\n%s", strings.Join(all, "\n"), shards, strings.Join(parts, "\n"))
+}
+
+func TestCIPartsRunEveryRule(t *testing.T) {
+	parts := strings.Join(gateDryRuns(t), "\n")
+	for _, e := range uncovered(ruleRows(readRepoFile(t, "AGENTS.md")), testFuncs(t, ".."), parts) {
+		t.Errorf("the parts of the gate: %s", e)
+	}
+}
+
+// tests is the check that decides: it waits for every part and runs whatever they did.
+func TestCITestsNeedsEveryPart(t *testing.T) {
+	gate, tests := jobLines(t, "gate"), jobLines(t, "tests")
+	for _, want := range []string{"needs: gate", "if: ${{ always() }}"} {
+		if !slices.Contains(tests, want) {
+			t.Errorf("the tests job has no %q", want)
+		}
+	}
+	if !slices.Contains(gate, "fail-fast: false") {
+		t.Error("the gate job has no fail-fast: false")
+	}
+	for _, line := range gate {
+		if strings.HasPrefix(line, "if:") || strings.HasPrefix(line, "- if:") {
+			t.Errorf("the gate job has %q", line)
+		}
+	}
+	for _, line := range append(gate, tests...) {
+		if strings.Contains(line, "continue-on-error") {
+			t.Errorf("the gate has %q", line)
+		}
+	}
+}
+
+// gateGh is a PATH entry whose gh answers the two calls of ci-gate, the jobs of attempt 2
+// of run 5 (as --jq leaves them) and the log of job 7, and fails every other one.
+func gateGh(t *testing.T, jobs, log string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range map[string]string{"jobs": jobs, "log": log} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := "#!/bin/sh\ncase \"$2\" in\n" +
+		"repos/o/r/actions/runs/5/attempts/2/jobs) cat '" + dir + "/jobs' ;;\n" +
+		"repos/o/r/actions/jobs/7/logs) cat '" + dir + "/log' ;;\n" +
+		"*) echo \"fake gh: $*\" >&2; exit 1 ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestCIGateVerdict(t *testing.T) {
+	gate := func(t *testing.T, result, gh string) (string, int) {
+		t.Helper()
+		cmd := exec.Command("sh", "ci-gate", result)
+		cmd.Env = append(os.Environ(), "PATH="+gh+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"GITHUB_REPOSITORY=o/r", "GITHUB_RUN_ID=5", "GITHUB_RUN_ATTEMPT=2")
+		out, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		if err != nil && !errors.As(err, &exit) {
+			t.Fatal(err)
+		}
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+	const jobs = "7 failure gate (test)\n8 success gate (check)\n9 failure release-check\n"
+	gh := gateGh(t, jobs, "2026-12-20T10:00:00.1234567Z ok\n2026-12-20T10:00:01.1234567Z --- FAIL: TestX (0.00s)\n")
+
+	if out, code := gate(t, "success", gh); code != 0 || strings.Count(out, "\n") != 1 {
+		t.Errorf("success: exit %d, want 0 and one line:\n%s", code, out)
+	}
+	for _, result := range []string{"failure", "cancelled", "skipped", ""} {
+		out, code := gate(t, result, gh)
+		if code != 1 {
+			t.Errorf("%q: exit %d, want 1:\n%s", result, code, out)
+		}
+		if !strings.Contains(out, "\n--- FAIL: TestX") || !strings.Contains(out, "gate (test) ended failure") {
+			t.Errorf("%q: no failing part and line:\n%s", result, out)
+		}
+		if strings.Contains(out, "gate (check)") || strings.Contains(out, "release-check") {
+			t.Errorf("%q: names a job that is no failed part:\n%s", result, out)
+		}
+	}
+	long := gateGh(t, jobs, strings.Repeat("2026-12-20T10:00:00Z --- FAIL: TestX\n", 100))
+	if out, _ := gate(t, "failure", long); strings.Count(out, "--- FAIL") != 60 {
+		t.Errorf("%d failing lines, want 60", strings.Count(out, "--- FAIL"))
+	}
+	broken := t.TempDir()
+	if err := os.WriteFile(filepath.Join(broken, "gh"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := gate(t, "failure", broken); code != 1 {
+		t.Errorf("gh fails: exit %d, want 1:\n%s", code, out)
 	}
 }
 
@@ -84,18 +260,7 @@ func TestCIGateCacheFollowsTheCode(t *testing.T) {
 // The template trailer is judged on pull requests only (a push to main has no base), with
 // the whole history, which the merge base needs.
 func TestCIChecksTheTemplateTrailerOnPullRequestsOnly(t *testing.T) {
-	all := lines(t, workflow)
-	start := slices.Index(all, "  template-trailer:")
-	if start < 0 {
-		t.Fatal("the workflow has no template-trailer job")
-	}
-	var job []string
-	for _, line := range all[start+1:] {
-		if !strings.HasPrefix(line, "    ") {
-			break
-		}
-		job = append(job, strings.TrimSpace(line))
-	}
+	job := jobLines(t, "template-trailer")
 	for _, want := range []string{"if: github.event_name == 'pull_request'", "fetch-depth: 0"} {
 		if !slices.Contains(job, want) {
 			t.Errorf("the template-trailer job has no %q: %q", want, job)

@@ -1,0 +1,38 @@
+#!/bin/sh
+# The CI job `tests` (.github/workflows/ci.yml): green only when every part of the gate
+# passed. When one did not, it prints the failing lines of the part's log here, because
+# .berimbau/checks/ci-green reads the log of the `tests` job only.
+#
+# usage: sh scripts/ci-gate <result of the parts>
+# exit 0: success. exit 1: anything else.
+
+if [ "$1" = success ]; then
+	echo "gate: every part passed"
+	exit 0
+fi
+# "Error" makes ci-green keep the line.
+echo "Error: gate: the parts ended '$1', want success"
+
+repo="repos/$GITHUB_REPOSITORY/actions"
+jobs=$(gh api "$repo/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+	--jq '.jobs[] | "\(.id) \(.conclusion) \(.name)"') || {
+	echo "Error: gate: cannot list the jobs of this run"
+	exit 1
+}
+
+left=60 # failing lines, all parts together
+printf '%s\n' "$jobs" | while read -r id conclusion name; do
+	case $name in gate*) ;; *) continue ;; esac
+	[ "$conclusion" != success ] || continue
+	printf 'Error: %s ended %s\n' "$name" "$conclusion"
+	log=$(gh api "$repo/jobs/$id/logs" </dev/null) || {
+		printf 'Error: cannot read the log of %s\n' "$name"
+		continue
+	}
+	found=$(printf '%s\n' "$log" | sed 's/^[0-9-]*T[0-9:.]*Z //' |
+		grep -a -E -e '--- FAIL|^FAIL|panic:|_test\.go:[0-9]+|\.go:[0-9]+:[0-9]+:|Error|error:' | head -n "$left")
+	[ -n "$found" ] || continue
+	printf '%s\n' "$found"
+	left=$((left - $(printf '%s\n' "$found" | wc -l)))
+done
+exit 1

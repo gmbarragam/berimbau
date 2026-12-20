@@ -35,6 +35,7 @@ func TestTwoWayDoorSortsTheMergedPullRequests(t *testing.T) {
 			[]string{"internal/stats/git.go", "internal/stats/stats_test.go"}},
 		{"ci gate", []string{"scripts/release-check", "scripts/install-check", "scripts/ci_test.go", ".goreleaser.yaml", "install.sh"},
 			[]string{"scripts/release-check", "scripts/install-check", "scripts/ci_test.go"}},
+		{"the gate's verdict", []string{"scripts/ci-gate"}, []string{"scripts/ci-gate"}},
 		{"template gate", []string{"scripts/template-trailer", "scripts/template_trailer_test.go", "README.md"},
 			[]string{"scripts/template-trailer", "scripts/template_trailer_test.go"}},
 		{"make gate", []string{"Makefile", "scripts/make_test.go", "README.md"},

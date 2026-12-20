@@ -11,7 +11,21 @@ permissions:
   contents: read
 
 jobs:
-  tests:
+  # `make all` cut into parts that run side by side; together they are the whole of it.
+  gate:
+    name: gate (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: check
+            targets: static rules
+          - part: test
+            targets: test
+          - part: verify-1
+            targets: verify VERIFY_SHARD=1/2
+          - part: verify-2
+            targets: verify VERIFY_SHARD=2/2
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -30,11 +44,27 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: gate-${{ runner.os }}-tests-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          key: gate-${{ runner.os }}-${{ matrix.part }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
           restore-keys: |
-            gate-${{ runner.os }}-tests-${{ hashFiles('go.sum') }}-
-            gate-${{ runner.os }}-tests-
-      - run: make all
+            gate-${{ runner.os }}-${{ matrix.part }}-${{ hashFiles('go.sum') }}-
+            gate-${{ runner.os }}-${{ matrix.part }}-
+      - run: make ${{ matrix.targets }}
+
+  # The verdict of the gate, the check the board reads: it needs every part, and runs also
+  # when one failed, or GitHub would skip it and a skipped check does not block.
+  tests:
+    needs: gate
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+      - run: sh scripts/ci-gate "${{ needs.gate.result }}"
 
   release-check:
     runs-on: ubuntu-24.04
