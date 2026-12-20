@@ -3661,9 +3661,10 @@ def sandbox(w):
     say(f"[{w.name}] $ berimbau update --yes  (output not shown)")
     quiet("update", "--yes")
 
-    def card(title, status):
-        """A card taken and ticked until it settles: (its view, its meta.json)."""
+    def card(title, status, taken=lambda: None):
+        """A card taken and ticked until it settles: (its view, its meta.json). taken runs between the two."""
         cid = json.loads(quiet("add", title, "--json", show=True)).get("id")
+        taken()
         say(f"[{w.name}] $ berimbau tick  (until the card settles)")
         deadline = time.monotonic() + DONE_TIMEOUT
         while True:
@@ -3693,15 +3694,18 @@ def sandbox(w):
     for argv in calls:
         say(f"[{w.name}] ai-jail {shlex.join(argv)}")
     expect("meta.json: sandbox", "ai-jail", meta.get("sandbox"))
-    expect("ai-jail: capabilities, the agent and the scribe", 3, len(calls))
-    for argv in calls[1:]:
+    expect("ai-jail: capabilities for can-run and for the run, the agent and the scribe", 4, len(calls))
+    for argv in calls[2:]:
         expect("ai-jail: the flags", ["--harness", "claude", "--agent-state", "--worktree", "--protect-git-metadata"],
                argv[:5])
 
-    os.remove(os.path.join(w.bin, "ai-jail"))
-    expect("ai-jail on PATH", None, shutil.which("ai-jail", path=w.bin))
+    def uninstall():
+        os.remove(os.path.join(w.bin, "ai-jail"))
+        expect("ai-jail on PATH", None, shutil.which("ai-jail", path=w.bin))
+
+    # Taken while ai-jail is there, gone before the run: the run itself refuses.
     before = len(logged("claude"))
-    _, meta = card("no ai-jail", "awaiting_human")
+    _, meta = card("no ai-jail", "awaiting_human", uninstall)
     summary = (meta.get("text") or {}).get("summary", "")
     say(f"[{w.name}] no ai-jail: {summary}")
     expect("summary", "runner refused: sandbox: ai-jail is set but ai-jail is not installed", summary)

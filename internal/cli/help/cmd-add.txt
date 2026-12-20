@@ -8,7 +8,8 @@ task it writes). An empty title is a usage error.
 
 add needs an active flow version: without one it exits 1 and creates nothing,
 with --no-take too. Run `berimbau update --yes` once (see: berimbau help flow).
-If the take fails the card still exists, and the error says so.
+If the take fails the card still exists, and the error says so; so it is when
+no agent of the first step can run on this machine (cannot_run, help config).
 
 With --no-take the card is only created: it does nothing until a checkout takes
 it and tick runs it. With auto_take = true in config.toml the next tick takes it
