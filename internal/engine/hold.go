@@ -89,7 +89,8 @@ func HoldFor(c state.Card, env Env) *Hold {
 		return &Hold{HoldFlowChanged, fmt.Sprintf("card is on flow %s, the board is on %s: %s",
 			flow.Short(c.FlowPin), flow.Short(active), next)}
 	}
-	if c.Limits > 0 && waitsFor(env.NotBefore, env.Now) {
+	// Only an idle card runs again by itself: a stopped one keeps its Limits.
+	if c.Status == state.Idle && c.Limits > 0 && waitsFor(env.NotBefore, env.Now) {
 		return usageHold(c.ID, env.NotBefore)
 	}
 	return nil

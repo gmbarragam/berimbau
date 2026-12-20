@@ -330,7 +330,8 @@ scenarios:
   usage-limit-wait  the kit runner and a fake claude whose usage limit resets in 5 hours: the
                 card holds as usage_wait with no new event, and tick, status, card and inbox
                 say until when; with meta.json's not_before moved to the past a tick runs it
-                again by itself, and `back` runs a second such card at once.
+                again by itself, and `back` runs a second such card at once. A third one,
+                stopped, no longer says it waits.
 
   allow         a card is granted one file under .berimbau/: `card` and `report` show
                 it, `allow .berimbau/*` is refused, and cancel ends the grant
@@ -3264,6 +3265,12 @@ def usage_limit_wait(w):
     w.berimbau("back", other, "the limit is lifted")
     until("back runs it", lambda: view(other).get("status") == "done")
     w.berimbau("status")
+
+    third = refused("a third card at the usage limit")
+    w.berimbau("stop", third, "not now")
+    for shown in (w.berimbau("status"), w.berimbau("card", third), w.berimbau("inbox")):
+        if "usage limit: runs again after" in shown.stdout:
+            raise Failure("a stopped card", "no usage wait", one_line(shown.stdout))
 
 
 def steer(w):

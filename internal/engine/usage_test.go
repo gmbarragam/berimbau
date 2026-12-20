@@ -3,6 +3,7 @@ package engine_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -194,6 +195,12 @@ func TestStopAndCancelEndUsageWait(t *testing.T) {
 	b.waiting(cancelled, 1)
 	if c, err := b.engine().Stop(ctx, stopped, "no"); err != nil || c.Status != state.Stopped {
 		t.Fatalf("stop: %s, %v", c.Status, err)
+	}
+	if h := b.view(stopped).Hold; h != nil {
+		t.Fatalf("the stopped card still holds: %+v", h)
+	}
+	if items := b.inbox(b.deps); slices.Contains(items["blocked"], stopped) {
+		t.Fatalf("the stopped card is also blocked: %v", items)
 	}
 	if c, err := b.engine().Cancel(ctx, cancelled, "no"); err != nil || c.Status != state.Cancelled {
 		t.Fatalf("cancel: %s, %v", c.Status, err)
