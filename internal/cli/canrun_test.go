@@ -29,4 +29,10 @@ func TestStatusAndInboxSayCannotRun(t *testing.T) {
 		in.Items[0].Card != id || in.Items[0].Detail != "a: no such tool" {
 		t.Errorf("inbox %+v", in)
 	}
+	// The kind it is listed under says so in the help topic.
+	_, blocked, _ := strings.Cut(p.text("help", "inbox"), "\n  blocked ")
+	blocked, _, _ = strings.Cut(blocked, "\n  flow_behind ")
+	if !strings.Contains(blocked, "cannot_run") {
+		t.Errorf("help inbox, blocked: %q", blocked)
+	}
 }
