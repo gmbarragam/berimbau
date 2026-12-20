@@ -83,7 +83,9 @@ func fixedHistory() eventlog.History {
 	add(event.Parked, "review", nil, event.ParkedData{Status: string(state.AwaitingHuman), Reason: "r"}, map[string]string{"detail": "d"})
 	add(event.Rejected, "review", nil, event.RejectedData{Epoch: visit, From: "review", To: "build"}, map[string]string{"reason": "r"})
 	add(event.Stopped, "build", nil, event.StoppedData{}, nil)
-	add(event.Moved, "build", nil, event.MovedData{From: "build", To: "review"}, nil)
+	visit = add(event.Moved, "build", nil, event.MovedData{From: "build", To: "review"}, nil)
+	refused := add(event.Claimed, "review", nil, event.ClaimedData{Slot: visit + "-1", Agent: "a", Entry: 1, Attempt: 1}, nil)
+	add(event.RunLimited, "review", &refused, event.RunEndedData{Outcome: event.OutcomeLimited, Agent: "a", Attempt: 1}, nil)
 	add(event.CardDone, "review", nil, event.CardDoneData{}, nil)
 	add(event.Cancelled, "review", nil, event.CancelledData{}, nil)
 	return h

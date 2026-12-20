@@ -234,6 +234,18 @@ THE AGENT FILE (read by the runner, not by the engine)
   the runner exits 76, so the card parks awaiting_human (agent_needs_human).
   The reason is in the run's summary and its stderr, and it is the card's
   detail.
+
+  Any runner may write "not_before" in meta.json with exit 76: a positive
+  integer, Unix seconds, meaning no agent could run and one can from then. The
+  kit runner writes it when a usage limit refused the run and no harness is
+  left: the earliest reset among those a limit refused. The card runs 2 minutes
+  after that time, because a machine's clock may run ahead. When the time is at
+  most 8 days ahead and passed less than 2 minutes ago, the card does not ask a
+  person: the run ends as run_limited, which uses no attempt, and the card holds
+  as usage_wait on this machine until 2 minutes after it (berimbau help cards).
+  After 3 such waits in a row the next refusal asks a person. The time stays in
+  the run's directory: a checkout without it does not wait.
+
   The body, after the frontmatter, is the agent's instructions. {{card_id}},
   {{step}} and {{attempt}} in it are replaced with the real values. The
   runner hands the agent the card and the feedback as data blocks, never as

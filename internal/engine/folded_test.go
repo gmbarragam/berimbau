@@ -16,7 +16,7 @@ import (
 )
 
 // pinnedFoldVersion is FoldVersion for the fold and file format as reviewed.
-const pinnedFoldVersion = "031fda74f717846e"
+const pinnedFoldVersion = "d67fb53975a6bddf"
 
 // TestFoldVersionChangesWithFold: the version is the hash of what the fold makes of a
 // fixed history, so a changed fold changes it with no number to bump.

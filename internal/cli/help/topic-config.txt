@@ -149,9 +149,12 @@ re-typed, not when one is added, so ignore fields you do not know.
             argument is relative to the project.
   kinds     event kinds it wants; empty means all. One or more of:
             card_created step_entered moved claimed run_started resumed
-            run_ended check_result interrupted parked card_done stopped
-            cancelled taken approved rejected assigned flow_version_set
-            flow_behind
+            run_ended run_limited check_result interrupted parked
+            card_done stopped steered allowed cancelled taken approved
+            rejected assigned flow_version_set flow_behind
+            run_limited is written instead of run_ended for a run a usage
+            limit refused and the card waits out: list both to hear of every
+            run's end.
             flow_behind is no written event: serve sends it, once per new
             upstream, when the upstream's .berimbau/ is ahead of the board's
             flow. Its "why" is "board", its "card" null, and event.data is

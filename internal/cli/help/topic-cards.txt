@@ -72,8 +72,8 @@ REASONS (the reason of awaiting_human, or of failed)
       Do: if you handled it yourself, ok <card>: the step goes on into
       its exit checks. To answer the agent, back <card> <answer>: the step
       reruns and the agent reads it as feedback. Or move, stop or cancel.
-      A run that a plan's usage limit refused also parks here, with the
-      reset time in its summary and no attempt used: it costs no tokens.
+      A run that a plan's usage limit refused parks here when the card does
+      not wait for the reset (usage_wait, under holds): no attempt is used.
       After the reset, back <card> "the usage limit reset"; ok would skip
       the step.
 
@@ -210,6 +210,16 @@ HOLDS (the `hold:` line; checked in this order)
           then berimbau take <card>.
         - the agent of its run is gone from the step. Do: restore the agent,
           commit and berimbau update; or move, then take the card.
+
+  usage_wait
+      A usage limit refused every harness of the card's last run and said when
+      it resets. The card waits on this machine until 2 minutes after the reset,
+      in case the machine's clock runs ahead, starts nothing and spends no
+      attempt; status, card and inbox show the time it runs after. The next
+      tick after it runs the card again. A reset that passed 2 minutes ago or
+      more asks a person.
+      Do: nothing. To run it now, back <card> <reason>; stop and cancel also
+      work. A 4th refusal in a row asks a person (agent_needs_human).
 
 TRAPS
 

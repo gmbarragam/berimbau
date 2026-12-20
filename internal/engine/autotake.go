@@ -52,7 +52,7 @@ func (e *Engine) notYours(c state.Card, ff FlowFacts) bool {
 // holdOf is HoldFor as a person reads it here: a card that is not yours says so
 // instead of the take it would otherwise ask for.
 func (e *Engine) holdOf(c state.Card, env Env) *Hold {
-	h := HoldFor(c, env)
+	h := HoldFor(c, e.usageWait(c, env))
 	if h == nil || !e.notYours(c, env.Flow) {
 		return h
 	}

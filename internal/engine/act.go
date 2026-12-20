@@ -93,7 +93,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		if err := killGroup(a.Proc); err != nil {
 			return err
 		}
-		d, text, err := t.runEnded(c.ID, a.Run, a.Outcome, a.Exit, ct)
+		d, text, err := t.runEnded(c, a.Run, a.Outcome, a.Exit, ct)
 		if err != nil {
 			return err
 		}
@@ -101,7 +101,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		if err != nil {
 			return err
 		}
-		return t.append(ctx, t.event(c, event.RunEnded, &a.Run.ID, d, text))
+		return t.append(ctx, t.event(c, endKind(d), &a.Run.ID, d, text))
 	case Adopt:
 		return t.adopt(ctx, c, a, ct)
 	case LoseLaunch:
@@ -118,7 +118,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 	case Finish:
 		ctx, settle := spantrace.Start(ctx, spantrace.RunSettle)
 		defer settle.End()
-		d, text, err := t.runEnded(c.ID, a.Run, a.Outcome, &a.Exit, ct)
+		d, text, err := t.runEnded(c, a.Run, a.Outcome, &a.Exit, ct)
 		if err != nil {
 			return err
 		}
@@ -127,7 +127,7 @@ func (t *ticker) act(ctx context.Context, c state.Card, a Action, ct *CardTick) 
 		if err != nil {
 			return err
 		}
-		return t.append(ctx, t.event(c, event.RunEnded, &a.Run.ID, d, text))
+		return t.append(ctx, t.event(c, endKind(d), &a.Run.ID, d, text))
 	case Interrupt:
 		return t.interrupt(ctx, c, a, ct)
 	case Backstop:
@@ -435,11 +435,23 @@ func resumedFrom(c state.Card, r state.Run) (token, hint string) {
 	return "", ""
 }
 
-// runEnded is the run record of r, from its exit (nil when it left none) and meta.json.
-func (t *ticker) runEnded(card string, r state.Run, outcome string, ex *contract.Exit, ct *CardTick) (event.RunEndedData, map[string]string, error) {
-	meta, err := t.meta(card, r, ct)
+// endKind is the kind that records the end of a run whose record is d.
+func endKind(d event.RunEndedData) event.Kind {
+	if d.Outcome == event.OutcomeLimited {
+		return event.RunLimited
+	}
+	return event.RunEnded
+}
+
+// runEnded is the run record of r, c's run, from its exit (nil when it left none) and
+// meta.json. A refusal that says when an agent can run has the outcome limited.
+func (t *ticker) runEnded(c state.Card, r state.Run, outcome string, ex *contract.Exit, ct *CardTick) (event.RunEndedData, map[string]string, error) {
+	meta, err := t.meta(c.ID, r, ct)
 	if err != nil {
 		return event.RunEndedData{}, nil, err
+	}
+	if outcome == string(contract.ClassNeedsHuman) && c.Limits < maxUsageWaits && waitsFor(meta.NotBefore, t.now().Unix()) {
+		outcome = event.OutcomeLimited
 	}
 	d := event.RunEndedData{Outcome: outcome, Agent: r.Agent, Attempt: r.Attempt, EndedAt: stamp.Of(t.now())}
 	if s := r.Started; s != nil {

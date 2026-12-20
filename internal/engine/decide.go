@@ -88,6 +88,9 @@ type Env struct {
 	KillGrace    time.Duration
 	Flow         FlowFacts
 	Paused       bool // the board is paused: no new run starts (rows 11 and 14)
+	// NotBefore is the reset the card's limited run waits for, and Now the time, both
+	// Unix seconds (usageWait); 0 without a wait.
+	NotBefore, Now int64
 }
 
 type CheckPhase string

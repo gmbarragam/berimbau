@@ -968,11 +968,19 @@ def read_task(run: Run) -> Tuple[str, str]:
 MARKER_RE = re.compile(r"^BERIMBAU:\s*(done|not_yet|needs_human)\s*(?::\s*(.*))?$")
 
 
+def reset_time(info: dict) -> int:
+    """info's resetsAt as whole Unix seconds, 0 without a usable one."""
+    at = info.get("resetsAt")
+    if isinstance(at, (int, float)) and not isinstance(at, bool) and 0 < at < 1e11:
+        return int(at)
+    return 0
+
+
 def limit_reason(info: dict) -> str:
     """The reason line for a refusing usage limit, with its window and local reset time."""
     parts = [str(info.get("rateLimitType") or "")]
-    at = info.get("resetsAt")
-    if isinstance(at, (int, float)) and not isinstance(at, bool) and at > 0:
+    at = reset_time(info)
+    if at:
         parts.append("resets " + time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(at)))
     detail = "; ".join(p for p in parts if p)
     return "usage limit reached" + (" (%s)" % detail if detail else "")
@@ -985,8 +993,10 @@ def verdict(stopping: bool, result: Optional[dict], budget: str,
     A spend cap asks for a person because a retry would spend again. A usage limit that
     refused the run (claude's rate_limit_event with status rejected) asks for a person
     too: a retry before the reset is refused again, and a card that is asked again every
-    tick would fill the store with empty runs. No error text is matched (auth): those
-    fail fast at about no cost and the card parks after max_attempts."""
+    tick would fill the store with empty runs. When the refusal says when the limit
+    resets, agent() also writes meta.json's not_before, and the engine may then wait
+    instead of asking. No error text is matched (auth): those fail fast at about no cost
+    and the card parks after max_attempts."""
     if stopping:
         return EXIT_STOPPED, "(stopped)"
     failed = result is None or result.get("is_error") or result.get("subtype") != "success"
@@ -1392,6 +1402,7 @@ def agent(md: str) -> int:
 
     before = head(run)
     skipped: List[str] = []  # notes for the final summary: harnesses that were passed over
+    resets: List[int] = []  # resetsAt of each harness a usage limit refused, when it gave one
     while True:
         idx, name, binary = cur
         h, one = HARNESSES[name], spec.on(name)
@@ -1462,7 +1473,11 @@ def agent(md: str) -> int:
         report("running")  # the scribe may take a while, and it reads no message
 
         limited = h.limited(fold)
-        if limited and steer_dir:  # a refused turn took nothing: the next harness or run gets them
+        if limited:
+            at = reset_time(fold.limit)
+            if at:
+                resets.append(at)
+        if limited and steer_dir: # a refused turn took nothing: the next harness or run gets them
             done = os.path.join(steer_dir, "delivered")
             for message in steer_names(done):
                 os.replace(os.path.join(done, message), os.path.join(steer_dir, message))
@@ -1514,6 +1529,8 @@ def agent(md: str) -> int:
     })
     if limited:  # its needs_human is not an answer: the engine keeps the feedback's messages
         meta["feedback_unread"] = True
+        if resets and code == EXIT_NEEDS_HUMAN:  # no harness is left, and one can run from then
+            meta["not_before"] = min(resets)
     write_meta(run, meta)
     report("ended")
     return code

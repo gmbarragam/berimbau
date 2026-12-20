@@ -35,6 +35,9 @@ time: a second prints "tick already running". A step of
 weight 0 is outside capacity and reservation: its cards never wait for room,
 and auto_take takes them with none free (berimbau help flow).
 
+A card that waits for a usage limit to reset (usage_wait) starts nothing and
+spends no attempt; the first tick 2 minutes or more after the reset runs it.
+
 With auto_take = true in config.toml, tick also takes your free cards, in the
 same order by age, when their step fits in the room free now (berimbau help
 config says which are yours).
@@ -69,11 +72,12 @@ freely in between.
 
 It stops by itself, with exit 0, when no card taken in this checkout waits on
 the engine. A card does while it is idle, running or interrupted and has no
-hold. A card done, cancelled, failed, stopped, parked awaiting_human (a gate,
-exhausted attempts, needs_human) or held (needs_take, no_active_flow...) waits
-on a person, so the watch ends and says so. After berimbau ok the card is
-running again, so run tick --watch again. Cards created or taken after the
-watch ended need a new watch too. With --forever neither does.
+hold but usage_wait. A card done, cancelled, failed, stopped, parked
+awaiting_human (a gate, exhausted attempts, needs_human) or held (needs_take,
+no_active_flow...) waits on a person, so the watch ends and says so. After
+berimbau ok the card is running again, so run tick --watch again. Cards
+created or taken after the watch ended need a new watch too. With --forever
+neither does.
 
 With auto_take on, a free card a tick here would take (berimbau help config)
 also keeps the watch going, and wakes an idle one.

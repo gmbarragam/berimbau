@@ -16,7 +16,8 @@ With --safe-mode it plays the scribe instead (see scribe()). With --output-forma
 it prints only the stream's result line, as claude does.
 
 Scenario: $FAKE_CLAUDE_SCENARIO, else a `fake-scenario: <name>` line in stdin or the
---append-system-prompt-file, else `done`. Stream lines may hold {{SESSION}} and
+--append-system-prompt-file, else `done`. $FAKE_CLAUDE_RESETS_AT replaces each
+resetsAt of a stream. Stream lines may hold {{SESSION}} and
 {{MODEL}}; lines {"fake": ...} are directives, not output:
   {"fake":"sleep","s":N}               sleep N seconds
   {"fake":"write","run":"task.md","text":T}      write T into the run dir
@@ -199,6 +200,9 @@ def main():
         if not line.strip():
             continue
         line = line.replace("{{SESSION}}", session).replace("{{MODEL}}", one(opts, "--model"))
+        resets = os.environ.get("FAKE_CLAUDE_RESETS_AT")  # when a limit stream says it resets
+        if resets:
+            line = re.sub(r'("resetsAt": )\d+', lambda m: m.group(1) + str(int(resets)), line)
         ev = json.loads(line)
         d = ev.get("fake")
         if ev.get("type") == "result" and "modelUsage" in ev:
