@@ -585,6 +585,9 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 	c.countLimit(r.Kind)
 	if r.Kind == event.RunLimited { // no agent worked: no attempt, and nobody is asked
 		c.Stalls, c.StallSummary = 0, ""
+		if active.ResumeOf != nil && active.Started != nil {
+			c.Resumes-- // started counted it
+		}
 		c.set(Idle, Enter)
 		return ""
 	}

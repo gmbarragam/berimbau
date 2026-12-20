@@ -31,6 +31,23 @@ func TestRunLimitedFold(t *testing.T) {
 	}
 }
 
+// A resumed run that a limit refuses had no agent work, so it gives its resume back.
+func TestLimitedResumeSpendsNoResume(t *testing.T) {
+	b := newHist().created()
+	b.claim(nil).start()
+	first := b.run
+	b.add(ev{kind: event.Interrupted, run: b.run, data: event.InterruptedData{}})
+	b.claim(&first)
+	b.add(ev{kind: event.Resumed, run: b.run, data: event.RunStartedData{ResumeOf: &first}})
+	if c := b.fold(); c.Resumes != 1 {
+		t.Fatalf("resumes %d; warnings %q", c.Resumes, c.Warnings)
+	}
+	b.limit()
+	if c := b.fold(); c.Resumes != 0 || c.Limits != 1 {
+		t.Fatalf("resumes %d, limits %d; warnings %q", c.Resumes, c.Limits, c.Warnings)
+	}
+}
+
 func TestLimitsReset(t *testing.T) {
 	for name, after := range map[string]func(*hist){
 		"run_ended": func(b *hist) {
