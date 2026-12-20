@@ -165,8 +165,10 @@ func TestCITestsNeedsEveryPart(t *testing.T) {
 }
 
 // gateGh is a PATH entry whose gh answers the two calls of ci-gate, the jobs of attempt 2
-// of run 5 (as --jq leaves them) and the log of job 7, and fails every other one.
-func gateGh(t *testing.T, jobs, log string) string {
+// of run 5 (as --jq leaves them) and the log of job 7, and fails every other one. Like the
+// runner's gh, it refuses to print the log, which holds escape sequences, without
+// --allow-escape-sequences; an old one has no such flag.
+func gateGh(t *testing.T, jobs, log string, old bool) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, text := range map[string]string{"jobs": jobs, "log": log} {
@@ -174,9 +176,15 @@ func gateGh(t *testing.T, jobs, log string) string {
 			t.Fatal(err)
 		}
 	}
-	script := "#!/bin/sh\ncase \"$2\" in\n" +
+	refuse := `[ -n "$allow" ] || { echo "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2; exit 1; }`
+	if old {
+		refuse = `[ -z "$allow" ] || { echo "unknown flag: --allow-escape-sequences" >&2; exit 1; }`
+	}
+	script := "#!/bin/sh\nallow=\n" +
+		"if [ \"$2\" = --allow-escape-sequences ]; then allow=1; shift; fi\n" +
+		"case \"$2\" in\n" +
 		"repos/o/r/actions/runs/5/attempts/2/jobs) cat '" + dir + "/jobs' ;;\n" +
-		"repos/o/r/actions/jobs/7/logs) cat '" + dir + "/log' ;;\n" +
+		"repos/o/r/actions/jobs/7/logs) " + refuse + "; cat '" + dir + "/log' ;;\n" +
 		"*) echo \"fake gh: $*\" >&2; exit 1 ;;\nesac\n"
 	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -198,7 +206,8 @@ func TestCIGateVerdict(t *testing.T) {
 		return string(out), cmd.ProcessState.ExitCode()
 	}
 	const jobs = "7 failure gate (test)\n8 success gate (check)\n9 failure release-check\n"
-	gh := gateGh(t, jobs, "2026-12-20T10:00:00.1234567Z ok\n2026-12-20T10:00:01.1234567Z --- FAIL: TestX (0.00s)\n")
+	const log = "2026-12-20T10:00:00.1234567Z ok\n2026-12-20T10:00:01.1234567Z \x1b[31;1m--- FAIL: TestX\x1b[0m (0.00s)\x1b[K\n"
+	gh := gateGh(t, jobs, log, false)
 
 	if out, code := gate(t, "success", gh); code != 0 || strings.Count(out, "\n") != 1 {
 		t.Errorf("success: exit %d, want 0 and one line:\n%s", code, out)
@@ -215,7 +224,14 @@ func TestCIGateVerdict(t *testing.T) {
 			t.Errorf("%q: names a job that is no failed part:\n%s", result, out)
 		}
 	}
-	long := gateGh(t, jobs, strings.Repeat("2026-12-20T10:00:00Z --- FAIL: TestX\n", 100))
+	for name, old := range map[string]bool{"gh": false, "a gh without the flag": true} {
+		out, _ := gate(t, "failure", gateGh(t, jobs, log, old))
+		if !strings.Contains(out, "\n--- FAIL: TestX (0.00s)\n") || strings.Contains(out, "\x1b") {
+			t.Errorf("%s: no failing line without escape sequences:\n%q", name, out)
+		}
+		t.Logf("%s:\n%s", name, out)
+	}
+	long := gateGh(t, jobs, strings.Repeat("2026-12-20T10:00:00Z --- FAIL: TestX\n", 100), false)
 	if out, _ := gate(t, "failure", long); strings.Count(out, "--- FAIL") != 60 {
 		t.Errorf("%d failing lines, want 60", strings.Count(out, "--- FAIL"))
 	}
