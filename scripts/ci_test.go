@@ -152,8 +152,11 @@ func TestCITestsNeedsEveryPart(t *testing.T) {
 	if !slices.Contains(gate, "fail-fast: false") {
 		t.Error("the gate job has no fail-fast: false")
 	}
-	for _, line := range gate {
-		if strings.HasPrefix(line, "if:") || strings.HasPrefix(line, "- if:") {
+	// The one condition is on the step that saves the cache: no part and no run of it is
+	// skipped.
+	for i, line := range gate {
+		save := line == "- "+saveOnMain && i+1 < len(gate) && gate[i+1] == "uses: actions/cache/save@v4"
+		if !save && (strings.HasPrefix(line, "if:") || strings.HasPrefix(line, "- if:")) {
 			t.Errorf("the gate job has %q", line)
 		}
 	}
@@ -244,13 +247,31 @@ func TestCIGateVerdict(t *testing.T) {
 	}
 }
 
+const saveOnMain = "if: github.event_name == 'push' && github.ref == 'refs/heads/main'"
+
 // The gate's build cache is its own and follows the code: a key per commit, restored from
-// the latest one. setup-go's cache would be a second, stale answer.
+// the latest one. setup-go's cache would be a second, stale answer. Only main saves: another
+// branch restores no one else's entry, and the repository's cache is limited.
 func TestCIGateCacheFollowsTheCode(t *testing.T) {
 	all := keys(t)
-	for _, want := range []string{"cache: false", "uses: actions/cache@v4", "~/.cache/go-build", "~/go/pkg/mod"} {
+	for _, want := range []string{"cache: false", "uses: actions/cache/restore@v4", "id: cache",
+		"uses: actions/cache/save@v4", "key: ${{ steps.cache.outputs.cache-primary-key }}"} {
 		if !slices.Contains(all, want) {
 			t.Errorf("the workflow has no %q", want)
+		}
+	}
+	// Restore and save name the same paths, or the saved entry is never restored.
+	for _, path := range []string{"~/.cache/go-build", "~/go/pkg/mod"} {
+		if n := len(slices.DeleteFunc(slices.Clone(all), func(l string) bool { return l != path })); n != 2 {
+			t.Errorf("the workflow names the path %q %d times, want 2", path, n)
+		}
+	}
+	for i, line := range all {
+		if strings.HasPrefix(line, "uses: actions/cache@") {
+			t.Errorf("the workflow has %q, which saves on every branch", line)
+		}
+		if line == "uses: actions/cache/save@v4" && all[i-1] != saveOnMain {
+			t.Errorf("the save step follows %q, want %q", all[i-1], saveOnMain)
 		}
 	}
 	i := slices.IndexFunc(all, func(l string) bool { return strings.HasPrefix(l, "key: gate-") })

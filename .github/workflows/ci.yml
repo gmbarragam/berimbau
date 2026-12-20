@@ -38,8 +38,10 @@ jobs:
           cache: false
       # setup-go's cache has one key per go.sum, saved only on a miss and shared by every job:
       # another job can save it first, and it never follows the code. This entry is the gate's
-      # own, saved for each commit; a pull request restores main's latest.
-      - uses: actions/cache@v4
+      # own, saved for each commit of main only, the one entry other branches can restore: an
+      # entry per pull request commit would fill the repository's cache and evict main's.
+      - uses: actions/cache/restore@v4
+        id: cache
         with:
           path: |
             ~/.cache/go-build
@@ -49,6 +51,13 @@ jobs:
             gate-${{ runner.os }}-${{ matrix.part }}-${{ hashFiles('go.sum') }}-
             gate-${{ runner.os }}-${{ matrix.part }}-
       - run: make ${{ matrix.targets }}
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # The verdict of the gate, the check the board reads: it needs every part, and runs also
   # when one failed, or GitHub would skip it and a skipped check does not block.

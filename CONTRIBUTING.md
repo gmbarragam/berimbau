@@ -52,7 +52,8 @@ go test -count=1 -v -timeout 20m ./scripts -run 'TestMakeTargets/rules' -args -m
   `2/2`). Together they are `make all`; `scripts/ci_test.go` holds them to it.
   Darwin is vetted there but the tests do not run on macOS. The test against an
   ai-memory server is skipped, with no `ai-memory` on `PATH`. Each part has its
-  own build cache, saved per commit.
+  own build cache: every run restores main's latest, and only a push to main
+  saves one.
 - `tests`: needs every `gate` part and is what the board reads. It runs
   `scripts/ci-gate`, which is green only when they all passed, and else prints
   the failing lines of each part's log.
