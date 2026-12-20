@@ -99,10 +99,18 @@ func hostRelease(t *testing.T, sum string) *release {
 }
 
 // tools is a PATH directory holding only what install.sh may use, so a case can leave one out.
+// Its sync only exits 0: the real one flushes every file system, so beside the rest of the
+// gate it outlasts a case's deadline.
 func tools(t *testing.T, names ...string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, n := range names {
+		if n == "sync" {
+			if err := os.WriteFile(filepath.Join(dir, n), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		p, err := exec.LookPath(n)
 		if err != nil {
 			continue
