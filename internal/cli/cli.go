@@ -40,11 +40,13 @@ import (
 
 // commandList is the usage lines, shared by the usage error and the help overview.
 const commandList = `start and keep a board:
+  berimbau backup <file> [--json]
   berimbau boards [pause|resume|remove <board>] [add [<path>]] [scan [<dir>]] [--json]
   berimbau copy-store <config.toml> [--json]
   berimbau init [--platform local|github] [--runner claude|none] [--test <cmd>]
                 [--evidence <cmd> --evidence-paths <paths>] [--auto-merge]
   berimbau notify-desktop
+  berimbau restore <file> [--json]
   berimbau serve [--interval <duration>] [--once]
   berimbau service install|uninstall|status [--json]
   berimbau uninstall [--yes]
@@ -278,6 +280,8 @@ var commands = map[string]command{
 		return e.Update(ctx, a.confirm)
 	}},
 	"copy-store": {"<config.toml>", 1, 1, "", false, true, false, copyStore},
+	"backup":     {"<file>", 1, 1, "", false, true, false, backupBoard},
+	"restore":    {"<file>", 1, 1, "", false, true, false, restoreBoard},
 }
 
 // takeNew takes a card just created. The card exists either way, and the error says so.
@@ -1068,7 +1072,7 @@ var overKept = func(p store.Pages) store.Pages { return p }
 // in front: the same value for the same store, cache, writer and key. An edited config
 // gets a store of its own.
 func cachedPages(root string, cfg *config.Config, pages store.Pages) keptStore {
-	dir := filepath.Join(root, ".berimbau", "runs", "cache", cfg.Store.ID()) // ID names the store
+	dir := engine.CacheDir(root, cfg.Store.ID())
 	key := ""
 	if s, ok := pages.(*aimemory.Store); ok {
 		key = s.Key

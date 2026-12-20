@@ -79,7 +79,7 @@ several roles has one row that lists them in `kind`.
 | `paused` | TOML key of `boards.toml`; JSON key of `boards`, `status` and `inbox`; board state | the board starts no new run |
 | `active` | board state of `boards`; JSON key of a card | the board may start runs; on a card, its running run |
 | `state` | JSON key of `boards` | `active`, `paused` or `missing` |
-| `running` | JSON key of `boards` | how many cards are running |
+| `running` | JSON key of `boards` and `backup` | how many cards are running; in `backup`, the ids of those whose run had not ended |
 | `waiting` | JSON key of `boards` | how many cards wait for a person |
 | `install` | `service` subcommand | writes and starts the unit, with the PATH of the installing shell |
 | `uninstall` | command; `service` subcommand | the command removes the service unit, the machine state directory and the binary, and keeps the config directory and every project's `.berimbau/`; the subcommand stops and removes the unit |
@@ -99,8 +99,14 @@ several roles has one row that lists them in `kind`.
 | `lessons` | command | the reasons people gave in a window on every registered board, grouped, and whether a check already quotes each; reads, writes nothing |
 | `groups` | JSON key of `lessons` | the groups of reasons of a board |
 | `copy-store` | command | copies every event page of the board's store into the store another `config.toml` names; never changes the source |
+| `backup` | command | writes the board's cards and history to one new file; reads the board and changes nothing |
+| `restore` | command; value of `--scenario` | writes the events of a `backup` file into this project's empty board, and registers the board paused |
+| `file` | JSON key of `backup` | the absolute path of the file it wrote |
+| `only_here` | JSON key of `backup` | one line per unfinished card whose worktree holds work that is on no remote |
+| `restored` | JSON key of `restore` | events this run wrote |
+| `manifest.json` | file | first in a `backup` file: its format, the identity, the cards that were running, and each event page with its digest |
 | `copied` | JSON key of `copy-store` | pages this run wrote |
-| `already` | JSON key of `copy-store` | pages already in the destination with the same body |
+| `already` | JSON key of `copy-store` and `restore` | pages already in the destination with the same body |
 | `ignored` | JSON key of `copy-store` | source pages that are not events |
 | `count` | JSON key of `lessons` | how many reasons are in a group |
 | `first` | JSON key of `lessons` | the card of a group's first reason |
@@ -260,7 +266,7 @@ several roles has one row that lists them in `kind`.
 | `gate` | `board.toml` key, concept | where a card waits for a person's decision |
 | `owner` | `board.toml` key, concept | the person who decides a gate or a card |
 | `role` | `board.toml` key | labels a step in reports |
-| `next` | `board.toml` key; JSON key of `copy-store` | the step after this one; in `copy-store`, what to do to switch the board to the destination |
+| `next` | `board.toml` key; JSON key of `copy-store` and `restore` | the step after this one; in `copy-store`, what to do to switch the board to the destination; in `restore`, what to do to go on with the cards |
 | `requires` | `board.toml` key | what a machine needs to run the step |
 | `max_attempts` | `board.toml` key | agent runs per visit to a step |
 | `max_resumes` | `board.toml` key | times a lost run is picked up again |

@@ -1,0 +1,27 @@
+usage: berimbau backup <file> [--json]
+
+Writes the board's cards and history to one new file: to keep a copy, or to move
+the board to another machine with berimbau restore (see: berimbau help config,
+MOVING A BOARD TO ANOTHER MACHINE). It reads the board and changes nothing.
+
+The file is a compressed archive (tar.gz) of the events as text, readable only
+by you. It holds what people and agents wrote on the cards. It does not hold
+code, branches, keys, the config or the logs of runs; the board's own files,
+under .berimbau, are in git.
+
+It says which cards are running, since the result of a run in progress is not in
+the backup, and which unfinished cards have work in a worktree that is on no
+remote: push those branches before you leave this machine.
+
+It refuses:
+  - a file that exists: a backup never replaces one;
+  - an event that was tampered with or cannot be read, or another person's;
+  - a board on an ai-memory server: back up the server (ai-memory backup).
+
+flags:
+  --json  print file, events, cards, running and only_here as JSON
+
+A person's command: refused inside an agent or a check.
+
+example:
+  berimbau backup ~/shop.berimbau

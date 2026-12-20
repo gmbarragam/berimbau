@@ -265,6 +265,12 @@ func render(w io.Writer, out any, asJSON bool) error {
 			return err
 		}
 		return inboxTable(w, v)
+	case backupResult:
+		_, err := io.WriteString(w, v.text())
+		return err
+	case restoreResult:
+		_, err := fmt.Fprintf(w, "restored %d events, %d already there\n%s\n", v.Restored.Restored, v.Already, v.Next)
+		return err
 	case copyResult:
 		_, err := fmt.Fprintf(w, "copied %d pages, %d already there, %d ignored\n%s\n", v.Copied, v.Already, v.Ignored, v.Next)
 		return err

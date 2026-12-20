@@ -1,0 +1,25 @@
+usage: berimbau restore <file> [--json]
+
+Writes the cards and history of a berimbau backup into this project's board,
+which must have none. Clone the project first: the board's own files come from
+git. The board is registered on this machine and paused, so that two machines do
+not run the same cards. It prints how to go on.
+
+It reads the whole file first and refuses, before it writes anything:
+  - a file that is cut, changed, or of another format;
+  - a backup of another identity: set the same one in config.toml;
+  - a board that has events the backup does not;
+  - a board that lost its store on this machine, while the cache still has the
+    events: it names the folder to move away first;
+  - a board on an ai-memory server.
+
+Running it again is safe: it writes only what is missing, so it finishes a
+restore that stopped half way. It never deletes.
+
+flags:
+  --json  print restored, already (events) and next as JSON
+
+A person's command: refused inside an agent or a check.
+
+example:
+  berimbau restore ~/shop.berimbau

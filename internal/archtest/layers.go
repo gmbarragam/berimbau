@@ -30,6 +30,7 @@ var Layers = []Layer{
 		{"internal/store", "The seam to ai-memory: the page calls berimbau makes, and nothing more."},
 		{"internal/store/filestore", "The page store on a local directory, behaving like ai-memory."},
 		{"internal/store/aimemory", "The page store on an ai-memory server."},
+		{"internal/backup", "The file a board's events are backed up to and restored from."},
 		{"internal/eventlog", "The one place events are encoded, written and read."},
 		{"internal/state", "Folds a card's history into its current state."},
 	}},
