@@ -80,10 +80,26 @@ func newJailed(t *testing.T, fakes ...string) *jailed {
 
 func (j *jailed) git(args ...string) {
 	j.t.Helper()
-	c := exec.Command("git", args...)
+	// A commit starts git maintenance, which newer git leaves running in the background: its
+	// files would come and go under a test that compares the project's.
+	c := exec.Command("git", append([]string{"-c", "maintenance.auto=false"}, args...)...)
 	c.Dir, c.Env = j.project, j.env
 	if out, err := c.CombinedOutput(); err != nil {
 		j.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+}
+
+func TestSetupCommitStartsNoMaintenance(t *testing.T) {
+	j := newJailed(t)
+	trace := filepath.Join(t.TempDir(), "trace")
+	j.env = append(j.env, "GIT_TRACE="+trace)
+	j.git("commit", "-q", "--allow-empty", "-m", "again")
+	raw, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "maintenance run") {
+		t.Errorf("a setup commit started maintenance:\n%s", raw)
 	}
 }
 

@@ -27,6 +27,17 @@ func (j *jailed) files() (out []string) {
 	return out
 }
 
+// missing names the files of a that b does not hold with the same content.
+func missing(a, b []string) (out []string) {
+	for _, f := range a {
+		if !slices.Contains(b, f) {
+			name, _, _ := strings.Cut(f, "\x00")
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 func TestCanRun(t *testing.T) {
 	const claude = "harness: claude\n"
 	const chain = "harness: claude, pi\nmodel: {claude: opus, pi: local/m}\n"
@@ -67,8 +78,8 @@ func TestCanRun(t *testing.T) {
 				if got := lines(j.harness); len(got) != 0 {
 					t.Errorf("a harness was started: %q", got)
 				}
-				if !slices.Equal(j.files(), before) {
-					t.Errorf("can-run changed the project")
+				if after := j.files(); !slices.Equal(after, before) {
+					t.Errorf("can-run changed the project: gone %q, new %q", missing(before, after), missing(after, before))
 				}
 				if ents, err := os.ReadDir(j.runDir); err != nil || len(ents) != 1 {
 					t.Errorf("run dir holds %v, %v; want card.md alone", ents, err)
