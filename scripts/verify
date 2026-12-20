@@ -450,6 +450,13 @@ scenarios:
                 --done lists both cards, card shows the done one's history and
                 tick runs the idle one to done.
 
+  restore       a board with a card done and one idle is backed up and restored
+                into a clone with its own config and state, as on another
+                machine: card --json lists the same events on both, a cut file
+                writes nothing, a second restore writes nothing, the board is
+                paused, and after boards resume and take the idle card runs to
+                done.
+
   help-groups   berimbau help and the usage error of a bad command list the
                 commands in five groups (start and keep a board, move cards,
                 see, run by hand, help), alphabetical in each, and no boards
@@ -6084,9 +6091,56 @@ def shared_board_branches(w):
     ana.run(["cat", ".gitignore"], show=True)
 
 
+def restore(w):
+    """A board moves to another machine in one file, and the card in hand goes on there."""
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    done = card_to_done(w, "done card", "review")
+    w.berimbau("add", "idle card")
+    idle = next(c["id"] for c in w.json("status", "--json")["cards"] if c["id"] != done)
+    saved = os.path.join(w.dir, "shop.berimbau")
+    said = w.berimbau("backup", saved).stdout
+    if not said.startswith("backed up 2 cards, "):
+        raise Failure("backup", "2 cards backed up", one_line(said))
+
+    there = os.path.join(w.dir, "there")
+    clone, config = os.path.join(there, "repo"), os.path.join(there, "config", "berimbau", "config.toml")
+    os.makedirs(os.path.dirname(config))
+    write(config, 'identity = "%s"\nmachine = "there"\n' % re.search(r'(?m)^identity = "(.*)"', open(w.config).read())[1])
+    env = {**w.env(), "BERIMBAU_CONFIG": config, "XDG_STATE_HOME": os.path.join(there, "state")}
+    run(w.name, ["git", "clone", "-q", w.repo, clone], w.dir, env)
+
+    def at(*args, want=0):
+        return run(w.name, [w.binary, *args], clone, env, want=want)
+
+    cut = os.path.join(w.dir, "cut")
+    with open(saved, "rb") as whole, open(cut, "wb") as part:
+        part.write(whole.read()[:-20])
+    refused = at("restore", cut, want=1).stderr
+    if "not a whole berimbau backup" not in refused or os.path.exists(os.path.join(clone, ".berimbau", "store")):
+        raise Failure("restore of a cut file", "refused, with nothing written", one_line(refused))
+    at("restore", saved)
+    for card in (done, idle):
+        expect(f"the events of {card}", w.json("card", card, "--json")["events"], json.loads(at("card", card, "--json").stdout)["events"])
+    again = at("restore", saved).stdout
+    if not again.startswith("restored 0 events, "):
+        raise Failure("restore again", "0 events restored", one_line(again))
+    if "paused" not in at("status").stdout:
+        raise Failure("status after restore", "a paused board", one_line(at("status").stdout))
+    at("boards", "resume", ".")
+    at("take", idle)
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while json.loads(at("card", idle, "--json").stdout)["status"] != "done":
+        if time.monotonic() > deadline:
+            raise Failure("the idle card on the other machine", "done", one_line(at("status").stdout))
+        at("tick")
+        time.sleep(0.2)
+
+
 def help_groups(w):
     """The command list of help and of the usage error: five groups, each one alphabetical."""
-    want = [("start and keep a board", ["boards", "copy-store", "init", "notify-desktop", "serve", "service", "uninstall", "update", "upgrade", "version"]),
+    want = [("start and keep a board", ["backup", "boards", "copy-store", "init", "notify-desktop", "restore", "serve", "service", "uninstall", "update", "upgrade", "version"]),
             ("move cards", ["add", "assign", "back", "cancel", "move", "ok", "steer", "stop", "take"]),
             ("see", ["card", "flow", "graph", "inbox", "lessons", "report", "stats", "status"]),
             ("run by hand", ["tick"]),
@@ -6165,6 +6219,8 @@ EXAMPLE_ID = re.compile(r"\b01m[0-9a-z]{3,}\b|<card>")
 SKIPPED = {
     "berimbau upgrade": "downloads the latest release: needs the network",
     "berimbau upgrade --from ~/src/berimbau": "builds a checkout of berimbau: there is none in the world",
+    "berimbau backup ~/shop.berimbau": "writes to the home directory: the restore scenario runs it",
+    "berimbau restore ~/shop.berimbau": "needs a project with no cards: the restore scenario runs it",
     "berimbau copy-store ~/.config/berimbau/team.toml": "needs ai-memory: the copy-store scenario covers it",
     "berimbau service install": "writes a systemd unit: the first-run scenario runs it against a fake systemctl",
     "berimbau uninstall": "removes the binary and the machine state: the uninstall scenario runs it on a copy",
@@ -6636,6 +6692,7 @@ SCENARIOS = {
     "shared-board": shared_board,
     "shared-board-branches": shared_board_branches,
     "copy-store": copy_store,
+    "restore": restore,
     "help-groups": help_groups,
     "changed": changed,
     "concurrent-checkouts": concurrent_checkouts,

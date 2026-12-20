@@ -278,6 +278,14 @@ THE STORE CHOICES
   key_file = "ai-memory.key"
   project = "my-app"
 
+MOVING A BOARD TO ANOTHER MACHINE
+The board's steps, agents and checks are in git. Its cards and history are not:
+  1. Here: berimbau boards pause . and let running cards finish.
+  2. Here: berimbau backup ~/board.berimbau, and copy the file over. Push the
+     branches it names: a backup has no code.
+  3. There: clone the project, set the same identity, and in the project
+     berimbau restore ~/board.berimbau
+
 MOVING A BOARD FROM ALONE TO A TEAM
 A board started on the file store moves to an ai-memory server with its cards
 and history. The file store is left as it was.

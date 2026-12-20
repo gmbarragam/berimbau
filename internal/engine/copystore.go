@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -23,6 +24,11 @@ type CopyReport struct {
 
 // StoreID is the ID of the board's own store.
 func (e *Engine) StoreID() string { return e.d.Config.Store.ID() }
+
+// CacheDir is where the project at root keeps what it has read of the store storeID names.
+func CacheDir(root, storeID string) string {
+	return filepath.Join(root, ".berimbau", "runs", "cache", storeID)
+}
 
 // sourcePage is one event page of the board's store.
 type sourcePage struct {

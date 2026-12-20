@@ -256,6 +256,20 @@ That drops the project from this machine's `boards.toml`; `berimbau boards` and
 The order matters: remove the board from `boards.toml` first, so that `serve`
 never finds it missing.
 
+## Back up a board, or move it to another machine
+
+The board's steps, agents and checks are in git. Its cards and history are not:
+`berimbau backup` writes them to one file, and `berimbau restore` reads it in a
+clone of the project on the other machine.
+
+```sh
+berimbau backup ~/shop.berimbau      # here
+berimbau restore ~/shop.berimbau     # there, inside the clone
+```
+
+The file has no code, branches, keys or logs of runs, and `backup` names the
+unfinished cards whose work is on no remote. The restored board starts paused.
+
 ## Uninstall
 
 ```sh
