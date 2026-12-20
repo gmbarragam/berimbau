@@ -63,6 +63,9 @@ push to main:
 The review and validate steps wait for CI (`.berimbau/checks/ci-green`): the
 whole suite runs on GitHub, on the merge with main, not on the board machine.
 The repository is public, so the standard runners cost nothing.
+A `tests` job cut short (cancelled or timed out) with no failed step is no
+failure of the change: it is run again once for that commit, and a second cut
+parks the card for a person without spending an attempt.
 
 The tests ignore the caller's `BERIMBAU_*` variables, so they give the same result
 in a shell, inside an agent and inside a check. This runs the whole suite under the

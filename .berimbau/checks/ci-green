@@ -4,6 +4,9 @@
 # Not finished yet: exit 75, the board checks again next tick. Failed: exit 1 with the job's result.
 # A job GitHub never started (billing, spending limit) is no failure of the change: exit 76, a person
 # must fix the account, and no agent spends an attempt on it.
+# A job cut short (cancelled or timed out, no failed step) is no verdict on the change either: its run is
+# run again once, and a second cut exits 76. The count is the run's attempt number on GitHub; this check
+# keeps no file.
 cd "${BERIMBAU_WORKSPACE:-$BERIMBAU_PROJECT}" || exit 1   # the card's worktree when the board has one
 # A PR a person already merged: exit 77, landed (berimbau help flow), the card ends done.
 if pr=$(gh pr view --json state,headRefOid --jq '.state + " " + .headRefOid' 2>/dev/null) && [ "${pr%% *}" = MERGED ]; then
@@ -14,23 +17,68 @@ if pr=$(gh pr view --json state,headRefOid --jq '.state + " " + .headRefOid' 2>/
 	fi
 fi
 head=$(git rev-parse HEAD) || { echo "no HEAD"; exit 1; }
+# The URL is the last failed entry's; else the last cut one's; else the last: a later cancelled entry
+# never hides a real failure.
 out=$(gh pr view --json headRefOid,statusCheckRollup \
-	--jq '.headRefOid + " " + ([.statusCheckRollup[] | select(.name == "tests") | (if (.conclusion // "") == "" then .status else .conclusion end)] | join(",")) + " " + ([.statusCheckRollup[] | select(.name == "tests") | .detailsUrl] | last // "")' 2>&1) ||
+	--jq '[.statusCheckRollup[] | select(.name == "tests")] as $t | .headRefOid + " " + ([$t[] | (if (.conclusion // "") == "" then .status else .conclusion end)] | join(",")) + " " + ((([$t[] | select(.conclusion == "FAILURE" or .conclusion == "ACTION_REQUIRED" or .conclusion == "STARTUP_FAILURE")] | last) // ([$t[] | select(.conclusion == "CANCELLED" or .conclusion == "TIMED_OUT")] | last) // ($t | last)) | .detailsUrl // "")' 2>&1) ||
 	{ echo "no PR for this branch: $out" | head -n 1; exit 1; }
 oid=${out%% *}
 rest=${out#* }
 result=${rest%% *}
 url=${rest#* }
 [ "$oid" = "$head" ] || { echo "PR head $oid is not local HEAD $head: push first"; exit 1; }
-case "$result" in
-SUCCESS) echo "ci passed at $head"; exit 0 ;;
-*FAILURE* | *CANCELLED* | *TIMED_OUT* | *ACTION_REQUIRED* | *STARTUP_FAILURE*)
-	job=${url##*/job/}
-	why=$(gh api "repos/{owner}/{repo}/check-runs/$job/annotations" --jq '.[].message' 2>/dev/null | grep -m 1 'was not started')
-	[ -z "$why" ] || { echo "ci never ran at $head: $why"; exit 76; }
+
+failed() {
 	echo "ci failed at $head ($result): fix the cause, push. The failing lines of the job's log:"
 	gh run view --job "$job" --log-failed 2>/dev/null | cut -f3- | sed 's/^[0-9TZ:.-]* //' |
 		grep -E -e '--- FAIL|^FAIL|panic:|_test\.go:[0-9]+|\.go:[0-9]+:[0-9]+:|Error|error:' | head -n 60
-	exit 1 ;;
+	exit 1
+}
+# Sets status and attempt from the run.
+read_run() {
+	line=$(gh api "repos/{owner}/{repo}/actions/runs/$run" --jq '.status + " " + (.run_attempt | tostring)' 2>/dev/null) &&
+		[ -n "$line" ] || { echo "ci was cut short at $head: cannot read run $run, checking again"; exit 75; }
+	status=${line%% *}
+	attempt=${line#* }
+}
+# $1, when given, is why the job was not run again.
+park() {
+	echo "ci was cut short at $head: job $name ran $ran min, $limit, no step failed, attempt $attempt of run $run"
+	[ -z "$1" ] || echo "GitHub refused the rerun: $1"
+	echo "This is no verdict on the change. Run it again (gh run rerun $run --failed) or raise the job's limit; once CI is green, berimbau back ${BERIMBAU_CARD_ID} \"ci was cut short\" resumes the card."
+	exit 76
+}
+
+case "$result" in
+SUCCESS) echo "ci passed at $head"; exit 0 ;;
+*FAILURE* | *CANCELLED* | *TIMED_OUT* | *ACTION_REQUIRED* | *STARTUP_FAILURE*) ;;
 *) echo "ci not finished at $head (${result:-no run yet})"; exit 75 ;;
 esac
+job=${url##*/job/}
+why=$(gh api "repos/{owner}/{repo}/check-runs/$job/annotations" --jq '.[].message' 2>/dev/null | grep -m 1 'was not started')
+[ -z "$why" ] || { echo "ci never ran at $head: $why"; exit 76; }
+case "$result" in
+*FAILURE* | *ACTION_REQUIRED*) failed ;;   # *FAILURE* holds STARTUP_FAILURE too
+esac
+
+# Cancelled or timed out: run id, run attempt, failed steps, minutes, name (which may hold spaces).
+line=$(gh api "repos/{owner}/{repo}/actions/jobs/$job" \
+	--jq '(((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) / 6 | round) as $d | "\(.run_id) \(.run_attempt) \([.steps[]? | select(.conclusion == "failure")] | length) \($d / 10 | floor).\($d % 10) \(.name)"' 2>/dev/null) &&
+	[ -n "$line" ] || { echo "ci was cut short at $head ($result): cannot read job $job, checking again"; exit 75; }
+read -r run tried steps ran name <<EOF
+$line
+EOF
+[ "$steps" = 0 ] || failed
+read_run
+[ "$status" = completed ] || { echo "ci was cut short at $head: run $run is $status, checking again"; exit 75; }
+[ "$attempt" -le "$tried" ] || { echo "ci not finished at $head: the PR still shows attempt $tried of run $run, now at attempt $attempt"; exit 75; }
+limit=$(sed -n '/^  tests:/,/^  [A-Za-z_]/s/^    timeout-minutes: *\([0-9][0-9]*\).*/\1/p' .github/workflows/ci.yml 2>/dev/null)
+if [ -n "$limit" ]; then limit="limit $limit min"; else limit="limit unknown"; fi
+[ "$attempt" -lt 2 ] || park
+if err=$(gh run rerun "$run" --failed 2>&1); then
+	echo "ci was cut short at $head: job $name ran $ran min, $limit, no step failed; run $run is being run again"
+	exit 75
+fi
+read_run
+{ [ "$status" = completed ] && [ "$attempt" -lt 2 ]; } || { echo "ci was cut short at $head: run $run was already run again, checking again"; exit 75; }
+park "$(printf '%s\n' "$err" | head -n 1)"
