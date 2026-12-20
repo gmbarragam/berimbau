@@ -457,6 +457,11 @@ scenarios:
                 paused, and after boards resume and take the idle card runs to
                 done.
 
+  sqlite        a board on the file store with a card done and one idle moves to
+                kind = "sqlite" with copy-store: changing kind alone is refused,
+                card --json lists the same events before and after, the idle
+                card runs to done there, and its backup restores into files.
+
   help-groups   berimbau help and the usage error of a bad command list the
                 commands in five groups (start and keep a board, move cards,
                 see, run by hand, help), alphabetical in each, and no boards
@@ -6138,6 +6143,49 @@ def restore(w):
         time.sleep(0.2)
 
 
+def sqlite(w):
+    """A board in files moves to SQLite, goes on there, and comes back through a backup."""
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    done = card_to_done(w, "done card", "review")
+    w.berimbau("add", "idle card")
+    idle = next(c["id"] for c in w.json("status", "--json")["cards"] if c["id"] != done)
+    files = open(w.config).read()
+    database = os.path.join(os.path.dirname(w.config), "sqlite.toml")
+    write(database, files.replace('kind = "file"', 'kind = "sqlite"'))
+    env = {**w.env(), "BERIMBAU_CONFIG": database}
+
+    def at(*args, want=0):
+        return run(w.name, [w.binary, *args], w.repo, env, want=want)
+
+    def events(card):
+        return json.loads(at("card", card, "--json").stdout)["events"]
+
+    refused = at("status", want=1).stderr
+    if "is in files" not in refused or os.path.exists(os.path.join(w.dir, "store", "board.db")):
+        raise Failure("status with kind alone changed", "refused, with no board.db", one_line(refused))
+    before = {card: w.json("card", card, "--json")["events"] for card in (done, idle)}
+    w.berimbau("copy-store", database)
+    for card in (done, idle):
+        expect(f"the events of {card} in SQLite", before[card], events(card))
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while json.loads(at("card", idle, "--json").stdout)["status"] != "done":
+        if time.monotonic() > deadline:
+            raise Failure("the idle card in SQLite", "done", one_line(at("status").stdout))
+        at("tick")
+        time.sleep(0.2)
+    saved = os.path.join(w.dir, "from-sqlite.berimbau")
+    at("backup", saved)
+
+    back = os.path.join(os.path.dirname(w.config), "back.toml")
+    write(back, re.sub(r"(?m)^root = .*", "root = " + json.dumps(os.path.join(w.dir, "back")), files))
+    in_database = events(idle)
+    env["BERIMBAU_CONFIG"] = back
+    at("restore", saved)
+    expect(f"the events of {idle} back in files", in_database, events(idle))
+
+
 def help_groups(w):
     """The command list of help and of the usage error: five groups, each one alphabetical."""
     want = [("start and keep a board", ["backup", "boards", "copy-store", "init", "notify-desktop", "restore", "serve", "service", "uninstall", "update", "upgrade", "version"]),
@@ -6693,6 +6741,7 @@ SCENARIOS = {
     "shared-board-branches": shared_board_branches,
     "copy-store": copy_store,
     "restore": restore,
+    "sqlite": sqlite,
     "help-groups": help_groups,
     "changed": changed,
     "concurrent-checkouts": concurrent_checkouts,

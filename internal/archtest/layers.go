@@ -29,6 +29,7 @@ var Layers = []Layer{
 		{"internal/page", "Maps an event to the ai-memory page that stores it and back."},
 		{"internal/store", "The seam to ai-memory: the page calls berimbau makes, and nothing more."},
 		{"internal/store/filestore", "The page store on a local directory, behaving like ai-memory."},
+		{"internal/store/sqlitestore", "The page store in one SQLite file, behaving like ai-memory."},
 		{"internal/store/aimemory", "The page store on an ai-memory server."},
 		{"internal/backup", "The file a board's events are backed up to and restored from."},
 		{"internal/eventlog", "The one place events are encoded, written and read."},

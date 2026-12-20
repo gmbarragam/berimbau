@@ -143,7 +143,7 @@ func TestLoadRejects(t *testing.T) {
 		{"uppercase machine", "identity = \"github:ana\"\nmachine = \"PC\"\n", `machine: name "PC" must match`},
 		{"sanitized machine", "identity = \"github:ana\"\nmachine = \"task-breakdown-and-plan\"\n", "sanitizer"},
 		{"no identity", "machine = \"laptop\"\n", "identity is not set"},
-		{"unknown store kind", base + "[store]\nkind = \"redis\"\n", `store kind "redis" must be file or ai-memory`},
+		{"unknown store kind", base + "[store]\nkind = \"redis\"\n", `store kind "redis" must be file, sqlite or ai-memory`},
 		{"ai-memory without url", base + "[store]\nkind = \"ai-memory\"\nkey_file = \"/k\"\n", "store: url is not set"},
 		{"ai-memory bad url", base + "[store]\nkind = \"ai-memory\"\nurl = \"localhost:1\"\nkey_file = \"/k\"\n", `store: url "localhost:1" must be`},
 		{"ai-memory without key", base + "[store]\nkind = \"ai-memory\"\nurl = \"http://h:1\"\n", "store: key_file is not set"},

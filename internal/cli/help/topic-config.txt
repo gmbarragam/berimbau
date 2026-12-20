@@ -104,10 +104,13 @@ TOP-LEVEL KEYS
                check. On a shared board, upgrade every machine first: an older
                berimbau skips an automatic take, or takes any unowned card.
 
-[store]  where the events live. kind = "file" (default) or "ai-memory".
+[store]  where the events live. kind = "file" (default), "sqlite" or
+         "ai-memory".
   kind = "file"
     root       directory of the event pages. Default .berimbau/store; a
                relative path is relative to the project.
+  kind = "sqlite"      (preview, see THE STORE CHOICES)
+    root       directory of board.db. Default .berimbau/store, as above.
   kind = "ai-memory"   (preview, see THE STORE CHOICES)
     url        required. The server: http://host:port or https://host, with
                an optional base path.
@@ -121,8 +124,8 @@ TOP-LEVEL KEYS
   Each machine keeps a cache of the pages it has read, one per store: the file
   root, or the url, workspace and project. Changing any of them, even to another
   spelling of the same server URL, starts an empty cache that has witnessed
-  nothing. The file store assumes a local file system: a board on a network or
-  synced one is not supported.
+  nothing. The file and sqlite stores assume a local file system: a board on a
+  network or synced one is not supported, and sqlite refuses a network one.
 
 [env]  variables an agent or a check may see besides the contract's. Keys are
 "agent:<name>" or "check:<name>", values lists of variable names, copied from
@@ -265,6 +268,12 @@ THE STORE CHOICES
   file       The default. Events are files under .berimbau/store, on this
               machine, so it fits one person on one machine and tests. It is
               local data: do not commit it. Nothing else is needed.
+  sqlite      Preview. Events are rows of one SQLite file, board.db, on this
+              machine, for one person as file is. It is faster on a board with
+              thousands of events and takes less disk. Copy it with berimbau
+              backup: board.db alone, while berimbau runs, may lack the last
+              events, which are in board.db-wal. An older berimbau cannot
+              open it.
   ai-memory   Preview. Events are pages on an ai-memory server (run with
               --enable-api), written with your personal key, so the server
               records who wrote each one. This is the choice for a team: a
@@ -285,6 +294,15 @@ The board's steps, agents and checks are in git. Its cards and history are not:
      branches it names: a backup has no code.
   3. There: clone the project, set the same identity, and in the project
      berimbau restore ~/board.berimbau
+
+MOVING A BOARD TO SQLITE
+The files are left as they were. To go back, do the same with kind = "file" and
+another root, or berimbau restore a backup.
+  1. berimbau boards pause . and let running cards finish.
+  2. Copy config.toml to a new file beside it, with kind = "sqlite" in [store].
+  3. berimbau copy-store <the new file>
+  4. Set config in boards.toml to it, then `berimbau boards resume .`.
+Changing kind alone is refused while the cards are in the other kind.
 
 MOVING A BOARD FROM ALONE TO A TEAM
 A board started on the file store moves to an ai-memory server with its cards

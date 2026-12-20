@@ -59,18 +59,18 @@ type Notifier struct {
 // Wants reports whether n takes events of kind k.
 func (n Notifier) Wants(k event.Kind) bool { return len(n.Kinds) == 0 || slices.Contains(n.Kinds, k) }
 
-// Store is where the board's events live: a directory (kind file) or a project on an
-// ai-memory server (kind ai-memory, package store/aimemory).
+// Store is where the board's events live: files in a directory (kind file), one SQLite
+// file in it (kind sqlite) or a project on an ai-memory server (kind ai-memory).
 type Store struct {
-	Kind               string // file | ai-memory
-	Root               string // file: absolute
+	Kind               string // file | sqlite | ai-memory
+	Root               string // file, sqlite: absolute
 	URL                string // ai-memory: the server, with no trailing slash
 	Workspace, Project string // ai-memory: the board's scope; default berimbau and the project's directory name (empty when loaded with no project)
 	KeyFile            string // ai-memory: absolute path of the file that holds the person's aim_ key
 }
 
 // ID is the key of the local cache (store.Cached): 16 hex characters that differ when s
-// names another set of pages. That is the file store's cleaned root, or the ai-memory
+// names another set of pages. That is the kind and the cleaned root, or the ai-memory
 // url, workspace and project. KeyFile is left out, so rotating a key keeps the cache.
 func (s Store) ID() string {
 	of := []string{s.Kind, filepath.Clean(s.Root)}
@@ -238,8 +238,8 @@ func Load(path, project string) (*Config, error) {
 		c.ReserveAfter = &after
 	}
 	switch s := &c.Store; s.Kind {
-	case "", "file":
-		s.Kind = "file"
+	case "", "file", "sqlite":
+		s.Kind = cmp.Or(s.Kind, "file")
 		if s.URL != "" || s.Workspace != "" || s.Project != "" || s.KeyFile != "" {
 			add(`store: url, workspace, project and key_file are for kind = "ai-memory"`)
 		}
@@ -249,7 +249,7 @@ func Load(path, project string) (*Config, error) {
 		}
 	case "ai-memory":
 		if s.Root != "" {
-			add(`store: root is for kind = "file"`)
+			add(`store: root is for kind = "file" or "sqlite"`)
 		}
 		s.URL = strings.TrimSuffix(s.URL, "/")
 		switch u, err := url.Parse(s.URL); {
@@ -275,7 +275,7 @@ func Load(path, project string) (*Config, error) {
 			s.KeyFile = filepath.Join(filepath.Dir(path), s.KeyFile)
 		}
 	default:
-		add("store kind %q must be file or ai-memory", c.Store.Kind)
+		add("store kind %q must be file, sqlite or ai-memory", c.Store.Kind)
 	}
 	for k, names := range c.Env {
 		if !strings.HasPrefix(k, "agent:") && !strings.HasPrefix(k, "check:") {

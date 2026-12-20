@@ -316,14 +316,14 @@ func (s *Store) Link(dir string, n int, v store.Version) error {
 	if err := linkfile.Create(filepath.Join(s.base(), "tmp"), VersionPath(dir, n), data); err != nil {
 		return err
 	}
-	return syncUp(dir, filepath.Dir(s.Root))
+	return SyncUp(dir, filepath.Dir(s.Root))
 }
 
-// syncUp puts the entries of dir, and of each directory above it up to top, on the
+// SyncUp puts the entries of dir, and of each directory above it up to top, on the
 // disk. Syncing a file does not sync its name: without this a power cut can take away a
 // version whose writer was told it is stored. All of them, not only those this write
 // made: another process may have just made one and not synced it yet.
-func syncUp(dir, top string) error {
+func SyncUp(dir, top string) error {
 	for {
 		if err := syncDir(dir); err != nil {
 			return err

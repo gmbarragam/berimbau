@@ -303,8 +303,10 @@ several roles has one row that lists them in `kind`.
 | `reserve_after` | `config.toml` key | how long a card waits for room before it holds newer ones back |
 | `auto_take` | `config.toml` key | let `tick` take the free cards that fit |
 | `store` | `config.toml` key, concept | where the board's events live |
-| `kind` | `config.toml` key | the type of the store |
-| `root` | `config.toml` key; JSON key of `boards scan` | the directory of a file store; the real path of the scanned directory |
+| `kind` | `config.toml` key | the type of the store: `file`, `sqlite` or `ai-memory` |
+| `sqlite` | value of `kind` in `[store]`; value of `--scenario` | keeps the events in one SQLite file, `board.db` |
+| `board.db` | file | in the root of a `sqlite` store: every event of the board; SQLite keeps `board.db-wal` and `board.db-shm` beside it |
+| `root` | `config.toml` key; JSON key of `boards scan` | the directory of a `file` or `sqlite` store; the real path of the scanned directory |
 | `url` | `config.toml` key | the ai-memory server |
 | `project` | `config.toml` key | the ai-memory project of the board |
 | `key_file` | `config.toml` key | the file with the ai-memory key |
