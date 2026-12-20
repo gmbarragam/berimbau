@@ -21,6 +21,19 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: false
+      # setup-go's cache has one key per go.sum, saved only on a miss and shared by every job:
+      # another job can save it first, and it never follows the code. This entry is the gate's
+      # own, saved for each commit; a pull request restores main's latest.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: gate-${{ runner.os }}-tests-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            gate-${{ runner.os }}-tests-${{ hashFiles('go.sum') }}-
+            gate-${{ runner.os }}-tests-
       - run: make all
 
   release-check:

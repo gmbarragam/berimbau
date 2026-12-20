@@ -52,6 +52,35 @@ func TestCIRunsTheWholeGate(t *testing.T) {
 	}
 }
 
+// The gate's build cache is its own and follows the code: a key per commit, restored from
+// the latest one. setup-go's cache would be a second, stale answer.
+func TestCIGateCacheFollowsTheCode(t *testing.T) {
+	all := keys(t)
+	for _, want := range []string{"cache: false", "uses: actions/cache@v4", "~/.cache/go-build", "~/go/pkg/mod"} {
+		if !slices.Contains(all, want) {
+			t.Errorf("the workflow has no %q", want)
+		}
+	}
+	i := slices.IndexFunc(all, func(l string) bool { return strings.HasPrefix(l, "key: gate-") })
+	if i < 0 {
+		t.Fatal("the workflow has no gate- cache key")
+	}
+	key := strings.TrimPrefix(all[i], "key: ")
+	prefix, ok := strings.CutSuffix(key, "${{ github.sha }}")
+	if !ok {
+		t.Fatalf("cache key %q does not end with the commit", key)
+	}
+	shorter, ok := strings.CutSuffix(prefix, "${{ hashFiles('go.sum') }}-")
+	if !ok {
+		t.Fatalf("cache key %q has no go.sum hash before the commit", key)
+	}
+	for _, want := range []string{prefix, shorter} {
+		if !slices.Contains(all, want) {
+			t.Errorf("the workflow has no restore key %q", want)
+		}
+	}
+}
+
 // The template trailer is judged on pull requests only (a push to main has no base), with
 // the whole history, which the merge base needs.
 func TestCIChecksTheTemplateTrailerOnPullRequestsOnly(t *testing.T) {
