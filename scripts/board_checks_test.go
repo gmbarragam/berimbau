@@ -64,12 +64,18 @@ func checkRepo(t *testing.T, unpushed bool) (dir, branch, head string) {
 
 func runBoardCheck(t *testing.T, name, dir string, env []string) (string, int) {
 	t.Helper()
+	return runBoardCheckWith(t, fakePRGh, name, dir, env)
+}
+
+// runBoardCheckWith is runBoardCheck with gh as the source of the fake gh.
+func runBoardCheckWith(t *testing.T, gh, name, dir string, env []string) (string, int) {
+	t.Helper()
 	script, err := filepath.Abs(filepath.Join("..", ".berimbau", "checks", name))
 	if err != nil {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(fakePRGh), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("sh", script)

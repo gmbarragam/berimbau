@@ -71,6 +71,10 @@ go test -count=1 -v -timeout 20m ./scripts -run 'TestMakeTargets/rules' -args -m
 The review and validate steps wait for CI (`.berimbau/checks/ci-green`): the
 whole suite runs on GitHub, on the merge with main, not on the board machine.
 The repository is public, so the standard runners cost nothing.
+A `gate` part or the `tests` job cut short (cancelled or timed out) with no
+failed step, and no part failed, is no failure of the change, though `tests`
+itself then says failure: the run is run again once for that commit, and a
+second cut parks the card for a person without spending an attempt.
 
 The tests ignore the caller's `BERIMBAU_*` variables, so they give the same result
 in a shell, inside an agent and inside a check. This runs the whole suite under the

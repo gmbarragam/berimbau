@@ -388,6 +388,12 @@ scenarios:
                 agent_needs_human) with gh's reason after one merge call. The fake
                 then reports MERGED, ok <card> and tick end it done.
 
+  ci-cut        this checkout's .berimbau/checks/ci-green on a checks-only step
+                and a fake gh whose tests job was cancelled with no failed step:
+                the first tick reruns it once and the card does not park; cut
+                again on attempt 2, the card waits (awaiting_human,
+                exit_check_needs_human) with the job's name, minutes and limit.
+
   status-board  one board with a card done, cancelled, at a gate, stopped,
                 running, waiting for room and not taken: status, the command its
                 hidden line names (it lists both finished cards), status --done,
@@ -4242,6 +4248,74 @@ def merge_refused(w):
     say(f"[{w.name}] berimbau help agents says: {sentence}")
 
 
+def ci_cut(w):
+    """This checkout's ci-green reruns a cut CI job once, then parks the card for a person."""
+    log, attempt = os.path.join(w.dir, "gh.log"), os.path.join(w.dir, "attempt")
+    queued = os.path.join(w.dir, "queued")
+    write(attempt, "1\n")
+    write(os.path.join(w.bin, "gh"),  # never the real gh: w.bin is first on PATH
+          f'#!/bin/sh\necho "$*" >> {shlex.quote(log)}\nn=$(cat {shlex.quote(attempt)})\ncase "$*" in\n'
+          '*state,headRefOid*) echo "OPEN $(git rev-parse HEAD)" ;;\n'
+          # a cut gate part, as GitHub shows it: tests, which only reports the parts, says FAILURE
+          '*statusCheckRollup*) echo "$(git rev-parse HEAD) FAILURE https://x/actions/runs/900/job/11" ;;\n'
+          '*/annotations*) ;;\n'
+          '*/actions/jobs/11*) echo "900 $n 1 0.1 tests" ;;\n'
+          '*/actions/runs/900/attempts/*) echo "success 0 3.0 21 gate (check)"; '
+          'echo "cancelled 0 10.2 22 gate (test)" ;;\n'
+          # after a rerun GitHub shows the run queued on its next attempt
+          f'*/actions/runs/900*) if [ -f {shlex.quote(queued)} ]; then echo "queued $((n + 1))"; '
+          'else echo "completed $n"; fi ;;\n'
+          f'"run rerun 900 --failed") : > {shlex.quote(queued)} ;;\n'
+          '*) exit 1 ;;\nesac\n', 0o755)
+
+    first_commit(w)
+    check = os.path.join(w.repo, ".berimbau", "checks", "ci-green")
+    workflow = os.path.join(w.repo, ".github", "workflows", "ci.yml")
+    for path in (check, workflow):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+    shutil.copy(os.path.join(CHECKOUT, ".berimbau", "checks", "ci-green"), check)
+    write(workflow, "jobs:\n  gate:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n"
+          "  tests:\n    needs: gate\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          '[[step]]\nid = "validate"\nexit = [{ check = "ci-green" }]\n')
+    write(os.path.join(w.repo, ".gitignore"), ".berimbau/runs/\n")
+    w.git("add", ".github")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+
+    def reruns():
+        if not os.path.exists(log):
+            return 0
+        with open(log, encoding="utf-8") as f:
+            return f.read().splitlines().count("run rerun 900 --failed")
+
+    card = w.json("add", "a card whose CI job is cut short", "--json").get("id")
+    if not card:
+        raise Failure("add", "the id of the card", "none")
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while not reruns():
+        if time.monotonic() > deadline:
+            raise Failure("tick", f"a rerun within {DONE_TIMEOUT}s", one_line(w.cards()))
+        w.berimbau("tick")
+    w.berimbau("tick")  # the rerun is queued: the check waits
+    expect("run rerun calls after attempt 1", 1, reruns())
+    status = w.json("card", card, "--json").get("status")
+    if status == "awaiting_human":
+        raise Failure("card --json: status", "not parked on attempt 1", repr(status))
+
+    write(attempt, "2\n")  # the rerun was cut short too
+    os.remove(queued)
+    at_gate(w, card)
+    view = w.json("card", card, "--json")
+    expect("card --json: status", "awaiting_human", view.get("status"))
+    expect("card --json: reason", "exit_check_needs_human", view.get("reason"))
+    shown = w.berimbau("card", card).stdout
+    said = "job gate (test) ran 10.2 min, limit 10 min"
+    if said not in shown:
+        raise Failure("card", repr(said), one_line(shown))
+    expect("run rerun calls", 1, reruns())
+
+
 def newer_slot(w):
     """A held card keeps the only WIP slot while its agent lives, and no longer."""
     first_commit(w)
@@ -6803,6 +6877,7 @@ SCENARIOS = {
     "init-agent-text": init_agent_text,
     "init-auto-merge": init_auto_merge,
     "merge-refused": merge_refused,
+    "ci-cut": ci_cut,
     "status-board": status_board,
     "pause": pause,
     "board-remove": board_remove,
