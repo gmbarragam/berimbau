@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestStatParsesCommWithSpaces(t *testing.T) {
@@ -27,7 +28,13 @@ func TestGroupRSS(t *testing.T) {
 		t.Fatal(err)
 	}
 	pgid := cmd.Process.Pid
-	if got, err := groupRSS(pgid); err != nil || got <= 0 {
+	// A process that has just started may still report no resident page.
+	got, err := groupRSS(pgid)
+	for deadline := time.Now().Add(4 * time.Second); err == nil && got == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+		got, err = groupRSS(pgid)
+	}
+	if err != nil || got <= 0 {
 		t.Errorf("live group: %d, %v", got, err)
 	}
 	syscall.Kill(-pgid, syscall.SIGKILL)
