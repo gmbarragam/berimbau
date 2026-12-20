@@ -93,6 +93,8 @@ func (e *Engine) inboxOf(c state.Card, records []eventlog.Record, env Env) []Inb
 	switch hold := e.holdOf(c, env); {
 	case hold != nil && hold.Reason == HoldNeedsTake && forMe:
 		items = append(items, item("needs_take", hold.Reason, hold.Detail, c.Since))
+	case hold != nil && hold.Reason == HoldCannotRun && forMe:
+		items = append(items, item("blocked", hold.Reason, hold.Detail, c.Since))
 	case hold != nil && (hold.AboutCheckout() || hold.Reason == HoldFlowChanged):
 		since := c.Since
 		if f := env.Flow.Active; f != nil && hold.Reason != HoldFlowUnversioned && hold.Reason != HoldFlowDirty {

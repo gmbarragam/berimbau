@@ -44,6 +44,9 @@ const (
 	HoldFlowOutdated    = "flow_outdated"
 	HoldFlowChanged     = "flow_changed"
 	HoldUsageWait       = "usage_wait"
+	// HoldCannotRun is view-only, never HoldFor's: auto_take here leaves the free card
+	// because no agent of its step can run on this machine.
+	HoldCannotRun = "cannot_run"
 )
 
 // AboutCheckout reports whether the hold is the same for every card here: engine_too_old

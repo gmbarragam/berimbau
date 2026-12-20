@@ -15,6 +15,9 @@ import (
 // f to crash there, or acts as another process there.
 func SetHook(e *Engine, f func(point string)) { e.hook = f }
 
+// SetCanRunTimeout shortens how long a can-run question may take.
+func SetCanRunTimeout(c *CanRun, d time.Duration) { c.timeout = d }
+
 // FreeToTake is the rule auto_take picks cards by.
 var FreeToTake = freeToTake
 

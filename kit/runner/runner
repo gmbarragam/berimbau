@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # berimbau-kit claude 0.2.0
+# berimbau-runner: can-run
 """Run a berimbau .md agent with the agent CLI its `harness` key names: claude, pi or agy.
 
 `harness` may be a comma list, a chain in order of preference: the agent runs on the first
@@ -10,6 +11,9 @@ harness this machine has (its preflight passes) and that is not out of usage quo
     runner fingerprint          print the work tree's fingerprint
     runner check <check.md>     run a .md check
     runner guard <run_dir>      agy's PreToolUse hook
+    runner can-run agent|check <file.md>
+                                exit 0 when this machine can run the file, 75 with the reasons
+                                on stdout when it cannot; it starts no harness and writes nothing
 
 Stdlib only, Python >= 3.9. A project copies this file to .berimbau/runners/claude.
 A pi agent also needs pi on PATH and .berimbau/pi, the board's pi agent dir. An agy
@@ -301,7 +305,7 @@ def preflight(spec: Spec, run: Run) -> str:
 
 # ---------------------------------------------------------------- sandbox
 
-def sandbox_preflight(spec: Spec, run: Run) -> None:
+def sandbox_preflight(spec: Spec, run: Run, asking: bool = False) -> None:
     """Refuse a run that asks for the sandbox and cannot have it: it never runs unsandboxed.
     It is the same for every harness of a chain, so it comes before their preflights."""
     if not spec.sandbox:
@@ -340,7 +344,8 @@ def sandbox_preflight(spec: Spec, run: Run) -> None:
     harness_flag = features.get("harness_flag") if isinstance(features, dict) else None
     if harness_flag is not True:
         raise Refusal(said + "has harness_flag %r, not true: update ai-jail" % harness_flag)
-    exclude(run, ".ai-jail")  # ai-jail's own file in the work tree is not the card's work
+    if not asking:  # can-run leaves nothing behind
+        exclude(run, ".ai-jail")  # ai-jail's own file in the work tree is not the card's work
     run.ai_jail = ai_jail
 
 
@@ -2376,7 +2381,8 @@ def agy_mcp(agy: str, run: Run) -> None:
                       "just that there is none): remove each with agy mcp remove <name>")
 
 
-def agy_preflight(spec: Spec, run: Run) -> str:
+def agy_static_preflight(spec: Spec, run: Run) -> str:
+    """The part of agy_preflight that starts no agy and no hook: what can-run asks."""
     agy = shutil.which("agy", path=run.env.get("PATH", ""))
     if not agy:
         raise Refusal("agy is not on PATH")
@@ -2393,6 +2399,11 @@ def agy_preflight(spec: Spec, run: Run) -> str:
     if os.path.islink(os.path.dirname(hooks)) or os.path.islink(hooks) or (
             os.path.exists(hooks) and not only_our_hooks(hooks)):
         raise Refusal(".agents/hooks.json is the project's: the runner never overwrites it")
+    return agy
+
+
+def agy_preflight(spec: Spec, run: Run) -> str:
+    agy = agy_static_preflight(spec, run)
     agy_probe(run)
     try:
         p = subprocess.run([agy, "login", "--status"], cwd=run.project, env=run.env, stdin=subprocess.DEVNULL,
@@ -2749,6 +2760,8 @@ class Harness:
     delivered: Callable = lambda n, at, ends: ends > at     # the n-th message, written after `at` turns
     sends: Callable = lambda ends, waiting: True            # whether a new message may be written now
     finished: Callable = lambda ends, count, waiting: ends > 0 and not waiting  # close stdin
+    # The part of preflight that starts nothing of the harness, for can-run; None: all of it.
+    static_preflight: Optional[Callable] = None
 
 
 HARNESSES = {
@@ -2775,6 +2788,7 @@ HARNESSES = {
         sends=lambda ends, waiting: ends == 0, finished=lambda ends, count, waiting: ends > 0),
     "agy": Harness(
         name="agy", model_re=MODEL_RE, default_scribe="", Fold=AgyFold, preflight=agy_preflight,
+        static_preflight=agy_static_preflight,
         resume_hint=lambda run, sid: "agy cannot resume a run: the next one starts fresh",
         agent_start=agy_agent_start, usage=agy_usage, verdict=agy_verdict, digest=agy_digest,
         scribe_start=agy_scribe_start, check_start=agy_check_start, answer=agy_answer,
@@ -2789,7 +2803,41 @@ HARNESSES = {
 }
 
 
+def can_run(md: str) -> int:
+    """Exit 0 when a harness of md's chain passes its preflight here, else EXIT_NOT_YET (75)
+    with every reason on stdout. It starts no harness and writes nothing: BERIMBAU_RUN_DIR
+    is only compared with HOME."""
+    env = dict(os.environ)
+    try:
+        project = env.get("BERIMBAU_PROJECT", "")
+        if not project or not os.path.isdir(project):
+            raise Refusal("BERIMBAU_PROJECT is not a directory")
+        run = Run(runner=os.path.realpath(__file__), md=os.path.abspath(md), project=work_tree(env, project),
+                  board=os.path.join(os.path.abspath(project), ".berimbau"),
+                  run_dir=os.path.abspath(env.get("BERIMBAU_RUN_DIR") or os.devnull), env=env)
+        try:
+            with open(run.md, "r", encoding="utf-8") as f:
+                spec = parse_agent(f.read())
+        except (OSError, UnicodeDecodeError) as e:
+            raise Refusal("cannot read %s: %s" % (md, e))
+        sandbox_preflight(spec, run, asking=True)
+        refused: List[Tuple[str, str]] = []
+        for name in spec.chain:
+            h = HARNESSES[name]
+            try:
+                (h.static_preflight or h.preflight)(spec.on(name), run)
+                return 0
+            except Refusal as e:
+                refused.append((name, str(e)))
+        raise Refusal(refusal_text(refused, len(spec.chain) > 1))
+    except Refusal as e:
+        print(e)
+        return EXIT_NOT_YET
+
+
 def main(argv: List[str]) -> int:
+    if len(argv) == 4 and argv[1] == "can-run" and argv[2] in ("agent", "check"):
+        return can_run(argv[3])
     if len(argv) == 3 and argv[1] == "agent":
         return agent(argv[2])
     if len(argv) == 3 and argv[1] == "hook":

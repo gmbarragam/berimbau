@@ -318,7 +318,11 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 		a := Decide(c, st, t.e.d.Board.Limits(c.Step), f, t.e.usageWait(c, t.env(id)))
 		// A take writes a shared event, and a paused board must not claim cards.
 		if h, ok := a.(Hold); ok && h.Reason == HoldNeedsTake && !asked && !t.e.d.Paused && t.e.autoTakes(c, t.flow) {
+			reasons, cannot, warning := t.e.askCanRun(c, false)
 			switch env := t.env(id); {
+			// Another machine's card: it writes nothing, waits for no room and reserves none.
+			case cannot:
+				a = Hold{HoldCannotRun, reasons}
 			case p == settle:
 				return turnEnd{waits: true}
 			// A card that does not fit keeps its hold and writes nothing: nobody took it,
@@ -330,6 +334,9 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 				}
 				asked = true
 				acts++
+				if warning != "" {
+					ct.warn("%s", warning)
+				}
 				if ct.Err = t.autoTake(ctx, ct, c); ct.Err != nil {
 					return
 				}

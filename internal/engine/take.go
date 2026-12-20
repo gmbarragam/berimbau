@@ -53,6 +53,17 @@ func (e *Engine) Take(ctx context.Context, ref string) (Took, error) {
 			notes = append(notes, "already taken here")
 			return event.Event{}, nil
 		}
+		// Only a free card is asked, afresh: a person who just installed the tool is
+		// not told the old answer.
+		if isFree(c, ff, here) {
+			reasons, cannot, warning := e.askCanRun(c, true)
+			if cannot {
+				return event.Event{}, fmt.Errorf("card %s cannot run on this machine: %s", c.ID, reasons)
+			}
+			if warning != "" {
+				notes = append(notes, "warning: "+warning)
+			}
+		}
 		d := event.TakenData{Scope: e.d.Config.Consent, Flow: ff.Active.Tree, Epoch: c.Epoch}
 		return l.NewEvent(c.ID, c.Head, event.Taken, c.Step, nil, d, nil), nil
 	})

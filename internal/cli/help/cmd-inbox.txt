@@ -9,8 +9,10 @@ this checkout's flow; without -i it writes nothing. The kinds:
   failed      your card failed
   stopped     your card is stopped
   needs_take  a card nobody took in this checkout that you may take
-  blocked     a card taken here that this checkout holds back (a flow hold), or
-              yours or nobody's from a newer berimbau (newer_engine)
+  blocked     a card taken here that this checkout holds back (a flow hold);
+              yours or nobody's from a newer berimbau (newer_engine); or a free
+              card auto_take would take here that no agent of its step can run
+              on this machine (cannot_run)
   flow_behind the upstream's .berimbau/ is ahead of the board's flow: run
               berimbau update. One per board, with no card, title or step, and
               only for the identity serve runs as. It offers no key in

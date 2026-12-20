@@ -35,6 +35,10 @@ several roles has one row that lists them in `kind`.
 | `run_limited` | event kind | a usage limit refused the run and the card waits for the reset; in `run_ended`'s place |
 | `limited` | outcome of `run_limited` | no agent could run |
 | `usage_wait` | hold | the card waits on this machine for a usage limit to reset |
+| `cannot_run` | hold, reason of an inbox item | `auto_take` leaves the free card: no agent of its step can run on this machine |
+| `can-run` | subcommand of a runner | exit 0 when this machine can run an agent or check file, 75 with the reasons when not |
+| `berimbau-runner: can-run` | marker line of a runner file | the runner answers `can-run`; without it, it is never asked |
+| `cannot-run` | value of `--scenario` | a card no harness here runs is left free, says why, and is taken once the harness is installed |
 | `not_before` | key of `meta.json` | with exit 76, the Unix time from which an agent can run |
 | `usage-limit-wait` | `scripts/verify` scenario | a refused card waits, then runs after `back` |
 | `FAKE_CLAUDE_RESETS_AT` | environment variable of the fake claude | the `resetsAt` of its limit stream |

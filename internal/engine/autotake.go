@@ -53,6 +53,11 @@ func (e *Engine) notYours(c state.Card, ff FlowFacts) bool {
 // instead of the take it would otherwise ask for.
 func (e *Engine) holdOf(c state.Card, env Env) *Hold {
 	h := HoldFor(c, e.usageWait(c, env))
+	if h != nil && h.Reason == HoldNeedsTake && !e.d.Paused && e.autoTakes(c, env.Flow) {
+		if reasons, cannot := e.cannotRun(c); cannot {
+			return &Hold{HoldCannotRun, reasons}
+		}
+	}
 	if h == nil || !e.notYours(c, env.Flow) {
 		return h
 	}

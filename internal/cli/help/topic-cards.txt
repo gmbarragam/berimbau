@@ -177,6 +177,11 @@ HOLDS (the `hold:` line; checked in this order)
       automatically by <machine>". An unowned card someone else created says
       "not yours: take it or assign it".
 
+  cannot_run
+      auto_take is on and would take the free card, but no agent of its step
+      can run on this machine; the reasons follow (berimbau help config).
+      Do: install what they name, or let a machine that has it take the card.
+
   engine_too_old
       The board's min_engine is above this binary.
       Do: install a newer berimbau, then run tick again.
