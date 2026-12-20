@@ -108,6 +108,42 @@ func TestLimitThenResetThenDone(t *testing.T) {
 	}
 }
 
+// The card runs 2 minutes after the reset, also when the refusal names a reset that has
+// just passed: this machine's clock may run ahead of the one that named it.
+func TestUsageWaitKeepsAMarginAfterTheReset(t *testing.T) {
+	t.Parallel()
+	for name, reset := range map[string]time.Duration{"ahead": time.Hour, "30s past": -30 * time.Second} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, clock := limited(t)
+			now := time.Now().Truncate(time.Second)
+			clock.Set(now)
+			b.resetIn(clock, reset)
+			card := b.newCard("").ID
+			b.waiting(card, 1)
+			runs := now.Add(reset + 2*time.Minute)
+			v := b.view(card)
+			if want := "runs again after " + runs.Format("2006-01-02 15:04 MST") + ";"; v.Hold == nil || !strings.Contains(v.Hold.Detail, want) {
+				t.Fatalf("hold %+v, want %q", v.Hold, want)
+			}
+			b.lift()
+			events := len(v.Records)
+			for _, at := range []time.Time{now.Add(max(reset, 0)), runs.Add(-time.Second)} {
+				clock.Set(at)
+				b.tick()
+				if e, s := len(b.view(card).Records), b.starts(); e != events || s != 1 {
+					t.Fatalf("%s before the run: %d new events, %d starts", runs.Sub(at), e-events, s)
+				}
+			}
+			clock.Set(runs)
+			b.until(card, "done", is(state.Done))
+			if b.starts() != 2 {
+				t.Fatalf("%d starts", b.starts())
+			}
+		})
+	}
+}
+
 func TestUsageWaitSurvivesRestart(t *testing.T) {
 	t.Parallel()
 	b, clock := limited(t)
@@ -144,7 +180,7 @@ func TestDoneRunResetsTheLimitCount(t *testing.T) {
 	card := b.newCard("").ID
 	b.waiting(card, 1)
 	b.lift()
-	clock.Advance(time.Hour)
+	clock.Advance(time.Hour + 2*time.Minute)
 	if c := b.until(card, "done", is(state.Done)); c.Limits != 0 {
 		t.Fatalf("limits %d", c.Limits)
 	}
@@ -155,7 +191,7 @@ func TestLimitWithoutResetAsksAPerson(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 	for name, reset := range map[string]string{
 		"absent": "", "zero": "0", "negative": "-5", "string": `"later"`, "fraction": "1e10",
-		"past": strconv.FormatInt(now.Unix()-60, 10), "now": strconv.FormatInt(now.Unix(), 10),
+		"at the margin": strconv.FormatInt(now.Unix()-120, 10), "past the margin": strconv.FormatInt(now.Unix()-121, 10),
 		"nine days": strconv.FormatInt(now.Add(9*24*time.Hour).Unix(), 10),
 	} {
 		t.Run(name, func(t *testing.T) {

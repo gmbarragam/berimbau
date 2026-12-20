@@ -213,9 +213,11 @@ HOLDS (the `hold:` line; checked in this order)
 
   usage_wait
       A usage limit refused every harness of the card's last run and said when
-      it resets. The card waits on this machine until then, starts nothing and
-      spends no attempt; status, card and inbox show the time. The next tick
-      after it runs the card again.
+      it resets. The card waits on this machine until 2 minutes after the reset,
+      in case the machine's clock runs ahead, starts nothing and spends no
+      attempt; status, card and inbox show the time it runs after. The next
+      tick after it runs the card again. A reset that passed 2 minutes ago or
+      more asks a person.
       Do: nothing. To run it now, back <card> <reason>; stop and cancel also
       work. A 4th refusal in a row asks a person (agent_needs_human).
 

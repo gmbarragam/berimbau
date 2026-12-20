@@ -36,7 +36,7 @@ weight 0 is outside capacity and reservation: its cards never wait for room,
 and auto_take takes them with none free (berimbau help flow).
 
 A card that waits for a usage limit to reset (usage_wait) starts nothing and
-spends no attempt; the first tick after the reset runs it.
+spends no attempt; the first tick 2 minutes or more after the reset runs it.
 
 With auto_take = true in config.toml, tick also takes your free cards, in the
 same order by age, when their step fits in the room free now (berimbau help

@@ -13,6 +13,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import types
@@ -1164,6 +1165,29 @@ class ChainKit(unittest.TestCase):
         os.rmdir(os.path.join(self.board, "pi"))
         r = self.run_agent(claude="limit", extra={"FAKE_CLAUDE_RESETS_AT": "1900000000"})
         self.assertEqual((r.code, r.meta.get("not_before")), (76, 1900000000), r.summary)
+
+    def test_chain_of_two_limits_takes_earliest_reset(self):
+        # pi reports no limit of its own, so this loads the runner and gives pi's fold one
+        script = ("import dataclasses, importlib.machinery as m, importlib.util as u, sys\n"
+                  "loader = m.SourceFileLoader('kit_runner', sys.argv[1])\n"
+                  "r = sys.modules[loader.name] = u.module_from_spec(u.spec_from_loader(loader.name, loader))\n"
+                  "loader.exec_module(r)\n"
+                  "r.HARNESSES['pi'] = dataclasses.replace(r.HARNESSES['pi'], limited=lambda fold: True)\n"
+                  "r.PiFold.limit = {'resetsAt': int(sys.argv[3])}\n"
+                  "sys.exit(r.agent(sys.argv[2]))\n")
+        for claude, pi in ((1890000000, 1900000000), (1900000000, 1890000000)):
+            with self.subTest(claude=claude, pi=pi):
+                run_dir = self.new_run_dir()
+                env = self.env(run_dir, extra={
+                    "FAKE_CLAUDE_SCENARIO": "limit", "FAKE_CLAUDE_RESETS_AT": str(claude),
+                    "FAKE_CLAUDE_LOG": os.path.join(run_dir, "claude.log"),
+                    "FAKE_PI_SCENARIO": "needs_human", "FAKE_PI_LOG": os.path.join(run_dir, "pi.log")})
+                p = subprocess.run([sys.executable, "-c", script, RUNNER, os.path.join(self.board, "agents", "chain.md"),
+                                    str(pi)], cwd=self.project, env=env, stdin=subprocess.DEVNULL,
+                                   stderr=subprocess.PIPE, timeout=60)
+                meta = json.loads(read(os.path.join(run_dir, "meta.json")))
+                self.assertEqual((p.returncode, meta["harness"], meta.get("not_before")), (76, "pi", 1890000000),
+                                 p.stderr.decode())
 
     def test_resume_stays_on_the_harness_that_started(self):
         r = self.run_agent(extra={"BERIMBAU_RESUME": "pi:" + SID})
