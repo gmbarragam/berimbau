@@ -24,9 +24,6 @@ var cgroupRoot = "/sys/fs/cgroup"
 // selfCgroupFile lists this process's cgroup; a test points it at a file of its own.
 var selfCgroupFile = "/proc/self/cgroup"
 
-// scopePrefix starts the name of every scope wrap creates.
-const scopePrefix = "berimbau-run-"
-
 // sweepLimit is how long sweep waits for a cgroup to empty.
 var sweepLimit = 5 * time.Second
 
@@ -65,13 +62,7 @@ func wrap(self []string, dir string, c contract.Contain) (argv []string, unit, o
 	}
 	var rnd [4]byte
 	rand.Read(rnd[:])
-	base := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '.' {
-			return r
-		}
-		return '-'
-	}, filepath.Base(dir))
-	unit = scopePrefix + base + "-" + hex.EncodeToString(rnd[:]) + ".scope"
+	unit = scopePrefix + scopeBase(dir) + "-" + hex.EncodeToString(rnd[:]) + ".scope"
 	argv = []string{sd, "--user", "--scope", "--quiet", "--collect", "--unit", unit}
 	if c.Tasks > 0 {
 		argv = append(argv, "-p", "TasksMax="+strconv.Itoa(c.Tasks))

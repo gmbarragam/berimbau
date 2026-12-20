@@ -56,6 +56,7 @@ const commandList = `start and keep a board:
   berimbau version [--json]
 move cards:
   berimbau add <words> [--no-take] [--json]
+  berimbau allow <card> <path>... [--json]
   berimbau assign <card> <github:login|none> [--step] [--json]
   berimbau back [<card>] <reason> [--to <step>] [--json]
   berimbau cancel <card> [<reason>] [--json]
@@ -258,6 +259,9 @@ var commands = map[string]command{
 	}},
 	"stop": {"<card> [<reason>]", 1, -1, "", false, false, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		return e.Stop(ctx, a.pos[0], strings.Join(a.pos[1:], " "))
+	}},
+	"allow": {"<card> <path>...", 2, -1, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
+		return e.Allow(ctx, a.pos[0], a.pos[1:])
 	}},
 	"steer": {"[<card>] <message>", 1, 2, "", false, true, true, func(ctx context.Context, e *engine.Engine, a call) (any, error) {
 		if len(a.pos) == 2 {

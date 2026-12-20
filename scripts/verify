@@ -319,6 +319,8 @@ scenarios:
                 retried on claude, with pi never called; no claude on PATH and pi runs.
                 Each card's status and the harness in its runs' meta.json are printed.
 
+  allow         a card is granted one file under .berimbau/: `card` and `report` show
+                it, `allow .berimbau/*` is refused, and cancel ends the grant
   steer         the kit runner and the fake claude of kit/runner/testdata/bin. An idle
                 card is steered, `card` shows the message pending, and the next run's
                 prompt has it in its feedback; so has the resumed run of a stopped
@@ -3116,6 +3118,30 @@ def harness_chain(w):
     case("limit then pi", "limit", "done", "done", "pi", 1, 1)
     case("work failure stays", "error", "done", "awaiting_human", "claude", 2, 0)
     case("no claude", None, "done", "done", "pi", 0, 1)
+
+
+def allow(w):
+    """`berimbau allow` grants one card one file under .berimbau/: `card` and `report` show
+    it, a glob is refused, and cancel ends it."""
+    first_commit(w)
+    w.berimbau("init", "--runner", "claude", "--platform", "local")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    card = w.json("add", "a card", "--no-take", "--json").get("id")
+    w.berimbau("allow", card, ".berimbau/checks/tests")
+    line = "allowed: .berimbau/checks/tests (by "
+    shown = w.berimbau("card", card).stdout
+    if line not in shown:
+        raise Failure("card", "the grant", one_line(shown))
+    refused = w.berimbau("allow", card, ".berimbau/*", want=1)
+    if "glob" not in refused.stderr:
+        raise Failure("allow .berimbau/*", "a refusal naming the glob", one_line(refused.stderr))
+    w.berimbau("cancel", card)
+    if line in w.berimbau("card", card).stdout:
+        raise Failure("card after cancel", "no grant", "the grant stays")
+    report = w.berimbau("report", card).stdout
+    if ".berimbau/checks/tests" not in report:
+        raise Failure("report", "the grant in the history", one_line(report))
 
 
 def steer(w):
@@ -6195,7 +6221,7 @@ def sqlite(w):
 def help_groups(w):
     """The command list of help and of the usage error: five groups, each one alphabetical."""
     want = [("start and keep a board", ["backup", "boards", "copy-store", "init", "notify-desktop", "restore", "serve", "service", "uninstall", "update", "upgrade", "version"]),
-            ("move cards", ["add", "assign", "back", "cancel", "move", "ok", "steer", "stop", "take"]),
+            ("move cards", ["add", "allow", "assign", "back", "cancel", "move", "ok", "steer", "stop", "take"]),
             ("see", ["card", "flow", "graph", "inbox", "lessons", "report", "stats", "status"]),
             ("run by hand", ["tick"]),
             ("help", ["help"])]
@@ -6763,6 +6789,7 @@ SCENARIOS = {
     "newer-slot": newer_slot,
     "status-broken-board": status_broken_board,
     "harness-chain": harness_chain,
+    "allow": allow,
     "steer": steer,
     "agy-harness": agy_harness,
     "sandbox": sandbox,

@@ -18,8 +18,8 @@ import (
 // program, open a connection or reach the store by a call of its own. state takes an
 // eventlog.History, so it reaches store transitively; the rule is on direct imports.
 var purePackages = map[string][]string{
-	"event": {"bytes", "encoding/hex", "encoding/json", "fmt", "regexp", "slices",
-		"berimbau/internal/ids", "berimbau/internal/stamp"},
+	"event": {"bytes", "encoding/hex", "encoding/json", "fmt", "path", "regexp", "slices", "strings",
+		"unicode", "unicode/utf8", "berimbau/internal/ids", "berimbau/internal/stamp"},
 	"page": {"cmp", "crypto/sha256", "encoding/hex", "encoding/json", "errors", "fmt", "reflect", "regexp", "strconv", "strings", "time",
 		"unicode", "unicode/utf8", "berimbau/internal/event", "berimbau/internal/stamp"},
 	"state": {"cmp", "encoding/json", "fmt", "slices", "strings",

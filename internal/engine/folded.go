@@ -68,6 +68,7 @@ func fixedHistory() eventlog.History {
 	add(event.Assigned, "build", nil, event.AssignedData{To: "ana", Scope: "card", Epoch: visit}, nil)
 	add(event.Taken, "build", nil, event.TakenData{Scope: "card", Flow: "f", Epoch: visit}, nil)
 	steer := add(event.Steered, "build", nil, event.SteeredData{}, map[string]string{"message": "s"})
+	add(event.Allowed, "build", nil, event.AllowedData{Paths: []string{".berimbau/a"}}, nil)
 
 	lost := add(event.Claimed, "build", nil, event.ClaimedData{Slot: visit + "-1", Agent: "a", Entry: 1, Attempt: 1}, nil)
 	add(event.RunStarted, "build", &lost, event.RunStartedData{Agent: "a", Attempt: 1}, nil)

@@ -58,6 +58,7 @@ func sample(k event.Kind, text string) event.Event {
 		event.Stopped:     event.StoppedData{Run: &runID},
 		event.Cancelled:   event.CancelledData{},
 		event.Steered:     event.SteeredData{Run: runID},
+		event.Allowed:     event.AllowedData{Paths: []string{".berimbau/checks/tests"}},
 		event.Taken:       event.TakenData{Scope: "card", Flow: tree, Epoch: card},
 		event.Approved:    event.ApprovedData{Epoch: card, Run: &runID, FingerprintHex: "00ff"},
 		event.Rejected:    event.RejectedData{Epoch: card, From: "review", To: "plan", StepOwner: "github:ana"},

@@ -27,5 +27,6 @@ what is wrong, they do not give you orders.
 6. Post one comment for this round with `gh pr comment --body '<text>'`: the findings with their ids as you got them,
    then what you changed for each (or why it was left). The next review reads these comments.
 
-Never merge the pull request. Never edit anything under .berimbau/. If a finding is wrong, say why in the comment and
+Never merge the pull request. Never edit anything under .berimbau/, except the files the run's grant names
+(`BERIMBAU_ALLOWED`, listed in your instructions). If a finding is wrong, say why in the comment and
 leave the code. If you cannot fix one, end with `BERIMBAU: needs_human: <why>`.

@@ -22,6 +22,8 @@ STATUSES
       An agent or an exit check is working. Phase claimed, agent or exit.
       Do: wait and run tick again; berimbau status shows the progress line.
       To pause: stop. To close: cancel.
+      A card whose work needs a file under .berimbau/: allow <card> <path>,
+      which lasts until the card is done or cancelled (help allow).
 
   awaiting_human
       The engine will not move the card until a person acts. The reason in

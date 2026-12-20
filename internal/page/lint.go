@@ -142,7 +142,7 @@ func lintValue(v reflect.Value, at, key string) error {
 }
 
 // callerFields are the data keys that hold a caller's own words, not an identifier.
-var callerFields = map[string]bool{"key": true, "answered_by": true}
+var callerFields = map[string]bool{"key": true, "answered_by": true, "paths": true}
 
 // maxCallerText is the most bytes of one.
 const maxCallerText = 200

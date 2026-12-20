@@ -4,6 +4,12 @@ package event
 
 import (
 	"encoding/json"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"berimbau/internal/stamp"
 )
@@ -24,6 +30,7 @@ const (
 	CardDone    Kind = "card_done"
 	Stopped     Kind = "stopped"
 	Steered     Kind = "steered"
+	Allowed     Kind = "allowed"
 	Cancelled   Kind = "cancelled"
 
 	// People. FlowVersionSet is a board kind.
@@ -199,6 +206,38 @@ type SteeredData struct {
 	Run string `json:"run,omitempty"` // the active run when it was sent, "" without one
 }
 
+// AllowedData is a person's grant: the card's agents may edit these files under
+// .berimbau/.
+type AllowedData struct {
+	Paths []string `json:"paths"`
+}
+
+// AllowedPath says why p cannot be granted, or nil: a clean relative path under
+// .berimbau/, not under .berimbau/runs/, with no control or glob character.
+func AllowedPath(p string) error {
+	why := ""
+	first, rest, _ := strings.Cut(p, "/")
+	sub, _, _ := strings.Cut(rest, "/")
+	switch {
+	case !utf8.ValidString(p) || strings.ContainsFunc(p, unicode.IsControl):
+		why = "has a control character"
+	case strings.ContainsAny(p, "*?["):
+		why = "has a glob character: name each file"
+	case p != path.Clean(p):
+		why = "is not a clean path"
+	case first != ".berimbau" || rest == "":
+		why = "is not a file under .berimbau/"
+	case slices.Contains(strings.Split(p, "/"), ".."):
+		why = "has .."
+	case strings.EqualFold(sub, "runs"):
+		why = "is under .berimbau/runs/, which holds the runs' own files"
+	}
+	if why == "" {
+		return nil
+	}
+	return fmt.Errorf("%q %s", p, why)
+}
+
 type CheckResultData struct {
 	Phase  string  `json:"phase"`
 	Entry  int     `json:"entry"`
@@ -296,6 +335,7 @@ var specs = map[Kind]spec{
 	Stopped:     {func() any { return new(StoppedData) }, []string{"reason"}},
 	Cancelled:   {func() any { return new(CancelledData) }, []string{"reason"}},
 	Steered:     {func() any { return new(SteeredData) }, []string{"message"}},
+	Allowed:     {func() any { return new(AllowedData) }, nil},
 
 	Taken:          {func() any { return new(TakenData) }, nil},
 	Approved:       {func() any { return new(ApprovedData) }, []string{"note"}},
@@ -309,7 +349,7 @@ var reserved = map[Kind]bool{MemberAdded: true, CardEdited: true}
 // Kinds lists the kinds this version writes.
 func Kinds() []Kind {
 	return []Kind{CardCreated, StepEntered, Moved, Claimed, RunStarted, Resumed, RunEnded, CheckResult,
-		Interrupted, Parked, CardDone, Stopped, Cancelled, Taken, Approved, Rejected, Assigned, FlowVersionSet, Steered}
+		Interrupted, Parked, CardDone, Stopped, Cancelled, Taken, Approved, Rejected, Assigned, FlowVersionSet, Steered, Allowed}
 }
 
 // Board reports whether k is about the board, not a card: no card, step or run.
@@ -319,7 +359,7 @@ func (k Kind) Board() bool { return k == FlowVersionSet || k == MemberAdded }
 // human actor who is the store's author.
 func (k Kind) People() bool {
 	switch k {
-	case Approved, Rejected, Assigned, Moved, Stopped, Cancelled, Taken, FlowVersionSet, Steered:
+	case Approved, Rejected, Assigned, Moved, Stopped, Cancelled, Taken, FlowVersionSet, Steered, Allowed:
 		return true
 	}
 	return false

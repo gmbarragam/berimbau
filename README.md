@@ -16,6 +16,7 @@ under `.berimbau/`, as code.
 - Agents per step in headless sessions: the runner kit in `kit/runner` runs each agent on the first harness of its `harness` list that this machine has (claude, pi with a local model, or Antigravity's agy, which is preview), or `berimbau init --runner none` for agents that only echo.
 - Checks that stop a card and hand the reason back as feedback: `.berimbau/checks/`.
 - Gates and decisions: `berimbau ok`, `back`, `move`, `stop`, `cancel` and `inbox`.
+- Let one card's agents edit named files under `.berimbau/`: `berimbau allow <card> <path>...`.
 - Correct a running agent without stopping its run: `berimbau steer [<card>] <message>`.
 - Desktop notifications when a card waits for you: `berimbau init` offers them where `notify-send` or `osascript` is on PATH (`berimbau help config`).
 - One service per machine for every registered board, with a shared `wip`: `berimbau serve` and `berimbau service install` (Linux only).

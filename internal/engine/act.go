@@ -209,6 +209,7 @@ func (t *ticker) launch(ctx context.Context, c state.Card, a Launch, ct *CardTic
 	in := contract.EnvInput{RunID: run, RunDir: dir, Workspace: a.Workspace, Attempt: a.Attempt, Resume: a.Resume,
 		IsolatedHome: a.Agent.IsolatedHome, Allow: t.e.d.Config.Env["agent:"+a.Agent.Name]}
 	in.Steer = filepath.Join(dir, steerDir)
+	in.Allowed = after.AllowedPaths()
 	if err := os.MkdirAll(in.Steer, 0o755); err != nil {
 		return err
 	}

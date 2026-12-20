@@ -22,6 +22,7 @@ import hashlib
 import json
 import math
 import os
+import posixpath
 import re
 import secrets
 import shutil
@@ -31,6 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import uuid
 from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Tuple
@@ -437,6 +439,130 @@ DENIED_TOOLS = (
     "stop: choose an allowed way and go on. End with needs_human only when no allowed way can do the task.")
 
 
+def allowed_path(p: str) -> bool:
+    """p may be granted: the engine's rules (internal/event, AllowedPath), applied again."""
+    parts = p.split("/")
+    return (len(parts) > 1 and parts[0] == ".berimbau" and parts[1].lower() != "runs"
+            and not any(x in ("", ".", "..") for x in parts)
+            and not any(c in "*?[" or unicodedata.category(c) == "Cc" for c in p))
+
+
+def granted_paths(env: Dict[str, str]) -> List[str]:
+    """The files under .berimbau/ a person let this card's agents edit, one per line."""
+    return [p for p in env.get("BERIMBAU_ALLOWED", "").split("\n") if allowed_path(p)]
+
+
+def under(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def guarded_write(real: str, tree: str, board: str, granted: List[str]) -> str:
+    """Why writing real, a path with its links followed, is refused for what it protects, or
+    "". Inside the work tree the path is judged relative to it (a work tree may itself be
+    under a .berimbau), and only a granted path opens .berimbau. Outside it nothing of a
+    board or a .berimbau opens, so a grant never reaches the project's board from a work
+    tree elsewhere."""
+    tree, board = os.path.realpath(tree), os.path.realpath(board)
+    inside = under(real, tree)
+    rel = os.path.relpath(real, tree) if inside else real
+    parts = [p.lower() for p in rel.split(os.sep)]
+    if ".agents" in parts:
+        return ".agents is off limits"
+    if inside and rel.replace(os.sep, "/") in granted:
+        return ""
+    if ".berimbau" in parts or (under(real, board) and not under(tree, board)):
+        return ".berimbau is off limits"
+    return ""
+
+
+GUARDED_COMMANDS = ("cp", "mv", "rm", "mkdir", "tee")
+GUARDED_GIT = ("rm", "mv", "restore", "checkout")
+# What follows >, >>, >|, >&, and so also 2> and &>: the file the shell writes.
+REDIRECT = re.compile(r">[>|&]?[ \t]*([^\s;&|<>()`]+)")
+
+
+def unquote(word: str) -> str:
+    return word.replace('"', "").replace("'", "").replace("\\", "")
+
+
+def guarded_command(command: str, tree: str, granted: List[str]) -> str:
+    """Why a Bash command of claude is refused, or "": a redirection, or a part that copies,
+    moves, removes, restores or edits in place, may name, under .berimbau, only granted files
+    and runs/. It reads the words, not the shell: a program the agent writes and runs is not
+    caught."""
+    written = [unquote(w) for w in REDIRECT.findall(command)]
+    for part in re.split(r"[;&|\n()`]+", command):
+        words = [unquote(w) for w in part.split()]
+        # Assignments, env and command (with their options) only precede the program.
+        wrapped = False
+        while words:
+            if os.path.basename(words[0]) in ("env", "command"):
+                wrapped = True
+            elif not (re.match(r"^\w+=", words[0]) or (wrapped and words[0].startswith("-"))):
+                break
+            words.pop(0)
+        if not words:
+            continue
+        name = os.path.basename(words[0])
+        if name == "git":
+            i = 1
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in ("-C", "-c") else 1
+            if i >= len(words) or words[i] not in GUARDED_GIT:
+                continue
+        elif name == "sed":
+            if not any(re.match(r"-[nErsz]*i|--in-place", w) for w in words[1:]):
+                continue
+        elif name not in GUARDED_COMMANDS:
+            continue
+        written += words[1:]
+    for word in written:
+        if ".berimbau" not in word.lower():
+            continue
+        path = word.split("=", 1)[1] if word.startswith("-") and "=" in word else word
+        if os.path.isabs(path) and under(path, tree):
+            path = os.path.relpath(path, tree)
+        clean = posixpath.normpath(path)
+        if clean not in granted and not clean.startswith(".berimbau/runs/"):
+            return ".berimbau is off limits: " + word
+    return ""
+
+
+def claude_refusal(call: dict, run_dir: str, env: Dict[str, str]) -> str:
+    """Why claude's tool call is refused, or "". The grant comes from env alone."""
+    name, args = call["tool_name"], call["tool_input"]
+    project = env["BERIMBAU_PROJECT"]
+    tree, board = work_tree(env, project), os.path.join(os.path.abspath(project), ".berimbau")
+    granted = granted_paths(env)
+    if name == "Bash":
+        return guarded_command(args["command"], tree, granted)
+    path = args["notebook_path" if name == "NotebookEdit" else "file_path"]
+    real = os.path.realpath(os.path.join(call.get("cwd") or tree, path))
+    mine = os.path.realpath(run_dir)
+    if under(real, mine):
+        # The planner writes task.md here; every other file at the top and the steer
+        # messages are the runner's and the engine's.
+        rel = os.path.relpath(real, mine).split(os.sep)
+        if rel == ["task.md"] or (len(rel) > 1 and rel[0] != "steer"):
+            return ""
+        return "the run's own files are off limits: " + path
+    why = guarded_write(real, tree, board, granted)
+    return why and why + ": " + path
+
+
+def guard_claude(run_dir: str) -> int:
+    """claude's PreToolUse hook. It only denies or stays silent, so the permission rules
+    still apply; whatever goes wrong, it denies."""
+    try:
+        why = claude_refusal(json.loads(sys.stdin.buffer.read()), run_dir, dict(os.environ))
+    except BaseException as e:  # noqa: a hook that fails must not let the call run
+        why = "the guard failed (%s)" % type(e).__name__
+    if why:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                 "permissionDecisionReason": "berimbau: " + why}}))
+    return 0
+
+
 def system_prompt(spec: Spec, run: Run) -> str:
     env = run.env
     lines = [
@@ -453,6 +579,10 @@ def system_prompt(spec: Spec, run: Run) -> str:
         "BERIMBAU: not_yet: <why>",
         "BERIMBAU: needs_human: <why>",
     ]
+    granted = granted_paths(env)
+    if granted and spec.harness != "pi":
+        lines.append("You may edit and commit these files under .berimbau/: %s. Nothing else there."
+                     % ", ".join(granted))
     if spec.writes_card:
         lines.append("Before you end, write the full task to %s; it becomes the card's text."
                      % run.path("task.md"))
@@ -481,8 +611,11 @@ def settings(run: Run) -> dict:
     # claude -p silently ignores a settings file that fails validation, which would drop
     # both the hook and the memory switch: keep this shape valid.
     cmd = "%s hook %s" % (shell_quote(run.runner), shell_quote(run.run_dir))
+    guard = "%s guard-claude %s" % (shell_quote(run.runner), shell_quote(run.run_dir))
     return {"autoMemoryEnabled": False,
-            "hooks": {"SessionEnd": [{"hooks": [{"type": "command", "command": cmd, "timeout": 10}]}]}}
+            "hooks": {"SessionEnd": [{"hooks": [{"type": "command", "command": cmd, "timeout": 10}]}],
+                      "PreToolUse": [{"matcher": "Edit|Write|NotebookEdit|Bash",
+                                      "hooks": [{"type": "command", "command": guard, "timeout": 10}]}]}}
 
 
 def isolation_argv(spec: Spec, run: Run) -> List[str]:
@@ -2077,8 +2210,10 @@ def write_problem(config: dict, path, cwd: str) -> str:
                             os.path.basename(config["task_md"]))
         if real == task:
             return ""
-    if protected(real):
-        return ".agents and .berimbau are off limits: " + path
+    why = guarded_write(real, config["roots"][0], config.get("board") or config["roots"][0],
+                        config.get("allowed", []))
+    if why:
+        return why + ": " + path
     return root_problem(config, path, cwd)
 
 
@@ -2105,7 +2240,11 @@ def guard_decision(config: dict, name: str, args, cwd: str) -> str:
         if not isinstance(command, str):
             return "no CommandLine"
         cwd_arg = args.get("Cwd")
-        if any(p in command.lower() for p in AGY_PROTECTED) or (
+        rest = command
+        for p in sorted(config.get("allowed", []), key=len, reverse=True):
+            # only a whole word, quoted or not, that is exactly the granted path
+            rest = re.sub(r"(?<!\S)(['\"]?)%s\1(?!\S)" % re.escape(p), " ", rest)
+        if any(p in rest.lower() for p in AGY_PROTECTED) or (
                 isinstance(cwd_arg, str) and protected(os.path.realpath(os.path.join(cwd, cwd_arg)))):
             return ".agents and .berimbau are off limits"
         return bash_problem(config, command)
@@ -2338,6 +2477,7 @@ def agy_agent_start(agy: str, spec: Spec, run: Run, sid: str, resuming: bool):
     run.model = spec.model
     task_md = run.path("task.md") if spec.writes_card else ""
     config = agy_config(spec, [run.project, run.run_dir], task_md)
+    config.update(board=run.board, allowed=granted_paths(run.env))
     agy_hook_tree(run, config)
     seconds = agy_print_timeout(run, SCRIBE_MAX_S + SCRIBE_MARGIN_S)
     return agy_argv(agy, None, "stream-json", seconds, spec.model, config["tools"]), dict(run.env)
@@ -2346,6 +2486,7 @@ def agy_agent_start(agy: str, spec: Spec, run: Run, sid: str, resuming: bool):
 def agy_check_start(agy: str, spec: Spec, run: Run):
     prompt = agy_prompt(run)
     config = agy_config(spec, [run.project])
+    config.update(board=run.board)
     agy_hook_tree(run, config)
     seconds = agy_print_timeout(run, SCRIBE_MARGIN_S)
     return agy_argv(agy, prompt, "json", seconds, spec.model, config["tools"]), dict(run.env)
@@ -2640,6 +2781,8 @@ def main(argv: List[str]) -> int:
         return check(argv[2])
     if len(argv) == 3 and argv[1] == "guard":
         return guard_hook(argv[2])
+    if len(argv) == 3 and argv[1] == "guard-claude":
+        return guard_claude(argv[2])
     if len(argv) == 2 and argv[1] == "fingerprint":
         project = os.environ.get("BERIMBAU_WORKSPACE") or os.environ.get("BERIMBAU_PROJECT") or os.getcwd()
         print(fingerprint(Run("", "", project, "", "", {})))

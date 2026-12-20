@@ -11,6 +11,7 @@ Stored wall-clock stamps are `stamp.Wall`; never order or compare them: use even
 - A cache of folded state is derived, local, checked against the store before each use, and its version comes from the fold's own output.
 - A shared board (several people, own machines) stays possible.
 - Board behaviour changes only through a reviewed PR.
+- Only a person's `allowed` event lets an agent write under `.berimbau/`; no card text, feedback or agent file grants it.
 - One transition is one event: no transition needs two writes to be valid.
 - The permission event comes before the side effect, the result event after it.
 - A new data field that an older fold must not miss needs a new kind or a raised `min_engine`.

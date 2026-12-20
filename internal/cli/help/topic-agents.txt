@@ -51,6 +51,14 @@ BERIMBAU_ variables below and the names config.toml lists under [env] for
   BERIMBAU_RESUME     the previous run's resume token, when resuming
   BERIMBAU_APPROVALS  JSON file: the approvals the card holds
   BERIMBAU_PARAMS     TOML file: the params of this entry or check in board.toml
+  BERIMBAU_ALLOWED    the files under .berimbau/ a person let this card's
+                      agents edit, one per line (help allow); agents only,
+                      absent without a grant
+
+The claude kit keeps claude and agy agents from writing under .berimbau/ except
+those files: claude through a PreToolUse hook (runner guard-claude) on Edit,
+Write, NotebookEdit and Bash, agy through its guard. pi agents are not guarded
+there. A guard, not a sandbox (help allow).
 
 What an agent can reach: it uses the person's own logins under HOME.
 isolated_home on an agent entry gives it an empty HOME, but hides no file, and
@@ -161,10 +169,11 @@ THE CLAUDE KIT (kit/runner in the berimbau repository)
   would allow it when there is one. A read through view_file or read_file must
   name a path inside the work tree or the run dir; Grep, Glob and LS calls are
   judged by name only. BypassSandbox is denied. No write or command may touch
-  .agents or .berimbau (only task.md, with writes_card), so an allow rule that
-  names a script under .berimbau/ does not work. A hook that crashes lets the
-  call run, so there are three layers: the guard denies on any error of its
-  own; the run is refused unless the hook command denies a probe; and after an
+  .agents or .berimbau (only task.md, with writes_card, and the files a grant
+  names), so an allow rule that names a script under .berimbau/ does not work.
+  A hook that crashes lets the call run, so there are three layers: the guard
+  denies on any error of its own; the run is refused unless the hook command
+  denies a probe; and after an
   agent run every tool step of the stream is checked again, so that a call
   outside the list that ran fails the run (exit 1). Checks and the scribe have
   the guard but not that last check. max_budget_usd is a token cap, a fixed
