@@ -522,6 +522,12 @@ scenarios:
                 and the shared leading characters of two ids exit 1 with
                 `is ambiguous` naming both ids.
 
+  cold-cache    a local board with six cards, three cancelled. status --json,
+                then again with .berimbau/runs/cache moved away: the same output
+                and a page file for every cards/ and board/ page. Half of the
+                page files are removed and it runs once more: the same output,
+                the same files with the same bytes. No time limits.
+
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
 HOME, where the harness keeps its login, and moves only berimbau's own files to
@@ -6406,6 +6412,44 @@ def deleted_page(w):
     say(f"[{w.name}] card {forged}:\n{text}")
 
 
+def cold_cache(w):
+    """status with an empty or a half-empty page cache says the same and writes the same files."""
+    first_commit(w)
+    init(w, "local")
+    commit_board(w)
+    w.berimbau("update", "--yes")
+    made = [w.json("add", f"cold {n}", "--no-take", "--json")["id"] for n in range(6)]
+    for card in made[:3]:
+        w.berimbau("cancel", card)
+    cache = os.path.join(w.repo, ".berimbau", "runs", "cache")
+
+    def pages():
+        files = {}
+        for name in glob.glob(os.path.join(cache, "*", "pages", "**", "*.json"), recursive=True):
+            with open(name, "rb") as f:
+                files[name] = f.read()
+        return files
+
+    before = w.json("status", "--json")
+    os.rename(cache, os.path.join(w.dir, "moved-cache"))
+    expect("status --json with no cache", before, w.json("status", "--json"))
+    root = os.path.join(w.dir, "store", "pages")
+    stored = sorted(os.path.dirname(os.path.relpath(f, root))
+                    for d in ("cards", "board")
+                    for f in glob.glob(os.path.join(root, d, "**", "v000001.json"), recursive=True))
+    filled = pages()
+    expect("a page file for every cards/ and board/ page", stored,
+           sorted(f.split(os.sep + "pages" + os.sep, 1)[1][:-len(".json")] for f in filled))
+    removed = sorted(filled)[::2]
+    for name in removed:
+        os.remove(name)
+    expect("status --json with half a cache", before, w.json("status", "--json"))
+    again = pages()
+    expect("the page files after filling again", sorted(filled), sorted(again))
+    expect("page files whose bytes changed", [], [f for f in filled if again[f] != filled[f]])
+    say(f"[{w.name}] {len(stored)} pages filled into an empty cache; {len(removed)} removed and filled again, same bytes")
+
+
 def card_lookup(w):
     """card finds a card by full id or unique prefix, and says so when there is none or several."""
     first_commit(w)
@@ -6704,6 +6748,7 @@ SCENARIOS = {
     "machine-config-ai-memory": machine_config_ai_memory,
     "flow-edited-during-wait": flow_edited_during_wait,
     "card-lookup": card_lookup,
+    "cold-cache": cold_cache,
 }
 
 

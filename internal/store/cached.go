@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"berimbau/internal/store/internal/linkfile"
@@ -19,12 +20,24 @@ import (
 // deleted is the Supersedes of a cached page that is gone from the store.
 const deleted = "deleted"
 
+// fillWorkers is how many pages of a listing are fetched and written at once. Each
+// write waits for its own sync, and syncs that wait together share journal commits.
+const fillWorkers = 64
+
 // Cached keeps, in dir, the first version of each page it sees, forever. It refetches
 // a page only when List shows its UpdatedAt moved. When the store holds a different
 // version from the cached one (an overwrite, or a delete and recreate), Latest returns
 // the cached version with Supersedes set to the store's version ID, and First returns
 // the cached version. A page gone from the store stays in List and is served from the
 // cache with Supersedes set. Processes may share dir.
+//
+// List and ListUnder fill the missing pages under cards/ and board/ before they return,
+// from fillWorkers goroutines, so inner's Latest must be safe for concurrent use. A fill
+// that stops early (an error, a done context, a killed process) is safe: each file is
+// written and synced in tmp/ and only then linked, so it is whole or absent. The link
+// never replaces a file, so of two processes the first writer wins and every process
+// reads that file. A link lost in a power cut leaves the page absent, to be fetched
+// again.
 //
 // It is the only witness of one forgery on ai-memory: a person's key can delete a
 // page (memory_delete_page removes every version; grants are read or write, and write
@@ -74,13 +87,14 @@ func (c *cached) List(ctx context.Context) ([]Summary, error) {
 	if err != nil {
 		return nil, err
 	}
-	listed, rows, err := c.addGone(rows, "")
+	listed, rows, missing, err := c.addGone(rows, "")
 	if err != nil {
 		return nil, err
 	}
 	c.mu.Lock()
 	c.listed = listed
 	c.mu.Unlock()
+	c.fill(ctx, missing)
 	return rows, nil
 }
 
@@ -92,7 +106,7 @@ func (c *cached) ListUnder(ctx context.Context, prefix string) ([]Summary, error
 	if err != nil {
 		return nil, err
 	}
-	listed, rows, err := c.addGone(rows, prefix)
+	listed, rows, missing, err := c.addGone(rows, prefix)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +115,34 @@ func (c *cached) ListUnder(ctx context.Context, prefix string) ([]Summary, error
 		c.listed[p] = l
 	}
 	c.mu.Unlock()
+	c.fill(ctx, missing)
 	return rows, nil
+}
+
+// fill caches the pages at paths, which have no file, from fillWorkers goroutines, and
+// returns when all of them have ended. It is best effort: a page deleted since the List
+// is skipped, and any other failure, or a done ctx, stops it. A later Latest of a page it
+// did not cache meets the same condition and reports it.
+func (c *cached) fill(ctx context.Context, paths []string) {
+	var (
+		next atomic.Int64
+		stop atomic.Bool
+		wg   sync.WaitGroup
+	)
+	for range min(fillWorkers, len(paths)) {
+		wg.Go(func() {
+			for !stop.Load() && ctx.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(paths) {
+					return
+				}
+				if _, _, err := c.fetch(ctx, paths[i]); err != nil && !errors.Is(err, ErrNotFound) {
+					stop.Store(true)
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 // Names is the names under prefix, in the store and in the cache. A page counts as a
@@ -128,9 +169,11 @@ func (c *cached) Names(ctx context.Context, prefix string) ([]string, error) {
 }
 
 // addGone adds to rows the cached pages under prefix that the store no longer lists,
-// and returns the listings of all rows, sorted.
-func (c *cached) addGone(rows []Summary, prefix string) (map[string]listing, []Summary, error) {
+// and returns the listings of all rows, the rows sorted, and the paths under cards/ and
+// board/ that the store lists and dir has no file for.
+func (c *cached) addGone(rows []Summary, prefix string) (map[string]listing, []Summary, []string, error) {
 	listed := make(map[string]listing, len(rows))
+	filed := make(map[string]bool, len(rows))
 	for _, r := range rows {
 		listed[r.Path] = listing{updatedAt: r.UpdatedAt}
 	}
@@ -145,6 +188,7 @@ func (c *cached) addGone(rows []Summary, prefix string) (map[string]listing, []S
 		rel, _ := filepath.Rel(root, strings.TrimSuffix(file, ".json"))
 		path := filepath.ToSlash(rel)
 		if _, ok := listed[path]; ok {
+			filed[path] = true
 			return nil
 		}
 		v, err := c.read(path)
@@ -156,23 +200,25 @@ func (c *cached) addGone(rows []Summary, prefix string) (map[string]listing, []S
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	slices.SortFunc(rows, func(a, b Summary) int { return strings.Compare(a.Path, b.Path) })
-	return listed, rows, nil
+	var missing []string
+	for _, r := range rows {
+		if !r.Gone && !filed[r.Path] && (strings.HasPrefix(r.Path, "cards/") || strings.HasPrefix(r.Path, "board/")) {
+			missing = append(missing, r.Path)
+		}
+	}
+	return listed, rows, missing, nil
 }
 
 func (c *cached) Latest(ctx context.Context, path string) (Version, error) {
 	first, err := c.read(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		v, err := c.inner.Latest(ctx, path)
+		first, v, err := c.fetch(ctx, path)
 		if err != nil {
-			return v, err
-		}
-		if first, err = c.keep(path, v); err != nil {
 			return Version{}, err
 		}
-		c.remember(path, v)
 		return mark(first, v), nil
 	}
 	if err != nil {
@@ -202,6 +248,19 @@ func (c *cached) Latest(ctx context.Context, path string) (Version, error) {
 	}
 	c.remember(path, v)
 	return mark(first, v), nil
+}
+
+// fetch reads a page that has no file from the store and caches it. It returns the
+// version that counts and the store's latest.
+func (c *cached) fetch(ctx context.Context, path string) (first, latest Version, err error) {
+	if latest, err = c.inner.Latest(ctx, path); err != nil {
+		return Version{}, Version{}, err
+	}
+	if first, err = c.keep(path, latest); err != nil {
+		return Version{}, Version{}, err
+	}
+	c.remember(path, latest)
+	return first, latest, nil
 }
 
 func (c *cached) First(ctx context.Context, path string) (Version, error) {
