@@ -15,15 +15,20 @@ const gateTail = 32 << 10
 
 const gateSummaryMark = "gate: failed, the failing lines of every part:\n"
 
-// The fake programs fail where a FAKE_* variable says so.
+// The fake programs fail where a FAKE_* variable says so. Without -k, make starts no part
+// after one has failed, so no part fails before the last one, test-then-rules, has started:
+// its "go list" leaves the file "started", which the failing parts wait for.
 const fakeGateGo = `#!/bin/sh
 case "$1" in
 vet)
 	if [ -n "${FAKE_VET:-}" ]; then echo 'a.go:1:2: bad'; exit 1; fi ;;
 list)
+	: >started
 	if [ "$2" = ./... ]; then printf 'a\nb\n'; else echo b; fi ;;
 test)
 	if [ -z "${FAKE_GO:-}" ]; then echo 'ok  	a'; exit 0; fi
+	i=0
+	while [ ! -e started ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
 	echo '--- FAIL: TestForced (0.00s)'
 	echo '    x_test.go:7: boom'
 	i=1
@@ -40,6 +45,8 @@ if [ -n "${FAKE_GOFMT:-}" ]; then echo bad.go; fi
 // The stub verify ends last and prints more than 64 KB, after its FAIL line, so what
 // the other parts and it said before is out of the tail.
 const fakeGateVerify = `#!/bin/sh
+i=0
+while [ ! -e started ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done
 sleep 0.5
 if [ -n "${FAKE_VERIFY:-}" ]; then echo 'verify: FAIL forced: step: expected 1, got 2'; fi
 i=0
@@ -51,12 +58,17 @@ if [ -n "${FAKE_VERIFY:-}" ]; then exit 1; fi
 `
 
 const fakeGatePython = `import os
+import time
 import unittest
 
 
 class Forced(unittest.TestCase):
     def test_forced(self):
         if os.environ.get("FAKE_PY"):
+            for _ in range(100):
+                if os.path.exists("started"):
+                    break
+                time.sleep(0.05)
             self.assertEqual(1, 2)
 `
 
