@@ -22,7 +22,7 @@ KIND_BYTES = 3000
 KINDS = (
     ("make", 5, r"\*\*\* \[.*\] Error \d+", None),
     ("verify", 5, r"^verify: FAIL ", None),
-    ("python", 25, r'^(FAIL|ERROR): |^  File "|^\w*(Error|Exception): |^FAILED \(', None),
+    ("python", 25, r'^(FAIL|ERROR): |^  File "|^\w*(Error|Exception): |^FAILED \(', r"^(FAIL|ERROR): |^FAILED \("),
     ("go", 50, r"--- FAIL|^FAIL|^panic:|_test\.go:\d+|\.go:\d+:\d+:", r"--- FAIL|^FAIL|^panic:"),
 )
 

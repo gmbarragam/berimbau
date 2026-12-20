@@ -228,6 +228,16 @@ raise SystemExit(1)
 	if !strings.HasPrefix(summary, "    x_test.go:0: log\n") || !strings.Contains(summary, "--- FAIL: TestLast\n... 31 more lines\n") {
 		t.Errorf("want the first file lines, then TestLast, then the count:\n%s", summary)
 	}
+
+	// Nor do the lines of Python's tracebacks push out a later test's name or the total.
+	out, _ = gateSummary(t, "gate-summary", "sh", "-c",
+		`i=0; while [ $i -lt 20 ]; do echo "FAIL: test_$i"; echo '  File "t.py", line 1'; echo 'AssertionError: no'; i=$((i+1)); done; echo 'FAILED (failures=20)'; exit 1`)
+	_, summary, _ = strings.Cut(string(out), gateSummaryMark)
+	for _, want := range []string{"FAIL: test_0\n", "FAIL: test_19\n", "FAILED (failures=20)\n"} {
+		if !strings.Contains(summary, want) {
+			t.Errorf("the summary has no %q:\n%s", want, summary)
+		}
+	}
 }
 
 func TestVerifyQuietPrintsOnlyFailures(t *testing.T) {
