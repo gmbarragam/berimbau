@@ -139,6 +139,21 @@ func TestVerifyShardRuns(t *testing.T) {
 	}
 }
 
+// A shard is quiet on the real binary: the build, a line per scenario that passed and the
+// last line, where --verbose prints every command too.
+func TestVerifyQuietShardRuns(t *testing.T) {
+	needScenarios(t)
+	quiet, code := verify(t, nil, "--shard", "1/40")
+	if code != 0 || !strings.Contains(quiet, "] passed\n") || strings.Contains(quiet, "$ berimbau") {
+		t.Errorf("exit %d, want 0, passed lines and no command of a scenario:\n%s", code, quiet)
+	}
+	full, code := verify(t, nil, "--shard", "1/40", "--verbose")
+	if code != 0 || !strings.Contains(full, "$ berimbau") {
+		t.Errorf("--verbose: exit %d, want 0 and the commands:\n%s", code, full)
+	}
+	t.Logf("bytes printed: quiet %d, --verbose %d", len(quiet), len(full))
+}
+
 var scenarioEntry = regexp.MustCompile(`^    "([a-z0-9.-]+)": [a-z0-9_]+,$`)
 
 // One entry per line, each with its comma, lets git merge two added scenarios.
@@ -465,7 +480,7 @@ func TestVerifyIgnoresContractEnv(t *testing.T) {
 		env = append(env, name+"="+dir)
 	}
 
-	out, code := verify(t, env)
+	out, code := verify(t, env, "--verbose")
 	if code != 0 {
 		t.Fatalf("exit %d, want 0", code)
 	}

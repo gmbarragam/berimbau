@@ -27,9 +27,11 @@ export TMPDIR := $(shell scripts/test-tmp)
 
 # A recipe, not prerequisites, so the order holds under -j.
 # CI runs the same targets as parallel parts (.github/workflows/ci.yml).
+# gate-summary ends a failed gate with the failing lines of every part, inside the last
+# 32 KB a check's feedback keeps. `static` runs alone first, so its output is already last.
 all:
 	$(MAKE) static
-	$(MAKE) -j4 --output-sync=target verify test-py test-uncached test-then-rules
+	python3 -I scripts/gate-summary $(MAKE) -j4 --output-sync=target verify test-py test-uncached test-then-rules
 
 static:
 	@unformatted=$$(gofmt -l .) || exit 1; \

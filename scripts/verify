@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build berimbau from this checkout and take a card to done in throwaway directories.
 
-Usage: scripts/verify [--scenario NAME]... [--shard K/N] [--list] [--keep]
+Usage: scripts/verify [--scenario NAME]... [--shard K/N] [--list] [--keep] [--verbose]
 `scripts/verify --help` lists the names and describes the scenarios. Python 3.9+, standard library only.
 """
 import sys
@@ -33,6 +33,11 @@ picks fewer (repeat it for more).
 --shard K/N runs part K of N of those: every Nth name, from the Kth one, so the
 N shards share no scenario and together run them all (CI runs one per job).
 --list prints the names that would run, one per line, and builds nothing.
+
+A full run and a --shard run are quiet: a scenario that passes prints only
+`[NAME] passed`, plus any line that says it skipped something; one that fails
+prints everything it did, then `verify: FAIL NAME: reason`. --scenario,
+--harness and --verbose print every command.
 
 scenarios:
   plugin-seams  what a plugin leans on, on the v0.2.0 board with its human gate:
@@ -580,8 +585,34 @@ def one_line(text, limit=400):
     return text if len(text) <= limit else text[:limit] + "..."
 
 
+held = None  # in a quiet run, the say lines of the scenario that is running
+
+
 def say(text):
+    if held is None:
+        print(text, flush=True)
+    else:
+        held.append(text)
+
+
+def note(text):
+    """A line that shows in a quiet run too: what a scenario skipped."""
     print(text, flush=True)
+
+
+@contextlib.contextmanager
+def holding(quiet):
+    """In a quiet run, keep what the block says, and print it only if the block raises."""
+    global held
+    held = [] if quiet else None
+    try:
+        yield
+    except BaseException:
+        for text in held or []:
+            print(text, flush=True)
+        raise
+    finally:
+        held = None
 
 
 def without(env, prefix):
@@ -1421,7 +1452,7 @@ def idle_cost(w):
                 time.sleep(0.02)
             proc_io = f"/proc/{child.pid}/io"
             if not os.path.exists(proc_io):
-                say(f"[{w.name}] skipped: there is no {proc_io} here to count what serve read")
+                note(f"[{w.name}] skipped: there is no {proc_io} here to count what serve read")
                 return
             with open(proc_io, encoding="utf-8") as f:
                 io = dict(line.strip().split(": ") for line in f)
@@ -1516,7 +1547,7 @@ def quiet_tick(w):
         tick = os.path.join(w.repo, ".berimbau", "runs", "serve-tick")
         proc_io = f"/proc/{child.pid}/io"
         if not os.path.exists(proc_io):
-            say(f"[{w.name}] skipped: there is no {proc_io} here to count what serve read")
+            note(f"[{w.name}] skipped: there is no {proc_io} here to count what serve read")
         else:
             def rchar():
                 with open(proc_io, encoding="utf-8") as f:
@@ -2626,7 +2657,7 @@ def lost_launch(w):
     os.makedirs(runtime)
     w.extra = {"XDG_RUNTIME_DIR": runtime}
     if not os.path.exists("/sys/fs/cgroup/cgroup.controllers"):
-        say(f"[{w.name}] no cgroup v2 here: the supervisor is started without systemd-run, so it cannot be made to fail; skipped")
+        note(f"[{w.name}] no cgroup v2 here: the supervisor is started without systemd-run, so it cannot be made to fail; skipped")
         return
     card = w.json("add", "never starts", "--json").get("id")
     if not card:
@@ -2741,7 +2772,7 @@ def containment(w):
     if probe:
         one("systemd scope", {}, True)
     else:
-        say(f"[{w.name}] no user systemd scope here (systemd-run --user --scope fails or is absent): "
+        note(f"[{w.name}] no user systemd scope here (systemd-run --user --scope fails or is absent): "
             "the contained half is skipped")
     one("systemd-run hidden", {"PATH": nobin}, False)
 
@@ -3675,7 +3706,7 @@ def init_config(w):
     os.chmod(folder, 0o555)
     try:
         if os.access(folder, os.W_OK):
-            say(f"[{w.name}] read-only directory: skipped, this user can write it")
+            note(f"[{w.name}] read-only directory: skipped, this user can write it")
             return
         out = init()
     finally:
@@ -5499,7 +5530,7 @@ def ai_memory(w, *users):
 def copy_store(w):
     """A board started alone on the file store moves to an ai-memory server with copy-store."""
     if shutil.which("ai-memory", path=w.env().get("PATH")) is None:
-        say(f"[{w.name}] skipped: ai-memory is not on PATH")
+        note(f"[{w.name}] skipped: ai-memory is not on PATH")
         return
     first_commit(w)
     init(w, "local")
@@ -5801,7 +5832,7 @@ def together(*procs):
 def shared_board(w):
     """Several people, each with their own machine and key, on one ai-memory board."""
     if shutil.which("ai-memory", path=w.env().get("PATH")) is None:
-        say(f"[{w.name}] skipped: ai-memory is not on PATH")
+        note(f"[{w.name}] skipped: ai-memory is not on PATH")
         return
     board = '[[step]]\nid = "work"\nagents = [{ name = "ok" }]\n'
     seed_origin(w, board, SHARED_AGENT)
@@ -6788,7 +6819,7 @@ def plugin_seams(w):
     w.berimbau("ok", card, "--answered-by", "x", want=1)  # no gate left: refused as without it
 
     if shutil.which("ai-memory", path=w.env().get("PATH")) is None:
-        say(f"[{w.name}] ai-memory skipped: ai-memory is not on PATH")
+        note(f"[{w.name}] ai-memory skipped: ai-memory is not on PATH")
         return
     two_adds_on_ai_memory(w)
 
@@ -6925,6 +6956,7 @@ def arguments(argv):
                    help="take one card to done on this real harness, keeping HOME (spends tokens)")
     p.add_argument("--sandbox", choices=("ai-jail",), help="with --harness: its agents and checks run in it")
     p.add_argument("--keep",action="store_true", help="keep the temporary directory and print its path")
+    p.add_argument("--verbose", action="store_true", help="print every command of the scenarios that pass too")
     p.add_argument("--binary", metavar="PATH",
                    help="run this installed berimbau instead of building one (no go needed)")
     args = p.parse_args(argv)  # exits 2 on a bad command line
@@ -6971,6 +7003,8 @@ def main(argv):
         return 0
     for s in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(s, interrupt)
+    # A full run or a shard prints little, so a failure stays at the end of the gate's output.
+    quiet = not (args.scenario or args.harness or args.verbose)
     tmp, where, failed = None, "setup", None
     try:
         tmp = os.path.realpath(tempfile.mkdtemp(prefix="berimbau-verify-"))
@@ -6982,7 +7016,8 @@ def main(argv):
             say(f"[{where}] passed")
         for i, name in enumerate([] if args.harness else names, 1):
             where = name
-            SCENARIOS[name](World(name, os.path.join(tmp, f"{i}-{name}"), binary))
+            with holding(quiet):
+                SCENARIOS[name](World(name, os.path.join(tmp, f"{i}-{name}"), binary))
             say(f"[{name}] passed")
     except Failure as e:
         failed = f"{where}: {e}"

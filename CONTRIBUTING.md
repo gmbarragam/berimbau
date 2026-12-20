@@ -16,7 +16,8 @@ packages. Both need make, Go and python3.
 - `make static`: gofmt and `go vet` for linux and darwin.
 - `make test`: the product's tests with `-race`, and the runner's Python unit tests.
 - `make rules`: the tests of the repo's own rules (`AGENTS.md`).
-- `make verify`: every scenario of `scripts/verify`.
+- `make verify`: every scenario of `scripts/verify`, one line for each that
+  passes.
 - `make changed`: for use while working, not the gate. It takes the files that
   differ from where the branch left `origin/main` (committed or not), prints the
   packages they belong to and the packages that import those, names the changed
@@ -24,6 +25,11 @@ packages. Both need make, Go and python3.
   packages with Go's test cache: no `-race`, vet, rule tests or verify, and a test
   that reads files outside its package is left to the gate. It fetches nothing.
   Without `make`: `go run ./scripts/changed`.
+
+A failed `make all` or `make quick` ends with a summary of the failing lines of
+every part (`scripts/gate-summary`): the parts end in any order, and a check's
+feedback keeps only the last 32 KB. `static` runs first and alone, so its output
+is already last.
 
 The tests' temporary files go to memory (`/dev/shm/berimbau-tests-<uid>`) when it
 has 2 GB free, else to `/tmp`: `scripts/test-tmp` chooses and the Makefile
@@ -95,9 +101,12 @@ scripts/verify
 It builds the binary from the checkout and, with no flag, runs every scenario
 with `--runner none`, in temporary directories with their own `HOME`, config,
 store and repository, so it also works inside an agent's environment. It uses no
-network and no model, and prints every command it runs. `--scenario <name>` runs
-only that one (repeat it for more), `--keep` leaves the temporary directory to
-look at, and `scripts/verify --help` lists and describes the scenarios.
+network and no model. A full run (and `--shard`) prints one line per passing
+scenario and everything about a failing one; `--verbose` or `--scenario <name>`
+prints every command it runs.
+`--scenario <name>` runs only that one (repeat it for more), `--keep` leaves the
+temporary directory to look at, and `scripts/verify --help` lists and describes
+the scenarios.
 
 A new scenario is its function, one line in `SCENARIOS` at the place it runs, and
 its paragraph in `HELP` at the same place. The tests need no edit.
