@@ -327,6 +327,10 @@ scenarios:
                 limit and the card is done on pi; claude fails the work and the card is
                 retried on claude, with pi never called; no claude on PATH and pi runs.
                 Each card's status and the harness in its runs' meta.json are printed.
+  usage-limit-wait  the kit runner and a fake claude whose usage limit resets in 5 hours: the
+                card holds as usage_wait with no new event, and tick, status, card and inbox
+                say until when; with meta.json's not_before moved to the past a tick runs it
+                again by itself, and `back` runs a second such card at once.
 
   allow         a card is granted one file under .berimbau/: `card` and `report` show
                 it, `allow .berimbau/*` is refused, and cancel ends the grant
@@ -3183,6 +3187,83 @@ def allow(w):
     report = w.berimbau("report", card).stdout
     if ".berimbau/checks/tests" not in report:
         raise Failure("report", "the grant in the history", one_line(report))
+
+
+def usage_limit_wait(w):
+    """A run that a usage limit refused waits for the reset with no event and no start, then
+    runs again by itself; `back` runs it at once (kit runner, fake claude)."""
+    fakes = os.path.join(CHECKOUT, "kit", "runner", "testdata", "bin")
+    w.extra["PATH"] = w.bin + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
+    log = os.path.join(w.dir, "claude.log")
+    reset = int(time.time()) + 5 * 3600  # never waited for
+
+    def fake(scenario):
+        write(os.path.join(w.bin, "claude"),
+              f"#!/bin/sh\nexport FAKE_CLAUDE_SCENARIO={scenario} FAKE_CLAUDE_LOG={shlex.quote(log)} "
+              f"FAKE_CLAUDE_RESETS_AT={reset}\nexec {shlex.quote(os.path.join(fakes, 'claude'))} \"$@\"\n", 0o755)
+
+    def quiet(*args):
+        """A berimbau command whose output is not shown: update prints the whole kit, and the
+        polling would print the card many times."""
+        done = subprocess.run([w.binary, *args], cwd=w.repo, env=w.env(), stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, errors="replace", timeout=COMMAND_TIMEOUT)
+        if done.returncode != 0:
+            raise Failure(shlex.join(args), "exit 0", f"exit {done.returncode}: {one_line(done.stderr)}")
+        return done.stdout
+
+    def view(card):
+        return json.loads(quiet("card", card, "--json"))
+
+    def kinds(card):
+        return [e.get("kind") for e in view(card).get("events", [])]
+
+    def until(label, ready):
+        deadline = time.monotonic() + DONE_TIMEOUT
+        while not ready():
+            if time.monotonic() > deadline:
+                raise Failure(label, "it to happen", "timed out")
+            quiet("tick")
+            time.sleep(0.2)
+
+    def refused(title):
+        fake("limit")
+        card = w.json("add", title, "--json").get("id")
+        until(f"{title}: refused", lambda: "run_limited" in kinds(card))
+        return card
+
+    first_commit(w)
+    w.berimbau("init", "--runner", "claude", "--platform", "local")
+    write(os.path.join(w.repo, ".berimbau", "board.toml"),
+          'runner = "claude"\n\n[defaults]\ntimeout = "5m"\n\n[[step]]\nid = "work"\nagents = [{ name = "one" }]\n')
+    write(os.path.join(w.repo, ".berimbau", "agents", "one.md"),
+          "---\nharness: claude\nmodel: sonnet\ntools: Read\nmax_budget_usd: 0.5\n---\nDo the card's work.\n")
+    commit_board(w)
+    say(f"[{w.name}] $ berimbau update --yes  (output not shown)")
+    quiet("update", "--yes")
+
+    card = refused("a card at the usage limit")
+    before = kinds(card)
+    w.berimbau("tick")
+    for shown in (w.berimbau("status"), w.berimbau("card", card), w.berimbau("inbox")):
+        if "usage limit: runs again after" not in shown.stdout:
+            raise Failure("status, card and inbox", "what the card waits for", one_line(shown.stdout))
+    w.berimbau("tick")
+    expect("events after two more ticks", before, kinds(card))
+
+    fake("done")
+    for meta in glob.glob(os.path.join(w.repo, ".berimbau", "runs", card, "*", "meta.json")):
+        with open(meta, encoding="utf-8") as f:
+            data = json.load(f)
+        say(f"[{w.name}] meta.json not_before {data.get('not_before')}; rewritten to the past")
+        write(meta, json.dumps(dict(data, not_before=1)))
+    until("the card runs again by itself", lambda: view(card).get("status") == "done")
+    w.berimbau("card", card)
+
+    other = refused("a second card at the usage limit")
+    fake("done")
+    w.berimbau("back", other, "the limit is lifted")
+    until("back runs it", lambda: view(other).get("status") == "done")
+    w.berimbau("status")
 
 
 def steer(w):
@@ -6898,6 +6979,7 @@ SCENARIOS = {
     "newer-slot": newer_slot,
     "status-broken-board": status_broken_board,
     "harness-chain": harness_chain,
+    "usage-limit-wait": usage_limit_wait,
     "allow": allow,
     "steer": steer,
     "agy-harness": agy_harness,

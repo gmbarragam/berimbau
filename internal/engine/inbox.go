@@ -99,6 +99,8 @@ func (e *Engine) inboxOf(c state.Card, records []eventlog.Record, env Env) []Inb
 			since = state.Stamp{Event: f.Event, At: f.At} // the active flow put it here
 		}
 		items = append(items, item("blocked", hold.Reason, hold.Detail, since))
+	case hold != nil && hold.Reason == HoldUsageWait && (forMe || myCard):
+		items = append(items, item("blocked", hold.Reason, hold.Detail, c.Since))
 	}
 	return items
 }

@@ -229,6 +229,16 @@ THE AGENT FILE (read by the runner, not by the engine)
   the run starts fresh on the next. When no harness can run, the runner exits
   76 and the summary lists every harness's reason. A limited run's stream is
   kept as stream-<harness>.jsonl in the run's directory.
+
+  Any runner may write "not_before" in meta.json with exit 76: a positive
+  integer, Unix seconds, meaning no agent could run and one can from then. The
+  kit runner writes it when a usage limit refused the run and no harness is
+  left: the earliest reset among those a limit refused. When it is ahead, at
+  most 8 days, the card does not ask a person: the run ends as run_limited,
+  which uses no attempt, and the card holds as usage_wait on this machine until
+  then (berimbau help cards). After 3 such waits in a row the next refusal asks
+  a person. The time stays in the run's directory: a checkout without it does
+  not wait.
   scribe takes a map the same way and may leave a harness out.
   An unknown key, a repeated key or a missing required key refuses the run:
   the runner exits 76, so the card parks awaiting_human (agent_needs_human).

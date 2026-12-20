@@ -240,7 +240,7 @@ func (b *builder) add(r eventlog.Record) {
 		run := b.run(r)
 		run.Interrupted = true
 		run.Lines = append(run.Lines, fmt.Sprintf("interrupted (%s) at %s", d.Reason, stampText(r.TS)))
-	case event.RunEnded:
+	case event.RunEnded, event.RunLimited:
 		d := new(event.RunEndedData)
 		_ = json.Unmarshal(r.Data, d)
 		run := b.run(r)
@@ -250,7 +250,8 @@ func (b *builder) add(r eventlog.Record) {
 		for _, u := range rows(d) {
 			b.count(u)
 		}
-		if rd := b.round; rd != nil && rd.End == "" && rd.Fix == nil && b.visitOf(run) == b.visit {
+		// A limited run fixed nothing: no agent ran.
+		if rd := b.round; r.Kind == event.RunEnded && rd != nil && rd.End == "" && rd.Fix == nil && b.visitOf(run) == b.visit {
 			rd.Fix = run
 		}
 	case event.CheckResult:

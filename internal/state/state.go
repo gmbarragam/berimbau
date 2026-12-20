@@ -83,6 +83,7 @@ type Card struct {
 	LostResumes     int    // resumes of the current attempt that were lost before they started
 	Stalls          int    // consecutive not_yet runs of this visit that left HEAD where it was
 	StallSummary    string // first line of the last of those runs' summary
+	Limits          int    // run_limited events in a row; over 0 the card may wait for the reset
 	Feedback        *Feedback
 	Steers          []Steer // pending steered messages, in event order; step changes keep them
 	Allowed         []Grant // the files under .berimbau/ a person let its agents edit, by path; done and cancel clear it
@@ -278,6 +279,7 @@ var rules = map[event.Kind]rule{
 	event.Resumed:     started,
 	event.Interrupted: interrupted,
 	event.RunEnded:    runEnded,
+	event.RunLimited:  runEnded,
 	event.CheckResult: checkResult,
 	event.Parked:      parked,
 	event.CardDone:    cardDone,
@@ -360,7 +362,7 @@ func (c *Card) apply(r eventlog.Record) string {
 	if why := personCheck(r); why != "" {
 		return why
 	}
-	if c.Status == Cancelled && r.Kind != event.RunEnded {
+	if c.Status == Cancelled && r.Kind != event.RunEnded && r.Kind != event.RunLimited {
 		return "the card is cancelled"
 	}
 	if decisions[r.Kind] {
@@ -469,7 +471,7 @@ func (c *Card) enterStep(r eventlog.Record, step, owner string, dropLeft bool) {
 	c.set(Idle, Enter)
 	c.Epoch = r.ID
 	c.Launches, c.Attempts, c.Resumes, c.LostResumes, c.Burned = 0, 0, 0, 0, 0
-	c.Stalls, c.StallSummary = 0, ""
+	c.Stalls, c.StallSummary, c.Limits = 0, "", 0
 	c.Feedback, c.ExitPassed, c.LastRun, c.Active = nil, nil, nil, nil
 	c.StepAssignee, c.AssigneeSet, c.GateApproved, c.StoppedRun, c.StoppedFrom = "", Stamp{}, false, "", nil
 }
@@ -572,6 +574,7 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 		}
 		c.dropSteers(run, data)
 		c.closeOpen(run.ID)
+		c.countLimit(r.Kind)
 		return ""
 	}
 	active := *c.Active
@@ -579,6 +582,12 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 		return why
 	}
 	c.dropSteers(active, data)
+	c.countLimit(r.Kind)
+	if r.Kind == event.RunLimited { // no agent worked: no attempt, and nobody is asked
+		c.Stalls, c.StallSummary = 0, ""
+		c.set(Idle, Enter)
+		return ""
+	}
 	if data.Outcome == "not_yet" && data.SameHead {
 		c.Stalls++
 		c.StallSummary = firstLine(r.Text["summary"])
@@ -607,6 +616,15 @@ func runEnded(c *Card, r eventlog.Record, d any) string {
 		c.warn("run_ended %s: outcome %q on the active run uses no attempt", r.ID, data.Outcome)
 	}
 	return ""
+}
+
+// countLimit keeps Limits for the end of a run, of kind k.
+func (c *Card) countLimit(k event.Kind) {
+	if k == event.RunLimited {
+		c.Limits++
+	} else {
+		c.Limits = 0
+	}
 }
 
 func firstLine(s string) string {
@@ -742,6 +760,9 @@ func taken(c *Card, r eventlog.Record, d any) string {
 	// A person's ok on this visit answered the run: its exit checks go on here, and the
 	// agent does not run again on an approval it already got.
 	okd := slices.ContainsFunc(c.Approvals, func(a Approval) bool { return a.Step == c.Step })
+	if ranElsewhere {
+		c.Limits = 0 // the limit was that checkout's account's
+	}
 	if ranElsewhere && (c.Status == Interrupted || (c.Status == Running && c.Phase == Exit && !okd)) {
 		// The run's directory, token and exit-check jobs live in its checkout, so the
 		// agent runs again here, on the same attempt.

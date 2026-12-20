@@ -178,7 +178,7 @@ func (t *ticker) stillPrepares(c state.Card) bool {
 		return false
 	}
 	st, _ := t.e.d.Board.Step(fresh.Step)
-	switch Decide(fresh, st, t.e.d.Board.Limits(fresh.Step), f, t.env(c.ID)).(type) {
+	switch Decide(fresh, st, t.e.d.Board.Limits(fresh.Step), f, t.e.usageWait(fresh, t.env(c.ID))).(type) {
 	case PrepareWorkspace, NoRoom:
 		return true
 	}

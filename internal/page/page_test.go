@@ -50,6 +50,7 @@ func sample(k event.Kind, text string) event.Event {
 			Attempt: 2, StartedAt: ts, EndedAt: ts.Add(time.Minute), DurationMs: 60000,
 			Usage:     &event.Usage{TokensIn: 10, TokensOut: 20, CacheRead: 3, CacheWrite: 4, Cost: 0.25, Model: "opus"},
 			ResumeHex: "7431", FingerprintHex: "00ff"},
+		event.RunLimited: event.RunEndedData{Outcome: event.OutcomeLimited},
 		event.CheckResult: event.CheckResultData{Phase: "exit", Entry: 0, ForRun: &runID,
 			CheckRun: event.CheckRun{Check: "review", Index: 1, Outcome: "fail", Code: 1, Ms: 84120}},
 		event.Interrupted: event.InterruptedData{Reason: "supervisor_dead", Agent: "coder", ResumeHex: "7431"},

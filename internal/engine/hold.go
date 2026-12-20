@@ -43,6 +43,7 @@ const (
 	HoldFlowDirty       = "flow_dirty"
 	HoldFlowOutdated    = "flow_outdated"
 	HoldFlowChanged     = "flow_changed"
+	HoldUsageWait       = "usage_wait"
 )
 
 // AboutCheckout reports whether the hold is the same for every card here: engine_too_old
@@ -87,6 +88,9 @@ func HoldFor(c state.Card, env Env) *Hold {
 		}
 		return &Hold{HoldFlowChanged, fmt.Sprintf("card is on flow %s, the board is on %s: %s",
 			flow.Short(c.FlowPin), flow.Short(active), next)}
+	}
+	if c.Limits > 0 && waitsFor(env.NotBefore, env.Now) {
+		return usageHold(c.ID, env.NotBefore)
 	}
 	return nil
 }

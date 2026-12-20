@@ -302,6 +302,15 @@ class Kit(unittest.TestCase):
         self.assertEqual((lifted.code, lifted.summary.split("\n")[0]),
                          (1, "claude failed: error_during_execution"), "a later allowed event clears it")
 
+    def test_usage_limit_writes_not_before(self):
+        r = self.run_agent(scenario="limit", extra={"FAKE_CLAUDE_RESETS_AT": "1900000000"})
+        self.assertEqual((r.code, r.meta.get("not_before")), (76, 1900000000), r.summary)
+
+    def test_usage_limit_without_reset_writes_none(self):
+        r = self.run_agent(scenario="limit", extra={"FAKE_CLAUDE_RESETS_AT": "0"})
+        self.assertEqual(r.code, 76, r.summary)
+        self.assertNotIn("not_before", r.meta)
+
     def test_done_meta(self):
         r = self.run_agent()
         m = r.meta
@@ -1144,6 +1153,17 @@ class ChainKit(unittest.TestCase):
         self.assertEqual(r.meta["harness"], "pi")
         self.assertEqual(len(r.claude.calls), 1)
         self.assertEqual(len(r.pi.calls), 1)
+
+    def test_chain_second_harness_runs_without_waiting(self):
+        r = self.run_agent(claude="limit", extra={"FAKE_CLAUDE_RESETS_AT": "1900000000"})
+        self.assertEqual((r.code, r.meta["harness"]), (0, "pi"), r.summary)
+        self.assertNotIn("not_before", r.meta)
+
+    def test_chain_all_limited_takes_earliest_reset(self):
+        # only claude reports a limit: the other harness is out at preflight
+        os.rmdir(os.path.join(self.board, "pi"))
+        r = self.run_agent(claude="limit", extra={"FAKE_CLAUDE_RESETS_AT": "1900000000"})
+        self.assertEqual((r.code, r.meta.get("not_before")), (76, 1900000000), r.summary)
 
     def test_resume_stays_on_the_harness_that_started(self):
         r = self.run_agent(extra={"BERIMBAU_RESUME": "pi:" + SID})

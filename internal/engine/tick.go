@@ -215,7 +215,7 @@ func (t *ticker) slotOf(c state.Card, jobs map[JobID]RunFacts) slot {
 		}
 	case runsHere(c, t.e.d.Actor.Checkout):
 		return slot{runningSlot, t.e.weight(c.Step)}
-	case isChecking(c, jobs, Env{Checkout: t.e.d.Actor.Checkout, Flow: t.flow, Paused: t.e.d.Paused}):
+	case isChecking(c, jobs, t.e.usageWait(c, Env{Checkout: t.e.d.Actor.Checkout, Flow: t.flow, Paused: t.e.d.Paused})):
 		return slot{checkingSlot, t.e.weight(c.Step)}
 	}
 	return slot{}
@@ -315,7 +315,7 @@ func (t *ticker) card(ctx context.Context, ct *CardTick, p pass) (end turnEnd) {
 		}
 		t.slots[id] = t.slotOf(c, f.Jobs)
 		st, _ := t.e.d.Board.Step(c.Step)
-		a := Decide(c, st, t.e.d.Board.Limits(c.Step), f, t.env(id))
+		a := Decide(c, st, t.e.d.Board.Limits(c.Step), f, t.e.usageWait(c, t.env(id)))
 		// A take writes a shared event, and a paused board must not claim cards.
 		if h, ok := a.(Hold); ok && h.Reason == HoldNeedsTake && !asked && !t.e.d.Paused && t.e.autoTakes(c, t.flow) {
 			switch env := t.env(id); {

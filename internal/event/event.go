@@ -24,6 +24,9 @@ const (
 	RunStarted  Kind = "run_started"
 	Resumed     Kind = "resumed"
 	RunEnded    Kind = "run_ended"
+	// RunLimited ends, in RunEnded's place, a run that a usage limit refused and that
+	// runs again after the reset. It carries no time: that stays in the run's meta.json.
+	RunLimited  Kind = "run_limited"
 	CheckResult Kind = "check_result"
 	Interrupted Kind = "interrupted"
 	Parked      Kind = "parked"
@@ -177,6 +180,10 @@ const (
 // MaxModels is the most per-model usage rows a run_ended or a check run keeps.
 const MaxModels = 8
 
+// OutcomeLimited is the outcome of a run_limited.
+const OutcomeLimited = "limited"
+
+// RunEndedData is the data of run_ended and run_limited.
 type RunEndedData struct {
 	Outcome        string     `json:"outcome"`
 	ExitCode       int        `json:"exit_code"`
@@ -328,6 +335,7 @@ var specs = map[Kind]spec{
 	RunStarted:  {func() any { return new(RunStartedData) }, nil},
 	Resumed:     {func() any { return new(RunStartedData) }, nil},
 	RunEnded:    {func() any { return new(RunEndedData) }, []string{"resume", "summary", "decisions", "changes", "card"}},
+	RunLimited:  {func() any { return new(RunEndedData) }, []string{"resume", "summary", "decisions", "changes", "card"}},
 	CheckResult: {func() any { return new(CheckResultData) }, []string{"output"}},
 	Interrupted: {func() any { return new(InterruptedData) }, []string{"resume", "detail"}},
 	Parked:      {func() any { return new(ParkedData) }, []string{"detail"}},
@@ -348,7 +356,7 @@ var reserved = map[Kind]bool{MemberAdded: true, CardEdited: true}
 
 // Kinds lists the kinds this version writes.
 func Kinds() []Kind {
-	return []Kind{CardCreated, StepEntered, Moved, Claimed, RunStarted, Resumed, RunEnded, CheckResult,
+	return []Kind{CardCreated, StepEntered, Moved, Claimed, RunStarted, Resumed, RunEnded, RunLimited, CheckResult,
 		Interrupted, Parked, CardDone, Stopped, Cancelled, Taken, Approved, Rejected, Assigned, FlowVersionSet, Steered, Allowed}
 }
 

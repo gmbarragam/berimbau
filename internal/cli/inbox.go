@@ -86,7 +86,7 @@ func actionsFor(row inboxRow, me string, boardOK bool) []action {
 // lastSummary is the summary of the card's latest run_ended, "" when there is none.
 func lastSummary(v engine.View) string {
 	for _, r := range slices.Backward(v.Records) {
-		if r.Kind == event.RunEnded {
+		if r.Kind == event.RunEnded || r.Kind == event.RunLimited {
 			return r.Text["summary"]
 		}
 	}

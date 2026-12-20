@@ -31,12 +31,13 @@ func (a *call) watchFlags() error {
 }
 
 // waitsOnEngine reports whether tick still has something to do for a card taken
-// here: it is idle, running or interrupted, with no hold. Everything else needs a
-// person (awaiting_human, a hold such as needs_take or no_active_flow, stopped,
-// failed) or is over (done, cancelled). A card that passed its gate is idle until
-// the next tick moves it, so approve keeps the watch alive.
+// here: it is idle, running or interrupted, with no hold but usage_wait, which time
+// clears. Everything else needs a person (awaiting_human, a hold such as needs_take
+// or no_active_flow, stopped, failed) or is over (done, cancelled). A card that
+// passed its gate is idle until the next tick moves it, so approve keeps the watch
+// alive.
 func waitsOnEngine(v engine.View) bool {
-	if v.Hold != nil {
+	if v.Hold != nil && v.Hold.Reason != engine.HoldUsageWait {
 		return false
 	}
 	switch v.Card.Status {

@@ -83,7 +83,7 @@ func Collect(hs []eventlog.History, w stats.Window) []Reason {
 		for _, r := range rs {
 			text, ok := "", false
 			switch r.Kind {
-			case event.RunEnded:
+			case event.RunEnded, event.RunLimited:
 				var d event.RunEndedData
 				asked = json.Unmarshal(r.Data, &d) == nil && d.Outcome == outcomeNeedsHuman
 			case event.CheckResult:

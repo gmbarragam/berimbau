@@ -193,9 +193,10 @@ repository; `status` shows which. Auto-merge covers the hub only. The format of
   On a Claude plan they count against its usage limits. The dollar figures in
   `max_budget_usd` and in a run's usage are API-price estimates: on a plan they
   cap a run's size, not a bill.
-- A run that a plan's usage limit refuses waits as `awaiting_human`, with the reset
-  time in its summary, and uses no attempt. After the reset, run the step again
-  with `berimbau back <card> "the usage limit reset"`; `ok` would skip it.
+- A run that a plan's usage limit refuses uses no attempt. When the refusal says
+  when the limit resets, the card waits on that machine and runs again by itself.
+  Otherwise it waits as `awaiting_human`: after the reset, run the step again with
+  `berimbau back <card> "the usage limit reset"`; `ok` would skip it.
 - Agents run commands on your machine, within the allow lists in `.berimbau/agents/*.md`.
 - Nothing runs until a card is taken.
 - `BERIMBAU_TRACE=<dir>` turns on a local recorder of berimbau's own time (names and

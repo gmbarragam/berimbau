@@ -32,6 +32,12 @@ several roles has one row that lists them in `kind`.
 | `steers` | field of `claimed`, JSON key of `card` | the pending messages a run was given in its feedback; a card's pending messages |
 | `steer_delivered` | field of `run_ended` | the messages the runner delivered |
 | `feedback_unread` | key of `meta.json`, field of `run_ended` | no agent read the run's feedback, so its steer messages stay pending |
+| `run_limited` | event kind | a usage limit refused the run and the card waits for the reset; in `run_ended`'s place |
+| `limited` | outcome of `run_limited` | no agent could run |
+| `usage_wait` | hold | the card waits on this machine for a usage limit to reset |
+| `not_before` | key of `meta.json` | with exit 76, the Unix time from which an agent can run |
+| `usage-limit-wait` | `scripts/verify` scenario | a refused card waits, then runs after `back` |
+| `FAKE_CLAUDE_RESETS_AT` | environment variable of the fake claude | the `resetsAt` of its limit stream |
 | `after_tool` | value of `steer` | read after the current tool |
 | `after_turn` | value of `steer` | read after the current turn |
 | `delivered` | directory in `BERIMBAU_STEER` | where a runner moves a message the agent has had |

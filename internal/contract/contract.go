@@ -20,6 +20,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -152,6 +153,9 @@ type Meta struct {
 	Text        MetaText      `json:"text"`
 	// FeedbackUnread says no agent read this run's feedback: a refusal or a usage limit.
 	FeedbackUnread bool `json:"feedback_unread"`
+	// NotBefore is, with exit 76, the Unix time in seconds before which no agent could
+	// run; 0 without one. ReadMeta reads a value that is not a positive integer as 0.
+	NotBefore int64 `json:"not_before,omitempty"`
 }
 
 // MetaText is the free text an agent leaves for the run record. The engine stores
@@ -230,11 +234,19 @@ func ReadMeta(runDir string) (Meta, error) {
 	if len(b) > MaxMeta {
 		return Meta{}, fmt.Errorf("contract: %s is over %d bytes", MetaFile, MaxMeta)
 	}
-	var m Meta
+	// The outer NotBefore takes the key, so that an odd value cannot make the rest of
+	// the file unreadable.
+	var m struct {
+		Meta
+		NotBefore json.RawMessage `json:"not_before"`
+	}
 	if err := json.Unmarshal(b, &m); err != nil {
 		return Meta{}, fmt.Errorf("contract: %s: %w", MetaFile, err)
 	}
-	return m, nil
+	if n, err := strconv.ParseInt(string(m.NotBefore), 10, 64); err == nil && n > 0 {
+		m.Meta.NotBefore = n
+	}
+	return m.Meta, nil
 }
 
 // ReadProgress returns the agent's progress.json when it is a regular file of at most
