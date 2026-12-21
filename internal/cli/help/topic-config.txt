@@ -109,6 +109,14 @@ TOP-LEVEL KEYS
                and take refuses it. An answer is kept 5 minutes, in memory, so
                a running serve notices a newly installed tool within that time.
 
+  update_check
+               true | false; absent is true. With true, `status`, `inbox` and
+               `card` in a terminal say at most once a day that a newer release
+               is out, and a background process asks for the latest version
+               (berimbau help upgrade). The environment variable
+               BERIMBAU_NO_UPDATE_CHECK, set and not empty, turns it off too.
+               It is read from the machine's config.toml, never a board's own.
+
 [store]  where the events live. kind = "file" (default), "sqlite" or
          "ai-memory".
   kind = "file"

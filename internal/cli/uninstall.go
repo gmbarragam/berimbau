@@ -18,6 +18,7 @@ import (
 	"berimbau/internal/machine"
 	"berimbau/internal/state"
 	"berimbau/internal/systemd"
+	"berimbau/internal/upgrade"
 )
 
 const uninstallUsage = "usage: berimbau uninstall [--yes]"
@@ -140,7 +141,7 @@ func within(dir, path string) bool {
 
 // packageCommand is how the package manager that owns exe removes it.
 func packageCommand(ctx context.Context, exe string) string {
-	if strings.Contains(exe, "/Cellar/berimbau/") { // where every Homebrew keeps a formula's files
+	if upgrade.Homebrew(exe) {
 		return "brew services stop berimbau; brew uninstall berimbau"
 	}
 	if _, err := exec.LookPath("dpkg"); err == nil && exec.CommandContext(ctx, "dpkg", "-S", exe).Run() == nil {

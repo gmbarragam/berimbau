@@ -41,6 +41,8 @@ snapshot:
 release:
   extra_files:
     - glob: install.sh
+    # The latest release's version, which `status`, `inbox` and `card` check.
+    - glob: VERSION
 # The release notes are the commit subjects since the last tag, grouped by type.
 changelog:
   use: git

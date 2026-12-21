@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
@@ -20,6 +21,8 @@ type FlowFacts struct {
 	// about the board's contents are skipped. This is the only nil board in the engine:
 	// it never reaches repoGone, Repo, Step or Limits.
 	Board *board.Board
+	// UpgradeCommand is Deps.UpgradeCommand.
+	UpgradeCommand string
 }
 
 // Hold is a fact about this checkout that keeps a card from reading the board. It ends the card's turn like Nothing and writes no event; it clears itself
@@ -141,7 +144,8 @@ func noAgent(step string, r state.Run) string {
 func checkoutHold(f FlowFacts) *Hold {
 	switch {
 	case f.Active != nil && f.Active.MinEngine != "" && board.EngineBelow(f.Engine, f.Active.MinEngine):
-		return &Hold{HoldEngineTooOld, fmt.Sprintf("board needs engine ≥ %s: install a newer berimbau", f.Active.MinEngine)}
+		return &Hold{HoldEngineTooOld, fmt.Sprintf("board needs engine ≥ %s: install a newer berimbau: `%s`",
+			f.Active.MinEngine, cmp.Or(f.UpgradeCommand, "berimbau upgrade"))}
 	case f.Active == nil:
 		return &Hold{HoldNoActiveFlow, "no active flow version: run `berimbau update`"}
 	case f.Local.Problem == flow.NotGit || f.Local.Problem == flow.Uncommitted:
@@ -164,7 +168,7 @@ func (e *Engine) flowFacts(ctx context.Context, h eventlog.History) (FlowFacts, 
 	if err != nil {
 		return FlowFacts{}, err
 	}
-	ff := FlowFacts{Active: state.FoldBoard(h).Flow, Local: local, Engine: Version}
+	ff := FlowFacts{Active: state.FoldBoard(h).Flow, Local: local, Engine: Version, UpgradeCommand: e.d.UpgradeCommand}
 	if e.d.BoardErr == nil {
 		ff.Board = e.d.Board
 	}

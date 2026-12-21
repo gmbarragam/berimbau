@@ -32,13 +32,18 @@ const (
 
 var releaseVersionRE = regexp.MustCompile(`^berimbau (\S+) \(commit (\S+)\)$`)
 
+// releaseBase is the release directory url names, "" being the latest GitHub release.
+func releaseBase(url string) string {
+	if base := strings.TrimRight(url, "/"); base != "" {
+		return base
+	}
+	return DefaultReleaseURL
+}
+
 // fromRelease downloads the latest release for this OS and CPU, checks it against
 // checksums.txt before extracting anything, and renames it over Installed.
 func fromRelease(ctx context.Context, opts Options, out io.Writer) (res Result, err error) {
-	base := strings.TrimRight(opts.ReleaseURL, "/")
-	if base == "" {
-		base = DefaultReleaseURL
-	}
+	base := releaseBase(opts.ReleaseURL)
 	name := fmt.Sprintf("berimbau_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
 	client := &http.Client{Timeout: 5 * time.Minute}
 	fmt.Fprintf(out, "downloading %s/%s\n", base, name)

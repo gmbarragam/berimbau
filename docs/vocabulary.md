@@ -326,6 +326,8 @@ several roles has one row that lists them in `kind`.
 | `wip` | `config.toml` key | capacity of a checkout, in step weights; in the machine config, of the whole machine |
 | `reserve_after` | `config.toml` key | how long a card waits for room before it holds newer ones back |
 | `auto_take` | `config.toml` key | let `tick` take the free cards that fit |
+| `update_check` | `config.toml` key | let `status`, `inbox` and `card` say a newer release is out (default true) |
+| `BERIMBAU_NO_UPDATE_CHECK` | environment variable | set and not empty, nothing checks for a newer release or says one is out |
 | `store` | `config.toml` key, concept | where the board's events live |
 | `kind` | `config.toml` key | the type of the store: `file`, `sqlite` or `ai-memory` |
 | `sqlite` | value of `kind` in `[store]`; value of `--scenario` | keeps the events in one SQLite file, `board.db` |

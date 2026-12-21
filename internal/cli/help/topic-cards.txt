@@ -184,7 +184,8 @@ HOLDS (the `hold:` line; checked in this order)
 
   engine_too_old
       The board's min_engine is above this binary.
-      Do: install a newer berimbau, then run tick again.
+      Do: install a newer berimbau with the command the hold names (`berimbau
+      upgrade`, or `brew upgrade berimbau`), then run tick again.
 
   no_active_flow
       The board has no active flow version yet.

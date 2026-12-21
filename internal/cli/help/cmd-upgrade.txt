@@ -40,6 +40,27 @@ old version until you restart it.
 
 A person's command: refused inside an agent or a check.
 
+A NEWER RELEASE
+After `status`, `inbox` and `card` (their --all forms too) succeed, one line on
+stderr names a newer release and the command that installs it, at most once a
+day on a machine:
+
+  berimbau 0.4.1 is out (you run 0.4.0): berimbau upgrade
+
+A Homebrew install is told `brew upgrade berimbau`. `inbox -i` says nothing.
+Nothing is said or fetched when stdout or stderr is not a terminal, with
+--json, inside a run (BERIMBAU_RUN_DIR), in CI (CI set), with
+BERIMBAU_NO_UPDATE_CHECK set or update_check = false (help config), when
+config.toml cannot be read, on a dev build, or by `serve`.
+
+No command waits for the answer: it is kept in the state directory
+($XDG_STATE_HOME/berimbau/update, else ~/.local/state/berimbau/update) and
+refreshed by a background process, at most one request a day. The request is
+one GET of VERSION in the release directory. It reveals the machine's IP and
+that berimbau runs (the HTTP client's default User-Agent), and nothing about a
+board, card, identity or version. A directory of your own named by
+BERIMBAU_RELEASE_URL needs a VERSION file holding MAJOR.MINOR.PATCH.
+
 example:
   berimbau upgrade --from ~/src/berimbau
   berimbau upgrade

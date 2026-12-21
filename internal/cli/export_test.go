@@ -165,6 +165,19 @@ func (g Guide) Confirm(question string, def bool) (bool, error) { return g.g.con
 // ErrNoAnswer is the error of a question nobody answered.
 var ErrNoAnswer = errNoAnswer
 
+// The test binary is what os.Executable returns here: no test runs it again as the
+// check for a newer release, unless it sets its own spawn (SetUpdateHooks).
+func init() { spawnUpdateCheck = func() error { return nil } }
+
+// SetUpdateHooks replaces the terminal test and the start of the check for a newer
+// release until restore is called. spawn gets `__update-check`'s work to run.
+func SetUpdateHooks(terminal func(any) bool, spawn func(check func()) error) (restore func()) {
+	oldAskable, oldSpawn := askable, spawnUpdateCheck
+	askable = terminal
+	spawnUpdateCheck = func() error { return spawn(func() { updateCheck(context.Background()) }) }
+	return func() { askable, spawnUpdateCheck = oldAskable, oldSpawn }
+}
+
 // No test of this package finds a program that shows notifications, unless it asks to
 // (SetDesktop): none may show a real one.
 func init() { desktop = func(string) (string, bool) { return "", false } }
