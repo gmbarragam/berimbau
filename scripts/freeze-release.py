@@ -95,7 +95,9 @@ flags (`go run ./scripts/cli-surface`); `commit` is the commit `update` recorded
 
 The script scrubs what differs between two runs: every card, event, run and claim id becomes one
 numbered in the order the events happened, every stamp is a fixed instant of that order, and
-durations, process ids and the checkout id are zero.
+durations, process ids and the checkout id are zero. Each engine decision's `base` is computed again
+from the new ids, and the script opens a copy of the folder and stops if a card does not fold
+with no warning to where the steps left it.
 
 ## Using a copy
 
@@ -126,7 +128,11 @@ ULID = re.compile(r"(?<![0-9a-z])01[0-9a-hjkmnp-tv-z]{24}(?![0-9a-z])")
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
 NUMBERS = re.compile(r'(\\"(?:ms|pid|pgid|duration_ms)\\":)\d+')
 BOOT = re.compile(r'(\\"supervisor\\":\{\\"pid\\":\d+,\\"start\\":\\")[^\\]*')  # boot id and ticks since boot
-BASE = re.compile(r'(\\"base\\":\\")[0-9a-f]{16}(\\")')  # a digest of event ids: it changes with them
+BASE = re.compile(r'(\\"base\\":\\")([0-9a-f]{16})(\\")')  # a digest of event ids: recomputed for the new ids
+EVENT = re.compile(r"```json berimbau-event/1\n(.*?)\n```", re.S)
+# The kinds only a person writes: their ids make an engine decision's base (state.byPerson).
+PEOPLE = {"approved", "rejected", "assigned", "moved", "stopped", "cancelled", "taken", "flow_version_set",
+          "steered", "allowed"}
 CHECKOUT = re.compile(r'(\\"checkout\\":\\")[0-9a-f]{16}(\\")')
 
 
@@ -139,6 +145,7 @@ def main(version, binary, surface, out):
     try:
         build(version, os.path.abspath(binary), work)
         assemble(version, work, surface, out)
+        check(os.path.abspath(binary), out, os.path.join(work, "check"))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -242,6 +249,42 @@ def assemble(version, work, surface, out):
             os.chmod(p, 0o755 if os.stat(p).st_mode & 0o111 else 0o644)
 
 
+def check(binary, out, work):
+    """Opens a copy of the folder as its README says and dies unless every card folds with no
+    warning to where the steps left it: the folder is what every later engine must run."""
+    home, repo = os.path.join(work, "home"), os.path.join(work, "project")
+    shutil.copytree(os.path.join(out, "project"), repo, symlinks=True)
+    os.rename(os.path.join(repo, "gitignore"), os.path.join(repo, ".gitignore"))
+    shutil.copytree(os.path.join(out, "store"), os.path.join(repo, ".berimbau", "store"))
+    os.makedirs(home)
+    env = {"HOME": home, "PATH": os.environ.get("PATH", "/usr/bin:/bin"), "TERM": "dumb",
+           "BERIMBAU_CONFIG": os.path.join(out, "config.toml"), "XDG_CONFIG_HOME": home + "/.config",
+           "XDG_STATE_HOME": home + "/.local/state", "XDG_DATA_HOME": home + "/.local/share",
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+    for who in ("AUTHOR", "COMMITTER"):
+        env.update({f"GIT_{who}_NAME": "berimbau compat", f"GIT_{who}_EMAIL": "compat@example.invalid",
+                    f"GIT_{who}_DATE": DATE})
+
+    def run(*args):
+        p = subprocess.run(args, cwd=repo, env=env, capture_output=True, text=True)
+        if p.returncode or p.stderr:
+            die(f"the frozen board: {' '.join(args[1:] if args[0] == binary else args)}: exit {p.returncode}\n{p.stderr}")
+        return p.stdout
+
+    run("git", "init", "-q", "-b", "main")
+    run("git", "add", ".berimbau", ".gitignore", "README.md")
+    run("git", "commit", "-q", "-m", "frozen board")
+    want = {"a finished card": "done", "a card at the plan gate": "awaiting_human", "a card nobody took": "idle"}
+    cards = json.loads(run(binary, "status", "--done", "--json"))["cards"]
+    if sorted(c["title"] for c in cards) != sorted(want):
+        die(f"the frozen board has cards {[c['title'] for c in cards]}, want {list(want)}")
+    for c in cards:
+        got = json.loads(run(binary, "card", c["id"], "--json"))
+        if got["status"] != want[got["title"]] or got.get("warnings"):
+            die(f"the frozen board folds {got['title']!r} to {got['status']}, want {want[got['title']]}: "
+                f"{got.get('warnings')}")
+
+
 def files_of(root):
     return sorted(os.path.join(d, n) for d, _, names in os.walk(root) for n in names)
 
@@ -264,6 +307,7 @@ def scrub(store):
         event = ULID.search(re.sub(r'^\{"id":"[^"]*",', "", text))
         pages[sub(rel)] = (text, event.group(0) if event else None)
     ranked = sorted(pages, key=lambda r: (sub(pages[r][1] or ""), r))
+    rebased = bases(pages, new)
     shutil.rmtree(store)
     for n, rel in enumerate(ranked):
         text, _ = pages[rel]
@@ -274,11 +318,44 @@ def scrub(store):
         text = NUMBERS.sub(r"\g<1>0", text)
         text = BOOT.sub(r"\g<1>boot:0", text)
         text = CHECKOUT.sub(r"\g<1>0000000000000000\g<2>", text)
-        text = BASE.sub(r"\g<1>0000000000000000\g<2>", text)
+        text = BASE.sub(lambda m: m.group(1) + rebased[rel] + m.group(3), text)
         dest = os.path.join(store, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "w", encoding="utf-8") as f:
             f.write(text)
+
+
+def fnv(id):
+    h = 14695981039346656037  # FNV-1a, as state.idHash
+    for b in id.encode():
+        h = ((h ^ b) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def bases(pages, new):
+    """The base of each engine decision, for the new ids: the xor of the hashes of the ids of
+    the person's events the card folded before it, as state.Card.Seen. A decision whose base
+    is not the one its own ids give was stale when written: the frozen board must not hold one."""
+    cards = {}
+    for rel, (text, _) in pages.items():
+        parts = rel.split(os.sep)
+        found = EVENT.search(json.loads(text).get("body", ""))
+        if "cards" in parts and found:
+            event = json.loads(found.group(1))
+            cards.setdefault(parts[parts.index("cards") + 1], []).append((event["id"], event, rel))
+    out = {}
+    for events in cards.values():
+        seen_old = seen_new = 0
+        for id, event, rel in sorted(events, key=lambda e: e[0]):
+            if "base" in event:
+                if event["base"] != "%016x" % seen_old:
+                    die(f"event {id} was decided on base {event['base']}, the card was {seen_old:016x}")
+                out[rel] = "%016x" % seen_new
+            auto = event["kind"] == "taken" and (event.get("data") or {}).get("auto") is True
+            if event["kind"] in PEOPLE and not auto:
+                seen_old ^= fnv(id)
+                seen_new ^= fnv(new[id])
+    return out
 
 
 if __name__ == "__main__":
