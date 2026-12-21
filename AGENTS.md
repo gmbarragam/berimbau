@@ -39,7 +39,7 @@ sets `enabled = false`.
 | Every package is in the layer map, `internal/archtest/layers.go` | `TestEveryPackageIsInTheMap` |
 | A package imports only packages of its own layer or below | `TestImportsOnlyGoDown` |
 | Only `update` moves the board: the engine never pulls | `TestOnlyUpdateFastForwards` |
-| Only `internal/proc` and `internal/supervise` signal a process (`internal/cli/inbox.go` signals itself) | `TestOnlyProcAndSuperviseSignal` |
+| Only `internal/proc` and `internal/supervise` signal a process (`internal/cli/session.go` signals itself) | `TestOnlyProcAndSuperviseSignal` |
 | A command in `internal/cli` works under the context it is given; only `Main` makes one | `TestOnlyMainMakesAContext` |
 | A file is replaced through `internal/atomicfile`, which syncs it before the rename | `TestOnlyAtomicfileRenames` |
 | An agent's transcript and stderr never reach the store | `TestAgentOutputStaysLocal` |

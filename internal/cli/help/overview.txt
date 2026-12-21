@@ -7,6 +7,9 @@ project provides, and everything that happens is an event in a store.
 commands:
 {commands}
 
+With no arguments, a terminal opens the panel of every registered board;
+elsewhere berimbau prints every board's status and exits 0.
+
 topics (berimbau help <topic>):
   setup   for a coding agent: install berimbau and set it up in a project
   start   from zero to a first card: install, project layout, a first run

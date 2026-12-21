@@ -405,6 +405,7 @@ func listedGroups(t *testing.T) []commandGroup {
 	for _, line := range strings.Split(strings.TrimRight(commandList, "\n"), "\n") {
 		m := usageLine.FindStringSubmatch(line)
 		switch {
+		case line == "  berimbau": // no arguments: the panel, not a command
 		case heading.MatchString(line):
 			groups = append(groups, commandGroup{heading: strings.TrimSuffix(line, ":")})
 		case m != nil && len(groups) > 0:

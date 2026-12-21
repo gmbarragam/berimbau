@@ -24,17 +24,27 @@ type boardRead struct {
 // allBoards is status --all and inbox --all: it reads every registered board, in file
 // order. A board that is gone or does not read shows as such and never stops the others.
 func allBoards(ctx context.Context, name string, a call, stdout, stderr io.Writer, newRepo NewRepo) int {
-	reg, err := boards.LoadDefault()
+	reads, err := printBoards(ctx, name, a, stdout, newRepo)
 	if err != nil {
 		return exitCode(stderr, name, err)
-	}
-	var reads []boardRead
-	for _, b := range reg.Boards {
-		reads = append(reads, readBoard(ctx, name, a, b, newRepo))
 	}
 	code := exitOK
 	for _, r := range reads {
 		code = codeOfBoard(code, r.err)
+	}
+	return code
+}
+
+// printBoards reads every registered board and prints them. The error is one that is
+// about no board: boards.toml or the output.
+func printBoards(ctx context.Context, name string, a call, stdout io.Writer, newRepo NewRepo) ([]boardRead, error) {
+	reg, err := boards.LoadDefault()
+	if err != nil {
+		return nil, err
+	}
+	var reads []boardRead
+	for _, b := range reg.Boards {
+		reads = append(reads, readBoard(ctx, name, a, b, newRepo))
 	}
 	var mi *machineInfo
 	if name == "status" {
@@ -50,10 +60,7 @@ func allBoards(ctx context.Context, name string, a call, stdout, stderr io.Write
 			mi.WIP = wip
 		}
 	}
-	if err := renderAll(stdout, reads, mi, a); err != nil {
-		return exitCode(stderr, name, err)
-	}
-	return code
+	return reads, renderAll(stdout, reads, mi, a)
 }
 
 // codeOfBoard is the exit code of a command that read every board, after one more whose

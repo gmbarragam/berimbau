@@ -118,10 +118,10 @@ func TestScanReportsFastForward(t *testing.T) {
 }
 
 // selfSignal is the file that may signal its own process, and only that.
-const selfSignal = "internal/cli/inbox.go"
+const selfSignal = "internal/cli/session.go"
 
 // signals reports each call in src that signals a process, unless name may:
-// internal/proc, internal/supervise, and inbox.go on os.Getpid().
+// internal/proc, internal/supervise, and session.go on os.Getpid().
 func signals(t *testing.T, name, src string) []string {
 	t.Helper()
 	if slices.Contains([]string{"internal/proc", "internal/supervise"}, path.Dir(name)) {
@@ -193,7 +193,7 @@ func TestScanReportsSignals(t *testing.T) {
 		}
 	}
 	if got := signals(t, selfSignal, wrap("syscall.Kill(pid, 0)")); len(got) != 1 {
-		t.Errorf("a kill of another pid in inbox.go: %q, want one report", got)
+		t.Errorf("a kill of another pid in session.go: %q, want one report", got)
 	}
 	for name, src := range map[string]string{
 		"internal/engine/a.go": "package p\n// syscall.Kill(pid, 0)\nvar s = \"syscall.Kill(pid, 0)\"\n",

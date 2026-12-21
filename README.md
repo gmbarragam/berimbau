@@ -21,6 +21,7 @@ under `.berimbau/`, as code.
 - Desktop notifications when a card waits for you: `berimbau init` offers them where `notify-send` or `osascript` is on PATH (`berimbau help config`).
 - One service per machine for every registered board, with a shared `wip`: `berimbau serve` and `berimbau service install` (Linux only).
 - `berimbau boards` lists the boards of this machine; `boards pause` / `resume` stops and restarts new runs on one, and `boards remove` forgets one. `boards scan <dir>` finds the projects under a directory and `boards add` registers one that already has a board.
+- A panel of every board on this machine: `berimbau` with no arguments, on a terminal, lists what waits for you first and approves (`o`), sends back (`b`), adds (`a`) and opens a PR (`p`) with one key; elsewhere it prints every board's status.
 - Events as the record: `berimbau report`, `card`, `status`, `stats`, `lessons`, `flow --json` and `graph`.
 - A file store by default, an ai-memory store for a shared board (preview): `[store]` in `config.toml`.
 - Upgrades from a release: `upgrade` (see Install).

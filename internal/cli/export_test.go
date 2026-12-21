@@ -83,6 +83,12 @@ func InboxSession(in io.Reader, out, stderr io.Writer, cols, rows int, newRepo N
 		func() (*engine.Engine, error, error) { return open(newRepo) })
 }
 
+// PanelSession is the panel after its terminal checks, on any reader and writer, read
+// again at each tick.
+func PanelSession(in io.Reader, out, stderr io.Writer, cols, rows int, tick <-chan time.Time, newRepo NewRepo) int {
+	return panelSession(context.Background(), in, out, stderr, func() winSize { return winSize{cols, rows} }, tick, newRepo)
+}
+
 // Actions is the keys actionsFor offers, in order.
 func Actions(kind string, view engine.View, workspace, me string, boardOK bool) string {
 	var b strings.Builder

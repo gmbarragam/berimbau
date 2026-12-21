@@ -272,7 +272,7 @@ func TestRemovedNamesNameTheNewOne(t *testing.T) {
 func TestHiddenAliasesNotListed(t *testing.T) {
 	p := newProject(t, twoSteps, nil)
 	overview, _, _ := p.run("help")
-	_, usage, _ := p.run()
+	_, usage, _ := p.run("nope")
 	for name, text := range map[string]string{"overview": overview, "usage": usage} {
 		for _, want := range []string{"berimbau add <words>", "berimbau ok [<card>]"} {
 			if !strings.Contains(text, want) {

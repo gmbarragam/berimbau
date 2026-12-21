@@ -49,6 +49,7 @@ several roles has one row that lists them in `kind`.
 | `status` | command, `service` subcommand | lists the cards of the board; `service status` says whether the unit runs and how each board last ticked |
 | `inbox` | command, concept | what waits for you |
 | `card` | command, concept | one piece of work that walks the steps of the board |
+| `panel` | concept; value of `--scenario` | what `berimbau` with no arguments opens in a terminal: every registered board, what waits for you first; its keys are `o` ok, `b` back, `a` add, enter opens a card, `p` PR, `q` quit |
 | `update` | command | brings the active flow to the upstream's |
 | `version` | command | prints the version and commit this binary was built with |
 | `upgrade` | command | replaces the installed binary with a build of a clean main checkout, or the latest release, then restarts the active service |
