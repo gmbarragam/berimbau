@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strconv"
@@ -136,6 +137,8 @@ func (p *panel) run(keys *keyReader, tick <-chan time.Time) error {
 		keys.want()
 		select {
 		case <-tick:
+			// The panel stays open: a PR can appear, or gh answer, after a failed lookup.
+			maps.DeleteFunc(p.prs, func(_ prKey, l prLookup) bool { return l.url == "" })
 			p.reload()
 		case k := <-keys.got:
 			keys.asked = false

@@ -124,7 +124,8 @@ scenarios:
                 its place, and exits 0; on a terminal it opens the panel, where o
                 then y approves a gated card, b with a reason sends another back,
                 and q quits; on a six-line terminal j past the last card scrolls
-                to the broken board under it.
+                to the broken board under it; p after a gh that failed asks it
+                again once the panel has refreshed.
   github        an origin on github.com (a local bare repository stands in for it,
                 and a fake gh answers): init --runner none must choose platform
                 github; the same card walk and checks.
@@ -5334,6 +5335,23 @@ def panel(w):
     drawn = short.split("\x1b[H\x1b[2J")[1:]
     expect("the broken board on the first screen, then on the last", [False, True],
            ["does not load" in s for s in (drawn[0], drawn[-1])])
+    # This gh fails its first call only: after a tick of the panel, p asks it again.
+    tools = os.path.join(w.dir, "tools")
+    os.makedirs(tools)
+    write(os.path.join(tools, "gh"), '#!/bin/sh\n'
+          'test -f "$0.asked" || { : >"$0.asked"; echo "no pull requests found" >&2; exit 1; }\n'
+          'echo https://github.com/example/verify/pull/7\n', 0o755)
+    # p asks gh in the card's workspace: give each card one.
+    named = [os.path.join(board, "runs", c["id"], "workspace") for c in cards()]
+    for path in named:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        write(path, w.dir + "\n")
+    # The second "no pull requests" is the redraw of the next tick, with the message still up.
+    on_terminal(w, [w.binary], [("q quit", "p"), ("no pull requests", ""), ("no pull requests", "p"),
+                                ("opened https://github.com/example/verify/pull/7", "q")],
+                dict(env, PATH=tools + os.pathsep + env["PATH"]))
+    for path in named:
+        os.remove(path)
     screen = on_terminal(w, [w.binary], [("o ok", "o"), ("[y/N]", "y"), ("b back", "b"),
                                          ("why?", "please redo it\x04"), ("q quit", "q")], env)
     for want in ("waits for you", "the board does not load"):

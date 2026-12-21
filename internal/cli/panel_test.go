@@ -277,6 +277,18 @@ func TestPanelScrollsPastTheLastRow(t *testing.T) {
 	})
 }
 
+func TestPanelRetriesPRAfterTick(t *testing.T) {
+	m, p, id := oneGate(t)
+	write(t, filepath.Join(p.root, ".berimbau", "runs", id, "workspace"), t.TempDir()+"\n", 0o644)
+	opened := filepath.Join(t.TempDir(), "opened")
+	fakeGH(t, "test -f "+opened+" || { echo 'no pull requests found' >&2; exit 1; }\necho https://example.test/pr/7")
+	out := m.panel("\r", "\x1b", "p", func() {
+		write(t, opened, "", 0o644)
+		m.ticks <- time.Time{}
+	}, "p", "q")
+	assertHas(t, out, "p is not available here", "no pull requests found", "opened https://example.test/pr/7")
+}
+
 func TestPanelNoBoards(t *testing.T) {
 	m := panelWorld(t, nil)
 	out := m.panel("o", "\r", "p", "q")
