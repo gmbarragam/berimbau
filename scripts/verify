@@ -7125,7 +7125,7 @@ def two_adds_on_ai_memory(w):
         expect("cards on ai-memory", 3, len(w.cards()))
 
 
-def on_terminal(w, binary, env, *args):
+def on_two_terminals(w, binary, env, *args):
     """One command with stdout and stderr each on a pseudo-terminal of its own: what each
     showed and the seconds until it exited and both streams closed."""
     pairs = [pty.openpty(), pty.openpty()]
@@ -7216,33 +7216,33 @@ def update_check(w):
                     raise Failure("the background check", f"{latest}", "no file")
                 time.sleep(0.05)
 
-        _, err, _ = on_terminal(w, old, env, "status")
+        _, err, _ = on_two_terminals(w, old,env, "status")
         expect("first status: stderr", "", err)
         answered()
         expect("requests after the first status", ["/VERSION"], asked)
-        out, err, _ = on_terminal(w, old, env, "status")
+        out, err, _ = on_two_terminals(w, old,env, "status")
         expect("second status: stderr", line, err)
         if "is out" in out:
             raise Failure("second status", "the line on stderr only", one_line(out))
-        _, err, _ = on_terminal(w, old, env, "status")
+        _, err, _ = on_two_terminals(w, old,env, "status")
         expect("third status, the same day: stderr", "", err)
         expect("requests after three commands", ["/VERSION"], asked)
 
         forget(tried, shown)
         piped = run(w.name, [old, "status"], w.repo, env)
         expect("piped status: stderr", "", piped.stderr)
-        _, err, _ = on_terminal(w, old, env, "status", "--json")
+        _, err, _ = on_two_terminals(w, old,env, "status", "--json")
         expect("status --json: stderr", "", err)
         expect("a pipe and --json start no check", False, os.path.exists(tried))
         expect("a pipe and --json fetch nothing", ["/VERSION"], asked)
 
         write(tried, "")
-        _, err, fresh = on_terminal(w, old, env, "status")
+        _, err, fresh = on_two_terminals(w, old,env, "status")
         expect("status with a fresh answer: stderr", line, err)
 
         forget(tried, shown)
         url = f"http://127.0.0.1:{hanging.getsockname()[1]}"
-        _, _, hung = on_terminal(w, old, dict(env, BERIMBAU_RELEASE_URL=url), "status")
+        _, _, hung = on_two_terminals(w, old,dict(env, BERIMBAU_RELEASE_URL=url), "status")
         hanging.settimeout(COMMAND_TIMEOUT)
         conn, _ = hanging.accept()
         since = time.monotonic()
@@ -7255,7 +7255,7 @@ def update_check(w):
         forget(tried, shown)
         with socket.create_server(("127.0.0.1", 0)) as gone:
             port = gone.getsockname()[1]
-        _, err, unreachable = on_terminal(w, old, dict(env, BERIMBAU_RELEASE_URL=f"http://127.0.0.1:{port}"), "status")
+        _, err, unreachable = on_two_terminals(w, old,dict(env, BERIMBAU_RELEASE_URL=f"http://127.0.0.1:{port}"), "status")
         expect("status with an unreachable URL: stderr", line, err)  # from what it already knows
         say(f"[{w.name}] status wall time: fresh answer {fresh:.3f}s, stale and hanging URL {hung:.3f}s, "
             f"stale and unreachable URL {unreachable:.3f}s")
@@ -7276,7 +7276,7 @@ def update_check(w):
             want = f"board needs engine ≥ 9.0.0: install a newer berimbau: `{command}`"
             forget(shown)
             write(tried, "")
-            out, err, _ = on_terminal(w, binary, env, "status")
+            out, err, _ = on_two_terminals(w, binary, env, "status")
             if want not in out:
                 raise Failure("status", want, one_line(out))
             expect(f"{command}: the line", f"berimbau 0.4.1 is out (you run 0.4.0): {command}\n", err)
