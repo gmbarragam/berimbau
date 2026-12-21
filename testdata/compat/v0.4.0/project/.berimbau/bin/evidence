@@ -1,0 +1,19 @@
+#!/bin/sh
+# sh .berimbau/bin/evidence '<command>'
+# Runs a command that shows the change working, in the work tree, and records the run for
+# the evidence check: .berimbau/runs/evidence/report.txt (local data, never committed).
+cmd=${1:?"usage: sh .berimbau/bin/evidence '<command>'"}
+dir=.berimbau/runs/evidence
+mkdir -p "$dir" && rm -f "$dir/report.txt" && touch "$dir/start" || {
+	echo "cannot write $dir: run this from the root of the work tree"
+	exit 1
+}
+sh -c "$cmd" >"$dir/output" 2>&1
+status=$?
+{
+	if [ $status -eq 0 ]; then echo "OK evidence"; else echo "FAILED evidence"; fi
+	printf 'command: %s\n' "$cmd"
+	cat "$dir/output"
+} >"$dir/report.txt"
+cat "$dir/report.txt"
+exit $status
