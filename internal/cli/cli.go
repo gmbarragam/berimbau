@@ -37,6 +37,7 @@ import (
 	"berimbau/internal/store/filestore"
 	"berimbau/internal/store/sqlitestore"
 	"berimbau/internal/supervise"
+	"berimbau/internal/upgrade"
 )
 
 // commandList is the usage lines, shared by the usage error and the help overview.
@@ -423,7 +424,7 @@ func verdict(r engine.UpdateReport) string {
 	case r.MinEngine == "":
 		return "min_engine: none"
 	case r.TooOld:
-		return fmt.Sprintf("board needs engine ≥ %s: install a newer berimbau (this engine is %s)", r.MinEngine, engine.Version)
+		return fmt.Sprintf("board needs engine ≥ %s: install a newer berimbau: `%s` (this engine is %s)", r.MinEngine, upgradeCommand(), engine.Version)
 	}
 	return fmt.Sprintf("min_engine %s: this engine (%s) meets it", r.MinEngine, engine.Version)
 }
@@ -474,6 +475,9 @@ func mainRun(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 			return exitInvalid
 		}
 		return supervise.Main(args[1])
+	case "__update-check":
+		updateCheck(ctx)
+		return exitOK
 	}
 	if run, ok := ownCommands[name]; ok {
 		return run(ctx, args[1:], stdin, stdout, stderr, newRepo)
@@ -497,7 +501,11 @@ func mainRun(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return exitInvalid
 	}
 	if a.all {
-		return allBoards(ctx, name, a, stdout, stderr, newRepo)
+		code := allBoards(ctx, name, a, stdout, stderr, newRepo)
+		if code == exitOK {
+			notifyUpdate(stdout, stderr, name, a)
+		}
+		return code
 	}
 	if a.interactive {
 		return interactiveInbox(ctx, a, stdin, stdout, stderr, newRepo)
@@ -537,6 +545,9 @@ func mainRun(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		}
 		if cmd.writes {
 			notifyPass(ctx, stderr, name, e)
+		}
+		if err == nil {
+			notifyUpdate(stdout, stderr, name, a)
 		}
 	}
 	return exitCode(stderr, name, err)
@@ -1004,6 +1015,8 @@ func openBoard(root, configPath string, newRepo NewRepo, fill bool) (e *engine.E
 		BoardErr:   boardErr,
 		Actor:      event.Actor{Kind: event.ActorHuman, ID: cfg.Identity, Machine: cfg.Machine},
 		Supervisor: []string{exe, "__run"},
+
+		UpgradeCommand: upgrade.Command(exe),
 	}), boardErr, nil
 }
 

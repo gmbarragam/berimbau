@@ -95,6 +95,10 @@ berimbau upgrade
 `berimbau upgrade` restarts an active service (the one `berimbau service
 install` wrote) so that it runs the new version.
 
+When a newer release is out, `status`, `inbox` and `card` in a terminal say so once a day, with the
+command that installs it. `update_check = false` in `config.toml` turns this off (`berimbau help
+upgrade` says what is asked for and kept).
+
 To build from source (Go 1.27 or newer; `berimbau upgrade --from <checkout>`
 builds a checkout the same way):
 

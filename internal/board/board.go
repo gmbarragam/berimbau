@@ -566,6 +566,9 @@ func MinEngine(data []byte) (string, error) {
 	return b.MinEngine, nil
 }
 
+// IsVersion reports whether v is a version EngineBelow orders.
+func IsVersion(v string) bool { return versionRE.MatchString(v) }
+
 // EngineBelow reports whether engine version v is older than min. A version is a
 // release, MAJOR.MINOR.PATCH, or a build of a later commit of main,
 // MAJOR.MINOR.PATCH-N-gCOMMIT: N commits after that release, so above it and below

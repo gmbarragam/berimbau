@@ -43,7 +43,7 @@ func hold(reason, detail string) engine.Hold { return engine.Hold{Reason: reason
 var (
 	needsTake    = hold(engine.HoldNeedsTake, "run `berimbau take "+cardID+"`")
 	needsUpdate  = hold(engine.HoldNeedsTake, "no active flow version: run `berimbau update --yes`")
-	tooOld       = hold(engine.HoldEngineTooOld, "board needs engine ≥ 9.0.0: install a newer berimbau")
+	tooOld       = hold(engine.HoldEngineTooOld, "board needs engine ≥ 9.0.0: install a newer berimbau: `berimbau upgrade`")
 	noActive     = hold(engine.HoldNoActiveFlow, "no active flow version: run `berimbau update`")
 	unversioned  = hold(engine.HoldFlowUnversioned, "`.berimbau/` is not committed")
 	flowDirty    = hold(engine.HoldFlowDirty, "`.berimbau/` has uncommitted changes")
@@ -73,6 +73,16 @@ func TestRowHHolds(t *testing.T) {
 		{"the card is pinned to another flow", idle.with(pinnedElsewhere), flowChanged},
 		{"near miss: no hold falls to row 15", idle,
 			engine.RunCheck{Job: enterJob(1, 0), Check: routed.Enter[0], Timeout: limits.CheckTimeout}},
+	})
+}
+
+// TestEngineTooOldNamesTheUpgradeCommand: the hold names the command its facts carry,
+// `berimbau upgrade` (tooOld above) when they carry none.
+func TestEngineTooOldNamesTheUpgradeCommand(t *testing.T) {
+	brew := func(x *in) { x.env.Flow.UpgradeCommand = "brew upgrade berimbau" }
+	decide(t, []row{
+		{"homebrew", at(idleCard()).with(engineTooOld).with(brew),
+			hold(engine.HoldEngineTooOld, "board needs engine ≥ 9.0.0: install a newer berimbau: `brew upgrade berimbau`")},
 	})
 }
 

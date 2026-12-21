@@ -565,6 +565,15 @@ scenarios:
                 page files are removed and it runs once more: the same output,
                 the same files with the same bytes. No time limits.
 
+  update-check  a build named 0.4.0 and a local server whose VERSION says
+                0.4.1. status on a terminal asks once, in the background, and
+                the next one prints the line on stderr; a third the same day,
+                a pipe and --json print nothing and ask nothing. It prints the
+                wall time of status with a fresh answer, and with a stale one
+                against a hanging and an unreachable URL, none waiting for the
+                request. The engine_too_old hold names `berimbau upgrade`, or
+                `brew upgrade berimbau` from a Homebrew path.
+
 --harness NAME runs one card on a real agent harness instead of the scenarios
 (claude only today; agy and pi come with their runners, #18). It keeps your
 HOME, where the harness keeps its login, and moves only berimbau's own files to
@@ -712,6 +721,7 @@ class World:
         env["BERIMBAU_CONFIG"] = self.config  # after the scrub: the person's config is never touched
         env["XDG_STATE_HOME"] = os.path.join(self.home, ".local", "state")  # launch.lock and wake
         env["TMPDIR"] = self.tmp
+        env["BERIMBAU_NO_UPDATE_CHECK"] = "1"  # no scenario asks GitHub; update-check unsets it
         env["PATH"] = self.bin + os.pathsep + env.get("PATH", os.defpath)
         env.update(self.extra)  # what one scenario sets on top
         return env
@@ -7115,6 +7125,169 @@ def two_adds_on_ai_memory(w):
         expect("cards on ai-memory", 3, len(w.cards()))
 
 
+def on_terminal(w, binary, env, *args):
+    """One command with stdout and stderr each on a pseudo-terminal of its own: what each
+    showed and the seconds until it exited and both streams closed."""
+    pairs = [pty.openpty(), pty.openpty()]
+    started = time.monotonic()
+    proc = subprocess.Popen([binary, *args], cwd=w.repo, env=env, stdin=pairs[0][1], stdout=pairs[0][1],
+                            stderr=pairs[1][1], start_new_session=True)
+    seen = {}
+    for main, side in pairs:
+        os.close(side)
+        seen[main] = b""
+    open_streams = list(seen)
+    try:
+        while open_streams:
+            ready = select.select(open_streams, [], [], COMMAND_TIMEOUT)[0]
+            if not ready:
+                raise Failure(shlex.join(args), "an end of output", "a stream still open: something holds the terminal")
+            for main in ready:
+                try:
+                    got = os.read(main, 4096)
+                except OSError:  # EIO: every holder of the other side has closed it
+                    got = b""
+                if got:
+                    seen[main] += got
+                else:
+                    open_streams.remove(main)
+        proc.wait(timeout=COMMAND_TIMEOUT)
+        seconds = time.monotonic() - started
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        for main in seen:
+            os.close(main)
+    out, err = (seen[main].decode(errors="replace").replace("\r\n", "\n") for main, _ in pairs)
+    say(f"[{w.name}] $ berimbau {shlex.join(args)}  (terminal; {seconds:.3f}s, exit {proc.returncode})\n"
+        f"--- stdout\n{out}--- stderr\n{err}---")
+    expect(f"{shlex.join(args)}: exit", 0, proc.returncode)
+    return out, err, seconds
+
+
+def update_check(w):
+    """status says a newer release is out, at most once a day, and never waits for the answer."""
+    old = os.path.join(w.dir, "release", "berimbau")
+    env = dict(os.environ)
+    gobin = os.path.join(env.get("HOME", ""), ".local", "go", "bin")  # as go_build
+    env["PATH"] = env.get("PATH", os.defpath) + os.pathsep + gobin
+    run(w.name, ["go", "build", "-ldflags", "-X berimbau/internal/engine.Version=0.4.0", "-o", old, "./cmd/berimbau"],
+        CHECKOUT, env, timeout=BUILD_TIMEOUT)
+    w.binary = old
+    asked = []
+
+    class Release(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"0.4.1\n")
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Release)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    hanging = socket.create_server(("127.0.0.1", 0))  # accepts and never answers
+    try:
+        first_commit(w)
+        init(w, "local")
+        commit_board(w)
+        w.berimbau("update", "--yes")
+        w.berimbau("add", "a card")
+        env = w.env()
+        del env["BERIMBAU_NO_UPDATE_CHECK"]
+        env.pop("CI", None)
+        env["BERIMBAU_RELEASE_URL"] = f"http://127.0.0.1:{server.server_address[1]}"
+        state = os.path.join(env["XDG_STATE_HOME"], "berimbau", "update")
+        latest, tried, shown = (os.path.join(state, n) for n in ("latest", "tried", "shown"))
+        line = "berimbau 0.4.1 is out (you run 0.4.0): berimbau upgrade\n"
+
+        def forget(*paths):
+            for path in paths:
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(path)
+
+        def answered():
+            deadline = time.monotonic() + COMMAND_TIMEOUT
+            while not os.path.exists(latest):
+                if time.monotonic() > deadline:
+                    raise Failure("the background check", f"{latest}", "no file")
+                time.sleep(0.05)
+
+        _, err, _ = on_terminal(w, old, env, "status")
+        expect("first status: stderr", "", err)
+        answered()
+        expect("requests after the first status", ["/VERSION"], asked)
+        out, err, _ = on_terminal(w, old, env, "status")
+        expect("second status: stderr", line, err)
+        if "is out" in out:
+            raise Failure("second status", "the line on stderr only", one_line(out))
+        _, err, _ = on_terminal(w, old, env, "status")
+        expect("third status, the same day: stderr", "", err)
+        expect("requests after three commands", ["/VERSION"], asked)
+
+        forget(tried, shown)
+        piped = run(w.name, [old, "status"], w.repo, env)
+        expect("piped status: stderr", "", piped.stderr)
+        _, err, _ = on_terminal(w, old, env, "status", "--json")
+        expect("status --json: stderr", "", err)
+        expect("a pipe and --json start no check", False, os.path.exists(tried))
+        expect("a pipe and --json fetch nothing", ["/VERSION"], asked)
+
+        write(tried, "")
+        _, err, fresh = on_terminal(w, old, env, "status")
+        expect("status with a fresh answer: stderr", line, err)
+
+        forget(tried, shown)
+        url = f"http://127.0.0.1:{hanging.getsockname()[1]}"
+        _, _, hung = on_terminal(w, old, dict(env, BERIMBAU_RELEASE_URL=url), "status")
+        hanging.settimeout(COMMAND_TIMEOUT)
+        conn, _ = hanging.accept()
+        since = time.monotonic()
+        with conn:
+            conn.settimeout(COMMAND_TIMEOUT)
+            while conn.recv(4096):  # until the background check gives up and closes
+                pass
+        say(f"[{w.name}] the background check gave up {time.monotonic() - since:.1f}s after status had ended")
+
+        forget(tried, shown)
+        with socket.create_server(("127.0.0.1", 0)) as gone:
+            port = gone.getsockname()[1]
+        _, err, unreachable = on_terminal(w, old, dict(env, BERIMBAU_RELEASE_URL=f"http://127.0.0.1:{port}"), "status")
+        expect("status with an unreachable URL: stderr", line, err)  # from what it already knows
+        say(f"[{w.name}] status wall time: fresh answer {fresh:.3f}s, stale and hanging URL {hung:.3f}s, "
+            f"stale and unreachable URL {unreachable:.3f}s")
+        for what, seconds in (("fresh", fresh), ("hanging", hung), ("unreachable", unreachable)):
+            if seconds > 4:  # the request's own timeout is 5s
+                raise Failure(f"status, {what}", "no wait for the request", f"{seconds:.1f}s")
+
+        board = os.path.join(w.repo, ".berimbau", "board.toml")
+        with open(board, encoding="utf-8") as f:
+            text = f.read()
+        write(board, 'min_engine = "9.0.0"\n' + text)
+        w.git("commit", "-q", "-a", "-m", "need a newer engine")
+        brew = os.path.join(w.dir, "Cellar", "berimbau", "0.4.0", "bin", "berimbau")
+        os.makedirs(os.path.dirname(brew))
+        shutil.copy(old, brew)
+        updated = run(w.name, [old, "update", "--yes"], w.repo, env).stdout
+        for binary, command in ((old, "berimbau upgrade"), (brew, "brew upgrade berimbau")):
+            want = f"board needs engine ≥ 9.0.0: install a newer berimbau: `{command}`"
+            forget(shown)
+            write(tried, "")
+            out, err, _ = on_terminal(w, binary, env, "status")
+            if want not in out:
+                raise Failure("status", want, one_line(out))
+            expect(f"{command}: the line", f"berimbau 0.4.1 is out (you run 0.4.0): {command}\n", err)
+        if "install a newer berimbau: `berimbau upgrade`" not in updated:
+            raise Failure("update", "the upgrade command for min_engine", one_line(updated))
+    finally:
+        hanging.close()
+        server.shutdown()
+        server.server_close()
+
+
 SCENARIOS = {
     "plugin-seams": plugin_seams,
     "update-leaves": update_leaves,
@@ -7205,6 +7378,7 @@ SCENARIOS = {
     "flow-edited-during-wait": flow_edited_during_wait,
     "card-lookup": card_lookup,
     "cold-cache": cold_cache,
+    "update-check": update_check,
 }
 
 

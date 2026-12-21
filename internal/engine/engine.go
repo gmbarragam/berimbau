@@ -69,6 +69,9 @@ type Deps struct {
 	Closed *eventlog.Closed
 	// CanRun keeps what the runners said this machine can run; nil: a private one.
 	CanRun *CanRun
+	// UpgradeCommand is what the engine_too_old hold tells a person to run; empty
+	// means `berimbau upgrade`.
+	UpgradeCommand string
 }
 
 // Machine is what a board shares with the others on this machine. WIP is the capacity

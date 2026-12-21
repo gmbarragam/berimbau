@@ -47,7 +47,7 @@ var Layers = []Layer{
 		{"internal/flow", "The flow version seam: what this checkout's flow files are in git."},
 		{"internal/flow/gitrepo", "The flow repository over the git command line, the only package that runs git."},
 		{"internal/systemd", "The one place that writes and drives a systemd user unit."},
-		{"internal/upgrade", "Replaces the installed berimbau binary."},
+		{"internal/upgrade", "Replaces the installed berimbau binary and learns of a newer release."},
 	}},
 	{"engine", "Moves the cards.", []Package{
 		{"internal/engine", "Runs the board: the CLI commands that write one event each, and tick."},

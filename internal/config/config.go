@@ -38,10 +38,13 @@ type Config struct {
 	// Load defaults it to 10 minutes.
 	ReserveAfter *time.Duration
 	// AutoTake lets tick take the free cards that fit (engine.AutoTake). Absent is false.
-	AutoTake  bool
-	Store     Store
-	Env       map[string][]string // "agent:<name>" | "check:<name>" → variables passed through
-	Notifiers []Notifier
+	AutoTake bool
+	// UpdateCheck lets status, inbox and card say a newer release is out. Absent is
+	// true.
+	UpdateCheck bool
+	Store       Store
+	Env         map[string][]string // "agent:<name>" | "check:<name>" → variables passed through
+	Notifiers   []Notifier
 }
 
 // Notifier is a program that gets the events about this person, one JSON object on
@@ -93,6 +96,7 @@ type File struct {
 	WIP           *int   `toml:"wip"`
 	ReserveAfter  string `toml:"reserve_after"`
 	AutoTake      bool   `toml:"auto_take"`
+	UpdateCheck   *bool  `toml:"update_check"`
 	Store         struct {
 		Kind      string `toml:"kind"`
 		Root      string `toml:"root"`
@@ -134,6 +138,18 @@ func UserPath() (string, error) {
 	return filepath.Join(home, ".config", "berimbau", "config.toml"), nil
 }
 
+func (f File) updateCheck() bool { return f.UpdateCheck == nil || *f.UpdateCheck }
+
+// UpdateCheck reads update_check from the config.toml at path and checks nothing
+// else, so a missing identity does not turn the check off. A missing file means on.
+func UpdateCheck(path string) (bool, error) {
+	var f File
+	if _, err := toml.DecodeFile(path, &f); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("config: %w", err)
+	}
+	return f.updateCheck(), nil
+}
+
 // defaultStoreProject is set when set, else the project's directory name made a safe
 // id; with no project there is nothing to derive it from and it stays empty.
 func defaultStoreProject(set, project string) string {
@@ -165,6 +181,7 @@ func Load(path, project string) (*Config, error) {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 	c := &Config{Path: abs, Identity: f.Identity, Machine: f.Machine, Consent: f.Consent, Env: f.Env, AutoTake: f.AutoTake,
+		UpdateCheck: f.updateCheck(),
 		Store: Store{Kind: f.Store.Kind, Root: f.Store.Root, URL: f.Store.URL, Workspace: f.Store.Workspace,
 			Project: f.Store.Project, KeyFile: f.Store.KeyFile}}
 	switch err := page.SafeName(c.Identity); {
