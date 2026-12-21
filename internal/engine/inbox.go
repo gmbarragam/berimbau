@@ -37,6 +37,11 @@ func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	return e.inboxItems(ctx, board, cards, env), nil
+}
+
+// inboxItems is Inbox from a snapshot already read.
+func (e *Engine) inboxItems(ctx context.Context, board eventlog.History, cards []foldedCard, env Env) []InboxItem {
 	items := []InboxItem{}
 	for _, c := range cards {
 		items = append(items, e.inboxOf(c.Card, c.Records, env)...)
@@ -47,7 +52,7 @@ func (e *Engine) Inbox(ctx context.Context) ([]InboxItem, error) {
 	slices.SortStableFunc(items, func(a, b InboxItem) int {
 		return cmp.Or(strings.Compare(b.Since, a.Since), strings.Compare(a.Card, b.Card), strings.Compare(a.Kind, b.Kind))
 	})
-	return items, nil
+	return items
 }
 
 // inboxOf is the items one card gives me: at most one of gate, held, failed and

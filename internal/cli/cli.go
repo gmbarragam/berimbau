@@ -66,6 +66,7 @@ move cards:
   berimbau stop <card> [<reason>] [--json]
   berimbau take <card> [--json]
 see:
+  berimbau
   berimbau card <card> [--json]
   berimbau flow --json
   berimbau graph [--card <card>] [--format mermaid|dot|text]
@@ -87,6 +88,9 @@ usage:
 <card> is a card id or a unique prefix of one. Run berimbau inside a project: a
 directory that holds .berimbau/board.toml, or one below it.
 
+with no arguments, a terminal opens the panel of every registered board: what waits
+for you first, then each board's other cards (o ok, b back, a add, p PR, enter
+opens a card, q quit); elsewhere it prints every board's status and exits 0.
 take says this checkout runs the card; tick runs only the cards taken here.
 add creates a card from the words (the first line is the title, the rest the body)
 and takes it here. ok passes the gate a card waits at, or answers an agent that
@@ -446,8 +450,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewR
 // mainRun is Main inside the command's span: ctx carries it to the engine.
 func mainRun(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, newRepo NewRepo) int {
 	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
-		return exitInvalid
+		return bare(ctx, stdin, stdout, stderr, newRepo)
 	}
 	args, notice, err := redirect(deprecations, args)
 	if err != nil {

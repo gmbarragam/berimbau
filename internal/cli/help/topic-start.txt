@@ -160,6 +160,9 @@ service:
       picks up your answer, so one watch is enough. One pass, with no waiting,
       is berimbau tick, by hand or from a timer.
 
+With no arguments, berimbau on a terminal opens the panel of every registered
+board: what waits for you first, with one key to ok, send back or add a card.
+
 Other useful commands: inbox (what waits for you), back (send a card back
 with a reason), stop, cancel, move, assign, take. berimbau help <command>.
 

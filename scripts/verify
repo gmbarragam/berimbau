@@ -119,6 +119,11 @@ scenarios:
                 naming both; the removed approve <id> exits 1 naming berimbau ok
                 and leaves the card at its gate, ok <id> passes it; add --no-take
                 creates a card it does not take.
+  panel         two registered boards, one with a board.toml that does not parse:
+                berimbau with no arguments on a pipe prints both, the error in
+                its place, and exits 0; on a terminal it opens the panel, where o
+                then y approves a gated card, b with a reason sends another back,
+                and q quits.
   github        an origin on github.com (a local bare repository stands in for it,
                 and a fake gh answers): init --runner none must choose platform
                 github; the same card walk and checks.
@@ -5280,6 +5285,57 @@ def on_terminal(w, argv, answers, env):
     return text
 
 
+def panel(w):
+    """berimbau with no arguments: every board's status on a pipe, the panel on a terminal."""
+    repos = [w.repo, os.path.join(w.dir, "repo2")]
+    os.makedirs(repos[1])
+    env = w.env()
+
+    def at(repo, *args, **kw):
+        return run(w.name, [w.binary, *args], repo, env, **kw)
+
+    for repo in repos:
+        run(w.name, ["git", "init", "-q", "-b", "main"], repo, env)
+        write(os.path.join(repo, "README.md"), "a throwaway project of scripts/verify\n")
+        run(w.name, ["git", "add", "README.md"], repo, env)
+        run(w.name, ["git", "commit", "-q", "-m", "first commit"], repo, env)
+        at(repo, "init", "--runner", "none")
+    board = os.path.join(repos[0], ".berimbau")
+    write(os.path.join(board, "board.toml"),
+          '[[step]]\nid = "review"\nagents = [{ name = "work" }]\ngate = "human"\n')
+    write(os.path.join(board, "agents", "work"), "#!/bin/sh\ntrue\n", 0o755)
+    run(w.name, ["git", "add", ".berimbau", ".gitignore"], repos[0], env)
+    run(w.name, ["git", "commit", "-q", "-m", "add berimbau board"], repos[0], env)
+    at(repos[0], "update", "--yes")
+    for title in ("first gated card", "second gated card"):
+        at(repos[0], "add", title)
+
+    def cards():
+        return json.loads(at(repos[0], "status", "--json").stdout)["cards"]
+
+    deadline = time.monotonic() + DONE_TIMEOUT
+    while [c["status"] for c in cards()] != ["awaiting_human"] * 2:
+        if time.monotonic() > deadline:
+            raise Failure("tick", "two cards at the gate", repr(cards()))
+        at(repos[0], "tick")
+        time.sleep(0.2)
+    write(os.path.join(repos[1], ".berimbau", "board.toml"), "nonsense = [\n")
+
+    piped = at(repos[0]).stdout  # exit 0, or run fails
+    for want in (repos[0], repos[1], "error", "first gated card", "second gated card"):
+        if want not in piped:
+            raise Failure("berimbau on a pipe", repr(want), one_line(piped, 2000))
+    screen = on_terminal(w, [w.binary], [("o ok", "o"), ("[y/N]", "y"), ("b back", "b"),
+                                         ("why?", "please redo it\x04"), ("q quit", "q")], env)
+    for want in ("waits for you", "the board does not load"):
+        if want not in screen:
+            raise Failure("the panel", repr(want), one_line(repr(screen), 2000))
+    at(repos[0], "status")
+    shown = [at(repos[0], "card", c["id"], "--json").stdout for c in cards()]
+    expect("approved cards", 1, sum(1 for s in shown if json.loads(s)["approvals"]))
+    expect("cards sent back with the reason", 1, sum(1 for s in shown if "please redo it" in s))
+
+
 def boards_scan(w):
     """boards scan groups three projects, scan -i registers the one picked, add and remove undo each other."""
     root = os.path.realpath(os.path.join(w.dir, "projects"))
@@ -7045,6 +7101,7 @@ SCENARIOS = {
     "desktop-notify": desktop_notify,
     "init-picker": init_picker,
     "short-names": short_names,
+    "panel": panel,
     "github": github,
     "suite-runs": suite_runs,
     "store-switch": store_switch,

@@ -229,7 +229,6 @@ func TestCLIExitCodes(t *testing.T) {
 		code int
 		want string
 	}{
-		{nil, 1, "usage:"},
 		{[]string{"bogus"}, 1, `unknown command "bogus"`},
 		{[]string{"tick", "extra"}, 1, "usage: berimbau tick"},
 		{[]string{"move", "only-a-card"}, 1, "usage: berimbau move <card> <step>"},
@@ -241,6 +240,10 @@ func TestCLIExitCodes(t *testing.T) {
 		if _, errOut, code := c.run(tc.args...); code != tc.code || !strings.Contains(errOut, tc.want) {
 			t.Errorf("berimbau %v: exit %d, stderr %q; want exit %d mentioning %q", tc.args, code, errOut, tc.code, tc.want)
 		}
+	}
+	// No arguments and no terminal: every board's status.
+	if out, errOut, code := c.run(); code != 0 || errOut != "" || !strings.Contains(out, "no boards registered") {
+		t.Errorf("berimbau: exit %d\n%s%s", code, out, errOut)
 	}
 	if out, _, code := c.run("help"); code != 0 || !strings.Contains(out, "berimbau add <words>") {
 		t.Errorf("help: exit %d\n%s", code, out)

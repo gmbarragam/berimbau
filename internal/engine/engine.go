@@ -387,6 +387,11 @@ func (e *Engine) status(ctx context.Context) ([]View, Env, eventlog.History, err
 	if err != nil {
 		return nil, Env{}, eventlog.History{}, err
 	}
+	return e.viewsOf(ctx, cards, env), env, board, nil
+}
+
+// viewsOf is every card of a snapshot with its hold in env.
+func (e *Engine) viewsOf(ctx context.Context, cards []foldedCard, env Env) []View {
 	_, sp := spantrace.Start(ctx, spantrace.Fold)
 	defer sp.End()
 	views := make([]View, len(cards))
@@ -396,7 +401,7 @@ func (e *Engine) status(ctx context.Context) ([]View, Env, eventlog.History, err
 		events += len(c.Records)
 	}
 	sp.Add(spantrace.Events, int64(events))
-	return views, env, board, nil
+	return views
 }
 
 func takenHere(views []View) []View {
@@ -427,6 +432,12 @@ func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
 	if err != nil {
 		return Overview{}, err
 	}
+	return e.overviewOf(ctx, views, env, board, mine), nil
+}
+
+// overviewOf is Overview from a snapshot already read; it fills views' Short and
+// reservation in place.
+func (e *Engine) overviewOf(ctx context.Context, views []View, env Env, board eventlog.History, mine bool) Overview {
 	root := e.d.Root
 	if abs, err := filepath.Abs(root); err == nil {
 		root = abs
@@ -452,7 +463,7 @@ func (e *Engine) Overview(ctx context.Context, mine bool) (Overview, error) {
 	}
 	o.Cards = views
 	o.FlowBehind, o.FetchFailed = e.flowBehind(ctx, board), e.fetchFailure(ctx)
-	return o, nil
+	return o
 }
 
 // shortID is the fewest runes of a card id that status shows.

@@ -19,7 +19,8 @@ this checkout's flow; without -i it writes nothing. The kinds:
               --interactive, and `ok` with no card never picks it.
 
 "Your" card means you own it or you took it. Prints "nothing waits for you"
-when the list is empty.
+when the list is empty. For every registered board on one screen, run berimbau
+with no arguments on a terminal: the panel.
 
 On a board that boards.toml pauses (berimbau help boards), it first says so
 (with --interactive, above the list), and --json has "paused": true.
