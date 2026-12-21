@@ -241,6 +241,42 @@ func TestPanelTwoBoardsOneBroken(t *testing.T) {
 	})
 }
 
+// short runs a session on a terminal of 10 lines and returns every screen it drew.
+func (m *panelMachine) short(steps ...any) string {
+	m.t.Helper()
+	var out, errb bytes.Buffer
+	if code := cli.PanelSession(keys(steps...), &out, &errb, 200, 10, m.ticks, m.repo); code != 0 || errb.Len() > 0 {
+		m.t.Fatalf("panel: exit %d\nstderr %s\nscreens %s", code, errb.String(), out.String())
+	}
+	return out.String()
+}
+
+func TestPanelScrollsPastTheLastRow(t *testing.T) {
+	var gone []string
+	for _, name := range []string{"gone-1", "gone-2", "gone-3", "last-gone"} {
+		gone = append(gone, filepath.Join(t.TempDir(), name))
+	}
+	down, up := strings.Repeat("j", 40), "k"
+	t.Run("after the last card", func(t *testing.T) {
+		p, _ := parked(t, gateOnly, nil)
+		m := panelWorld(t, []*project{p}, gone...)
+		if first := lastScreen(m.short()); strings.Contains(first, "last-gone") {
+			t.Fatalf("the list fits:\n%s", first)
+		}
+		assertHas(t, lastScreen(m.short(down)), "last-gone", "missing (no .berimbau/ there)")
+		// One k undoes one line, however often j was pressed at the end.
+		if at, back := lastScreen(m.short(down)), lastScreen(m.short(down, up)); at == back {
+			t.Fatalf("k did not move:\n%s", back)
+		}
+		assertHas(t, lastScreen(m.short(down, strings.Repeat("k", 40))), "waits for you", "> ")
+	})
+	t.Run("with no card", func(t *testing.T) {
+		m := panelWorld(t, nil, gone...)
+		assertHas(t, lastScreen(m.short(down)), "last-gone")
+		assertHas(t, lastScreen(m.short(down, strings.Repeat("k", 40))), "waits for you")
+	})
+}
+
 func TestPanelNoBoards(t *testing.T) {
 	m := panelWorld(t, nil)
 	out := m.panel("o", "\r", "p", "q")

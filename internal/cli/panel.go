@@ -69,6 +69,7 @@ type panel struct {
 	rows     []panelRow // in screen order
 	waiting  int        // rows[:waiting] wait for the person
 	sel, top int
+	tail     int       // lines scrolled past the last row, which no selection reaches
 	detail   *panelRow // the card shown in full, as it was read on enter
 }
 
@@ -283,12 +284,20 @@ func (p *panel) handle(k key) error {
 		}
 		p.detail = nil
 	case k.code == keyUp, k.code == keyRune && k.r == 'k':
-		if p.detail == nil && p.sel > 0 {
+		switch {
+		case p.detail != nil:
+		case p.tail > 0:
+			p.tail--
+		case p.sel > 0:
 			p.sel--
 		}
 	case k.code == keyDown, k.code == keyRune && k.r == 'j':
-		if p.detail == nil && p.sel < len(p.rows)-1 {
+		switch {
+		case p.detail != nil:
+		case p.sel < len(p.rows)-1:
 			p.sel++
+		default:
+			p.tail++ // screen keeps it within the list
 		}
 	case k.code == keyEnter:
 		if p.detail == nil && p.sel < len(p.rows) {
@@ -474,7 +483,12 @@ func (p *panel) screen(prompt []string) {
 	if p.sel == 0 && at < height {
 		p.top = 0 // the heading over the first row
 	}
-	p.show(slices.Concat(lines[p.top:min(len(lines), p.top+height)], below, footer))
+	if p.sel < len(p.rows)-1 { // a read can add rows under the selection
+		p.tail = 0
+	}
+	p.tail = max(0, min(p.tail, len(lines)-height-p.top))
+	from := p.top + p.tail
+	p.show(slices.Concat(lines[from:min(len(lines), from+height)], below, footer))
 }
 
 // listLines is every line of the list, and the one of the selected row.

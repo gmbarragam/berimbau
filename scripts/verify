@@ -123,7 +123,8 @@ scenarios:
                 berimbau with no arguments on a pipe prints both, the error in
                 its place, and exits 0; on a terminal it opens the panel, where o
                 then y approves a gated card, b with a reason sends another back,
-                and q quits.
+                and q quits; on a six-line terminal j past the last card scrolls
+                to the broken board under it.
   github        an origin on github.com (a local bare repository stands in for it,
                 and a fake gh answers): init --runner none must choose platform
                 github; the same card walk and checks.
@@ -5245,9 +5246,12 @@ def pause(w):
     expect("claims on the paused board", 0, claims(repo, third))
 
 
-def on_terminal(w, argv, answers, env):
-    """Run argv on a pseudo-terminal, typing each answer when its prompt shows. Returns the screen."""
+def on_terminal(w, argv, answers, env, size=None):
+    """Run argv on a pseudo-terminal, of size (rows, cols) when given, typing each answer when its
+    prompt shows. Returns the screen."""
     main, side = pty.openpty()
+    if size:
+        fcntl.ioctl(side, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
     proc = subprocess.Popen(argv, cwd=w.repo, env=env, stdin=side, stdout=side, stderr=side)
     os.close(side)
     screen, seen, left = b"", 0, list(answers)
@@ -5325,6 +5329,11 @@ def panel(w):
     for want in (repos[0], repos[1], "error", "first gated card", "second gated card"):
         if want not in piped:
             raise Failure("berimbau on a pipe", repr(want), one_line(piped, 2000))
+    # Six lines do not hold the broken board under the cards: j past the last card reaches it.
+    short = on_terminal(w, [w.binary], [("q quit", "j" * 8 + "q")], env, size=(6, 80))
+    drawn = short.split("\x1b[H\x1b[2J")[1:]
+    expect("the broken board on the first screen, then on the last", [False, True],
+           ["does not load" in s for s in (drawn[0], drawn[-1])])
     screen = on_terminal(w, [w.binary], [("o ok", "o"), ("[y/N]", "y"), ("b back", "b"),
                                          ("why?", "please redo it\x04"), ("q quit", "q")], env)
     for want in ("waits for you", "the board does not load"):
